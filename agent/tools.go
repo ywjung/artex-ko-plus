@@ -107,6 +107,11 @@ type ToolSet struct {
 	// the planner having to spot it folded into the graph overview. Wired for the main
 	// agent + cross-task orchestration; nil elsewhere → falls back to the bare notify.
 	notifyHint func(texts []string)
+	// koGuard, if set, re-renders a user-facing field in Korean when it leaked
+	// Chinese Han from the (Chinese) system prompt — a local-model safety net.
+	// Wired with the run's provider by worker/planner/main-agent; nil elsewhere
+	// (tests, goals decomposer) → guardKo is a no-op. See han_guard.go.
+	koGuard func(ctx context.Context, s string) string
 }
 
 // SetNotifyGoal wires the goal-add trigger callback (see ToolSet.notifyGoal). Set only
@@ -129,6 +134,21 @@ func (t *ToolSet) SetNotify(fn func()) { t.notify = fn }
 // SetNotifyFinding wires the finding-wake callback (see ToolSet.notifyFinding).
 func (t *ToolSet) SetNotifyFinding(fn func(int64, string)) { t.notifyFinding = fn }
 
+// SetKoGuard wires the Korean output guard (see ToolSet.koGuard). Set by the
+// worker/planner/main-agent with the run's provider so a user-facing field that
+// leaked Chinese is re-rendered in Korean before it is stored.
+func (t *ToolSet) SetKoGuard(fn func(context.Context, string) string) { t.koGuard = fn }
+
+// guardKo runs a user-facing string through the Korean output guard when one is
+// wired; otherwise it returns s unchanged. The guard itself only calls the model
+// when s actually contains Chinese Han, so a clean string costs just a scan.
+func (t *ToolSet) guardKo(ctx context.Context, s string) string {
+	if t.koGuard == nil {
+		return s
+	}
+	return t.koGuard(ctx, s)
+}
+
 // EnrichTrigger is the enrichment engine seen from the tool layer (see package
 // enrich). Kept as an interface here to avoid coupling agent → enrich.
 type EnrichTrigger interface {
@@ -150,9 +170,9 @@ type WriteCounts struct {
 // "explored but persisted nothing" signal (Total == 0).
 func (w WriteCounts) Total() int { return w.Facts + w.Assets + w.Findings }
 
-// String renders the per-kind breakdown for logs, e.g. "事实1 资产25 漏洞0".
+// String renders the per-kind breakdown for logs, e.g. "사실1 자산25 취약점0".
 func (w WriteCounts) String() string {
-	return fmt.Sprintf("事实%d 资产%d 漏洞%d", w.Facts, w.Assets, w.Findings)
+	return fmt.Sprintf("사실%d 자산%d 취약점%d", w.Facts, w.Assets, w.Findings)
 }
 
 // Writes reports what this run wrote back, split by node kind (so the engine can
@@ -423,7 +443,7 @@ func (t *ToolSet) writeExpTool(name, desc string, schema map[string]any, run fun
 func (t *ToolSet) needExploration(name string, run func(context.Context, json.RawMessage) (actool.Result, error)) func(context.Context, json.RawMessage) (actool.Result, error) {
 	return func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 		if t.ts == nil {
-			return actool.Errorf(name + " 需要任务上下文（探索图）：当前 agent 不在某个任务内运行，取不到任务的探索图，该工具不可用。请在任务内使用它，或改用带 task_id 的跨任务读取工具（get_task_node_detail / list_task_findings / get_task_graph 等）。"), nil
+			return actool.Errorf(name + " 은(는) 작업 컨텍스트(탐색 그래프)가 필요합니다. 현재 agent가 작업 안에서 실행되고 있지 않아 작업의 탐색 그래프를 가져올 수 없으므로 이 도구를 사용할 수 없습니다. 작업 안에서 사용하거나 task_id를 받는 작업 간 읽기 도구(get_task_node_detail / list_task_findings / get_task_graph 등)를 대신 사용하세요."), nil
 		}
 		return run(ctx, in)
 	}
@@ -441,7 +461,7 @@ func jsonResult(v any) (actool.Result, error) {
 
 func (t *ToolSet) graphOverview() actool.CoreTool {
 	return t.readExpTool("graph_overview",
-		"(探索链路图)探索态势蒸馏摘要：资产计数、无接口的站点、frontier、发现、hints(人类/主 agent 的战略提示，生成意图时须纳入)。规划时先调它。",
+		"(탐색 경로 그래프) 탐색 상황을 압축한 요약입니다: 자산 수, 인터페이스가 없는 사이트, frontier, 발견, hints(사람/main agent 의 전략 힌트로, 의도를 생성할 때 반드시 반영해야 함). 계획할 때 먼저 이 도구를 호출하세요.",
 		obj(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
 			return jsonResult(t.graphOverviewData())
@@ -633,7 +653,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 					m["note"] = "coverage资产测试覆盖度（包括接口等各种相关资产），粗略估计、仅供参考：包含当前任务与直接关联任务的 scope、事实锚点；关联 scope 只读。容器型资产/大量枚举会让它偏低，勿据此认为已测完；可用 add_task_scope 增补本任务范围、list_untested_assets 看未测资产【通常不调用list_untested_assets，按照任务推进即可】；"
 					if cov.Denominator == 0 {
 						m["pct"] = nil
-						m["status"] = "范围未锚定"
+						m["status"] = "범위 미지정"
 					} else {
 						m["pct"] = cov.Pct
 					}
@@ -1001,7 +1021,7 @@ func compactFinding(n *db.Node) map[string]any {
 }
 
 func (t *ToolSet) listFindings() actool.CoreTool {
-	return t.readExpTool("list_findings", "列本任务及直接关联任务的【确认漏洞】(紧凑：id+task_id+intent_id+vulnclass+severity+摘要+状态)。关联任务条目带 source_task_id/inherited=true 且只读。这里只含漏洞；普通探索事实用 list_facts，详情用 node_detail(id)。",
+	return t.readExpTool("list_findings", "이 작업과 직접 연관된 작업의 【확인된 취약점】을 나열합니다(간략형: id+task_id+intent_id+vulnclass+severity+요약+상태). 연관 작업 항목에는 source_task_id/inherited=true 가 붙으며 읽기 전용입니다. 여기에는 취약점만 포함됩니다. 일반 탐색 사실은 list_facts, 상세 내용은 node_detail(id) 를 사용하세요.",
 		obj(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
 			f, _ := t.ts.ListByKindWithSources(db.KindFinding, 500)
@@ -1039,11 +1059,11 @@ func (t *ToolSet) listFindings() actool.CoreTool {
 const factsPageSize = 20
 
 func (t *ToolSet) listFacts() actool.CoreTool {
-	return t.readExpTool("list_facts", "分页列本任务及直接关联任务的【探索事实/结论】，最新在前(紧凑：id+摘要+状态，摘要过长会截断，全文用 node_detail(id))。参数均可选：limit(默认 20，上限 100)、before(游标，传上一页返回的 next_before 取更旧的一页；省略/0=最新一页)、q(按摘要关键词过滤)。返回 {facts, total, has_more, next_before}：total 是过滤后的总数，has_more=true 时用 next_before 继续翻页。关联任务条目带 source_task_id/inherited=true 且只读。漏洞看 list_findings。",
+	return t.readExpTool("list_facts", "이 작업과 직접 연관된 작업의 【탐색 사실/결론】을 최신순으로 페이지 단위로 나열합니다(간략형: id+요약+상태. 요약이 너무 길면 잘리며, 전문은 node_detail(id) 로 보세요). 파라미터는 모두 선택입니다: limit(기본 20, 최대 100), before(커서. 이전 페이지가 돌려준 next_before 를 넘기면 더 오래된 페이지를 가져옵니다. 생략/0=최신 페이지), q(요약 키워드로 필터). {facts, total, has_more, next_before} 를 반환합니다: total 은 필터 적용 후 전체 개수이며, has_more=true 이면 next_before 로 계속 페이지를 넘기세요. 연관 작업 항목에는 source_task_id/inherited=true 가 붙으며 읽기 전용입니다. 취약점은 list_findings 로 보세요.",
 		obj(map[string]any{
-			"limit":  intp("返回条数，默认 20，上限 100"),
-			"before": intp("分页游标：只返回 id 小于该值的更旧事实；省略或 0 = 最新一页"),
-			"q":      str("按事实摘要关键词过滤（不区分大小写）；省略 = 不过滤"),
+			"limit":  intp("반환 개수. 기본 20, 최대 100"),
+			"before": intp("페이지 커서: id 가 이 값보다 작은 더 오래된 사실만 반환합니다. 생략 또는 0 = 최신 페이지"),
+			"q":      str("사실 요약 키워드로 필터(대소문자 구분 없음). 생략 = 필터 없음"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -1092,8 +1112,8 @@ func compactFact(n *db.Node) map[string]any {
 }
 
 func (t *ToolSet) nodeDetail() actool.CoreTool {
-	return t.readExpTool("node_detail", "按 id 取本任务或直接关联任务的【探索图节点】完整内容。继承节点带 source_task_id/inherited=true 且只读。仅限 list_facts/list_findings/graph_overview 返回的探索节点 id；资产请用 list_assets/asset_neighbors。",
-		obj(map[string]any{"id": idp("探索图节点 id(非资产 id)")}, "id"),
+	return t.readExpTool("node_detail", "id 로 이 작업 또는 직접 연관된 작업의 【탐색 그래프 노드】 전체 내용을 가져옵니다. 상속된 노드에는 source_task_id/inherited=true 가 붙으며 읽기 전용입니다. list_facts/list_findings/graph_overview 가 반환한 탐색 노드 id 만 사용할 수 있습니다. 자산은 list_assets/asset_neighbors 를 사용하세요.",
+		obj(map[string]any{"id": idp("탐색 그래프 노드 id(자산 id 아님)")}, "id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				ID json.RawMessage `json:"id"`
@@ -1101,14 +1121,14 @@ func (t *ToolSet) nodeDetail() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			id := pid(a.ID)
 			if id <= 0 {
-				return actool.Errorf("id 必填"), nil
+				return actool.Errorf("id는 필수입니다"), nil
 			}
 			n, err := t.ts.GetNodeWithSources(id)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			if n == nil {
-				return actool.Errorf(fmt.Sprintf("未找到探索节点 %d。若你想查的是资产，请用 list_assets / asset_neighbors（资产与探索节点是不同的 id 空间，资产 id 不能传给 node_detail）。", id)), nil
+				return actool.Errorf(fmt.Sprintf("탐색 노드 %d을(를) 찾을 수 없습니다. 자산을 조회하려는 경우 list_assets / asset_neighbors를 사용하세요(자산과 탐색 노드는 서로 다른 id 공간이므로 자산 id는 node_detail에 전달할 수 없습니다).", id)), nil
 			}
 			if err := t.ts.PopulateFindingTrafficIDs([]*db.Node{n}); err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -1133,17 +1153,17 @@ type intentItem struct {
 // 这样"每个意图都连到 fact 节点、且是发现驱动而非凭空规划"从创建路径上被强制。
 func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if strings.TrimSpace(it.Summary) == "" {
-		return 0, fmt.Errorf("summary 不能为空")
+		return 0, fmt.Errorf("summary는 비어 있을 수 없습니다")
 	}
 	// 先校验锚点（建节点前，避免坏锚点留下孤儿意图）。
 	parents := pidList(it.ParentIDs)
 	for _, pidv := range parents {
 		n, err := t.ts.GetNodeWithSources(pidv)
 		if err != nil || n == nil {
-			return 0, fmt.Errorf("parent_id %d 不存在于本任务或直接关联任务：parent_ids 必须是已存在的【事实(fact)/发现(finding)】节点 id；顶层全新方向请留空 parent_ids", pidv)
+			return 0, fmt.Errorf("parent_id %d 이(가) 이 작업 또는 직접 연결된 작업에 존재하지 않습니다. parent_ids는 이미 존재하는 【사실(fact)/발견(finding)】 노드 id여야 하며, 완전히 새로운 최상위 방향이면 parent_ids를 비워 두세요", pidv)
 		}
 		if n.Kind != db.KindFact && n.Kind != db.KindFinding {
-			return 0, fmt.Errorf("parent_id %d 是 %q 节点，不能作为意图锚点：意图只能锚在已确认的【事实(fact)/发现(finding)】上，不能挂在意图/目标/提示上；顶层全新方向请留空 parent_ids", pidv, n.Kind)
+			return 0, fmt.Errorf("parent_id %d 은(는) %q 노드이므로 의도 앵커로 사용할 수 없습니다. 의도는 확인된 【사실(fact)/발견(finding)】에만 연결할 수 있고 의도/목표/힌트에는 연결할 수 없습니다. 완전히 새로운 최상위 방향이면 parent_ids를 비워 두세요", pidv, n.Kind)
 		}
 	}
 	priority := it.Priority
@@ -1158,7 +1178,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 		// foreign-key error from AddIntent does not explain how to recover.
 		assets, err := t.as.GetByIDs(anchors)
 		if err != nil {
-			return 0, fmt.Errorf("资产 ID 校验失败：%w", err)
+			return 0, fmt.Errorf("자산 ID 검증 실패: %w", err)
 		}
 		found := make(map[int64]bool, len(assets))
 		for _, asset := range assets {
@@ -1166,16 +1186,16 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 		}
 		for _, id := range anchors {
 			if !found[id] {
-				return 0, fmt.Errorf("asset_id %d 不存在：asset_ids 必须使用 list_assets 返回的资产 id，不能使用 graph_overview/node_detail 的探索节点 id", id)
+				return 0, fmt.Errorf("asset_id %d 이(가) 존재하지 않습니다. asset_ids에는 list_assets가 반환한 자산 id를 사용해야 하며, graph_overview/node_detail의 탐색 노드 id는 사용할 수 없습니다", id)
 			}
 		}
 		hits, err := t.as.CheckAssetsIntercept(t.taskID, anchors)
 		if err != nil {
-			return 0, fmt.Errorf("资产拦截校验失败：%w", err)
+			return 0, fmt.Errorf("자산 차단 검증 실패: %w", err)
 		}
 		if len(hits) > 0 {
 			var b strings.Builder
-			fmt.Fprintf(&b, "意图「%s」绑定的资产未通过测试范围校验，请停止对相关资产进行测试：", it.Summary)
+			fmt.Fprintf(&b, "의도 「%s」에 연결된 자산이 테스트 범위 검증을 통과하지 못했습니다. 해당 자산에 대한 테스트를 중단하세요:", it.Summary)
 			for _, h := range hits {
 				fmt.Fprintf(&b, "\n - %s", h.Describe())
 			}
@@ -1207,14 +1227,14 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 }
 
 func (t *ToolSet) addIntent() actool.CoreTool {
-	return t.writeExpTool("add_intent", "生成【探索方向】写入 frontier，并连入探索链路。意图是开放的探索方向，不是固定类型——用 summary 一句话自由描述要探索/验证/利用什么。\n"+
-		"★优先批量：一轮筛出的多个新方向放进 intents 数组一次提交（比逐条调用省往返）。返回 ids 数组，与 intents 等长同序（失败项 id=0，详情见 errors）。单条则省略 intents 直接给顶层 summary。",
+	return t.writeExpTool("add_intent", "【탐색 방향】을 생성해 frontier 에 기록하고 탐색 경로에 연결합니다. 의도는 열린 탐색 방향이지 고정된 유형이 아닙니다. summary 한 문장으로 무엇을 탐색/검증/악용할지 자유롭게 서술하세요.\n"+
+		"★일괄 처리 우선: 한 라운드에서 골라낸 여러 새 방향은 intents 배열에 담아 한 번에 제출하세요(하나씩 호출하는 것보다 왕복이 줄어듭니다). ids 배열을 반환하며 intents 와 길이·순서가 같습니다(실패 항목은 id=0, 상세는 errors 참조). 한 건만 추가할 때는 intents 를 생략하고 최상위 summary 를 바로 주세요.",
 		obj(map[string]any{
-			"intents":    map[string]any{"type": "array", "description": "【优先用这个】要新增的探索方向数组，按顺序处理。每个元素字段同下方顶层字段（summary/asset_ids/parent_ids/priority）。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
-			"summary":    str("[单条] 一句话描述这个探索方向：做什么+为什么。已写清方向即可，不依赖资产 id。"),
-			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "本方向要测试/攻击的【目标资产 id】（**尽量传**，0/1/多个；是 list_assets 返回的资产 id，不是探索节点 id）：这条探索方向针对哪些资产（站点/接口/参数/主机等）。只要方向围绕某些具体资产就务必传上——它是「这条探索打哪些目标」的结构化标记，用于覆盖去重、把意图连入资产链路。仅当纯全局侦察、确实没有具体目标资产时才留空。"},
-			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "上游锚点 id（可选，0/1/多个）：本方向由哪些【已确认的事实(fact)/发现(finding)】综合得出。**只能填已存在的 fact/finding 节点 id,不能填意图/目标/提示**——意图必须锚在已确认知识上,发现驱动而非凭空规划。多个事实共同产生一个新意图就传多个;顶层全新侦察方向请留空（会自动挂到任务起点 origin fact）。"},
-			"priority":   intp("优先级 0-10，默认5"),
+			"intents":    map[string]any{"type": "array", "description": "【이것을 우선 사용】추가할 탐색 방향 배열이며 순서대로 처리됩니다. 각 원소의 필드는 아래 최상위 필드(summary/asset_ids/parent_ids/priority)와 같습니다. 반환되는 ids 는 이 배열과 길이·순서가 같습니다.", "items": map[string]any{"type": "object"}},
+			"summary":    str("[단건] 이 탐색 방향을 한 문장으로 서술합니다: 무엇을 + 왜. 방향만 명확히 쓰면 되며 자산 id 에 의존하지 않습니다."),
+			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "이 방향에서 테스트/공격할 【목표 자산 id】(**가능하면 전달**, 0/1/여러 개. list_assets 가 반환한 자산 id 이며 탐색 노드 id 가 아닙니다): 이 탐색 방향이 어떤 자산(사이트/인터페이스/파라미터/호스트 등)을 겨냥하는지 나타냅니다. 방향이 특정 자산을 중심으로 한다면 반드시 전달하세요. 이는 「이 탐색이 어떤 대상을 치는가」를 나타내는 구조화된 표시로, 커버리지 중복 제거와 의도를 자산 경로에 연결하는 데 쓰입니다. 순수한 전역 정찰이라 구체적인 목표 자산이 정말 없을 때만 비워 두세요."},
+			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "상위 앵커 id(선택, 0/1/여러 개): 이 방향이 어떤 【확인된 사실(fact)/취약점(finding)】을 종합해 도출되었는지 나타냅니다. **이미 존재하는 fact/finding 노드 id 만 넣을 수 있으며 의도/목표/힌트는 넣을 수 없습니다**. 의도는 반드시 확인된 지식에 고정되어야 하며, 허공에서 계획하지 말고 발견에 이끌려야 합니다. 여러 사실이 함께 하나의 새 의도를 낳았다면 여러 개를 전달하세요. 최상위의 완전히 새로운 정찰 방향이면 비워 두세요(작업 시작점인 origin fact 에 자동으로 연결됩니다)."},
+			"priority":   intp("우선순위 0-10, 기본 5"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -1268,7 +1288,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 }
 
 func (t *ToolSet) listGoals() actool.CoreTool {
-	return t.readExpTool("list_goals", "列出本任务的目标节点及其状态（open/met），用于判断是否达成。",
+	return t.readExpTool("list_goals", "이 작업의 목표 노드와 그 상태(open/met)를 나열합니다. 달성 여부를 판단하는 데 사용합니다.",
 		obj(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
 			g, _ := t.ts.ListByKind(db.KindGoal, 100)
@@ -1277,11 +1297,11 @@ func (t *ToolSet) listGoals() actool.CoreTool {
 }
 
 func (t *ToolSet) proveGoal() actool.CoreTool {
-	return t.writeExpTool("prove_goal", "当你判断某个发现/事实证明了某个目标达成时调用：把证据节点连到目标节点，并标记目标 met。",
+	return t.writeExpTool("prove_goal", "어떤 발견/사실이 어떤 목표의 달성을 증명한다고 판단할 때 호출합니다: 증거 노드를 목표 노드에 연결하고 목표를 met 로 표시합니다.",
 		obj(map[string]any{
-			"goal_id":     idp("目标节点 id"),
-			"evidence_id": idp("证明它的发现/事实节点 id"),
-			"reason":      str("为什么这个证据满足该目标"),
+			"goal_id":     idp("목표 노드 id"),
+			"evidence_id": idp("목표 달성을 증명하는 발견/사실 노드 id"),
+			"reason":      str("이 증거가 해당 목표를 충족하는 이유"),
 		}, "goal_id", "evidence_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -1292,15 +1312,15 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			goal, ev := pid(a.GoalID), pid(a.EvidenceID)
 			if goal == 0 || ev == 0 {
-				return actool.Errorf("goal_id 和 evidence_id 必填"), nil
+				return actool.Errorf("goal_id와 evidence_id는 필수입니다"), nil
 			}
 			goalNode, err := t.ts.GetNode(goal)
 			if err != nil || goalNode == nil || goalNode.Kind != db.KindGoal {
-				return actool.Errorf("goal_id 必须是本任务的目标节点（关联任务目标只读）"), nil
+				return actool.Errorf("goal_id는 이 작업의 목표 노드여야 합니다(연결된 작업의 목표는 읽기 전용)"), nil
 			}
 			evidenceNode, err := t.ts.GetNodeWithSources(ev)
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
-				return actool.Errorf("evidence_id 必须是本任务或直接关联任务的事实/漏洞节点"), nil
+				return actool.Errorf("evidence_id는 이 작업 또는 직접 연결된 작업의 사실/취약점 노드여야 합니다"), nil
 			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
@@ -1316,8 +1336,8 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 				}
 				if allMet {
 					t.GoalMet = true
-					t.Reason = fmt.Sprintf("所有 %d 个目标均已 met（最后由 goal %d 触发）", len(goals), goal)
-					return actool.Text(fmt.Sprintf("goal %d marked met；本任务所有目标均已达成，任务自动判定完成", goal)), nil
+					t.Reason = fmt.Sprintf("목표 %d개가 모두 met 상태입니다(마지막 트리거: goal %d)", len(goals), goal)
+					return actool.Text(fmt.Sprintf("goal %d marked met; 이 작업의 모든 목표가 달성되어 작업이 자동으로 완료 처리되었습니다", goal)), nil
 				}
 			}
 			return actool.Text(fmt.Sprintf("goal %d marked met", goal)), nil
@@ -1325,8 +1345,8 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 }
 
 func (t *ToolSet) goalMet() actool.CoreTool {
-	return writeTool("goal_met", "【立即结束整个任务】——仅当你确认任务的【全部目标都已真正达成、整体收官】时才调（注意是任务【整体】完成；仅仅达成了其中某一个目标/某一个 flag/某一个漏洞【不算】——那种情况用 prove_goal 标记该目标即可）。⚠️它不是用来“结束本轮规划”的：本轮没有新意图要派、或在等 worker 产出，都【直接结束本轮即可，不要调本工具】（0 个意图是完全正常的）。正常判定优先用 prove_goal 逐个证明目标；goal_met 只是绕过逐个证明、直接从全局收官的手段。",
-		obj(map[string]any{"reason": str("达成理由（必须是目标真正达成的证据，不能是“本轮无新方向”这类结束本轮的理由）")}, "reason"),
+	return writeTool("goal_met", "【작업 전체를 즉시 종료】합니다. 작업의 【모든 목표가 실제로 달성되어 전체가 마무리】되었다고 확인했을 때만 호출하세요(작업 【전체】 완료를 뜻합니다. 그중 목표 하나/flag 하나/취약점 하나만 달성한 것은 【해당하지 않으며】, 그런 경우에는 prove_goal 로 해당 목표를 표시하면 됩니다). ⚠️이 도구는 “이번 라운드의 계획을 끝내는” 용도가 아닙니다: 이번 라운드에 보낼 새 의도가 없거나 worker 의 결과를 기다리는 중이라면 【이번 라운드를 그냥 끝내면 되며, 이 도구를 호출하지 마세요】(의도 0개는 완전히 정상입니다). 정상적인 판정은 prove_goal 로 목표를 하나씩 증명하는 방식을 우선하세요. goal_met 은 하나씩 증명하는 과정을 건너뛰고 전역에서 바로 마무리하는 수단일 뿐입니다.",
+		obj(map[string]any{"reason": str("달성 이유(반드시 목표가 실제로 달성되었다는 증거여야 하며, “이번 라운드에 새 방향 없음” 같은 라운드 종료 사유여서는 안 됩니다)")}, "reason"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Reason string }
 			_ = json.Unmarshal(in, &a)
@@ -1339,13 +1359,13 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 // --- worker write tools ---
 
 func (t *ToolSet) addFinding() actool.CoreTool {
-	return writeTool("report_finding", "记录确认的漏洞，用 evidence 提供命令输出、日志等可验证证据。任务上下文传当前 intent_id。返回的 finding_id 是独立漏洞记录 ID，finding_node_id 是探索节点 ID（第一行保留该节点编号）。", obj(map[string]any{
-		"vulnclass": str("漏洞类别"), "name": str("漏洞名称"), "severity": str("critical|high|medium|low"), "summary": str("发现摘要"),
-		"intent_id": idp("当前任务的意图 id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "受影响资产 id"},
-		"evidence":         str("证据/PoC 文本"),
-		"evidence_hint_id": idp("可选：本任务中对应此漏洞的提示节点 ID，自动携带其结构化 traffic_refs；不能引用继承提示或其他漏洞的提示"),
-		"traffic_refs": map[string]any{"type": "array", "description": "可选；HTTP/HTTPS 漏洞先检索并逐条核实请求/响应确实支持漏洞结论，再按复现顺序填写真实 ID。TCP 等非 HTTP 漏洞、未采集或找不到确切记录时省略或传 []，不阻止上报；可在 evidence 说明原因并提供其他可验证证据。不要猜测 ID、按域名/时间推定关联或仅为补包重复探测。用途 baseline 正常对照 / proof 漏洞证明 / verification 补充验证 / supporting 辅助证据。",
-			"items": obj(map[string]any{"traffic_id": str("traffic_search 返回的真实流量 ID"), "role": map[string]any{"type": "string", "enum": []string{"baseline", "proof", "verification", "supporting"}}, "note": str("该流量如何支持漏洞结论")}, "traffic_id")},
+	return writeTool("report_finding", "확인된 취약점을 기록합니다. evidence 로 명령 출력, 로그 등 검증 가능한 증거를 제공하세요. 작업 컨텍스트에서는 현재 intent_id 를 전달하세요. 반환되는 finding_id 는 독립된 취약점 기록 ID 이고, finding_node_id 는 탐색 노드 ID 입니다(첫 줄에 해당 노드 번호가 유지됩니다).", obj(map[string]any{
+		"vulnclass": str("취약점 분류"), "name": str("취약점 이름"), "severity": str("critical|high|medium|low"), "summary": str("발견 요약"),
+		"intent_id": idp("현재 작업의 의도 id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "영향받는 자산 id"},
+		"evidence":         str("증거/PoC 텍스트"),
+		"evidence_hint_id": idp("선택: 이 작업에서 이 취약점에 대응하는 힌트 노드 ID 이며, 그 힌트의 구조화된 traffic_refs 를 자동으로 가져옵니다. 상속된 힌트나 다른 취약점의 힌트는 참조할 수 없습니다"),
+		"traffic_refs": map[string]any{"type": "array", "description": "선택. HTTP/HTTPS 취약점은 먼저 검색해 요청/응답이 실제로 취약점 결론을 뒷받침하는지 하나씩 확인한 뒤, 재현 순서대로 실제 ID 를 넣으세요. TCP 등 비 HTTP 취약점이거나 수집되지 않았거나 정확한 기록을 찾지 못한 경우에는 생략하거나 [] 를 전달하면 되며, 보고가 막히지 않습니다. 그 경우 evidence 에 이유를 설명하고 다른 검증 가능한 증거를 제공하세요. ID 를 추측하거나, 도메인/시간으로 연관을 추정하거나, 패킷을 채우려고 탐지를 반복하지 마세요. 용도: baseline 정상 대조 / proof 취약점 증명 / verification 추가 검증 / supporting 보조 증거.",
+			"items": obj(map[string]any{"traffic_id": str("traffic_search 가 반환한 실제 트래픽 ID"), "role": map[string]any{"type": "string", "enum": []string{"baseline", "proof", "verification", "supporting"}}, "note": str("이 트래픽이 취약점 결론을 어떻게 뒷받침하는지")}, "traffic_id")},
 	}, "vulnclass", "severity", "summary"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 		var a struct {
 			VulnClass, Name, Severity, Summary, Evidence string
@@ -1358,7 +1378,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			return actool.Errorf(err.Error()), nil
 		}
 		if t.ts == nil {
-			return actool.Errorf("report_finding 需要任务上下文；平台对话请通过 add_task_hint 向对应任务交接漏洞，并在提示中携带已有的 traffic_refs，由任务 Agent 登记。已登记漏洞可用 bind_finding_traffic 补绑。"), nil
+			return actool.Errorf("report_finding은 작업 컨텍스트가 필요합니다. 플랫폼 대화에서는 add_task_hint로 해당 작업에 취약점을 인계하고 힌트에 기존 traffic_refs를 포함해 작업 Agent가 등록하도록 하세요. 이미 등록된 취약점은 bind_finding_traffic으로 추가 바인딩할 수 있습니다."), nil
 		}
 		// Auto-binding off: ignore the evidence params instead of rejecting the call.
 		// stripTrafficParameters already removes them from the advertised schema, but
@@ -1369,7 +1389,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			a.TrafficRefs, a.EvidenceHintID = nil, nil
 		}
 		if len(a.EvidenceHintID) > 0 && pid(a.EvidenceHintID) <= 0 {
-			return actool.Errorf("evidence_hint_id 必须为有效的提示节点 ID；无交接提示时省略"), nil
+			return actool.Errorf("evidence_hint_id는 유효한 힌트 노드 ID여야 합니다. 인계 힌트가 없으면 생략하세요"), nil
 		}
 		refs, err := t.findingRefsFromHint(pid(a.EvidenceHintID), a.TrafficRefs)
 		if err != nil {
@@ -1384,12 +1404,12 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			if intentID := pid(a.IntentID); intentID > 0 {
 				ids, queryErr := t.ts.FactsYielded(intentID)
 				if queryErr != nil {
-					return actool.Errorf("Planner 查询意图事实失败: " + queryErr.Error()), nil
+					return actool.Errorf("Planner 의도 사실 조회 실패: " + queryErr.Error()), nil
 				}
 				for _, id := range ids {
 					fact, queryErr := t.ts.GetNode(id)
 					if queryErr != nil {
-						return actool.Errorf("Planner 查询事实失败: " + queryErr.Error()), nil
+						return actool.Errorf("Planner 사실 조회 실패: " + queryErr.Error()), nil
 					}
 					if fact != nil {
 						facts = append(facts, fact)
@@ -1398,7 +1418,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			} else {
 				facts, err = t.ts.ListByKind(db.KindFact, 1000)
 				if err != nil {
-					return actool.Errorf("Planner 查询事实失败: " + err.Error()), nil
+					return actool.Errorf("Planner 사실 조회 실패: " + err.Error()), nil
 				}
 			}
 			confirmed := false
@@ -1409,15 +1429,21 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				}
 			}
 			if !confirmed {
-				return actool.Errorf("Planner 不能仅凭推测的请求或响应报告漏洞：当前意图尚无已确认事实或已核实的流量证据。请等待 Worker 验证后由 Worker 报告，或提供本任务核实过的 evidence_hint_id/traffic_refs。"), nil
+				return actool.Errorf("Planner는 추측한 요청이나 응답만으로 취약점을 보고할 수 없습니다. 현재 의도에는 아직 확인된 사실이나 검증된 트래픽 증거가 없습니다. Worker가 검증한 뒤 Worker가 보고하도록 기다리거나, 이 작업에서 검증된 evidence_hint_id/traffic_refs를 제공하세요."), nil
 			}
 		}
+		// Korean output guard: name/summary are user-facing prose; re-render them
+		// in Korean if the model leaked Chinese. Evidence stays verbatim (it is the
+		// reproducible command + raw output). notifyFinding below carries the guarded
+		// summary too, so the planner wake-up line is Korean as well.
+		a.Name = t.guardKo(ctx, a.Name)
+		a.Summary = t.guardKo(ctx, a.Summary)
 		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
 			recorded, err = t.findingRecorder.Record(ctx, input, refs)
 		} else if len(refs) > 0 {
-			return actool.Errorf("流量证据存储不可用；未登记漏洞"), nil
+			return actool.Errorf("트래픽 증거 저장소를 사용할 수 없어 취약점을 등록하지 않았습니다"), nil
 		} else {
 			recorded, err = t.ts.RecordFinding(ctx, input)
 		}
@@ -1448,7 +1474,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			result.EvidenceStatus = "not_bound"
 			result.EvidenceNote = "漏洞已保存，未绑定流量。TCP/无包情形可正常继续；若已有核实的 HTTP 流量，请用可用的 bind_finding_traffic 或漏洞页面补绑，再完成证据交接。不要重复创建漏洞。"
 			if !findingTrafficBindingEnabled() {
-				result.EvidenceNote = "漏洞已保存。Agent 自动绑定流量已关闭，可在页面人工关联流量。"
+				result.EvidenceNote = "취약점이 저장되었습니다. Agent 자동 트래픽 바인딩이 꺼져 있으므로 페이지에서 트래픽을 수동으로 연결할 수 있습니다."
 			}
 		}
 		raw, _ := json.Marshal(result)
@@ -1475,7 +1501,7 @@ type factItem struct {
 // 批量时的默认意图（本条未给 intent_id 时用）。
 func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error) {
 	if strings.TrimSpace(it.Summary) == "" {
-		return 0, fmt.Errorf("summary 不能为空")
+		return 0, fmt.Errorf("summary는 비어 있을 수 없습니다")
 	}
 	payload := map[string]any{"summary": it.Summary}
 	if it.Detail != "" {
@@ -1494,7 +1520,7 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if intent > 0 {
 		node, err := t.ts.GetNode(intent)
 		if err != nil || node == nil || node.Kind != db.KindIntent {
-			return 0, fmt.Errorf("intent_id 必须是本任务的意图（关联任务意图只读）")
+			return 0, fmt.Errorf("intent_id는 이 작업의 의도여야 합니다(연결된 작업의 의도는 읽기 전용)")
 		}
 	}
 	// a fact is its OWN node kind (distinct from a vuln finding).
@@ -1510,23 +1536,23 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 }
 
 func (t *ToolSet) recordFact() actool.CoreTool {
-	return t.writeExpTool("record_fact", "把探索【事实/结论】写入探索图，连到产生它的意图（intent_id）。用于记录探索结果——包括指纹/枚举等【正向结论】，和'端口关闭'/'参数不可注入'/'未发现登录入口'等【否定结论】。\n"+
-		"⚠️一次探索的多个观察要【汇总成一条事实】，不要拆成多条，可以合并成一条事实的就尽量用一条事实表示：summary=对本次结论的总结性一句话，detail=相关细节（可含多个具体项）。例：指纹意图→一条事实 {summary:'识别了 X 站点的技术栈与响应特征', detail:'nginx 1.25 / Vue3 / 200 / title=.. / body_len=..'}，而不是状态码、指纹、标题各记一条。一条意图通常只产出一条事实，拆太碎会让图谱无限膨胀。\n"+
-		"★facts 数组用于一次写多条【彼此不同】的结论（每条可省略 intent_id，默认用顶层 intent_id）。返回 ids 数组，与 facts 等长同序。\n"+
-		"⚠️只写你在工具输出里【真实看到】的结论，不要脑补。evidence 与 confidence 用来防止不准确的结论污染图谱：\n"+
-		"  · evidence=支撑本结论的【一行】关键证据（命令+最能证明的那一两行输出），**务必简洁**——细节已在 detail，这里不要再粘大段输出。\n"+
-		"  · confidence=observed（输出里直接看到）| inferred（据现象推断）。\n"+
-		"  · **否定类结论**（不可注入/端口关闭/未发现入口等）只写\"观察 + 试探性读法\"——陈述你实际看到什么，方向是否放弃由规划者综合全局定；务必给 evidence，手段没穷尽或证据弱（含只探一次、看起来像）标 inferred，确已穷尽且直接看到才标 observed。",
+	return t.writeExpTool("record_fact", "탐색 【사실/결론】을 탐색 그래프에 기록하고 그것을 만든 의도(intent_id)에 연결합니다. 탐색 결과를 기록하는 데 사용합니다. 핑거프린트/열거 같은 【긍정적 결론】과 '포트 닫힘'/'파라미터 주입 불가'/'로그인 입구 미발견' 같은 【부정적 결론】을 모두 포함합니다.\n"+
+		"⚠️한 번의 탐색에서 얻은 여러 관찰은 【하나의 사실로 요약】하세요. 여러 개로 쪼개지 말고, 하나의 사실로 합칠 수 있으면 가능한 한 하나의 사실로 표현하세요: summary=이번 결론을 요약한 한 문장, detail=관련 세부 사항(여러 구체 항목 포함 가능). 예: 핑거프린트 의도→사실 하나 {summary:'X 사이트의 기술 스택과 응답 특징을 식별함', detail:'nginx 1.25 / Vue3 / 200 / title=.. / body_len=..'}. 상태 코드, 핑거프린트, 제목을 각각 따로 기록하지 마세요. 의도 하나는 보통 사실 하나만 만들며, 너무 잘게 쪼개면 그래프가 끝없이 부풀어 오릅니다.\n"+
+		"★facts 배열은 【서로 다른】 여러 결론을 한 번에 기록할 때 사용합니다(각 항목은 intent_id 를 생략할 수 있으며, 기본값은 최상위 intent_id). ids 배열을 반환하며 facts 와 길이·순서가 같습니다.\n"+
+		"⚠️도구 출력에서 【실제로 본】 결론만 기록하고, 상상으로 채우지 마세요. evidence 와 confidence 는 부정확한 결론이 그래프를 오염시키는 것을 막기 위한 것입니다:\n"+
+		"  · evidence=이 결론을 뒷받침하는 【한 줄】 핵심 증거(명령 + 가장 잘 증명하는 출력 한두 줄). **반드시 간결하게** 쓰세요. 세부 사항은 이미 detail 에 있으니 여기에 큰 출력 덩어리를 다시 붙이지 마세요.\n"+
+		"  · confidence=observed(출력에서 직접 확인) | inferred(현상으로부터 추론).\n"+
+		"  · **부정적 결론**(주입 불가/포트 닫힘/입구 미발견 등)은 \"관찰 + 잠정적 해석\"만 쓰세요. 실제로 본 것을 서술하고, 방향을 포기할지는 플래너가 전체를 종합해 결정합니다. 반드시 evidence 를 주고, 수단을 다 써 보지 않았거나 증거가 약하면(한 번만 시도함, 그렇게 보임 등 포함) inferred 로, 확실히 다 써 보았고 직접 확인했을 때만 observed 로 표시하세요.",
 		obj(map[string]any{
-			"facts":      map[string]any{"type": "array", "description": "【有多条不同结论时用】事实数组，元素字段同下方顶层字段（summary/detail/evidence/confidence/intent_id/asset_ids）；省略 intent_id 则用顶层 intent_id。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
-			"summary":    str("对本次探索结论的【总结性一句话】（是对 detail 的概括）"),
-			"intent_id":  idp("产生本事实的意图 id（你领到的意图；批量时作为各条默认）"),
-			"detail":     str("本事实的相关细节：把这次探索的多个观察事实都写进这里"),
-			"evidence":   str("【一行】关键证据：命令 + 最能证明结论的那一两行输出。务必简洁，不要粘大段输出（细节放 detail）。"),
-			"confidence": str("observed（输出里直接看到）| inferred（据现象推断）。否定结论务必如实标注。"),
-			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "相关资产 id（可选，0/1/多个）：该事实涉及哪些资产"},
+			"facts":      map[string]any{"type": "array", "description": "【서로 다른 결론이 여러 개일 때 사용】사실 배열이며, 원소 필드는 아래 최상위 필드(summary/detail/evidence/confidence/intent_id/asset_ids)와 같습니다. intent_id 를 생략하면 최상위 intent_id 를 사용합니다. 반환되는 ids 는 이 배열과 길이·순서가 같습니다.", "items": map[string]any{"type": "object"}},
+			"summary":    str("이번 탐색 결론을 【요약한 한 문장】(detail 의 개요)"),
+			"intent_id":  idp("이 사실을 만든 의도 id(당신이 받은 의도. 일괄 처리 시 각 항목의 기본값)"),
+			"detail":     str("이 사실의 관련 세부 사항: 이번 탐색에서 관찰한 여러 사실을 모두 여기에 적으세요"),
+			"evidence":   str("【한 줄】 핵심 증거: 명령 + 결론을 가장 잘 증명하는 출력 한두 줄. 반드시 간결하게 쓰고 큰 출력 덩어리를 붙이지 마세요(세부 사항은 detail 에)."),
+			"confidence": str("observed(출력에서 직접 확인) | inferred(현상으로부터 추론). 부정적 결론은 반드시 사실대로 표시하세요."),
+			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "관련 자산 id(선택, 0/1/여러 개): 이 사실이 어떤 자산과 관련되는지"},
 		}),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				Facts    []factItem `json:"facts"`
 				factItem            // 单条模式 + 批量默认 intent_id
@@ -1538,6 +1564,13 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 				items = []factItem{a.factItem}
 			}
 			defaultIntent := pid(a.factItem.IntentID) // 顶层 intent_id = 批量默认
+
+			// Korean output guard: summary/detail are user-facing prose. Re-render
+			// them in Korean if the model leaked Chinese; evidence stays verbatim.
+			for i := range items {
+				items[i].Summary = t.guardKo(ctx, items[i].Summary)
+				items[i].Detail = t.guardKo(ctx, items[i].Detail)
+			}
 
 			ids := make([]int64, len(items))
 			errs := map[string]string{}
@@ -1573,10 +1606,10 @@ type hintItem struct {
 // addOneHint 挂一条 hint 节点(active/human)到探索图,可锚定资产,返回 id。
 func (t *ToolSet) addOneHint(it hintItem) (int64, error) {
 	if len(it.TrafficRefs) > 0 && !findingTrafficBindingEnabled() {
-		return 0, fmt.Errorf("Agent 自动绑定流量已关闭，未保存携带 traffic_refs 的提示；可在系统设置开启，或仅交接文字")
+		return 0, fmt.Errorf("Agent 자동 트래픽 바인딩이 꺼져 있어 traffic_refs가 포함된 힌트를 저장하지 않았습니다. 시스템 설정에서 켜거나 텍스트만 인계하세요")
 	}
 	if strings.TrimSpace(it.Text) == "" {
-		return 0, fmt.Errorf("text 不能为空")
+		return 0, fmt.Errorf("text는 비어 있을 수 없습니다")
 	}
 	var anchors []int64
 	for _, raw := range it.AssetIDs {
@@ -1608,7 +1641,7 @@ type goalItem struct {
 func (t *ToolSet) addOneGoal(it goalItem) (int64, error) {
 	text := strings.TrimSpace(it.Text)
 	if text == "" {
-		return 0, fmt.Errorf("text 不能为空")
+		return 0, fmt.Errorf("text는 비어 있을 수 없습니다")
 	}
 	payload := map[string]any{"text": text}
 	if vc := strings.TrimSpace(it.VulnClass); vc != "" {
@@ -1632,17 +1665,17 @@ func (t *ToolSet) addOneGoal(it goalItem) (int64, error) {
 // agent 运行时补目标的工具——同一个受管工具,可在 web 端改描述/schema、按 agent 绑定。
 func (t *ToolSet) setGoals() actool.CoreTool {
 	return writeTool("set_goals",
-		"给【本任务】新增探索目标(goal)。目标=最终可交付/可核验的结果,不是攻击步骤或侦察动作。\n"+
-			"★优先批量:多个目标放进 goals 数组一次提交,返回 ids 与之等长同序(失败项 id=0,详情见 errors)。单条则省略 goals 直接给顶层 text。\n"+
-			"vulnclass 可选:对应漏洞类(如 SQLi/IDOR),业务逻辑类目标留空。目标是否达成由系统判定标记 met,本工具只负责新增。",
+		"【이 작업】에 탐색 목표(goal)를 추가합니다. 목표=최종적으로 전달/검증 가능한 결과이며, 공격 단계나 정찰 동작이 아닙니다.\n"+
+			"★일괄 처리 우선: 여러 목표는 goals 배열에 담아 한 번에 제출하세요. ids 를 반환하며 goals 와 길이·순서가 같습니다(실패 항목은 id=0, 상세는 errors 참조). 한 건만 추가할 때는 goals 를 생략하고 최상위 text 를 바로 주세요.\n"+
+			"vulnclass 는 선택입니다: 대응하는 취약점 분류(예: SQLi/IDOR)이며, 비즈니스 로직 목표는 비워 두세요. 목표 달성 여부는 시스템이 판정해 met 로 표시하며, 이 도구는 추가만 담당합니다.",
 		obj(map[string]any{
-			"goals":     map[string]any{"type": "array", "description": "【优先用这个】要新增的目标数组,按顺序处理。每个元素:text(必填,一个独立可验证的最终目标)+ vulnclass(可选)。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
-			"text":      str("[单条] 一个独立可验证的最终目标"),
-			"vulnclass": str("[单条] 对应漏洞类(若明确),如 SQLi/IDOR;业务逻辑目标可留空"),
+			"goals":     map[string]any{"type": "array", "description": "【이것을 우선 사용】추가할 목표 배열이며 순서대로 처리됩니다. 각 원소: text(필수, 독립적으로 검증 가능한 최종 목표 하나) + vulnclass(선택). 반환되는 ids 는 이 배열과 길이·순서가 같습니다.", "items": map[string]any{"type": "object"}},
+			"text":      str("[단건] 독립적으로 검증 가능한 최종 목표 하나"),
+			"vulnclass": str("[단건] 대응하는 취약점 분류(명확한 경우). 예: SQLi/IDOR. 비즈니스 로직 목표는 비워 둘 수 있습니다"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.ts == nil {
-				return actool.Errorf("set_goals 未启用: ExplorationStore 未初始化"), nil
+				return actool.Errorf("set_goals를 사용할 수 없습니다: ExplorationStore가 초기화되지 않았습니다"), nil
 			}
 			var a struct {
 				Goals    []goalItem `json:"goals"`
@@ -1708,14 +1741,14 @@ type constraintItem struct {
 func (t *ToolSet) addOneConstraint(it constraintItem) (int64, error) {
 	text := strings.TrimSpace(it.Text)
 	if text == "" {
-		return 0, fmt.Errorf("text 不能为空")
+		return 0, fmt.Errorf("text는 비어 있을 수 없습니다")
 	}
 	kind := strings.TrimSpace(strings.ToLower(it.Type))
 	if kind == "" {
 		kind = "deny" // 默认按禁止处理:未标注类型时更保守
 	}
 	if kind != "allow" && kind != "deny" {
-		return 0, fmt.Errorf("type 必须是 allow 或 deny")
+		return 0, fmt.Errorf("type은 allow 또는 deny여야 합니다")
 	}
 	return t.ts.AddConstraint(kind, text, t.worker)
 }
@@ -1725,18 +1758,18 @@ func (t *ToolSet) addOneConstraint(it constraintItem) (int64, error) {
 // 端改描述/schema、按 agent 绑定。约束会被注入 planner/worker 的系统提示以约束探索边界。
 func (t *ToolSet) setConstraints() actool.CoreTool {
 	return writeTool("set_constraints",
-		"给【本任务】新增操作约束,用来框定探索边界:type=allow(允许做的操作)或 deny(禁止做的操作)。\n"+
-			"约束=对『可以/不可以做哪些操作』的规定(如『仅测当前端口,不扫其他端口』『禁止对生产库做写操作』『只允许被动侦察』),不是目标、也不是攻击步骤。\n"+
-			"★优先批量:多条放进 constraints 数组一次提交,返回 ids 与之等长同序(失败项 id=0,详情见 errors)。单条则省略 constraints 直接给顶层 text/type。\n"+
-			"只登记任务目标/描述里【明确写出】的约束,不要臆造;拿不准类型时用 deny(更保守)。",
+		"【이 작업】에 작업 제약을 추가해 탐색 경계를 정합니다: type=allow(허용되는 작업) 또는 deny(금지되는 작업).\n"+
+			"제약=『어떤 작업을 해도 되는지/하면 안 되는지』에 대한 규정(예: 『현재 포트만 테스트하고 다른 포트는 스캔하지 않음』『운영 DB 에 쓰기 작업 금지』『수동 정찰만 허용』)이며, 목표도 공격 단계도 아닙니다.\n"+
+			"★일괄 처리 우선: 여러 개는 constraints 배열에 담아 한 번에 제출하세요. ids 를 반환하며 constraints 와 길이·순서가 같습니다(실패 항목은 id=0, 상세는 errors 참조). 한 건만 추가할 때는 constraints 를 생략하고 최상위 text/type 을 바로 주세요.\n"+
+			"작업 목표/설명에 【명시적으로 적힌】 제약만 등록하고 지어내지 마세요. 유형이 애매하면 deny(더 보수적)를 사용하세요.",
 		obj(map[string]any{
-			"constraints": map[string]any{"type": "array", "description": "【优先用这个】要新增的约束数组,按顺序处理。每个元素:text(必填,一条约束)+ type(allow|deny)。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
-			"text":        str("[单条] 一条操作约束的内容"),
-			"type":        str("[单条] allow(允许)或 deny(禁止);缺省按 deny 处理"),
+			"constraints": map[string]any{"type": "array", "description": "【이것을 우선 사용】추가할 제약 배열이며 순서대로 처리됩니다. 각 원소: text(필수, 제약 하나) + type(allow|deny). 반환되는 ids 는 이 배열과 길이·순서가 같습니다.", "items": map[string]any{"type": "object"}},
+			"text":        str("[단건] 작업 제약 하나의 내용"),
+			"type":        str("[단건] allow(허용) 또는 deny(금지). 생략하면 deny 로 처리됩니다"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.ts == nil {
-				return actool.Errorf("set_constraints 未启用: ExplorationStore 未初始化"), nil
+				return actool.Errorf("set_constraints를 사용할 수 없습니다: ExplorationStore가 초기화되지 않았습니다"), nil
 			}
 			var a struct {
 				Constraints    []constraintItem `json:"constraints"`
@@ -1773,13 +1806,13 @@ func (t *ToolSet) setConstraints() actool.CoreTool {
 }
 
 func (t *ToolSet) addHint() actool.CoreTool {
-	return t.writeExpTool("add_hint", "把人类/主 agent 的战略提示挂到探索图，规划者下次生成意图时会读到它。\n"+
-		"★优先批量：多条提示放进 hints 数组一次提交（比逐条调用省往返）。返回 ids 数组，与 hints 等长同序（失败项 id=0，详情见 errors）。单条则省略 hints 直接给顶层 text。",
+	return t.writeExpTool("add_hint", "사람/main agent 의 전략 힌트를 탐색 그래프에 붙입니다. 플래너가 다음에 의도를 생성할 때 이를 읽습니다.\n"+
+		"★일괄 처리 우선: 여러 힌트는 hints 배열에 담아 한 번에 제출하세요(하나씩 호출하는 것보다 왕복이 줄어듭니다). ids 배열을 반환하며 hints 와 길이·순서가 같습니다(실패 항목은 id=0, 상세는 errors 참조). 한 건만 추가할 때는 hints 를 생략하고 최상위 text 를 바로 주세요.",
 		obj(map[string]any{
-			"hints":        map[string]any{"type": "array", "description": "【优先用这个】要新增的提示数组，按顺序处理。每个元素字段同下方顶层字段（text/asset_ids/traffic_refs）。返回 ids 与本数组等长、同序。", "items": obj(map[string]any{"text": str("提示内容"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "traffic_refs": HintTrafficSchema()})},
-			"text":         str("[单条] 提示内容，如'重点挖认证后接口'"),
+			"hints":        map[string]any{"type": "array", "description": "【이것을 우선 사용】추가할 힌트 배열이며 순서대로 처리됩니다. 각 원소의 필드는 아래 최상위 필드(text/asset_ids/traffic_refs)와 같습니다. 반환되는 ids 는 이 배열과 길이·순서가 같습니다.", "items": obj(map[string]any{"text": str("힌트 내용"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "traffic_refs": HintTrafficSchema()})},
+			"text":         str("[단건] 힌트 내용. 예: '인증 후 인터페이스를 집중적으로 파고들 것'"),
 			"traffic_refs": HintTrafficSchema(),
-			"asset_ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "锚定的资产 id（可选，0/1/多个）"},
+			"asset_ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "고정할 자산 id(선택, 0/1/여러 개)"},
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -1833,11 +1866,11 @@ func (t *ToolSet) addHint() actool.CoreTool {
 
 // killWorkTool lets the planner terminate a single running work (by intent id).
 func (t *ToolSet) killWorkTool() actool.CoreTool {
-	return t.writeExpTool("kill_work", "终止一条正在运行的意图(work)。用于叫停跑偏/无意义的探索；被终止的意图标记为 stopped，不再自动重领。先用 get_worker_output 看看它在干嘛再决定。",
-		obj(map[string]any{"intent_id": idp("要终止的意图 id（= work 句柄）")}, "intent_id"),
+	return t.writeExpTool("kill_work", "실행 중인 의도(work) 하나를 종료합니다. 빗나갔거나 의미 없는 탐색을 멈추는 데 사용합니다. 종료된 의도는 stopped 로 표시되며 더 이상 자동으로 다시 할당되지 않습니다. 먼저 get_worker_output 으로 무엇을 하고 있는지 확인한 뒤 결정하세요.",
+		obj(map[string]any{"intent_id": idp("종료할 의도 id(= work 핸들)")}, "intent_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.killWork == nil {
-				return actool.Errorf("kill_work 当前不可用"), nil
+				return actool.Errorf("kill_work를 현재 사용할 수 없습니다"), nil
 			}
 			var a struct {
 				IntentID json.RawMessage `json:"intent_id"`
@@ -1845,16 +1878,16 @@ func (t *ToolSet) killWorkTool() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			id := pid(a.IntentID)
 			if id <= 0 {
-				return actool.Errorf("intent_id 必填"), nil
+				return actool.Errorf("intent_id는 필수입니다"), nil
 			}
 			node, err := t.ts.GetNode(id)
 			if err != nil || node == nil || node.Kind != db.KindIntent {
-				return actool.Errorf("intent_id 必须是本任务的意图（关联任务意图只读）"), nil
+				return actool.Errorf("intent_id는 이 작업의 의도여야 합니다(연결된 작업의 의도는 읽기 전용)"), nil
 			}
 			if err := t.killWork(id); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			return actool.Text(fmt.Sprintf("已向意图 %d 的 work 发送终止信号", id)), nil
+			return actool.Text(fmt.Sprintf("의도 %d의 work에 종료 신호를 보냈습니다", id)), nil
 		})
 }
 
@@ -1863,14 +1896,14 @@ func (t *ToolSet) killWorkTool() actool.CoreTool {
 // which re-plans its next step (already-gathered context is kept). For in-intent
 // nudges ("停做 X、聚焦 Y"); if the whole direction is wrong use kill_work + a new intent.
 func (t *ToolSet) steerWorkTool() actool.CoreTool {
-	return t.writeExpTool("steer_work", "给一条正在运行的意图(work)实时注入纠偏指令，不打断它、不丢已有进展：worker 会在下一步动作前收到你的指令并据此调整。用于'别再走 X、聚焦 Y'这类【意图内】纠偏；若方向整个错了应改用 kill_work 再下新意图。建议先用 get_worker_output 看它在干嘛。",
+	return t.writeExpTool("steer_work", "실행 중인 의도(work)에 방향 교정 지시를 실시간으로 주입합니다. 중단하지 않으며 이미 얻은 진행 상황도 잃지 않습니다: worker 는 다음 동작 전에 지시를 받고 그에 맞춰 조정합니다. 'X 는 그만하고 Y 에 집중' 같은 【의도 내부】 교정에 사용합니다. 방향 자체가 완전히 틀렸다면 kill_work 를 쓰고 새 의도를 내리세요. 먼저 get_worker_output 으로 무엇을 하고 있는지 확인하는 것을 권장합니다.",
 		obj(map[string]any{
-			"intent_id": idp("要纠偏的意图 id（= work 句柄）"),
-			"message":   str("给 worker 的纠偏指令，明确让它停止什么、转向什么"),
+			"intent_id": idp("방향을 교정할 의도 id(= work 핸들)"),
+			"message":   str("worker 에게 줄 방향 교정 지시. 무엇을 멈추고 무엇으로 전환할지 명확히 쓰세요"),
 		}, "intent_id", "message"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.steerWork == nil {
-				return actool.Errorf("steer_work 当前不可用"), nil
+				return actool.Errorf("steer_work를 현재 사용할 수 없습니다"), nil
 			}
 			var a struct {
 				IntentID json.RawMessage `json:"intent_id"`
@@ -1879,26 +1912,26 @@ func (t *ToolSet) steerWorkTool() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			id := pid(a.IntentID)
 			if id <= 0 {
-				return actool.Errorf("intent_id 必填"), nil
+				return actool.Errorf("intent_id는 필수입니다"), nil
 			}
 			node, err := t.ts.GetNode(id)
 			if err != nil || node == nil || node.Kind != db.KindIntent {
-				return actool.Errorf("intent_id 必须是本任务的意图（关联任务意图只读）"), nil
+				return actool.Errorf("intent_id는 이 작업의 의도여야 합니다(연결된 작업의 의도는 읽기 전용)"), nil
 			}
 			if strings.TrimSpace(a.Message) == "" {
-				return actool.Errorf("message 必填"), nil
+				return actool.Errorf("message는 필수입니다"), nil
 			}
 			if err := t.steerWork(id, a.Message); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			return actool.Text(fmt.Sprintf("已向意图 %d 的 work 注入纠偏指令（下一步生效）", id)), nil
+			return actool.Text(fmt.Sprintf("의도 %d의 work에 방향 교정 지시를 주입했습니다(다음 단계부터 적용)", id)), nil
 		})
 }
 
 // getWorkerOutput returns a work's final (or截至中止时的) conclusion text by intent id.
 func (t *ToolSet) getWorkerOutput() actool.CoreTool {
-	return t.readExpTool("get_worker_output", "取本任务或直接关联任务某条意图(work)的最终输出结论。关联任务结果带 source_task_id/inherited=true 且只读。正常结束返回其总结；被终止(stopped)/异常的 work 返回其截至中止时的最后输出。",
-		obj(map[string]any{"intent_id": idp("意图 id（= work 句柄）")}, "intent_id"),
+	return t.readExpTool("get_worker_output", "이 작업 또는 직접 연관된 작업의 특정 의도(work)의 최종 출력 결론을 가져옵니다. 연관 작업의 결과에는 source_task_id/inherited=true 가 붙으며 읽기 전용입니다. 정상 종료된 work 는 요약을 반환하고, 종료(stopped)/비정상 종료된 work 는 중단 시점까지의 마지막 출력을 반환합니다.",
+		obj(map[string]any{"intent_id": idp("의도 id(= work 핸들)")}, "intent_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				IntentID json.RawMessage `json:"intent_id"`
@@ -1906,14 +1939,14 @@ func (t *ToolSet) getWorkerOutput() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			id := pid(a.IntentID)
 			if id <= 0 {
-				return actool.Errorf("intent_id 必填"), nil
+				return actool.Errorf("intent_id는 필수입니다"), nil
 			}
 			intentNode, err := t.ts.GetNodeWithSources(id)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			if intentNode == nil || intentNode.Kind != db.KindIntent {
-				return actool.Errorf("intent_id 不属于本任务或其直接关联任务"), nil
+				return actool.Errorf("intent_id가 이 작업 또는 직접 연결된 작업에 속하지 않습니다"), nil
 			}
 			acts, _, err := t.ts.ActivityListWithSources(id, 0, 1000)
 			if err != nil {
@@ -1936,10 +1969,10 @@ func (t *ToolSet) getWorkerOutput() actool.CoreTool {
 			if pick == nil {
 				if intentNode.Inherited {
 					return jsonResult(inheritedMap(map[string]any{
-						"intent_id": id, "final_text": "（该 work 尚无任何输出）",
+						"intent_id": id, "final_text": "(이 work에는 아직 출력이 없습니다)",
 					}, intentNode.SourceTaskID))
 				}
-				return actool.Text("（该 work 尚无任何输出）"), nil
+				return actool.Text("(이 work에는 아직 출력이 없습니다)"), nil
 			}
 			detail, _ := t.ts.ActivityDetailWithSources(pick.ID)
 			if detail == "" {
@@ -1979,16 +2012,16 @@ func traceSteps(acts []db.Activity) []map[string]any {
 // few specific steps. Thinking steps are excluded everywhere.
 func (t *ToolSet) getWorkerTrace() actool.CoreTool {
 	return t.readExpTool("get_worker_trace",
-		"查看某条意图(work)的【执行过程】（区别于 get_worker_output 只给最终结论）。三种用法：\n"+
-			"① 只传 intent_id → 返回该 work 每一步的摘要流（summary≤100字，含 step_id；只是动作轮廓，不含完整输出）；\n"+
-			"② intent_id + q → 只返回命中关键字的步骤摘要（在摘要和完整输出里都搜；仍只给 summary，要看内容用③）；\n"+
-			"③ intent_id + step_ids → 返回这些步骤的完整内容(detail)；一次最多取 5 个，超出只返回前 5 个并在 notice/omitted_step_ids 里告知未取的。\n"+
-			"典型流程：先①/②定位可疑步骤的 step_id，再用③取其完整输出。不含思考(thinking)步骤。支持直接关联任务的历史 trace；其结果带 source_task_id/inherited=true 且只读。",
+		"특정 의도(work)의 【실행 과정】을 봅니다(최종 결론만 주는 get_worker_output 과 다릅니다). 세 가지 사용법이 있습니다:\n"+
+			"① intent_id 만 전달 → 해당 work 의 단계별 요약 흐름을 반환합니다(summary≤100자, step_id 포함. 동작의 윤곽일 뿐 전체 출력은 포함하지 않음);\n"+
+			"② intent_id + q → 키워드에 걸린 단계의 요약만 반환합니다(요약과 전체 출력 모두에서 검색. 여전히 summary 만 주므로 내용을 보려면 ③ 사용);\n"+
+			"③ intent_id + step_ids → 해당 단계들의 전체 내용(detail)을 반환합니다. 한 번에 최대 5개까지 가져오며, 초과하면 앞의 5개만 반환하고 가져오지 않은 것은 notice/omitted_step_ids 로 알려 줍니다.\n"+
+			"일반적인 흐름: 먼저 ①/② 로 의심스러운 단계의 step_id 를 찾고, ③ 으로 그 전체 출력을 가져옵니다. 사고(thinking) 단계는 포함하지 않습니다. 직접 연관된 작업의 과거 trace 도 지원하며, 그 결과에는 source_task_id/inherited=true 가 붙고 읽기 전용입니다.",
 		obj(map[string]any{
-			"intent_id": idp("意图 id（= work 句柄）"),
-			"q":         str("关键字：只返回摘要/完整输出命中它的步骤（可选；与 step_ids 互斥）"),
-			"step_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "要取完整内容的 step_id（来自①/②返回；一次最多取 5 个，多传只返回前 5 个，其余在 omitted_step_ids 里列出）"},
-			"limit":     intp("摘要流/检索的返回上限（可选）"),
+			"intent_id": idp("의도 id(= work 핸들)"),
+			"q":         str("키워드: 요약/전체 출력이 이 키워드에 걸린 단계만 반환합니다(선택. step_ids 와 함께 쓸 수 없음)"),
+			"step_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "전체 내용을 가져올 step_id(①/② 의 반환값에서 얻음. 한 번에 최대 5개까지 가져오며, 더 많이 전달하면 앞의 5개만 반환하고 나머지는 omitted_step_ids 에 나열)"},
+			"limit":     intp("요약 흐름/검색의 반환 상한(선택)"),
 		}, "intent_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -2000,14 +2033,14 @@ func (t *ToolSet) getWorkerTrace() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			id := pid(a.IntentID)
 			if id <= 0 {
-				return actool.Errorf("intent_id 必填"), nil
+				return actool.Errorf("intent_id는 필수입니다"), nil
 			}
 			intentNode, nodeErr := t.ts.GetNodeWithSources(id)
 			if nodeErr != nil {
 				return actool.Errorf(nodeErr.Error()), nil
 			}
 			if intentNode == nil || intentNode.Kind != db.KindIntent {
-				return actool.Errorf("intent_id 不属于本任务或其直接关联任务"), nil
+				return actool.Errorf("intent_id가 이 작업 또는 직접 연결된 작업에 속하지 않습니다"), nil
 			}
 			// ③ detail drill-down by step ids, thinking excluded by the store.
 			if len(a.StepIDs) > 0 {
@@ -2088,12 +2121,12 @@ func (t *ToolSet) getWorkerTrace() actool.CoreTool {
 // summaries (≤100 chars), each tagged with its intent_id for follow-up drill-down.
 func (t *ToolSet) searchAllWorkerTraces() actool.CoreTool {
 	return t.readExpTool("search_all_worker_traces",
-		"【通常不推荐使用，因为系统中已经给了大部分信息了】在【本任务其他 work 的执行过程】里按关键字(q)检索——用于找回某个 worker 见过、却没写进 fact 的东西（某路径/token/报错等）。"+
-			"已自动排除你自己这条意图的步骤（那些本就在你上下文里）。"+
-			"只返回命中步骤的摘要(summary≤100字)，每条带 intent_id；据此再用 get_worker_trace(intent_id, step_ids=[...]) 取完整内容。",
+		"【시스템이 이미 대부분의 정보를 제공하므로 보통은 사용을 권장하지 않습니다】【이 작업의 다른 work 실행 과정】에서 키워드(q)로 검색합니다. 어떤 worker 가 보았지만 fact 로 기록하지 않은 것(특정 경로/token/오류 등)을 되찾는 데 사용합니다. "+
+			"당신 자신의 의도에 속한 단계는 자동으로 제외됩니다(그 단계들은 이미 당신의 컨텍스트에 있습니다). "+
+			"걸린 단계의 요약(summary≤100자)만 반환하며 각 항목에 intent_id 가 붙습니다. 이를 바탕으로 get_worker_trace(intent_id, step_ids=[...]) 로 전체 내용을 가져오세요.",
 		obj(map[string]any{
-			"q":     str("关键字（在所有 work 步骤的摘要+完整输出里搜）"),
-			"limit": intp("返回上限，默认 100（可选）"),
+			"q":     str("키워드(모든 work 단계의 요약+전체 출력에서 검색)"),
+			"limit": intp("반환 상한. 기본 100(선택)"),
 		}, "q"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -2102,7 +2135,7 @@ func (t *ToolSet) searchAllWorkerTraces() actool.CoreTool {
 			}
 			_ = json.Unmarshal(in, &a)
 			if strings.TrimSpace(a.Q) == "" {
-				return actool.Errorf("q 必填"), nil
+				return actool.Errorf("q는 필수입니다"), nil
 			}
 			// 排除调用者自身这条意图的步骤（worker 的自有 trace 已在其上下文里）。
 			acts, err := t.ts.ActivityTraceSearchAllWithSources(t.ownerNode, a.Q, a.Limit)
@@ -2137,12 +2170,12 @@ func (t *ToolSet) searchAllWorkerTraces() actool.CoreTool {
 // no process to inspect).
 func (t *ToolSet) listWorkerTraces() actool.CoreTool {
 	return t.readExpTool("list_worker_traces",
-		"【通常不推荐使用，因为系统中已经给了大部分信息了】列出本任务里【已跑过的 work（意图）】索引：intent_id + 一句话方向(summary) + 状态。"+
-			"你(worker)看不到探索图，用它来发现有哪些 work 值得翻看——再用 get_worker_trace(intent_id) 看其步骤、get_worker_trace(intent_id, step_ids=[...]) 取详情。"+
-			"只列已执行的(running/done/exhausted/blocked/stopped)，不含还没跑的 open。注意：你的任务边界仍是你领到的那条意图，看别的 work 只为复用观察/避免重复劳动。",
+		"【시스템이 이미 대부분의 정보를 제공하므로 보통은 사용을 권장하지 않습니다】이 작업에서 【이미 실행된 work(의도)】의 색인을 나열합니다: intent_id + 한 문장 방향(summary) + 상태. "+
+			"당신(worker)은 탐색 그래프를 볼 수 없으므로, 이 도구로 살펴볼 만한 work 를 찾은 뒤 get_worker_trace(intent_id) 로 단계를 보고 get_worker_trace(intent_id, step_ids=[...]) 로 상세를 가져오세요. "+
+			"이미 실행된 것(running/done/exhausted/blocked/stopped)만 나열하며, 아직 실행되지 않은 open 은 포함하지 않습니다. 주의: 당신의 작업 경계는 여전히 당신이 받은 그 의도이며, 다른 work 를 보는 것은 관찰을 재사용하고 중복 작업을 피하기 위한 것일 뿐입니다.",
 		obj(map[string]any{
-			"q":     str("按 summary 关键字过滤（可选）"),
-			"limit": intp("返回上限，默认 50（可选）"),
+			"q":     str("summary 키워드로 필터(선택)"),
+			"limit": intp("반환 상한. 기본 50(선택)"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {

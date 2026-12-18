@@ -362,6 +362,10 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	p.compactor.OnPlannerRound(ctx, ts)
 	tsx := NewToolSet(ts, "planner")
 	tsx.SetFindingRecorder(p.findingRecorder)
+	if p.prov != nil { // Korean output guard: re-render leaked Chinese in record_fact/report_finding
+		prov := p.prov
+		tsx.SetKoGuard(func(ctx context.Context, s string) string { return guardKorean(ctx, prov, s) })
+	}
 	if as != nil {
 		tsx.SetAssetStore(as, as.Companies())
 	}

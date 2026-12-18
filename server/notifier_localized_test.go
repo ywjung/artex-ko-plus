@@ -13,8 +13,8 @@ import (
 // TestNotifierDeliveryReasonsLocalized guards F17: every delivery failure/defer
 // reason that notifier.go writes into notification_deliveries.last_error — which
 // notify_api.go echoes back to the "전달 기록" table in delivery-list.tsx — must be
-// Korean (Hangul present, no Chinese Han). Diagnostic log.Printf lines stay in the
-// original language (Z2) and are intentionally not covered here.
+// Korean (Hangul present, no Chinese Han). Diagnostic log.Printf lines are Korean
+// too (they surface on the system log screen) but are not asserted here.
 func TestNotifierDeliveryReasonsLocalized(t *testing.T) {
 	// Format every constant with ASCII arguments so any leftover Han ideograph is
 	// the constant's own, not injected by the test data.

@@ -8,7 +8,13 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 )
 
+// findingIDGuidance 는 시스템 프롬프트 tail(FindingGuidance → deferredSystem)로 들어가므로
+// 프롬프트 본문과 같이 중국어로 둔다. 도구 설명 뒤에 붙는 같은 내용은 findingIDToolNote(한국어)다.
 const findingIDGuidance = "\n\n**漏洞编号约定**：finding_id 是独立漏洞记录 ID；finding_node_id 是探索节点 ID。list_findings / list_task_findings / node_detail / get_task_node_detail 的 id 保留为探索节点 ID，应从同一返回的 finding_id 读取独立编号。get_finding_traffic / bind_finding_traffic 用独立 finding_id。旧 update_finding_report 的 finding_id 参数仍传 finding_node_id。不要把 report_finding 第一行的数字用于证据工具，也不要遇到编号错误后猜测其他数字。"
+
+// findingIDToolNote 는 findingIDGuidance 와 같은 약속을 도구 Description 뒤에 붙이는 한국어판이다
+// (도구 설명은 시스템 → 도구 페이지와 LLM 도구 정의에 그대로 보인다).
+const findingIDToolNote = "\n\n**취약점 번호 규칙**: finding_id 는 독립된 취약점 기록 ID 이고, finding_node_id 는 탐색 노드 ID 입니다. list_findings / list_task_findings / node_detail / get_task_node_detail 의 id 는 탐색 노드 ID 로 유지되므로, 독립 번호는 같은 반환값의 finding_id 에서 읽어야 합니다. get_finding_traffic / bind_finding_traffic 은 독립 finding_id 를 사용합니다. 기존 update_finding_report 의 finding_id 파라미터에는 여전히 finding_node_id 를 전달합니다. report_finding 첫 줄의 숫자를 증거 도구에 사용하지 말고, 번호 오류가 나도 다른 숫자를 추측하지 마세요."
 
 // The server supplies the persisted setting. A missing setting/host is off.
 // Consulted at assembly and again on writes so an already-running session
@@ -53,11 +59,11 @@ func findingWorkflowTools(agentKey string, tools []actool.CoreTool) ([]actool.Co
 		note := ""
 		switch tool.Name() {
 		case "report_finding":
-			note = "\n默认由报告 Agent 在编写报告前核对并绑定流量。上报者在 evidence 中保留验证命令、关键输出、已有的真实流量 ID 及其用途，供报告 Agent 对照执行记录核实；无需为绑定额外查包。兼容显式即时绑定：traffic_refs 或 evidence_hint_id 可提交已核实的引用，后者读取本任务指定 hint 的结构化引用；任一无效则本次上报全部失败。TCP/无包不需要这些可选参数。返回 finding_id 与 finding_node_id 分别表示独立记录和探索节点。"
+			note = "\n트래픽은 기본적으로 보고서 Agent 가 보고서를 작성하기 전에 확인하고 바인딩합니다. 보고자는 evidence 에 검증 명령, 핵심 출력, 이미 가지고 있는 실제 트래픽 ID 와 그 용도를 남겨, 보고서 Agent 가 실행 기록과 대조해 확인할 수 있게 하세요. 바인딩을 위해 따로 패킷을 조회할 필요는 없습니다. 명시적 즉시 바인딩도 호환됩니다: traffic_refs 또는 evidence_hint_id 로 확인된 참조를 제출할 수 있으며, 후자는 이 작업의 지정된 hint 에 있는 구조화된 참조를 읽습니다. 하나라도 유효하지 않으면 이번 보고 전체가 실패합니다. TCP/패킷 없음인 경우에는 이 선택 파라미터들이 필요 없습니다. 반환되는 finding_id 와 finding_node_id 는 각각 독립 기록과 탐색 노드를 나타냅니다."
 		case "add_hint", "add_task_hint":
-			note = "\n交接已确认漏洞时，在对应提示的 traffic_refs 中保留已核实流量的 ID、用途、说明和顺序（单条放顶层，批量放对应 hints 元素），并在 text 中说明它证明的具体漏洞。调用方不能只交接文字而丢弃已有流量引用。未核实的候选不能作为证据传递。"
+			note = "\n확인된 취약점을 인계할 때는 해당 힌트의 traffic_refs 에 확인된 트래픽의 ID, 용도, 설명, 순서를 남기고(단건은 최상위에, 일괄은 해당 hints 원소에), text 에 그것이 증명하는 구체적인 취약점을 설명하세요. 호출자는 텍스트만 인계하고 기존 트래픽 참조를 버려서는 안 됩니다. 확인되지 않은 후보는 증거로 전달할 수 없습니다."
 		case "get_finding_traffic", "bind_finding_traffic", "list_findings", "list_task_findings", "node_detail", "get_task_node_detail", "update_finding_report":
-			note = findingIDGuidance
+			note = findingIDToolNote
 		}
 		if note != "" {
 			out[i] = DecorateTool(tool, tool.Description()+note, tool.InputSchema())
@@ -104,7 +110,7 @@ func stripTrafficParameters(schema map[string]any) {
 
 // HintTrafficSchema is shared by the task-local and cross-task hint tools.
 func HintTrafficSchema() map[string]any {
-	return map[string]any{"type": "array", "description": "可选：已核实且对应本提示中具体漏洞的流量引用，保留顺序；交接后 report_finding 可传 evidence_hint_id 携带这些引用。", "items": obj(map[string]any{"traffic_id": str("真实流量 ID"), "role": str("baseline / proof / verification / supporting"), "note": str("该流量支持什么结论")}, "traffic_id")}
+	return map[string]any{"type": "array", "description": "선택: 확인되었고 이 힌트의 구체적인 취약점에 대응하는 트래픽 참조이며, 순서를 유지합니다. 인계 후 report_finding 은 evidence_hint_id 를 전달해 이 참조들을 가져올 수 있습니다.", "items": obj(map[string]any{"traffic_id": str("실제 트래픽 ID"), "role": str("baseline / proof / verification / supporting"), "note": str("이 트래픽이 뒷받침하는 결론")}, "traffic_id")}
 }
 
 func (t *ToolSet) findingRefsFromHint(hintID int64, explicit []db.TrafficRef) ([]db.TrafficRef, error) {
@@ -116,7 +122,7 @@ func (t *ToolSet) findingRefsFromHint(hintID int64, explicit []db.TrafficRef) ([
 		return nil, err
 	}
 	if n == nil || n.Kind != db.KindHint {
-		return nil, fmt.Errorf("evidence_hint_id=%d 必须是本任务的提示节点（继承提示不可直接用于绑定）", hintID)
+		return nil, fmt.Errorf("evidence_hint_id=%d 은(는) 이 작업의 힌트 노드여야 합니다(상속된 힌트는 바인딩에 직접 사용할 수 없습니다)", hintID)
 	}
 	var payload struct {
 		Refs []db.TrafficRef `json:"traffic_refs"`

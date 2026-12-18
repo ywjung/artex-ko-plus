@@ -17,9 +17,10 @@ const maxChatMentions = 10
 
 // User-facing @멘션(인용) error messages surfaced through the HTTP API, localized
 // to Korean (BRIEF 현지화 방침). 用語: 引用→인용(UI mentionTextarea 네임스페이스
-// 정합). 보존 대상은 여기 없다: 와이어 토큰 라벨(chatMentionPattern·
-// chatMentionKinds)과 에이전트 입력 스냅샷 헤더·절단 표시(composeChatMentionMessage
-// 안)는 표시 문구가 아니라 두뇌 입력 형식이라 원문 그대로 둔다.
+// 정합). 토큰 분류 라벨(chatMentionPattern·chatMentionKinds)은 입력창·대화 기록에
+// 그대로 보이므로 한국어로 만들고 이전 중국어 토큰도 계속 받는다. 에이전트 입력 스냅샷
+// 헤더·절단 표시(composeChatMentionMessage 안)는 표시 문구가 아니라 두뇌 입력 형식이라
+// 원문 그대로 둔다.
 const (
 	errChatMentionBadID       = "인용 ID 가 올바르지 않습니다. 다시 선택해 주세요"
 	errChatMentionTooMany     = "메시지 한 건에는 레코드를 최대 10개까지 인용할 수 있습니다"
@@ -40,10 +41,15 @@ var chatMentionKindLabel = map[string]string{
 
 // The visible token survives drafts, uploads, retries and conversation history.
 // Labels are only for display: the server trusts only the type and numeric ID.
-var chatMentionPattern = regexp.MustCompile(`@\[(漏洞|资产|企业|接口|IP|应用|域名|子域名|服务)#([0-9]+)(?: [^\]\r\n]*)?\]`)
+//
+// 새 토큰은 한국어 분류명(web/src/lib/chat-mentions.ts 의 label)으로 만들어지고, 이전
+// 버전이 만든 중국어 토큰(legacy)은 대화 기록·재시도 호환을 위해 계속 받는다.
+var chatMentionPattern = regexp.MustCompile(`@\[(취약점|자산|기업|엔드포인트|IP|앱|도메인|서브도메인|서비스|漏洞|资产|企业|接口|应用|域名|子域名|服务)#([0-9]+)(?: [^\]\r\n]*)?\]`)
 var chatMentionKinds = map[string]string{
+	"취약점": "finding", "자산": "asset", "기업": "company", "엔드포인트": "endpoint",
+	"IP": "ip", "앱": "app", "도메인": "root_domain", "서브도메인": "subdomain", "서비스": "service",
 	"漏洞": "finding", "资产": "asset", "企业": "company", "接口": "endpoint",
-	"IP": "ip", "应用": "app", "域名": "root_domain", "子域名": "subdomain", "服务": "service",
+	"应用": "app", "域名": "root_domain", "子域名": "subdomain", "服务": "service",
 }
 
 type chatMentionRef struct {

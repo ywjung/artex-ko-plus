@@ -9,10 +9,10 @@ import "testing"
 // (finding_traffic·goals_api·notify_api 의 DB 게이트 경로와 같은 방식). 누군가 이
 // 리터럴을 중국어로 되돌리면 이 테스트가 실패한다.
 //
-// 도구 설명(get_finding_retest_context·record_finding_retest_result)·파라미터 설명·
-// actool.Errorf(회차 미연결 안내)와 seedFindingRetester 의 DB 시드 에이전트 이름·
-// 프로필·note 는 에이전트가 읽는 두뇌 입력이거나 시드라 의도적으로 원문(중국어)을
-// 보존하며, 이 테스트의 단언 대상이 아니다(finding_retests.go 상수 블록 주석 참조).
+// 도구 설명(get_finding_retest_context·record_finding_retest_result)·파라미터 설명도
+// 한국어이며, 그 단언은 TestBuiltinToolDocsAreKorean(tool_docs_ko_test.go)이 맡는다.
+// 도구 오류 결과와 시드 에이전트 이름·설명은 한국어지만 DB·대화 컨텍스트가 필요해 여기서
+// 단언하지 않는다.
 func TestFindingRetestErrorsLocalized(t *testing.T) {
 	for _, c := range []struct {
 		label, msg string

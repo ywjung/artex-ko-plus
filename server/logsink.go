@@ -212,12 +212,13 @@ func parseLog(line string) LogLine {
 
 func levelOf(msg string) string {
 	low := strings.ToLower(msg)
-	for _, k := range []string{"fatal", "panic", "error", "err:", "失败", "丢弃", "拒绝", "✕", "不可达"} {
+	// 한국어 로그(실패·오류·거부…)와 아직 남은 중국어 원문 로그를 모두 분류한다.
+	for _, k := range []string{"fatal", "panic", "error", "err:", "실패", "오류", "거부", "버림", "폐기", "도달할 수 없", "연결할 수 없", "✕", "失败", "丢弃", "拒绝", "不可达"} {
 		if strings.Contains(low, k) {
 			return "error"
 		}
 	}
-	for _, k := range []string{"warn", "disabled", "禁用", "skip", "stopped", "⚠", "重试"} {
+	for _, k := range []string{"warn", "disabled", "skip", "stopped", "⚠", "경고", "비활성", "건너뜀", "건너뜁니다", "재시도", "禁用", "重试"} {
 		if strings.Contains(low, k) {
 			return "warn"
 		}

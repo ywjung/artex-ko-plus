@@ -13,7 +13,8 @@ import (
 // 검증 오류 응답을 한국어로 유지하는 회귀 방어 테스트다. 한국어 판정은 F3a 의
 // assertKoreanError(한글 포함·중국어 한자 0), 응답 본문 추출은 task_categories 테스트의
 // decodeErrorField 를 재사용한다(같은 package server). 에이전트가 읽는 actool.Errorf 도구
-// 결과와 도구 스키마 description 은 두뇌 경계라 번역 대상이 아니며 이 테스트도 건드리지 않는다.
+// 결과와 도구 스키마 description 은 이 테스트의 단언 대상이 아니다(내장 도구 설명의 한국어
+// 단언은 TestBuiltinToolDocsAreKorean 이 맡는다).
 
 // TestCustomToolErrorConstantsLocalized 는 writeErr 로 노출되는 상수 8종이 전부 한국어임을
 // 단언한다. 이 중 둘(errCustomToolKeyExists·errCustomToolEditCustomOnly)은 핸들러가 먼저

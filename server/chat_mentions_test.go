@@ -40,6 +40,27 @@ func TestChatMentionParsing(t *testing.T) {
 	}
 }
 
+func TestChatMentionParsingKoreanAndLegacyTokens(t *testing.T) {
+	refs, err := parseChatMentions("분석 @[취약점#12 제목] @[서브도메인#7 a.example.com] @[子域名#8] @[엔드포인트#34 GET /api] @취약점")
+	if err != nil || len(refs) != 4 {
+		t.Fatalf("refs=%+v err=%v", refs, err)
+	}
+	want := []struct {
+		kind string
+		id   int64
+	}{{"finding", 12}, {"subdomain", 7}, {"subdomain", 8}, {"endpoint", 34}}
+	for i, w := range want {
+		if refs[i].Kind != w.kind || refs[i].ID != w.id {
+			t.Fatalf("refs[%d]=%+v want %s#%d", i, refs[i], w.kind, w.id)
+		}
+	}
+	for label, kind := range chatMentionKinds {
+		if kindLabel, ok := chatMentionKindLabel[kind]; !ok || kindLabel == "" {
+			t.Fatalf("label %q maps to unknown kind %q", label, kind)
+		}
+	}
+}
+
 func TestChatMentionPagination(t *testing.T) {
 	s, fid := newRetestServer(t)
 	pg := s.m.pg

@@ -19,9 +19,9 @@ import (
 //     writeErr 409. 사용자 전용이며 에이전트 도구(actool) 경로에 닿지 않는다.
 //   - runDetachedIntent 의 두 오류(Worker 미준비·재개 CAS 충돌) →
 //     sendWorkerMessage(intent_intervention.go:147) → writeErr. 사용자 전용이다.
-//   - 반대로 SteerWork·KillWork(steer_work·kill_work 도구 actool.Errorf)·
-//     transitionIntentState(내부 상태 전이 로그)의 중국어는 두뇌 입력·로그라 보존하며 이
-//     테스트의 대상이 아니다.
+//   - SteerWork·KillWork(steer_work·kill_work 도구 actool.Errorf) 오류도 작업 화면에 보이는
+//     도구 결과라 한국어로 두며 TestSteerKillWorkErrorsLocalized 가 지킨다. 모델 주입
+//     지시문(emptyTurnNudge·【规划者实时纠偏】)만 원문 보존이다.
 
 // TestControlWorkNoRunningWorkErrorLocalized 는 실행 중 work 가 없을 때 ControlWork 가
 // 실제로 한국어 오류를 반환하는지 DB·엔진 없이 직접 구동한다. run==nil 분기는 e.work 맵만
@@ -52,5 +52,26 @@ func TestEngineUserFacingErrorsLocalized(t *testing.T) {
 		{"detached_state_conflict", fmt.Errorf(errIntentCtrlStateConflictFmt, db.ErrIntentStateConflict).Error()},
 	} {
 		assertKoreanError(t, c.label, c.msg)
+	}
+}
+
+// TestSteerKillWorkErrorsLocalized 는 steer_work·kill_work 도구 결과로 작업 화면에 뜨는
+// SteerWork·KillWork 오류가 한국어인지 엔진만으로 직접 구동해 확인한다(실행 중 work 없음).
+func TestSteerKillWorkErrorsLocalized(t *testing.T) {
+	e := NewEngine(nil)
+	if err := e.SteerWork(42, "  "); err == nil {
+		t.Fatal("빈 교정 메시지인데 SteerWork 가 nil 을 반환했습니다")
+	} else {
+		assertKoreanError(t, "steer_work_empty", err.Error())
+	}
+	if err := e.SteerWork(42, "방향 바꿔"); err == nil {
+		t.Fatal("실행 중 work 가 없는데 SteerWork 가 nil 을 반환했습니다")
+	} else {
+		assertKoreanError(t, "steer_work_no_running", err.Error())
+	}
+	if err := e.KillWork(42); err == nil {
+		t.Fatal("실행 중 work 가 없는데 KillWork 가 nil 을 반환했습니다")
+	} else {
+		assertKoreanError(t, "kill_work_no_running", err.Error())
 	}
 }

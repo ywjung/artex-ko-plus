@@ -184,6 +184,8 @@ export function UpdateCard() {
   // 只有下载阶段拿得到真实百分比（按 Content-Length 算）。校验/解压/等待重启都是
   // 时长不可知的阶段，进度条填满并加个脉冲动画表示"在忙但说不准还要多久"。
   const downloading = !restarting && phase === "downloading";
+  // A build that cannot update itself only shows what is running.
+  const unsupported = info?.supported === false;
   const pct = downloading ? Math.max(progress?.percent ?? 0, 0) : 100;
 
   return (
@@ -194,7 +196,7 @@ export function UpdateCard() {
           <DownloadIcon className="size-4" />
           {t("update.title")}
         </CardTitle>
-        <CardDescription>{t("update.desc")}</CardDescription>
+        <CardDescription>{unsupported ? t("update.unsupportedDesc") : t("update.desc")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -282,7 +284,9 @@ export function UpdateCard() {
           </div>
         )}
 
-        <div className="flex flex-wrap gap-2">
+        {unsupported && <p className="text-muted-foreground text-xs">{t("update.unsupported")}</p>}
+
+        <div className={unsupported ? "hidden" : "flex flex-wrap gap-2"}>
           <Button variant="outline" size="sm" onClick={() => check(false)} disabled={checking || busy || restarting}>
             <RefreshCwIcon className={checking ? "size-4 animate-spin" : "size-4"} />
             {t("update.check")}
@@ -303,7 +307,7 @@ export function UpdateCard() {
           )}
         </div>
 
-        <p className="text-xs text-muted-foreground">{t.rich("update.footer", richTags)}</p>
+        {!unsupported && <p className="text-xs text-muted-foreground">{t.rich("update.footer", richTags)}</p>}
       </CardContent>
     </Card>
   );

@@ -1586,6 +1586,8 @@ export interface UpdateCheck {
   repo: string;
   /** 是否存在可回滚的上一版本（artex.old）。 */
   has_backup: boolean;
+  /** False when this build cannot update itself (built from source, no release assets). */
+  supported?: boolean;
   /** 本次启动时自更新自举的结论（换装失败 / 已回滚等），无事发生时为空。 */
   boot_notice?: string;
   rolled_back?: boolean;

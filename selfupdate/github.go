@@ -14,6 +14,13 @@ import (
 // 远程代码执行通道，对一个渗透测试平台来说这个口子开不得。
 const Repo = "Autumn-27/artex"
 
+// Supported reports whether this build may update itself from Repo. This fork is
+// built from source and publishes no release assets, while Repo still names the
+// upstream project: installing its build would replace the fork's own changes.
+// The update API therefore reports the feature as unavailable and refuses to
+// apply; set this to true only together with a Repo that publishes this build.
+const Supported = false
+
 // latestURL 是 GitHub 的"最新正式版"接口。它会自动跳过 prerelease 和 draft。
 const latestURL = "https://api.github.com/repos/" + Repo + "/releases/latest"
 

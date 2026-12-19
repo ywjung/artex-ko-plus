@@ -9,7 +9,7 @@
 | `practice-opensearch` | ARTEX 앱: `https://practice-opensearch:9200`<br>호스트: `https://127.0.0.1:9201` | OpenSearch 2.19.7 단일 노드. 보안 플러그인(TLS·인증)을 켠 상태 |
 | `practice-log-shipper` | (내부) | Fluent Bit. 감사 프록시의 Juice Shop 요청 로그를 `practice-juice-shop-YYYY.MM.dd`로 보냄 |
 | `practice-dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.7. SIEM 개요 대시보드와 Discover, Security Analytics 화면 |
-| 탐지기 `artex-practice-juice-shop` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 6개로 실제 요청 로그를 1분마다 검사 |
+| 탐지기 `artex-practice-juice-shop` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 5개로 실제 요청 로그를 1분마다 검사 |
 | `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 25건. 모두 `sample: true` |
 
 호스트 포트가 9200·5601이 아니라 9201·5602인 이유는 다른 실습 스택이 9200·5601을 쓸 수 있기 때문입니다.
@@ -87,7 +87,6 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 | 규칙 (파일) | 수준 | 조건 |
 | --- | --- | --- |
 | Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.pyc`·`.sql`로 끝나거나 `%00` 포함 |
-| Repeated login failures from one source (`login_bruteforce.yml`) | high | 같은 출발지 IP의 로그인 실패(401)가 5건 초과 (집계 규칙) |
 | Administrative API access (`admin_api_access.yml`) | medium | `/rest/admin/`·`/api/Users` 경로 |
 | Scanner user agent (`scanner_user_agent.yml`) | medium | User-Agent에 sqlmap·Nikto·Nuclei 등 도구 이름 |
 | FTP directory access (`ftp_directory_access.yml`) | low | `/ftp` 경로 |
@@ -95,10 +94,12 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 
 규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/practice-opensearch-start.sh`를 다시 실행하면 적용됩니다. 규칙이 바뀌면 탐지기를 새로 만들기 때문에 이전 탐지기의 탐지 결과는 더 이상 조회되지 않고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다.
 
+횟수·임계치를 세는 집계 규칙(`count() by ... > N`)은 실습 규칙에 넣지 않았습니다. 이 실습 구성(Security Analytics 2.19.7)에서는 규칙의 `timeframe`이 탐지기의 검색에 시간 범위로 들어가지 않아, 조건이 한 번 충족되면 탐지기가 1분마다 같은 탐지 결과를 계속 만드는 것을 확인했기 때문입니다. 반복 로그인 실패는 SIEM 대시보드의 **인증** 구역에서 출발지별로 확인합니다.
+
 ARTEX는 **탐지 로그 유형**을 입력한 경보 스트림에서 인덱스를 검색하는 대신 이 탐지 결과를 읽습니다. 탐지된 원본 문서 하나가 경보 하나가 되며, 원본 문서의 필드(대상·경로·출발지·실행 UUID·시각)에 `rule_id`, `rule_name`, `matched_rules`, `severity`, `alert_id`, `audit_event_id`, `alert_created_at`, `detection_engine`(`opensearch-security-analytics`)이 더해집니다. 조사 화면의 검색식 미리보기에는 `findings` 항목으로 표시됩니다.
 
 - 스트림의 인덱스·패턴과 데이터셋은 탐지된 원본 문서의 범위를 제한합니다. 별칭이 아니라 실제 인덱스 이름이나 패턴을 입력하세요.
-- 집계 규칙은 조건이 유지되는 동안 탐지기가 실행될 때마다 같은 문서를 다시 보고합니다. ARTEX는 규칙·문서별로 가장 이른 탐지 결과 하나만 경보로 읽으며, 규칙 이름 대신 `aggregation rule <규칙 ID>`로 표시합니다.
+- 직접 집계 규칙을 추가한 경우, 조건이 유지되는 동안 탐지기가 실행될 때마다 같은 문서를 다시 보고합니다. ARTEX는 규칙·문서별로 가장 이른 탐지 결과 하나만 경보로 읽으며, 규칙 이름 대신 `aggregation rule <규칙 ID>`로 표시합니다.
 - 원본 문서가 삭제된 탐지 결과가 조회 구간에 있으면 범위를 확인할 수 없으므로 경고와 함께 수집을 불완전으로 표시합니다.
 - 연결 계정에는 로그 인덱스 읽기 외에 클러스터 권한 `cluster:admin/opensearch/securityanalytics/findings/get`, `cluster:admin/opensearch/securityanalytics/detector/search`가 필요합니다. 실습의 `artex_reader`에는 스크립트가 부여합니다.
 
@@ -119,20 +120,22 @@ ARTEX는 **탐지 로그 유형**을 입력한 경보 스트림에서 인덱스�
 sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/compose.env
 ```
 
-**Dashboards → ARTEX 실습 SIEM 개요**(`http://127.0.0.1:5602/app/dashboards#/view/artex-siem-overview`)는 감사 프록시 요청 로그를 한 화면에 모읍니다. 기본 기간은 최근 24시간이며 1분마다 새로 고칩니다.
+**Dashboards → ARTEX 실습 SIEM 개요**(`http://127.0.0.1:5602/app/dashboards#/view/artex-siem-overview`)는 요청 로그와 탐지 결과를 한 화면에 모읍니다. 기본 기간은 최근 24시간이며 1분마다 새로 고칩니다. 오른쪽 위에서 기간을 바꾸면 모든 패널에 적용됩니다.
 
-| 패널 | 내용 |
+| 구역 | 패널 |
 | --- | --- |
-| 요약 | 전체 요청, 탐지 규칙 조건 일치, 오류 응답(4xx·5xx), ARTEX 진단 요청, 프록시 경보 건수 |
-| 시간대별 요청 (응답 상태) | 2xx~5xx 응답 추이 |
-| 시간대별·규칙별 탐지 규칙 조건 일치 | 탐지기가 쓰는 규칙의 검색식을 로그에 적용한 요청 수 |
-| 응답 상태 코드 · 요청 메서드 | 분포 |
-| 출발지 IP 상위 · 의심 요청 경로 상위 · User-Agent 상위 | 상위 10개 |
-| 로그인 실패 추이 (출발지 IP) | `/rest/user/login` 401 응답 |
-| ARTEX 진단 실행별 요청 | 실행 UUID별 요청 수 |
-| 최근 의심 요청 | 규칙 조건에 맞는 요청 목록 |
+| 요약 | 전체 요청 · 의심 요청(규칙 조건 일치) · 오류 응답(4xx·5xx) · 출발지 IP 수 · ARTEX 진단 실행 수 · 프록시 경보. 의심 요청·오류·경보 수치는 0이면 초록, 1건 이상 노랑, 20건 이상 빨강 |
+| 탐지 | 탐지기가 실제로 남긴 탐지 결과의 추이(수준별)·규칙별·수준별 분포, 같은 규칙의 검색식을 로그에 적용한 시간대별·규칙별 요청 수 |
+| 트래픽 | 시간대별 요청(응답 상태), 상태 코드·메서드 분포, 경로별 요청 히트맵, 요청 경로 상위(요청 수·출발지 IP 수·마지막 요청) |
+| 출발지·클라이언트 | 출발지 IP 상위(요청 수·경로 수·마지막 요청), 출발지 IP별 요청 추이, User-Agent 상위 |
+| 인증 | 로그인 시도 결과 추이(성공·실패), 로그인 실패 출발지 상위(실패 수·첫 실패·마지막 실패) |
+| ARTEX 진단 실행 | 진단 요청과 그 밖의 요청 추이, 실행 UUID별 요청 수·경로 수·첫 요청·마지막 요청 |
+| 최근 이벤트 | 최근 의심 요청, 최근 프록시 경보, 최근 오류 응답 목록 |
 
-"탐지 규칙 조건 일치" 패널은 탐지기의 규칙 검색식을 그대로 가져와 로그에 적용한 값입니다. 집계 규칙(로그인 실패 반복)과 탐지기가 실제로 남긴 탐지 결과·경보는 대시보드 위쪽 안내의 링크(**Security Analytics → Findings / Alerts**)에서 확인합니다. 규칙을 바꾸고 시작 스크립트를 다시 실행하면 패널의 검색식도 함께 갱신됩니다. `user_agent`·`source_ip` 패널은 이 필드가 추가된 뒤에 기록된 요청부터 채워집니다.
+- **탐지 결과** 패널은 탐지기의 탐지 결과 인덱스(`.opensearch-sap-artex_web-findings*`)를 직접 읽습니다. 규칙을 바꿔 탐지기를 새로 만들기 전의 탐지 결과도 함께 보입니다. 한 번에 최근 5,000건까지 읽습니다.
+- **규칙 조건 일치** 패널은 탐지기가 컴파일한 규칙 검색식을 가져와 로그에 적용한 값입니다. 탐지기를 만들기 전에 쌓인 로그도 세므로 탐지 결과 수와 다를 수 있습니다. 규칙을 바꾸고 시작 스크립트를 다시 실행하면 검색식도 함께 갱신됩니다.
+- `source_ip`·`user_agent` 패널은 이 필드를 기록하기 시작한 뒤의 요청부터 채워집니다.
+- 대시보드는 시작 스크립트를 실행할 때마다 덮어씁니다. 화면에서 고친 내용을 남기려면 다른 이름으로 저장하세요.
 
 **Discover**에서 인덱스 패턴 `practice-juice-shop-*`(감사 프록시 실제 로그) 또는 `practice-sample-web`(샘플)을 고릅니다. 예를 들어 `event.dataset:juice_shop.alert`로 경보만, `path:/ftp*`로 `/ftp` 요청만 볼 수 있습니다. 실습에서는 테넌트 선택 없이 바로 쓰도록 멀티 테넌시를 껐습니다.
 

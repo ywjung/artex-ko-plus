@@ -12,6 +12,7 @@ import base64
 import hashlib
 import http.client
 import json
+import re
 import ssl
 import sys
 import uuid
@@ -274,42 +275,64 @@ def detection_queries(node):
 
 
 SIEM_DASHBOARD = "artex-siem-overview"
-SIEM_GUIDE = """### ARTEX 실습 SIEM 개요
-감사 프록시가 기록한 Juice Shop 요청 로그(`practice-juice-shop-*`)를 보여 줍니다. 오른쪽 위 시간 범위로 기간을 바꿀 수 있습니다.
+FINDINGS_INDEX = f".opensearch-sap-{LOG_TYPE}-findings*"
+# Objects earlier versions of the dashboard created and this one no longer uses.
+SIEM_RETIRED = [("visualization", f"artex-siem-{name}") for name in ("guide", "totals", "sources", "paths", "agents", "logins")]
+LEVELS = ["critical", "high", "medium", "low", "informational"]
+LEVEL_COLORS = {"critical": "#BD271E", "high": "#E7664C", "medium": "#DA8B45", "low": "#6092C0", "informational": "#98A2B3"}
+STATUS_COLORS = {"2xx": "#54B399", "3xx": "#6092C0", "4xx": "#D6BF57", "5xx": "#E7664C", "응답 없음": "#98A2B3"}
+SA = "/app/opensearch_security_analytics_dashboards#"
+SIEM_HEADER = f"""## ARTEX 실습 SIEM 개요
+감사 프록시가 기록한 Juice Shop 요청 로그(`practice-juice-shop-*`)와 Security Analytics 탐지기 `{DETECTOR}`의 탐지 결과를 한 화면에 모았습니다. 오른쪽 위에서 기간을 바꾸면 모든 패널에 적용됩니다.
 
-- **탐지 규칙 조건 일치**는 Security Analytics 탐지기(`artex-practice-juice-shop`)가 쓰는 규칙의 검색식을 로그에 그대로 적용한 요청 수입니다. 탐지기가 실제로 남긴 탐지 결과·경보와 집계 규칙(로그인 실패 반복)은 아래에서 확인합니다.
-- [탐지 결과 (Findings)](/app/opensearch_security_analytics_dashboards#/findings) · [경보 (Alerts)](/app/opensearch_security_analytics_dashboards#/alerts) · [탐지기](/app/opensearch_security_analytics_dashboards#/detectors) · [탐지 규칙](/app/opensearch_security_analytics_dashboards#/rules)
-- **프록시 경보**는 감사 프록시 자체 규칙(`/ftp` 경로)이 남긴 로그입니다. 출발지 IP는 프록시가 본 TCP 상대 주소입니다.
+**바로 가기** · [탐지 결과]({SA}/findings) · [경보]({SA}/alerts) · [탐지기]({SA}/detectors) · [탐지 규칙]({SA}/rules) · [로그 검색 (Discover)](/app/data-explorer/discover)
 """
 
 
 def siem_objects(pattern, rules):
-    """Saved objects for the SIEM overview: visualizations, one saved search, one dashboard."""
+    """Saved objects for the SIEM overview: visualizations, saved searches, one dashboard."""
     audit = "event_kind:audit"
-    rule_filters = [{"input": {"query": query, "language": "lucene"}, "label": f"[{level}] {title}"} for title, level, query in rules]
     suspicious = " OR ".join(f"({query})" for _, _, query in rules) or "event_kind:alert"
-    count = {"id": "1", "enabled": True, "type": "count", "schema": "metric", "params": {"customLabel": "요청 수"}}
-
-    def source(query, language):
-        return json.dumps({"query": {"query": query, "language": language}, "filter": [],
-                           "indexRefName": "kibanaSavedObjectMeta.searchSourceJSON.index"})
-
+    rule_filters = [{"input": {"query": query, "language": "lucene"}, "label": f"[{level}] {title}"} for title, level, query in rules]
+    # Rules of one level share a hue; a second rule of the level takes the lighter shade.
+    shades = {"critical": ["#BD271E", "#E7664C"], "high": ["#E7664C", "#F2A58E"], "medium": ["#DA8B45", "#D6BF57"],
+              "low": ["#6092C0", "#54B399", "#9170B8"], "informational": ["#98A2B3", "#D3DAE6"]}
+    rule_colors, used = {}, {}
+    for title, level, _ in rules:
+        palette = shades.get(level, ["#98A2B3"])
+        rule_colors[f"[{level}] {title}"] = palette[used.get(level, 0) % len(palette)]
+        used[level] = used.get(level, 0) + 1
     index_ref = [{"name": "kibanaSavedObjectMeta.searchSourceJSON.index", "type": "index-pattern", "id": pattern}]
+    no_index = json.dumps({"query": {"query": "", "language": "kuery"}, "filter": []})
 
-    def vis(name, title, kind, params, aggs, query=audit, language="kuery"):
-        indexed = kind != "markdown"
-        meta = source(query, language) if indexed else json.dumps({"query": {"query": "", "language": "kuery"}, "filter": []})
+    def vis(name, title, kind, params, aggs, query=audit, language="kuery", colors=None):
+        indexed = kind not in ("markdown", "vega")
+        meta = json.dumps({"query": {"query": query, "language": language}, "filter": [],
+                           "indexRefName": "kibanaSavedObjectMeta.searchSourceJSON.index"}) if indexed else no_index
         return {"type": "visualization", "id": f"artex-siem-{name}", "references": index_ref if indexed else [], "attributes": {
-            "title": title, "description": "", "version": 1, "uiStateJSON": "{}",
+            "title": title, "description": "", "version": 1,
+            "uiStateJSON": json.dumps({"vis": {"colors": colors}} if colors else {}, ensure_ascii=False),
             "visState": json.dumps({"title": title, "type": kind, "params": params, "aggs": aggs}, ensure_ascii=False),
             "kibanaSavedObjectMeta": {"searchSourceJSON": meta}}}
 
-    def terms(field, label, size=10, schema="bucket"):
-        return {"id": "2", "enabled": True, "type": "terms", "schema": schema, "params": {
+    def text(name, markdown):
+        return vis(name, markdown.splitlines()[0].lstrip("# "), "markdown", {"fontSize": 12, "openLinksInNewTab": False, "markdown": markdown}, [])
+
+    def section(name, title, caption):
+        return text(f"section-{name}", f"### {title}\n{caption}")
+
+    def count(label="요청 수"):
+        return {"id": "1", "enabled": True, "type": "count", "schema": "metric", "params": {"customLabel": label}}
+
+    def metric_agg(agg_id, kind, field, label):
+        return {"id": agg_id, "enabled": True, "type": kind, "schema": "metric", "params": {"field": field, "customLabel": label}}
+
+    def terms(field, label, size=10, schema="bucket", agg_id="2"):
+        return {"id": agg_id, "enabled": True, "type": "terms", "schema": schema, "params": {
             "field": field, "orderBy": "1", "order": "desc", "size": size, "otherBucket": False, "missingBucket": False, "customLabel": label}}
 
-    def over_time(agg_id="2"):
-        return {"id": agg_id, "enabled": True, "type": "date_histogram", "schema": "segment", "params": {
+    def over_time():
+        return {"id": "2", "enabled": True, "type": "date_histogram", "schema": "segment", "params": {
             "field": "@timestamp", "useNormalizedOpenSearchInterval": True, "scaleMetricValues": False, "interval": "auto",
             "drop_partials": False, "min_doc_count": 1, "extended_bounds": {}, "customLabel": "시각"}}
 
@@ -319,91 +342,204 @@ def siem_objects(pattern, rules):
     def kql(query, label):
         return {"input": {"query": query, "language": "kuery"}, "label": label}
 
-    def chart(kind, horizontal=False, stacked=True, legend=True):
+    def chart(kind="histogram", series="histogram", horizontal=False, stacked=True, legend=True, value_title="요청 수"):
         category = {"id": "CategoryAxis-1", "type": "category", "position": "left" if horizontal else "bottom", "show": True, "style": {},
                     "scale": {"type": "linear"}, "labels": {"show": True, "filter": not horizontal, "truncate": 200}, "title": {}}
         value = {"id": "ValueAxis-1", "name": "LeftAxis-1", "type": "value", "position": "bottom" if horizontal else "left", "show": True,
                  "style": {}, "scale": {"type": "linear", "mode": "normal"},
-                 "labels": {"show": True, "rotate": 0, "filter": False, "truncate": 100}, "title": {"text": "요청 수"}}
-        return {"type": kind, "grid": {"categoryLines": False}, "categoryAxes": [category], "valueAxes": [value],
-                "seriesParams": [{"show": True, "type": "histogram", "mode": "stacked" if stacked else "normal",
-                                  "data": {"label": "요청 수", "id": "1"}, "valueAxis": "ValueAxis-1",
-                                  "drawLinesBetweenPoints": True, "lineWidth": 2, "showCircles": True}],
-                "addTooltip": True, "addLegend": legend, "legendPosition": "right", "times": [], "addTimeMarker": False,
-                "labels": {"show": False}, "thresholdLine": {"show": False, "value": 10, "width": 1, "style": "full", "color": "#E7664C"}}
+                 "labels": {"show": True, "rotate": 0, "filter": False, "truncate": 100}, "title": {"text": value_title}}
+        return {"type": kind, "grid": {"categoryLines": False, "valueAxis": "ValueAxis-1"}, "categoryAxes": [category], "valueAxes": [value],
+                "seriesParams": [{"show": True, "type": series, "mode": "stacked" if stacked else "normal",
+                                  "data": {"label": value_title, "id": "1"}, "valueAxis": "ValueAxis-1", "interpolate": "linear",
+                                  "drawLinesBetweenPoints": True, "lineWidth": 2, "showCircles": False}],
+                "addTooltip": True, "addLegend": legend, "legendPosition": "bottom" if not horizontal else "right", "times": [],
+                "addTimeMarker": False, "labels": {"show": False},
+                "thresholdLine": {"show": False, "value": 10, "width": 1, "style": "full", "color": "#E7664C"}}
 
-    metric = {"addTooltip": True, "addLegend": False, "type": "metric", "metric": {
-        "percentageMode": False, "useRanges": False, "colorSchema": "Green to Red", "metricColorMode": "None",
-        "colorsRange": [{"from": 0, "to": 1000000}], "labels": {"show": True}, "invertColors": False,
-        "style": {"bgFill": "#000", "bgColor": False, "labelColor": False, "subText": "", "fontSize": 32}}}
+    def tile(name, label, agg, query, ranges=None):
+        # A coloured number: green at zero, then amber and red as the count grows.
+        style = {"bgFill": "#000", "bgColor": False, "labelColor": bool(ranges), "subText": "", "fontSize": 44}
+        params = {"addTooltip": True, "addLegend": False, "type": "metric", "metric": {
+            "percentageMode": False, "useRanges": bool(ranges), "colorSchema": "Green to Red",
+            "metricColorMode": "Labels" if ranges else "None",
+            "colorsRange": [{"from": a, "to": b} for a, b in (ranges or [(0, 100000000)])],
+            "labels": {"show": True}, "invertColors": False, "style": style}}
+        agg = {**agg, "params": {**agg["params"], "customLabel": label}}
+        return vis(f"kpi-{name}", label, "metric", params, [agg], query=query[0], language=query[1])
+
+    def findings(name, title, layers):
+        # The detector's own findings, read from its findings index (finding time is epoch ms).
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "data": {"url": {"index": FINDINGS_INDEX, "body": {
+                "size": 5000, "sort": [{"timestamp": "desc"}], "_source": ["timestamp", "queries.name", "queries.tags"],
+                "query": {"bool": {"filter": [
+                    {"range": {"timestamp": {"gte": {"%timefilter%": "min"}, "lte": {"%timefilter%": "max"}}}},
+                    {"nested": {"path": "queries", "query": {"exists": {"field": "queries.name"}}}}]}}}},
+                "format": {"property": "hits.hits"}},
+            "transform": [
+                {"calculate": "datum._source.queries", "as": "matched"},
+                {"flatten": ["matched"], "as": ["rule_match"]},
+                {"calculate": "replace(datum.rule_match.name, 'ARTEX practice - ', '')", "as": "rule"},
+                {"calculate": "isArray(datum.rule_match.tags) && datum.rule_match.tags.length ? datum.rule_match.tags[0] : 'informational'", "as": "level"},
+                {"calculate": "toDate(datum._source.timestamp)", "as": "time"},
+                {"calculate": "datetime(year(datum.time), month(datum.time), date(datum.time), hours(datum.time))", "as": "hour"},
+            ],
+            "config": {"view": {"stroke": None}, "axis": {"labelFontSize": 11, "titleFontSize": 11, "labelLimit": 260},
+                       "legend": {"orient": "bottom", "title": None, "labelFontSize": 11}},
+            **layers,
+        }
+        return vis(name, title, "vega", {"spec": json.dumps(spec, ensure_ascii=False, indent=1)}, [])
+
+    level_color = {"field": "level", "type": "nominal", "sort": LEVELS,
+                   "scale": {"domain": LEVELS, "range": [LEVEL_COLORS[level] for level in LEVELS]}}
+    # The same rules applied to the logs, coloured by level like the findings charts.
+    keys = [level + "|" + re.sub(r"[^0-9A-Za-z가-힣 _()/·-]", " ", title) for title, level, _ in rules]
+    rule_matches = {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "data": {"url": {"%context%": True, "%timefield%": "@timestamp", "index": "practice-juice-shop-*", "body": {"size": 0, "aggs": {
+            "rules": {"filters": {"filters": {key: {"query_string": {"query": query, "analyze_wildcard": True}}
+                                              for key, (_, _, query) in zip(keys, rules)}}}}}},
+            "format": {"property": "aggregations.rules.buckets"}},
+        "transform": [
+            {"fold": keys, "as": ["key", "bucket"]},
+            {"calculate": "split(datum.key, '|')[1]", "as": "rule"},
+            {"calculate": "split(datum.key, '|')[0]", "as": "level"},
+            {"calculate": "datum.bucket.doc_count", "as": "requests"}],
+        "mark": {"type": "bar", "tooltip": True},
+        "encoding": {"y": {"field": "rule", "type": "nominal", "sort": "-x", "title": None},
+                     "x": {"field": "requests", "type": "quantitative", "title": "요청 수"},
+                     "color": level_color},
+        "config": {"view": {"stroke": None}, "axis": {"labelFontSize": 11, "titleFontSize": 11, "labelLimit": 260},
+                   "legend": {"orient": "bottom", "title": None, "labelFontSize": 11}}}
     table = {"perPage": 10, "showPartialRows": False, "showMetricsAtAllLevels": False,
-             "sort": {"columnIndex": None, "direction": None}, "showTotal": False, "totalFunc": "sum", "percentageCol": ""}
-    pie = {"type": "pie", "addTooltip": True, "addLegend": True, "legendPosition": "right", "isDonut": True,
+             "sort": {"columnIndex": 1, "direction": "desc"}, "showTotal": False, "totalFunc": "sum", "percentageCol": ""}
+    pie = {"type": "pie", "addTooltip": True, "addLegend": True, "legendPosition": "bottom", "isDonut": True,
            "labels": {"show": False, "values": True, "last_level": True, "truncate": 100}}
+    heatmap = {"type": "heatmap", "addTooltip": True, "addLegend": True, "enableHover": False, "legendPosition": "bottom", "times": [],
+               "colorsNumber": 5, "colorSchema": "Blues", "setColorRange": False, "colorsRange": [], "invertColors": False,
+               "percentageMode": False, "valueAxes": [{"show": False, "id": "ValueAxis-1", "type": "value",
+                                                       "scale": {"type": "linear", "defaultYExtents": False},
+                                                       "labels": {"show": False, "rotate": 0, "overwriteColor": False, "color": "black"}}]}
+    status_filters = filters([
+        kql("status >= 200 and status < 300", "2xx"), kql("status >= 300 and status < 400", "3xx"),
+        kql("status >= 400 and status < 500", "4xx"), kql("status >= 500", "5xx"), kql("not status:*", "응답 없음")])
+    login = 'event_kind:audit and path:"/rest/user/login"'
+    alarm = [(0, 1), (1, 20), (20, 100000000)]
 
-    panels = [  # (object, x, y, width, height) on a 48-column grid
-        (vis("guide", "안내", "markdown", {"fontSize": 12, "openLinksInNewTab": False, "markdown": SIEM_GUIDE}, []), 0, 0, 48, 9),
-        (vis("totals", "요약", "metric", metric, [count, filters([
-            kql(audit, "전체 요청"),
-            {"input": {"query": suspicious, "language": "lucene"}, "label": "탐지 규칙 조건 일치"},
-            kql("event_kind:audit and status >= 400", "오류 응답 (4xx·5xx)"),
-            kql("event_kind:audit and artex_verification_id:*", "ARTEX 진단 요청"),
-            kql("event_kind:alert", "프록시 경보"),
-        ], agg_id="2")], query="", language="kuery"), 0, 9, 48, 7),
-        (vis("requests", "시간대별 요청 (응답 상태)", "histogram", chart("histogram"), [count, over_time(), filters([
-            kql("status >= 200 and status < 300", "2xx"), kql("status >= 300 and status < 400", "3xx"),
-            kql("status >= 400 and status < 500", "4xx"), kql("status >= 500", "5xx"), kql("not status:*", "응답 없음"),
-        ])]), 0, 16, 24, 13),
-        (vis("rules-time", "시간대별 탐지 규칙 조건 일치", "histogram", chart("histogram"),
-             [count, over_time(), filters(rule_filters)], query=suspicious, language="lucene"), 24, 16, 24, 13),
-        (vis("rules", "탐지 규칙별 조건 일치 요청", "horizontal_bar", chart("horizontal_bar", horizontal=True, stacked=False, legend=False),
-             [count, filters(rule_filters, schema="segment", agg_id="2")], query=suspicious, language="lucene"), 0, 29, 24, 13),
-        (vis("status", "응답 상태 코드", "pie", pie, [count, terms("status", "상태 코드", schema="segment")]), 24, 29, 12, 13),
-        (vis("methods", "요청 메서드", "pie", pie, [count, terms("method", "메서드", schema="segment")]), 36, 29, 12, 13),
-        (vis("sources", "출발지 IP 상위 (의심 요청)", "table", table, [count, terms("source_ip", "출발지 IP")],
-             query=suspicious, language="lucene"), 0, 42, 16, 13),
-        (vis("paths", "의심 요청 경로 상위", "table", table, [count, terms("path", "경로")], query=suspicious, language="lucene"), 16, 42, 16, 13),
-        (vis("agents", "User-Agent 상위", "table", table, [count, terms("user_agent", "User-Agent")]), 32, 42, 16, 13),
-        (vis("logins", "로그인 실패 추이 (출발지 IP)", "histogram", chart("histogram"),
-             [count, over_time(), {**terms("source_ip", "출발지 IP", size=5, schema="group"), "id": "3"}],
-             query='event_kind:audit and path:"/rest/user/login" and status:401'), 0, 55, 24, 12),
-        (vis("verification", "ARTEX 진단 실행별 요청", "table", table,
-             [count, terms("artex_verification_id", "검증 ID (실행 UUID)")], query="event_kind:audit and artex_verification_id:*"), 24, 55, 24, 12),
-        ({"type": "search", "id": "artex-siem-suspicious", "references": index_ref, "attributes": {
-            "title": "최근 의심 요청 (탐지 규칙 조건 일치)", "description": "", "hits": 0, "version": 1,
-            "columns": ["method", "path", "status", "source_ip", "user_agent", "artex_verification_id"],
-            "sort": [["@timestamp", "desc"]],
+    def search(name, title, query, language, columns):
+        return {"type": "search", "id": f"artex-siem-{name}", "references": index_ref, "attributes": {
+            "title": title, "description": "", "hits": 0, "version": 1, "columns": columns, "sort": [["@timestamp", "desc"]],
             "kibanaSavedObjectMeta": {"searchSourceJSON": json.dumps({
-                "query": {"query": suspicious, "language": "lucene"}, "filter": [], "highlightAll": True, "version": True,
-                "indexRefName": "kibanaSavedObjectMeta.searchSourceJSON.index"})}}}, 0, 67, 48, 18),
+                "query": {"query": query, "language": language}, "filter": [], "highlightAll": True, "version": True,
+                "indexRefName": "kibanaSavedObjectMeta.searchSourceJSON.index"})}}}
+
+    request_columns = ["method", "path", "status", "action", "source_ip", "user_agent", "artex_verification_id"]
+    rows = [  # each row: (height, [(object, width, show panel title)])
+        (8, [(text("header", SIEM_HEADER), 48, False)]),
+        (6, [(tile("requests", "전체 요청", count(), (audit, "kuery")), 8, False),
+             (tile("suspicious", "의심 요청", count(), (suspicious, "lucene"), alarm), 8, False),
+             (tile("errors", "오류 응답 (4xx·5xx)", count(), ("event_kind:audit and status >= 400", "kuery"), alarm), 8, False),
+             (tile("sources", "출발지 IP 수", metric_agg("1", "cardinality", "source_ip", ""), (audit, "kuery")), 8, False),
+             (tile("runs", "ARTEX 진단 실행 수", metric_agg("1", "cardinality", "artex_verification_id", ""), (audit, "kuery")), 8, False),
+             (tile("proxy-alerts", "프록시 경보", count(), ("event_kind:alert", "kuery"), alarm), 8, False)]),
+
+        (5, [(section("detection", "탐지", f"위 줄은 탐지기 `{DETECTOR}`가 실제로 남긴 탐지 결과, 아래 줄은 같은 규칙의 검색식을 로그에 적용한 요청 수입니다."), 48, False)]),
+        (13, [(findings("findings-time", "탐지 결과 추이 (수준별, 1시간 단위)", {
+                  "mark": {"type": "bar", "tooltip": True, "width": 14},
+                  "encoding": {"x": {"field": "hour", "type": "temporal", "title": None, "axis": {"format": "%m-%d %H:%M", "labelAngle": 0, "tickCount": 6}},
+                               "y": {"aggregate": "count", "type": "quantitative", "title": "탐지 결과 수"},
+                               "color": level_color}}), 22, True),
+              (findings("findings-rules", "규칙별 탐지 결과", {
+                  "mark": {"type": "bar", "tooltip": True},
+                  "encoding": {"y": {"field": "rule", "type": "nominal", "sort": "-x", "title": None},
+                               "x": {"aggregate": "count", "type": "quantitative", "title": "탐지 결과 수"},
+                               "color": level_color}}), 16, True),
+              (findings("findings-levels", "수준별 탐지 결과", {
+                  "mark": {"type": "arc", "innerRadius": 45, "tooltip": True},
+                  "encoding": {"theta": {"aggregate": "count", "type": "quantitative", "title": "탐지 결과 수"},
+                               "color": level_color}}), 10, True)]),
+        (12, [(vis("rules-time", "시간대별 규칙 조건 일치 요청", "histogram", chart(),
+                   [count(), over_time(), filters(rule_filters)], query=suspicious, language="lucene", colors=rule_colors), 28, True),
+              (vis("rules", "규칙별 조건 일치 요청", "vega", {"spec": json.dumps(rule_matches, ensure_ascii=False, indent=1)}, []), 20, True)]),
+
+        (5, [(section("traffic", "트래픽", "감사 프록시를 지난 모든 요청입니다."), 48, False)]),
+        (12, [(vis("requests", "시간대별 요청 (응답 상태)", "area", chart("area", series="area"),
+                   [count(), over_time(), status_filters], colors=STATUS_COLORS), 28, True),
+              (vis("status", "응답 상태 코드", "pie", pie, [count(), terms("status", "상태 코드", schema="segment")]), 10, True),
+              (vis("methods", "요청 메서드", "pie", pie, [count(), terms("method", "메서드", schema="segment")]), 10, True)]),
+        (14, [(vis("path-heatmap", "경로별 요청 히트맵", "heatmap", heatmap,
+                   [count(), over_time(), terms("path", "경로", size=12, schema="group", agg_id="3")]), 24, True),
+              (vis("top-paths", "요청 경로 상위", "table", table,
+                   [count(), metric_agg("3", "cardinality", "source_ip", "출발지 IP 수"), metric_agg("4", "max", "@timestamp", "마지막 요청"),
+                    terms("path", "경로", size=20)]), 24, True)]),
+
+        (5, [(section("sources", "출발지·클라이언트", "출발지 IP는 프록시가 본 TCP 상대 주소입니다. 이 필드를 기록하기 전의 요청은 포함되지 않습니다."), 48, False)]),
+        (13, [(vis("source-table", "출발지 IP 상위", "table", table,
+                   [count(), metric_agg("3", "cardinality", "path", "경로 수"), metric_agg("4", "max", "@timestamp", "마지막 요청"),
+                    terms("source_ip", "출발지 IP")]), 16, True),
+              (vis("source-time", "출발지 IP별 요청 추이", "histogram", chart(),
+                   [count(), over_time(), terms("source_ip", "출발지 IP", size=5, schema="group", agg_id="3")]), 16, True),
+              (vis("agent-table", "User-Agent 상위", "table", table,
+                   [count(), metric_agg("3", "cardinality", "source_ip", "출발지 IP 수"), terms("user_agent", "User-Agent")]), 16, True)]),
+
+        (5, [(section("auth", "인증", "`/rest/user/login` 요청입니다. 같은 출발지의 실패가 반복되면 무차별 대입 시도를 의심할 수 있습니다."), 48, False)]),
+        (12, [(vis("login-time", "로그인 시도 결과 추이", "histogram", chart(),
+                   [count("시도 수"), over_time(), filters([kql("status:200", "성공 (200)"), kql("status:401", "실패 (401)"),
+                                                          kql("not status:200 and not status:401", "기타")])],
+                   query=login, colors={"성공 (200)": "#54B399", "실패 (401)": "#E7664C", "기타": "#98A2B3"}), 28, True),
+              (vis("login-failures", "로그인 실패 출발지 상위", "table", table,
+                   [count("실패 수"), metric_agg("3", "min", "@timestamp", "첫 실패"), metric_agg("4", "max", "@timestamp", "마지막 실패"),
+                    terms("source_ip", "출발지 IP")], query=login + " and status:401"), 20, True)]),
+
+        (5, [(section("artex", "ARTEX 진단 실행", "실행 UUID 헤더(`X-ARTEX-Verification-ID`)가 붙은 요청입니다. 진단 실행 검증이 근거로 삼는 로그입니다."), 48, False)]),
+        (12, [(vis("verification-time", "진단 요청과 그 밖의 요청", "histogram", chart(),
+                   [count(), over_time(), filters([kql("artex_verification_id:*", "ARTEX 진단 요청"), kql("not artex_verification_id:*", "그 밖의 요청")])],
+                   colors={"ARTEX 진단 요청": "#9170B8", "그 밖의 요청": "#D3DAE6"}), 20, True),
+              (vis("verification", "진단 실행별 요청", "table", table,
+                   [count(), metric_agg("3", "cardinality", "path", "경로 수"), metric_agg("4", "min", "@timestamp", "첫 요청"),
+                    metric_agg("5", "max", "@timestamp", "마지막 요청"), terms("artex_verification_id", "검증 ID (실행 UUID)", size=20)],
+                   query="event_kind:audit and artex_verification_id:*"), 28, True)]),
+
+        (5, [(section("events", "최근 이벤트", "행을 펼치면 원본 로그 전체를 볼 수 있습니다."), 48, False)]),
+        (16, [(search("suspicious", "최근 의심 요청 (탐지 규칙 조건 일치)", suspicious, "lucene", request_columns), 48, True)]),
+        (14, [(search("proxy-alerts", "최근 프록시 경보", "event_kind:alert", "kuery", ["rule_id", "severity", "path", "status", "source_ip", "message"]), 24, True),
+              (search("errors", "최근 오류 응답 (4xx·5xx)", "event_kind:audit and status >= 400", "kuery", ["method", "path", "status", "source_ip", "user_agent"]), 24, True)]),
     ]
-    layout, references = [], []
-    for position, (saved, x, y, w, h) in enumerate(panels):
-        layout.append({"version": "2.19.0", "gridData": {"x": x, "y": y, "w": w, "h": h, "i": str(position)},
-                       "panelIndex": str(position), "embeddableConfig": {}, "panelRefName": f"panel_{position}"})
-        references.append({"name": f"panel_{position}", "type": saved["type"], "id": saved["id"]})
+    saved, layout, references, y = [], [], [], 0
+    for height, row in rows:
+        x = 0
+        for item, width, titled in row:
+            position = len(saved)
+            saved.append(item)
+            layout.append({"version": "2.19.0", "gridData": {"x": x, "y": y, "w": width, "h": height, "i": str(position)},
+                           "panelIndex": str(position), "embeddableConfig": {} if titled else {"hidePanelTitles": True},
+                           "panelRefName": f"panel_{position}"})
+            references.append({"name": f"panel_{position}", "type": item["type"], "id": item["id"]})
+            x += width
+        y += height
     board = {"type": "dashboard", "id": SIEM_DASHBOARD, "references": references, "attributes": {
-        "title": "ARTEX 실습 SIEM 개요", "description": "감사 프록시 요청 로그와 탐지 규칙 조건 일치 현황", "hits": 0, "version": 1,
+        "title": "ARTEX 실습 SIEM 개요", "description": "감사 프록시 요청 로그와 Security Analytics 탐지 결과", "hits": 0, "version": 1,
         "panelsJSON": json.dumps(layout), "optionsJSON": json.dumps({"hidePanelTitles": False, "useMargins": True}),
         "timeRestore": True, "timeFrom": "now-24h", "timeTo": "now", "refreshInterval": {"pause": False, "value": 60000},
-        "kibanaSavedObjectMeta": {"searchSourceJSON": json.dumps({"query": {"query": "", "language": "kuery"}, "filter": []})}}}
-    return [saved for saved, *_ in panels] + [board]
+        "kibanaSavedObjectMeta": {"searchSourceJSON": no_index}}}
+    return saved + [board]
 
 
 def dashboards(host, port, password, rules):
     """Index patterns for Discover and the SIEM overview; reapplied on every run (overwrite)."""
     auth = "Basic " + base64.b64encode(f"admin:{password}".encode()).decode()
 
-    def call(method, path, body):
+    def call(method, path, body=None, ok=(200, 201)):
         conn = http.client.HTTPConnection(host, port, timeout=60)
         try:
-            conn.request(method, path, body=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers={
+            conn.request(method, path, body=None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8"), headers={
                 "Authorization": auth, "Content-Type": "application/json", "osd-xsrf": "true"})
             res = conn.getresponse()
             raw = res.read()
         finally:
             conn.close()
-        if res.status not in (200, 201):
+        if res.status not in ok:
             sys.exit(f"Dashboards {method} {path} 실패: HTTP {res.status} {raw[:400].decode(errors='replace')}")
         return json.loads(raw) if raw else {}
 
@@ -412,11 +548,14 @@ def dashboards(host, port, password, rules):
              {"attributes": {"title": title, "timeFieldName": "@timestamp"}})
     call("POST", "/api/opensearch-dashboards/settings", {"changes": {"defaultIndex": INDEX_PATTERNS[0][0]}})
     print("Dashboards 인덱스 패턴: " + ", ".join(title for _, title in INDEX_PATTERNS))
-    out = call("POST", "/api/saved_objects/_bulk_create?overwrite=true", siem_objects(INDEX_PATTERNS[0][0], rules))
+    objects = siem_objects(INDEX_PATTERNS[0][0], rules)
+    out = call("POST", "/api/saved_objects/_bulk_create?overwrite=true", objects)
     failed = [f"{o.get('type')}/{o.get('id')}: {o['error'].get('message')}" for o in out.get("saved_objects", []) if o.get("error")]
     if failed:
         sys.exit("Dashboards SIEM 대시보드 저장 실패: " + "; ".join(failed)[:600])
-    print(f"Dashboards SIEM 대시보드: http://127.0.0.1:{port}/app/dashboards#/view/{SIEM_DASHBOARD}")
+    for kind, object_id in SIEM_RETIRED:
+        call("DELETE", f"/api/saved_objects/{kind}/{object_id}", ok=(200, 404))
+    print(f"Dashboards SIEM 대시보드 (패널 {len(objects) - 1}개): http://127.0.0.1:{port}/app/dashboards#/view/{SIEM_DASHBOARD}")
 
 
 def main():

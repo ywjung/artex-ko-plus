@@ -1,6 +1,6 @@
 title: ARTEX practice - Login failure
 id: 6f1d1c0a-7a1e-4c57-9a43-0d6c5f1a0004
-description: The login API rejected a sign-in attempt. A single failure is informational; repeated failures are covered by the brute-force rule.
+description: The login API rejected a sign-in attempt. A single failure is informational; the SIEM dashboard groups repeated failures by source address.
 status: experimental
 author: ARTEX practice lab
 date: 2026/12/19

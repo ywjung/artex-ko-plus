@@ -1,0 +1,99 @@
+# 푸시와 PR 마다 도는 검사. 로컬에서 손으로 돌리던 것과 같은 명령이다.
+#   go       gofmt, go vet, go test
+#   web      biome(오류만 실패), 타입 검사, 라이브러리 테스트
+#   repo     문서 링크, 셸 스크립트 문법, 포워더 문법, compose 파일
+#   advisory 알려진 취약점 조회(govulncheck, npm audit). 새 권고가 나오면 코드가 그대로여도 걸리므로
+#            실패해도 다른 검사를 막지 않는다. 결과는 실행 기록에서 확인한다.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            printf 'gofmt 가 필요한 파일:\n%s\n' "$unformatted"
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: 도움말 문서 동기화
+        run: node scripts/sync-help.mjs
+      - name: biome
+        run: npx biome check
+      - name: 타입 검사
+        run: npx tsc --noEmit
+      - name: 라이브러리 테스트
+        run: node --test src/lib/*.test.mjs
+
+  repo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 문서 링크
+        run: python3 scripts/check-doc-links.py
+      - name: 셸 스크립트 문법
+        run: |
+          for file in scripts/*.sh start.sh reset-password.sh; do
+            case "$(head -n 1 "$file")" in
+              *bash*) bash -n "$file" ;;
+              *) sh -n "$file" ;;
+            esac
+          done
+      - name: 포워더 문법
+        run: python3 -m py_compile scripts/remote-access-forwarder.py
+      - name: compose 파일
+        run: |
+          printf 'POSTGRES_PASSWORD=ci-only\n' > .env.local
+          docker compose --env-file .env.local -f docker-compose.local.yml --profile remote-access config --quiet
+
+  advisory:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm audit
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high

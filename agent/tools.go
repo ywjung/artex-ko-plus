@@ -1435,9 +1435,12 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		// Korean output guard: name/summary are user-facing prose; re-render them
 		// in Korean if the model leaked Chinese. Evidence stays verbatim (it is the
 		// reproducible command + raw output). notifyFinding below carries the guarded
-		// summary too, so the planner wake-up line is Korean as well.
-		a.Name = t.guardKo(ctx, a.Name)
-		a.Summary = t.guardKo(ctx, a.Summary)
+		// summary too, so the planner wake-up line is Korean as well. One shared
+		// budget bounds the two guard calls together.
+		gctx, gcancel := context.WithTimeout(ctx, koGuardBatchBudget)
+		a.Name = t.guardKo(gctx, a.Name)
+		a.Summary = t.guardKo(gctx, a.Summary)
+		gcancel()
 		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
@@ -1567,10 +1570,15 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 
 			// Korean output guard: summary/detail are user-facing prose. Re-render
 			// them in Korean if the model leaked Chinese; evidence stays verbatim.
+			// One shared budget bounds the whole batch's guard latency (N fields add
+			// at most koGuardBatchBudget, not N × the per-call timeout); spent-budget
+			// fields fail open, and cached repeats resolve for free regardless.
+			gctx, gcancel := context.WithTimeout(ctx, koGuardBatchBudget)
 			for i := range items {
-				items[i].Summary = t.guardKo(ctx, items[i].Summary)
-				items[i].Detail = t.guardKo(ctx, items[i].Detail)
+				items[i].Summary = t.guardKo(gctx, items[i].Summary)
+				items[i].Detail = t.guardKo(gctx, items[i].Detail)
 			}
+			gcancel()
 
 			ids := make([]int64, len(items))
 			errs := map[string]string{}

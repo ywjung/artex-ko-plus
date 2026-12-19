@@ -48,6 +48,7 @@ type Engine struct {
 	cool   sync.Map // dedup/cooldown: "kind:id" -> time.Time (last run)
 	once   sync.Once
 	closed chan struct{}
+	wg     sync.WaitGroup // joins the worker pool so Close waits for in-flight jobs
 }
 
 const (
@@ -82,6 +83,7 @@ func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
 		closed: make(chan struct{}),
 	}
 	for i := 0; i < workers; i++ {
+		e.wg.Add(1)
 		go e.worker()
 	}
 	return e
@@ -134,16 +136,38 @@ func (e *Engine) enqueue(j job) {
 
 func id0(id int64) bool { return id <= 0 }
 
-// Close stops the workers (idempotent).
+// Close stops the workers and waits for any in-flight job to finish (idempotent,
+// nil-safe), so the pool never writes to the asset store after the caller closes
+// the DB. The wait is bounded: an uninterruptible HTTP probe (12s client
+// timeout) finishes first, and after ~15s Close returns anyway. Callers MUST
+// invoke Close before closing the DB.
 func (e *Engine) Close() {
 	if e == nil {
 		return
 	}
 	e.once.Do(func() { close(e.closed) })
+	done := make(chan struct{})
+	go func() {
+		e.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		log.Printf("[enrich] close: 워커가 제한시간 내에 정리되지 않았습니다")
+	}
 }
 
 func (e *Engine) worker() {
+	defer e.wg.Done()
 	for {
+		// Observe close before taking a new job so Close() is not delayed by a
+		// backlog of queued probes once shutdown has begun.
+		select {
+		case <-e.closed:
+			return
+		default:
+		}
 		select {
 		case <-e.closed:
 			return

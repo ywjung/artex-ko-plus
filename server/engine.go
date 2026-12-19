@@ -310,6 +310,27 @@ func (e *Engine) StopTask(taskID string) {
 	e.deleteMu.Unlock()
 }
 
+// Shutdown cancels and joins every per-task runtime (planner, worker and
+// deadline-coordinator loops) for server shutdown, WITHOUT deleting task state.
+// Their parent context is usually already cancelled by the server; this also
+// cancels each runtime explicitly and waits for every goroutine to return, so no
+// task-owned write outlives the database. It does not install delete barriers or
+// clear lifecycle maps (the process is exiting), and is safe to call once.
+func (e *Engine) Shutdown() {
+	e.runtimeMu.Lock()
+	rts := make([]*taskRuntime, 0, len(e.runtimes))
+	for _, rt := range e.runtimes {
+		rts = append(rts, rt)
+	}
+	e.runtimeMu.Unlock()
+	for _, rt := range rts {
+		rt.cancel()
+	}
+	for _, rt := range rts {
+		rt.wg.Wait()
+	}
+}
+
 // cancelExec cancels a task's current per-task exec context (any in-flight
 // planner.Plan / worker.Execute), if present. Shared by Pause and the settle
 // sequence's hard-drain backstop.

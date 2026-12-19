@@ -202,6 +202,16 @@ type Server struct {
 	archiveWake chan struct{}
 	archiveWG   sync.WaitGroup
 	side        *sideQuestionState
+
+	// Background lifecycle. New derives ctx from the caller's context and keeps
+	// bgCancel; Close cancels it and joins every long-lived background goroutine
+	// (the tracked loops via bgWG, the task-archive worker via archiveWG, the
+	// side-question flusher via side.done, and the per-task runtimes via
+	// Engine.Shutdown) before the caller closes the DB, so nothing writes to a
+	// torn-down store.
+	bgCancel  context.CancelFunc
+	bgWG      sync.WaitGroup
+	closeOnce sync.Once
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -228,7 +238,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+	// Own a cancelable background context derived from the caller's: Close cancels
+	// it to stop and drain every background goroutine before the DB is closed.
+	ctx, bgCancel := context.WithCancel(ctx)
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, bgCancel: bgCancel, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -267,7 +280,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if _, err := m.pg.RecoverHunts(ctx); err != nil {
 			log.Printf("[hunting] recover: %v", err)
 		}
-		go s.scheduleHuntTrends(ctx)
+		s.goTracked(s.scheduleHuntTrends)
 		agent.PromptOverride = func(key string) (string, bool) {
 			a, err := m.pg.GetAgentByKey(key)
 			if err != nil || a == nil {
@@ -319,15 +332,15 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			log.Printf("[retester] seed: %v", err)
 		}
 		s.localizeToolDocsKo() // 기존 DB 의 내장 도구 중국어 설명을 한국어 기본값으로 갱신(1회성, 모든 도구 seed 뒤)
-		go s.evidenceStore().RunGC(s.ctx)
-		s.seedPythonInterpreter()     // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
-		go newScheduler(s).Run(s.ctx) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
+		s.goTracked(func(c context.Context) { s.evidenceStore().RunGC(c) })
+		s.seedPythonInterpreter()                                       // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
+		s.goTracked(func(c context.Context) { newScheduler(s).Run(c) }) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
 		// 漏洞 IM 推送投递引擎。与 Scheduler 并列但独立：推送的实时性要求(3s)
 		// 与触发器的业务节奏不同，且两者失败互不牵连——推送卡住不该影响 agent 触发。
 		// 통합 테스트는 stepRealtime·stepDigest 를 직접 호출해 분배를 결정론적으로
 		// 검증하므로, 이 환경 변수로 백그라운드 루프만 끌 수 있다(미설정이 기본).
 		if os.Getenv(notifyBackgroundDisabledEnv) == "" {
-			go newNotifier(s).Run(s.ctx)
+			s.goTracked(func(c context.Context) { newNotifier(s).Run(c) })
 		} else {
 			// 핵심 기능(취약점 IM 알림 전송)을 끄는 분기라 시작 로그를 남긴다. 이 변수는
 			// 통합 테스트 전용이므로, 운영에서 켜져 있으면 실수나 환경 상속을 의심할 단서가 된다.
@@ -359,6 +372,76 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.startTaskArchiveWorker()
 	s.wireInterceptReviewer() // LLM 兜底审批:未命中拦截规则的命令交给模型判定
 	return s
+}
+
+// goTracked launches a long-lived background loop joined by bgWG so Close can
+// wait for it to return. The loop MUST honor ctx cancellation (every current
+// caller selects on ctx.Done()).
+func (s *Server) goTracked(fn func(context.Context)) {
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		fn(s.ctx)
+	}()
+}
+
+// Close stops the server's background work and drains it before returning, so no
+// goroutine writes to the database after the caller closes it. It cancels the
+// background context (stopping the scheduler, notifier, evidence GC, hunt-trend
+// poll, the side-question flusher and the task-archive worker), joins every
+// per-task planner/worker/deadline runtime via Engine.Shutdown, and drains any
+// in-flight cold-node compactions. Bounded (~10s so a stuck loop cannot hang
+// shutdown) and idempotent. Callers MUST invoke Close before Manager.Close,
+// which shuts the DB.
+func (s *Server) Close() {
+	s.closeOnce.Do(func() {
+		if s.bgCancel != nil {
+			s.bgCancel()
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s.taskAgentMu.Lock()
+	bundles := make([]*taskAgentBundle, 0, len(s.taskAgents))
+	for _, b := range s.taskAgents {
+		bundles = append(bundles, b)
+	}
+	s.taskAgentMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		s.engine.Shutdown()
+		for _, b := range bundles {
+			if b != nil && b.pl != nil {
+				b.pl.CloseCompactor(ctx)
+			}
+		}
+		s.bgWG.Wait()
+		s.archiveWG.Wait()
+		if s.side != nil {
+			<-s.side.done
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		log.Printf("[shutdown] 백그라운드 드레인 제한시간 초과: %v", ctx.Err())
+	}
+}
+
+// closeTaskCompactor drains the cold-node compactor of a single task's agent
+// bundle (if present), bounded, before the bundle is dropped on delete — so a
+// background compaction cannot write after the task's exploration rows are gone.
+func (s *Server) closeTaskCompactor(taskID string) {
+	s.taskAgentMu.Lock()
+	b := s.taskAgents[taskID]
+	s.taskAgentMu.Unlock()
+	if b == nil || b.pl == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	b.pl.CloseCompactor(ctx)
 }
 
 // Restored deadline and worker loops must inherit the same context as new tasks,

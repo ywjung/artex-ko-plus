@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -36,8 +37,48 @@ func containsHan(s string) bool { return hanPattern.MatchString(s) }
 const koTranslateSystem = "당신은 번역기입니다. 입력 텍스트의 자연어(설명·문장)는 모두 자연스러운 한국어로 바꾸되, 명령어·payload·코드·파일 경로·URL·파라미터 이름·로그/요청/응답 원문 조각은 절대 번역하거나 바꾸지 말고 그대로 두세요. 의미를 더하거나 빼지 말고, 설명·머리말·코드펜스 없이 변환된 본문만 출력하세요. 입력이 이미 한국어라면 그대로 출력합니다."
 
 // koGuardTimeout caps one re-translation call so a slow or stuck model never
-// stalls the agent loop (the guard fails open on timeout).
-const koGuardTimeout = 120 * time.Second
+// stalls the agent loop (the guard fails open on timeout). A re-render is short,
+// so this is deliberately tight — the previous 120s meant a stuck call could
+// burn two minutes and still ship the Chinese (fail-open).
+const koGuardTimeout = 45 * time.Second
+
+// koGuardBatchBudget bounds the TOTAL guard work for one tool call that guards
+// several fields (record_fact over a batch, report_finding's name+summary):
+// callers share one deadline so N Chinese-containing fields can add at most this
+// much latency, not N × koGuardTimeout. Once spent, remaining fields fail open
+// (keep the pre-existing Chinese) — cached translations still apply, since the
+// cache is consulted before the deadline.
+const koGuardBatchBudget = 90 * time.Second
+
+// guardCache memoizes successful re-translations so a repeated leaked string
+// (boilerplate negative conclusions, finding names repeated across assets) is
+// translated once, not every occurrence. It is process-wide and bounded; at the
+// cap the whole map is dropped (a coarse, allocation-free eviction — a reset only
+// costs a re-translation, never correctness). Only successful translations are
+// stored, so a transient failure is retried rather than cached as Chinese.
+var guardCache = &koCache{m: map[string]string{}, cap: 512}
+
+type koCache struct {
+	mu  sync.Mutex
+	m   map[string]string
+	cap int
+}
+
+func (c *koCache) get(k string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.m[k]
+	return v, ok
+}
+
+func (c *koCache) put(k, v string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.m) >= c.cap {
+		c.m = make(map[string]string, c.cap)
+	}
+	c.m[k] = v
+}
 
 // koTranslateMaxTokens bounds the output generously relative to the input so a
 // normal re-render is never truncated.
@@ -59,6 +100,9 @@ func guardKorean(ctx context.Context, prov llm.Provider, s string) string {
 	if prov == nil || !containsHan(s) {
 		return s
 	}
+	if cached, ok := guardCache.get(s); ok {
+		return cached // identical string already translated this process
+	}
 	ctx, cancel := context.WithTimeout(ctx, koGuardTimeout)
 	defer cancel()
 	msg, stop, _, err := prov.Complete(ctx, llm.CompletionRequest{
@@ -76,5 +120,6 @@ func guardKorean(ctx context.Context, prov llm.Provider, s string) string {
 	if out == "" {
 		return s
 	}
+	guardCache.put(s, out) // only successful translations are cached
 	return out
 }

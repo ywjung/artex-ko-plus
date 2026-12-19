@@ -814,6 +814,11 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Stop and drain the enrich worker pool (DNS/HTTP probes that write assets)
+	// BEFORE closing the DB, so no in-flight probe writes to a closed handle.
+	if m.enrich != nil {
+		m.enrich.Close()
+	}
 	if m.traffic != nil {
 		m.traffic.Close()
 	}

@@ -60,6 +60,15 @@ func (p *Planner) SetCompactionWindowResolver(fn func() int) { p.windowFn = fn }
 // (off the hot path) fold cold nodes into digests. nil = feature disabled.
 func (p *Planner) SetCompactor(c *Compactor) { p.compactor = c }
 
+// CloseCompactor cancels and drains the planner's cold-node compactor (if any),
+// bounded by ctx. Called on task teardown / server shutdown so a background
+// compaction cannot write after the task store or DB is gone.
+func (p *Planner) CloseCompactor(ctx context.Context) {
+	if p != nil && p.compactor != nil {
+		p.compactor.Close(ctx)
+	}
+}
+
 // SetNonStreaming wires a resolver deciding whether runs use the non-streaming
 // model path (true = non-streaming). nil/unset = streaming (default).
 func (p *Planner) SetNonStreaming(fn func() bool) { p.nonStreamingFn = fn }

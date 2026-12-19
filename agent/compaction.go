@@ -43,21 +43,59 @@ type Compactor struct {
 	mu      sync.Mutex
 	running map[int64]bool
 	lastRun map[int64]time.Time
+
+	// Lifecycle. A background compaction is intentionally detached from the
+	// planner-round ctx (it must outlive the round that triggered it), but it is
+	// tied to baseCtx so task teardown / server shutdown can cancel and drain any
+	// in-flight compaction instead of letting it write to a torn-down exploration
+	// or a closed DB (which surfaced as FK violations / "database is closed").
+	// Close() cancels baseCtx and waits on wg for in-flight compactions.
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
+	wg         sync.WaitGroup
+	closeOnce  sync.Once
 }
 
 // NewCompactor builds a compactor. prov/model are used for the §4 body LLM call
 // (same model the agent runs on, per §4). A nil Compactor is a safe no-op.
 func NewCompactor(prov llm.Provider, model string) *Compactor {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Compactor{
-		prov:     prov,
-		model:    model,
-		params:   defaultColdParams(),
-		n:        20,
-		m:        8,
-		cooldown: 60 * time.Second,
-		maxDur:   5 * time.Minute,
-		running:  map[int64]bool{},
-		lastRun:  map[int64]time.Time{},
+		prov:       prov,
+		model:      model,
+		params:     defaultColdParams(),
+		n:          20,
+		m:          8,
+		cooldown:   60 * time.Second,
+		maxDur:     5 * time.Minute,
+		running:    map[int64]bool{},
+		lastRun:    map[int64]time.Time{},
+		baseCtx:    ctx,
+		baseCancel: cancel,
+	}
+}
+
+// Close cancels any in-flight background compaction and waits for every
+// compaction goroutine to return, bounded by ctx. Idempotent and nil-safe; the
+// compactor must not be reused afterward. Call it on task teardown / server
+// shutdown before the exploration store or DB is closed.
+func (c *Compactor) Close(ctx context.Context) {
+	if c == nil {
+		return
+	}
+	c.closeOnce.Do(func() {
+		if c.baseCancel != nil {
+			c.baseCancel()
+		}
+	})
+	done := make(chan struct{})
+	go func() {
+		c.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 }
 
@@ -82,10 +120,17 @@ func (c *Compactor) OnPlannerRound(ctx context.Context, ts *db.ExplorationStore)
 	if !c.tryStart(ts.ID()) {
 		return // already running, or within cooldown —派生态最终一致，下轮再压
 	}
+	c.wg.Add(1)
 	go func() {
+		defer c.wg.Done()
 		defer c.finish(ts.ID())
+		// Detach from the per-round ctx (compaction outlives the round) but bind
+		// the background ctx's cancellation to baseCtx so Close() (task teardown /
+		// shutdown) interrupts an in-flight compaction before it writes.
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.maxDur)
 		defer cancel()
+		stop := context.AfterFunc(c.baseCtx, cancel)
+		defer stop()
 		// 压缩是裸 provider 调用（compress 里直接 prov.Complete），不经过 agentcore
 		// 的会话循环，所以 ctx 上没有 session id；按 session-id 头做提示缓存/粘性
 		// 路由的网关（opencode zen 缺 x-opencode-session 直接 400）就收不到该头。

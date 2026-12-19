@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -137,6 +139,15 @@ func Open(dsn string) (*DB, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("ping postgres (%s): %w", config.Redact(dsn), err)
 	}
+	// Bound the connection pool. database/sql defaults to UNLIMITED open
+	// connections (and only 2 idle), so the per-round query bursts of the
+	// planner across several concurrent tasks/workers can open connections
+	// without limit and hit Postgres max_connections (default 100) →
+	// "FATAL: sorry, too many clients already", a hard outage instead of
+	// graceful queueing. Cap open connections and keep a warm idle pool so the
+	// bursty workload does not thrash connect/teardown. Values can be tuned to
+	// the server's max_connections via the ARTEX_PG_* env vars.
+	configurePool(sqlDB)
 	d := &DB{sqlDB}
 	// pgx runs multi-statement Exec via the simple protocol when there are no args.
 	// Keep the dedicated lock connection checked out until both DDL and seeding
@@ -155,6 +166,46 @@ func Open(dsn string) (*DB, error) {
 		return nil, err
 	}
 	return d, nil
+}
+
+// Conservative pool bounds suited to a single Postgres with the default
+// max_connections=100 shared by the app instance and startup migrations.
+const (
+	defaultMaxOpenConns    = 40
+	defaultMaxIdleConns    = 20
+	defaultConnMaxLifetime = 30 * time.Minute
+	defaultConnMaxIdleTime = 5 * time.Minute
+)
+
+// configurePool bounds the shared *sql.DB connection pool. Each bound may be
+// overridden by an env var (ARTEX_PG_MAX_OPEN_CONNS, ARTEX_PG_MAX_IDLE_CONNS,
+// ARTEX_PG_CONN_MAX_LIFETIME, ARTEX_PG_CONN_MAX_IDLE_TIME); an absent or invalid
+// value falls back to the default. Setting ARTEX_PG_MAX_OPEN_CONNS=0 restores
+// database/sql's unlimited behaviour for deployments that manage limits
+// elsewhere (e.g. a pgbouncer in front).
+func configurePool(sqlDB *sql.DB) {
+	sqlDB.SetMaxOpenConns(envInt("ARTEX_PG_MAX_OPEN_CONNS", defaultMaxOpenConns))
+	sqlDB.SetMaxIdleConns(envInt("ARTEX_PG_MAX_IDLE_CONNS", defaultMaxIdleConns))
+	sqlDB.SetConnMaxLifetime(envDuration("ARTEX_PG_CONN_MAX_LIFETIME", defaultConnMaxLifetime))
+	sqlDB.SetConnMaxIdleTime(envDuration("ARTEX_PG_CONN_MAX_IDLE_TIME", defaultConnMaxIdleTime))
+}
+
+func envInt(key string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+func envDuration(key string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return def
 }
 
 // builtinAgent describes one of the fixed agents and its prompt-variable catalog.

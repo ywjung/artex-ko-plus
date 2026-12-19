@@ -69,6 +69,7 @@ func TestGuardKoreanSkipsCleanText(t *testing.T) {
 }
 
 func TestGuardKoreanTranslatesHan(t *testing.T) {
+	resetGuardCache()
 	prov := &fakeKoProvider{reply: "서버 버전이 노출됨"}
 	in := "服务器版本泄露"
 	got := guardKorean(context.Background(), prov, in)
@@ -82,6 +83,47 @@ func TestGuardKoreanTranslatesHan(t *testing.T) {
 	if !strings.Contains(body, in) {
 		t.Fatalf("translate request must carry the original text, got %q", body)
 	}
+}
+
+func TestGuardKoreanCachesTranslation(t *testing.T) {
+	resetGuardCache()
+	prov := &fakeKoProvider{reply: "인증 우회 가능"}
+	in := "可绕过认证登录"
+	if got := guardKorean(context.Background(), prov, in); got != "인증 우회 가능" {
+		t.Fatalf("first call must translate: got %q", got)
+	}
+	if got := guardKorean(context.Background(), prov, in); got != "인증 우회 가능" {
+		t.Fatalf("second call must return the cached translation: got %q", got)
+	}
+	if prov.calls != 1 {
+		t.Fatalf("identical input must be translated once, got %d calls", prov.calls)
+	}
+}
+
+func TestGuardKoreanDoesNotCacheFailOpen(t *testing.T) {
+	resetGuardCache()
+	// A fail-open (here: empty reply) must NOT be cached, so a later healthy call
+	// still gets a real translation rather than the stuck Chinese.
+	prov := &fakeKoProvider{reply: "   "}
+	in := "未发现注入点"
+	if got := guardKorean(context.Background(), prov, in); got != in {
+		t.Fatalf("empty reply must fail open to the original, got %q", got)
+	}
+	prov.reply = "주입 지점 미발견"
+	if got := guardKorean(context.Background(), prov, in); got != "주입 지점 미발견" {
+		t.Fatalf("retry after a fail-open must translate, got %q", got)
+	}
+	if prov.calls != 2 {
+		t.Fatalf("fail-open must not be cached (expected 2 calls), got %d", prov.calls)
+	}
+}
+
+// resetGuardCache clears the process-wide translation cache so call-count
+// assertions are deterministic under repeated runs.
+func resetGuardCache() {
+	guardCache.mu.Lock()
+	guardCache.m = map[string]string{}
+	guardCache.mu.Unlock()
 }
 
 func TestGuardKoreanFailsOpen(t *testing.T) {

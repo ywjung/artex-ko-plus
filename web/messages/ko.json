@@ -5021,7 +5021,8 @@
     "searchClear": "검색어 지우기",
     "searchEmpty": "「{query}」에 맞는 내용이 없습니다. 다른 낱말로 찾아보세요.",
     "searchCount": "검색 결과 {count}건",
-    "zoomImage": "그림 크게 보기"
+    "zoomImage": "그림 크게 보기",
+    "zoomDiagram": "도식 크게 보기"
   },
   "common": {
     "toggleSidebar": "사이드바 접기·펼치기",

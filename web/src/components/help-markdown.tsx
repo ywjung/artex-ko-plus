@@ -36,6 +36,7 @@ export function HelpMarkdown({
 }) {
   const t = useTranslations("help");
   const zoomLabel = t("zoomImage");
+  const zoomDiagramLabel = t("zoomDiagram");
   const [zoomed, setZoomed] = React.useState<{ url: string; alt: string } | null>(null);
   const components = React.useMemo<Components>(() => {
     const slugs = new Map(headings.map((heading) => [heading.line, heading.slug]));
@@ -110,7 +111,7 @@ export function HelpMarkdown({
           const classes = code.properties?.className;
           if (Array.isArray(classes) && classes.includes("language-mermaid")) {
             const source = code.children.map((child) => (child.type === "text" ? child.value : "")).join("");
-            return <MermaidDiagram code={source} fallbackNote={diagramFallback} />;
+            return <MermaidDiagram code={source} fallbackNote={diagramFallback} zoomLabel={zoomDiagramLabel} />;
           }
         }
         return <pre className="overflow-auto rounded-md bg-muted/70 p-3 text-xs leading-relaxed">{children}</pre>;
@@ -135,7 +136,7 @@ export function HelpMarkdown({
       ),
       td: ({ node, ...p }) => <td className="border border-border px-3 py-2 align-top leading-6" {...p} />,
     };
-  }, [headings, docs, diagramFallback, zoomLabel]);
+  }, [headings, docs, diagramFallback, zoomLabel, zoomDiagramLabel]);
 
   return (
     <div className="min-w-0 space-y-4 text-sm [&>*:first-child]:mt-0">

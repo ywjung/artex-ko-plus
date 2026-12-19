@@ -5021,7 +5021,8 @@
     "searchClear": "清除搜索词",
     "searchEmpty": "没有找到与“{query}”相关的内容，请换个词试试。",
     "searchCount": "搜索结果 {count} 条",
-    "zoomImage": "放大查看图片"
+    "zoomImage": "放大查看图片",
+    "zoomDiagram": "放大查看图表"
   },
   "common": {
     "toggleSidebar": "折叠/展开侧边栏",

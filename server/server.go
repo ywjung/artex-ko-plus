@@ -215,6 +215,9 @@ type Server struct {
 
 	// remote 는 원격 접속 리스너의 허용 목록과 거부 기록이다(remote_access.go).
 	remote remoteAccess
+
+	// loginLimit 은 주소별 로그인 실패 기록이다(login_limit.go).
+	loginLimit loginLimiter
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.

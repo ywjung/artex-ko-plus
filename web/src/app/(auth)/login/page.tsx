@@ -12,7 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api } from "@/lib/api";
+import { api, HttpError } from "@/lib/api";
 import { auth } from "@/lib/auth";
 
 export default function LoginPage() {
@@ -73,8 +73,9 @@ export default function LoginPage() {
       const { token } = await api.login("ARTEX", password);
       auth.setToken(token);
       window.location.replace("/dashboard");
-    } catch {
-      setError(t("login.errorCredential"));
+    } catch (e) {
+      // 실패가 이어져 막힌 경우에는 서버가 알려 주는 남은 시간을 그대로 보여 준다.
+      setError(e instanceof HttpError && e.status === 429 ? e.message : t("login.errorCredential"));
     } finally {
       setLoading(false);
     }

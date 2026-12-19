@@ -39,6 +39,7 @@ const (
 	authErrPasswordNotInit      = "비밀번호가 초기화되지 않았습니다. 먼저 비밀번호를 설정해 주세요"
 	authErrCurrentPasswordWrong = "현재 비밀번호가 올바르지 않습니다"
 	authErrBadCredential        = "사용자 이름 또는 비밀번호가 올바르지 않습니다"
+	authErrTooManyAttemptsFmt   = "로그인 실패가 이어져 잠시 막았습니다. %s 뒤에 다시 시도해 주세요"
 )
 
 // loadOrCreateJWTKey reads the 32-byte signing key from keyDir/jwt.key. keyDir is
@@ -237,8 +238,14 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, authErrBadRequest)
 		return
 	}
+	// 같은 주소에서 실패가 이어지면 잠시 막는다(login_limit.go). 막힌 동안에는 비밀번호를 보지 않는다.
+	client := loginClientKey(r)
+	if wait := s.loginLimit.retryAfter(client); wait > 0 {
+		writeLoginLocked(w, wait)
+		return
+	}
 	if req.Username != "ARTEX" {
-		writeErr(w, 401, authErrBadCredential)
+		s.loginRejected(w, client)
 		return
 	}
 	hash, ok, _ := pg.GetSetting(authPassKey)
@@ -247,9 +254,10 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
-		writeErr(w, 401, authErrBadCredential)
+		s.loginRejected(w, client)
 		return
 	}
+	s.loginLimit.succeed(client)
 	tok, err := signJWT(s.jwtKey)
 	if err != nil {
 		writeErr(w, 500, authErrTokenGen)

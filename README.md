@@ -205,6 +205,8 @@ Docker Desktop 또는 Docker Engine과 Docker Compose v2가 필요합니다. 소
 
 깨끗한 설치의 기본 구성은 **AegisLoop 앱과 PostgreSQL**입니다. VulnBank, Juice Shop, Splunk와 같은 실습 대상·로그 시스템은 별도로 준비합니다. 앱과 기록 프록시의 기본 포트는 각각 `127.0.0.1:8787`, `127.0.0.1:8788`입니다. 로컬 DB 비밀번호와 로그인 서명 키는 실행 스크립트가 생성하며 배포 소스에 포함되지 않습니다.
 
+기본 주소는 앱이 실행되는 기기에서만 열립니다. 다른 기기에서 접속하려면 `./scripts/remote-access-start.sh`로 원격 접속 포워더를 켜고 **시스템 → 접속 허용 IP**에 접속할 기기의 주소를 등록합니다. 등록한 주소만 `http://<서버 IP>:8790/`으로 접속할 수 있습니다. 자세한 내용은 [화면 안내의 접속 허용 IP](docs/SCREEN_GUIDE_KO.md#접속-허용-ip)를 보세요.
+
 ```sh
 # 변경된 소스를 빌드해 다시 실행
 ./scripts/local-start.sh

@@ -8,11 +8,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -55,6 +57,9 @@ func run() int {
 		addr    = flag.String("addr", ":8787", "HTTP listen address")
 		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
 		proxy   = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
+		// 다른 기기의 접속을 받는 두 번째 리스너. 호스트의 포워더가 PROXY protocol 로 실제 접속 주소를
+		// 넘기고, 허용 목록에 있는 주소만 통과한다. 포워더만 닿는 주소에 열어야 한다.
+		remoteAddr = flag.String("remote-addr", strings.TrimSpace(os.Getenv("ARTEX_REMOTE_ADDR")), "remote-access listen address behind the PROXY-protocol forwarder (empty to disable)")
 	)
 	flag.Parse()
 
@@ -117,10 +122,29 @@ func run() int {
 	// is closed. Deferred AFTER mgr.Close() above, so (LIFO) it runs first — and
 	// after the explicit httpSrv.Shutdown below — so nothing writes to a closed DB.
 	defer srv.Close()
+	handler := srv.Handler()
 	httpSrv := &http.Server{
 		Addr:              *addr,
-		Handler:           srv.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+	var remoteSrv *http.Server
+	if *remoteAddr != "" {
+		ln, err := net.Listen("tcp", *remoteAddr)
+		if err != nil {
+			log.Fatalf("remote-access listen: %v", err)
+		}
+		srv.SetRemoteAccessListen(*remoteAddr)
+		remoteSrv = &http.Server{
+			Handler:           srv.RemoteAccessHandler(handler),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			log.Printf("원격 접속 리스너 %s (PROXY protocol, 허용 목록에 있는 주소만 통과)", *remoteAddr)
+			if err := remoteSrv.Serve(server.NewProxyProtocolListener(ln)); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("remote-access serve: %v", err)
+			}
+		}()
 	}
 
 	go func() {
@@ -145,6 +169,9 @@ func run() int {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
+	if remoteSrv != nil {
+		_ = remoteSrv.Shutdown(shutdownCtx)
+	}
 	return code
 }
 

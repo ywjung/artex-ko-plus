@@ -71,6 +71,8 @@ import type {
   NotificationMeta,
   PromptVar,
   PromptVersion,
+  RemoteAccess,
+  RemoteAccessEntry,
   SessionTokenUsage,
   Settings,
   Severity,
@@ -1251,6 +1253,10 @@ export const api = {
   deleteAssetInterceptRule: (id: number) => del<{ deleted: number }>(`/asset-intercept/rules/${id}`),
   toggleAssetInterceptRule: (id: number, enabled: boolean) =>
     post<{ ok: boolean; enabled: boolean }>(`/asset-intercept/rules/${id}/toggle`, { enabled }),
+
+  // ---- 원격 접속 허용 목록 ----
+  remoteAccess: () => get<RemoteAccess>("/remote-access"),
+  saveRemoteAccess: (entries: RemoteAccessEntry[]) => put<RemoteAccess>("/remote-access", { entries }),
 
   // ---- intercept pending (ask) ----
   interceptPending: () => get<{ pending: InterceptPending[] }>("/intercept/pending").then((r) => arr(r.pending)),

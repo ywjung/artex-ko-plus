@@ -241,6 +241,7 @@ export const SCREEN_HELP: ReadonlyArray<readonly [route: string, heading: string
   ["/system/intercept/assets", "자산 차단"],
   ["/system/intercept/approvals", "승인 기록"],
   ["/system/logs", "로그"],
+  ["/system/access", "접속 허용 IP"],
   ["/system/settings", "시스템 설정"],
 ];
 

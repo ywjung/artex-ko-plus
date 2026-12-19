@@ -1626,3 +1626,24 @@ export interface InterceptExecution {
   seq: number;
   items: Activity[];
 }
+
+// 원격 접속 허용 목록(시스템 → 접속 허용 IP).
+export interface RemoteAccessEntry {
+  cidr: string;
+  note: string;
+}
+
+export interface RemoteAccessDenied {
+  ip: string;
+  count: number;
+  last_at: string;
+}
+
+export interface RemoteAccess {
+  // 서버의 원격 접속 리스너가 켜져 있는지.
+  listener: boolean;
+  entries: RemoteAccessEntry[];
+  denied: RemoteAccessDenied[];
+  // 원격 접속 리스너로 들어온 요청일 때만 채워진다.
+  client_ip: string;
+}

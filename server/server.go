@@ -212,6 +212,9 @@ type Server struct {
 	bgCancel  context.CancelFunc
 	bgWG      sync.WaitGroup
 	closeOnce sync.Once
+
+	// remote 는 원격 접속 리스너의 허용 목록과 거부 기록이다(remote_access.go).
+	remote remoteAccess
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -1034,6 +1037,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("GET /api/remote-access", s.remoteAccessGet)
+	mux.HandleFunc("PUT /api/remote-access", s.remoteAccessPut)
 	// 漏洞 IM 推送。渠道是「多实例 + 各自过滤规则」的资源，因此独立成一组
 	// REST 接口，而不是塞进扁平的 /api/settings 键值里。
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)

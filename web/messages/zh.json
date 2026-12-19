@@ -153,6 +153,7 @@
       "system": "系统"
     },
     "item": {
+      "access": "访问白名单",
       "agents": "Agent",
       "approvals": "审批记录",
       "asset-intercept": "资产拦截",
@@ -5310,6 +5311,61 @@
         "budget_exhausted": "达到上限",
         "model_error": "模型错误"
       }
+    }
+  },
+  "remoteAccessPage": {
+    "title": "访问白名单",
+    "subtitle": "管理允许从其他设备访问本服务器的地址。",
+    "loading": "加载中...",
+    "deleteConfirm": "确定移除 {cidr} 的访问许可吗？该地址将立即无法访问。",
+    "listenerOff": {
+      "title": "远程访问监听未开启",
+      "body": "本服务器启动时未开启其他设备的访问入口。名单会保存，但不会生效。请使用 <code>ARTEX_REMOTE_ADDR</code> 环境变量（或 <code>-remote-addr</code> 参数）重新启动服务器。"
+    },
+    "how": {
+      "title": "从其他设备访问",
+      "desc": "默认地址只对服务器所在设备开放。其他设备按以下步骤接入。",
+      "step1": "在服务器所在设备上运行 <code>./scripts/remote-access-start.sh</code>，启动远程访问转发器。",
+      "step2": "把要访问的设备 IP 地址加入下面的白名单。",
+      "step3": "在该设备的浏览器中打开 <code>http://服务器 IP:8790/</code>。启动转发器时会输出准确地址。",
+      "caution": "不在白名单中的地址既拿不到页面也拿不到 API。通信未加密，请只在可信内网使用，并尽量逐台登记而不是放开大网段。已登记的地址仍需登录。"
+    },
+    "current": {
+      "local": "当前从服务器所在设备访问。这条路径始终开放，不受白名单限制。",
+      "remote": "当前从 <code>{ip}</code> 远程访问。不能在这里移除该地址。"
+    },
+    "form": {
+      "address": "IP 地址或网段",
+      "addressPlaceholder": "192.168.0.10 或 192.168.0.0/24",
+      "note": "备注",
+      "notePlaceholder": "谁的哪台设备",
+      "add": "添加",
+      "hint": "填写单个地址（192.168.0.10）或 CIDR 网段（192.168.0.0/24），支持 IPv6。最多登记 64 条。"
+    },
+    "list": {
+      "title": "白名单",
+      "desc": "只有这里的地址可以远程访问。修改后立即生效。",
+      "empty": "尚未登记地址。目前只能从服务器所在设备访问。",
+      "colAddress": "地址",
+      "colNote": "备注",
+      "remove": "移除 {cidr}"
+    },
+    "denied": {
+      "title": "最近被拒绝的访问",
+      "desc": "因不在白名单而被拦下的地址。如果是认识的设备，可以直接放行。服务器重启后清空。",
+      "empty": "没有被拒绝的访问。",
+      "refresh": "刷新",
+      "colAddress": "地址",
+      "colCount": "次数",
+      "colLast": "最后一次",
+      "allow": "放行"
+    },
+    "toast": {
+      "loadFailed": "加载白名单失败",
+      "addressRequired": "请输入地址",
+      "addressInvalid": "不是有效的 IP 地址或 CIDR",
+      "added": "已允许访问",
+      "removed": "已移除访问许可"
     }
   }
 }

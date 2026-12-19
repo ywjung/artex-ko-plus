@@ -1,0 +1,261 @@
+"use client";
+
+import * as React from "react";
+
+import { PlusIcon, RefreshCwIcon, RouterIcon, ShieldCheckIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import { useTranslations } from "next-intl";
+import { toast } from "sonner";
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { api } from "@/lib/api";
+import type { RemoteAccess, RemoteAccessEntry } from "@/lib/types";
+
+// 서버가 최종 검증한다. 여기서는 빈 값과 눈에 띄는 오타만 먼저 걸러 낸다.
+function looksLikeAddress(value: string): boolean {
+  return /^[0-9a-fA-F:.]+(\/\d{1,3})?$/.test(value);
+}
+
+export default function RemoteAccessPage() {
+  const t = useTranslations("remoteAccessPage");
+  const code = (chunks: React.ReactNode) => <code className="rounded bg-muted px-1 py-0.5 font-mono">{chunks}</code>;
+  const [state, setState] = React.useState<RemoteAccess | null>(null);
+  const [cidr, setCidr] = React.useState("");
+  const [note, setNote] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    try {
+      setState(await api.remoteAccess());
+    } catch {
+      toast.error(t("toast.loadFailed"));
+    }
+  }, [t]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function save(entries: RemoteAccessEntry[], done: string): Promise<boolean> {
+    setSaving(true);
+    try {
+      setState(await api.saveRemoteAccess(entries));
+      toast.success(done);
+      return true;
+    } catch (e) {
+      toast.error((e as Error).message);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function add(address: string, memo: string) {
+    if (!state) return;
+    const value = address.trim();
+    if (!value) {
+      toast.error(t("toast.addressRequired"));
+      return;
+    }
+    if (!looksLikeAddress(value)) {
+      toast.error(t("toast.addressInvalid"));
+      return;
+    }
+    if (await save([...state.entries, { cidr: value, note: memo.trim() }], t("toast.added"))) {
+      setCidr("");
+      setNote("");
+    }
+  }
+
+  async function remove(entry: RemoteAccessEntry) {
+    if (!state || !window.confirm(t("deleteConfirm", { cidr: entry.cidr }))) return;
+    await save(
+      state.entries.filter((item) => item.cidr !== entry.cidr),
+      t("toast.removed"),
+    );
+  }
+
+  const entries = state?.entries ?? [];
+  const denied = state?.denied ?? [];
+
+  function renderEntries() {
+    if (!state) {
+      return <p className="text-muted-foreground text-sm">{t("loading")}</p>;
+    }
+    if (entries.length === 0) {
+      return (
+        <p className="rounded-md border border-dashed px-4 py-8 text-center text-muted-foreground text-sm">
+          {t("list.empty")}
+        </p>
+      );
+    }
+    return (
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>{t("list.colAddress")}</TableHead>
+            <TableHead>{t("list.colNote")}</TableHead>
+            <TableHead className="w-[56px]" />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {entries.map((entry) => (
+            <TableRow key={entry.cidr}>
+              <TableCell>
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{entry.cidr}</code>
+              </TableCell>
+              <TableCell className="text-muted-foreground text-sm">{entry.note}</TableCell>
+              <TableCell>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7 text-destructive hover:text-destructive"
+                  disabled={saving}
+                  aria-label={t("list.remove", { cidr: entry.cidr })}
+                  onClick={() => void remove(entry)}
+                >
+                  <Trash2Icon className="h-3.5 w-3.5" />
+                </Button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    );
+  }
+
+  return (
+    <div className="flex flex-1 flex-col gap-5 p-6">
+      <div className="flex items-center gap-2.5">
+        <RouterIcon className="h-5 w-5 shrink-0" />
+        <div>
+          <h1 className="font-semibold text-lg leading-tight">{t("title")}</h1>
+          <p className="mt-0.5 text-muted-foreground text-sm">{t("subtitle")}</p>
+        </div>
+      </div>
+
+      {state && !state.listener ? (
+        <Alert className="border-amber-500/40 bg-amber-500/5">
+          <TriangleAlertIcon className="h-4 w-4" />
+          <AlertTitle>{t("listenerOff.title")}</AlertTitle>
+          <AlertDescription>{t.rich("listenerOff.body", { code })}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">{t("how.title")}</CardTitle>
+          <CardDescription>{t("how.desc")}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <ol className="list-decimal space-y-1.5 pl-5">
+            <li>{t.rich("how.step1", { code })}</li>
+            <li>{t("how.step2")}</li>
+            <li>{t.rich("how.step3", { code })}</li>
+          </ol>
+          <p className="text-muted-foreground text-xs leading-relaxed">{t("how.caution")}</p>
+          <p className="flex items-center gap-1.5 text-xs">
+            <ShieldCheckIcon className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+            {state?.client_ip ? t.rich("current.remote", { ip: state.client_ip, code }) : t("current.local")}
+          </p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">{t("list.title")}</CardTitle>
+          <CardDescription>{t("list.desc")}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form
+            className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void add(cidr, note);
+            }}
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="remote-access-cidr">{t("form.address")}</Label>
+              <Input
+                id="remote-access-cidr"
+                value={cidr}
+                onChange={(event) => setCidr(event.target.value)}
+                placeholder={t("form.addressPlaceholder")}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="remote-access-note">{t("form.note")}</Label>
+              <Input
+                id="remote-access-note"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                placeholder={t("form.notePlaceholder")}
+                maxLength={80}
+              />
+            </div>
+            <Button type="submit" disabled={saving || !state}>
+              <PlusIcon className="h-4 w-4" />
+              {t("form.add")}
+            </Button>
+          </form>
+          <p className="text-muted-foreground text-xs">{t("form.hint")}</p>
+
+          {renderEntries()}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+          <div className="space-y-1.5">
+            <CardTitle className="text-base">{t("denied.title")}</CardTitle>
+            <CardDescription>{t("denied.desc")}</CardDescription>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => void load()}>
+            <RefreshCwIcon className="h-3.5 w-3.5" />
+            {t("denied.refresh")}
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {denied.length === 0 ? (
+            <p className="text-muted-foreground text-sm">{t("denied.empty")}</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>{t("denied.colAddress")}</TableHead>
+                  <TableHead className="w-[90px] text-right">{t("denied.colCount")}</TableHead>
+                  <TableHead>{t("denied.colLast")}</TableHead>
+                  <TableHead className="w-[90px]" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {denied.map((item) => (
+                  <TableRow key={item.ip}>
+                    <TableCell>
+                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{item.ip}</code>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{item.count}</TableCell>
+                    <TableCell className="text-muted-foreground text-sm">
+                      {new Date(item.last_at).toLocaleString()}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button size="sm" variant="outline" disabled={saving} onClick={() => void add(item.ip, "")}>
+                        {t("denied.allow")}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

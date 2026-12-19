@@ -1,10 +1,11 @@
 import type { HuntingRun } from "@/lib/hunting-api";
 
+// Names and descriptions live in the messages (hunting.progress.phase.<id>).
 export const HUNTING_PHASES = [
-  { id: "research", label: "리서치", description: "공개 자료와 출처 조사" },
-  { id: "design", label: "시나리오", description: "공격 가설·탐지 질문 설계" },
-  { id: "investigation", label: "로그 헌팅", description: "허용 로그의 자율 조사" },
-  { id: "verification", label: "근거 판정", description: "원문 검증과 남은 확인" },
+  { id: "research" },
+  { id: "design" },
+  { id: "investigation" },
+  { id: "verification" },
 ] as const;
 
 export type HuntingPhaseId = (typeof HUNTING_PHASES)[number]["id"];
@@ -18,24 +19,15 @@ export type HuntingPhaseStatus =
   | "cancelled"
   | "interrupted";
 
+/** What to call a phase's state (messages: hunting.progress.state.<key>). Usually
+ *  the state itself; a stopped phase can name its cause instead. */
+export type HuntingPhaseStatusKey = HuntingPhaseStatus | "partial_verification" | "budget_exhausted" | "model_error";
+
 export interface HuntingPhaseProgress {
   id: HuntingPhaseId;
-  label: string;
-  description: string;
   status: HuntingPhaseStatus;
-  statusLabel: string;
+  statusKey: HuntingPhaseStatusKey;
 }
-
-const STATUS_LABELS: Record<HuntingPhaseStatus, string> = {
-  idle: "시작 전",
-  pending: "대기",
-  running: "진행 중",
-  completed: "완료",
-  insufficient_data: "자료 부족",
-  failed: "실패",
-  cancelled: "중지",
-  interrupted: "중단",
-};
 
 const PHASE_INDEX: Record<string, number> = {
   research: 0,
@@ -73,7 +65,7 @@ function phaseIndex(value: unknown): number {
 /** Progress is execution progress, never a claim that an intrusion succeeded. */
 export function getHuntingProgress(run: HuntingRun | null): HuntingPhaseProgress[] {
   const states: HuntingPhaseStatus[] = HUNTING_PHASES.map(() => (run ? "pending" : "idle"));
-  const labels: Partial<Record<number, string>> = {};
+  const labels: Partial<Record<number, HuntingPhaseStatusKey>> = {};
   if (run && run.status !== "queued") {
     // Live API events wrap the engine event in payload. Evidence collections are
     // stored directly, while exported results contain flat engine events.
@@ -111,7 +103,7 @@ export function getHuntingProgress(run: HuntingRun | null): HuntingPhaseProgress
       // A best-effort check of saved evidence after a failed investigation is
       // not the normal final phase and cannot make the hunt appear complete.
       current = Math.min(current, 2);
-      labels[3] = "부분 판정";
+      labels[3] = "partial_verification";
     }
     if (current < 0 && ACTIVE.has(run.status)) current = 0;
 
@@ -124,8 +116,8 @@ export function getHuntingProgress(run: HuntingRun | null): HuntingPhaseProgress
     if (current >= 0) {
       if (stopStatus && !completed.has(current)) {
         states[current] = stopStatus;
-        if (run.status === "budget_exhausted") labels[current] = "한도 도달";
-        if (run.status === "model_error") labels[current] = "모델 오류";
+        if (run.status === "budget_exhausted") labels[current] = "budget_exhausted";
+        if (run.status === "model_error") labels[current] = "model_error";
       } else if (run.status === "insufficient_data" && current === 3) {
         states[3] = "insufficient_data";
       } else if (run.status === "completed" && current === 3) {
@@ -138,6 +130,6 @@ export function getHuntingProgress(run: HuntingRun | null): HuntingPhaseProgress
   return HUNTING_PHASES.map((phase, index) => ({
     ...phase,
     status: states[index],
-    statusLabel: labels[index] ?? STATUS_LABELS[states[index]],
+    statusKey: labels[index] ?? states[index],
   }));
 }

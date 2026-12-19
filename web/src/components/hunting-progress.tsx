@@ -1,9 +1,10 @@
 "use client";
 
 import { CheckIcon, CircleIcon, CirclePauseIcon, CircleXIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react";
+import { useTranslations } from "next-intl";
 
+import { useHuntingStatusLabel } from "@/hooks/use-hunting-status-label";
 import type { HuntingRun } from "@/lib/hunting-api";
-import { huntingStatusLabel } from "@/lib/hunting-api";
 import { getHuntingProgress, type HuntingPhaseId, type HuntingPhaseStatus } from "@/lib/hunting-progress";
 import { cn } from "@/lib/utils";
 
@@ -31,15 +32,18 @@ export function HuntingProgress({
   onPhaseSelect: (phase: HuntingPhaseId) => void;
   resultTabsId: string;
 }) {
+  const t = useTranslations("hunting.progress");
+  const statusLabel = useHuntingStatusLabel();
   const phases = getHuntingProgress(run);
-  const summary = loading ? "실행 불러오는 중" : huntingStatusLabel(run?.status ?? "새 헌팅 준비");
+  const idle = run ? statusLabel(run.status) : t("ready");
+  const summary = loading ? t("loadingRun") : idle;
   return (
     <section
-      aria-label="4개 엔진 진행 상태"
+      aria-label={t("ariaLabel")}
       className="sticky top-12 z-20 space-y-3 rounded-xl border bg-background/95 p-3 shadow-sm backdrop-blur-sm md:p-4"
     >
       <div className="flex items-center justify-between gap-3 text-xs">
-        <h2 className="font-semibold text-sm">엔진 진행 상태</h2>
+        <h2 className="font-semibold text-sm">{t("title")}</h2>
         <p role="status" className="text-muted-foreground">
           {summary}
         </p>
@@ -48,13 +52,15 @@ export function HuntingProgress({
         {phases.map((phase, index) => {
           const status = loading ? "pending" : phase.status;
           const Icon = PHASE_ICONS[status];
+          const state = loading ? t("loading") : t(`state.${phase.statusKey}`);
+          const name = t(`phase.${phase.id}.label`);
           return (
             <li key={phase.id} className="min-w-0">
               <button
                 type="button"
                 disabled={!run || loading}
                 onClick={() => onPhaseSelect(phase.id)}
-                aria-label={`${phase.label}: ${loading ? "불러오는 중" : phase.statusLabel}. 결과 탭 열기`}
+                aria-label={t("phaseAria", { phase: name, status: state })}
                 aria-current={status === "running" ? "step" : undefined}
                 aria-pressed={!!run && activePhase === phase.id}
                 aria-controls={run ? resultTabsId : undefined}
@@ -71,7 +77,7 @@ export function HuntingProgress({
               >
                 <span className="flex flex-wrap items-center gap-1.5 font-medium text-[11px] md:text-sm">
                   <span className="hidden text-muted-foreground md:inline">0{index + 1}</span>
-                  {phase.label}
+                  {name}
                 </span>
                 <span className="flex flex-wrap items-center gap-1 text-[11px] md:text-xs">
                   <Icon
@@ -81,7 +87,7 @@ export function HuntingProgress({
                       status === "running" && "animate-spin motion-reduce:animate-none",
                     )}
                   />
-                  <span>{loading ? "불러오는 중" : phase.statusLabel}</span>
+                  <span>{state}</span>
                   {status === "running" ? (
                     <span
                       aria-hidden="true"
@@ -92,7 +98,9 @@ export function HuntingProgress({
                     </span>
                   ) : null}
                 </span>
-                <span className="hidden text-muted-foreground text-xs lg:block">{phase.description}</span>
+                <span className="hidden text-muted-foreground text-xs lg:block">
+                  {t(`phase.${phase.id}.description`)}
+                </span>
               </button>
             </li>
           );

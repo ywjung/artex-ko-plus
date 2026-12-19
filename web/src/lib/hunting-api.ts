@@ -197,20 +197,20 @@ export function huntingRunActive(status: string) {
   return ["queued", "running", "researching", "designing", "investigating", "verifying"].includes(status);
 }
 
-const STATUS_LABELS: Record<string, string> = {
-  queued: "대기 중",
-  running: "실행 중",
-  researching: "자료 조사 중",
-  designing: "공격 가설·탐지 질문 설계 중",
-  investigating: "연결 로그 근거 조사 중",
-  verifying: "근거 검증 중",
-  completed: "조사 실행 완료",
-  insufficient_data: "자료 부족",
-  budget_exhausted: "실행 한도 도달",
-  cancelled: "사용자 중지",
-  interrupted: "실행 중단",
-  model_error: "모델 연결 오류",
-  failed: "실행 실패",
-};
-
-export const huntingStatusLabel = (status: string) => STATUS_LABELS[status] ?? status;
+// Run states that have a translated name (messages: hunting.status.*). A state
+// this build does not know is shown as received.
+export const HUNTING_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "queued",
+  "running",
+  "researching",
+  "designing",
+  "investigating",
+  "verifying",
+  "completed",
+  "insufficient_data",
+  "budget_exhausted",
+  "cancelled",
+  "interrupted",
+  "model_error",
+  "failed",
+]);

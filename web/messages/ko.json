@@ -5253,6 +5253,60 @@
         "waiting": "실행 기록을 기다리고 있습니다.",
         "empty": "보존된 실행 기록이 없습니다."
       }
+    },
+    "status": {
+      "queued": "대기 중",
+      "running": "실행 중",
+      "researching": "자료 조사 중",
+      "designing": "공격 가설·탐지 질문 설계 중",
+      "investigating": "연결 로그 근거 조사 중",
+      "verifying": "근거 검증 중",
+      "completed": "조사 실행 완료",
+      "insufficient_data": "자료 부족",
+      "budget_exhausted": "실행 한도 도달",
+      "cancelled": "사용자 중지",
+      "interrupted": "실행 중단",
+      "model_error": "모델 연결 오류",
+      "failed": "실행 실패"
+    },
+    "progress": {
+      "title": "엔진 진행 상태",
+      "ariaLabel": "4개 엔진 진행 상태",
+      "loadingRun": "실행 불러오는 중",
+      "loading": "불러오는 중",
+      "ready": "새 헌팅 준비",
+      "phaseAria": "{phase}: {status}. 결과 탭 열기",
+      "phase": {
+        "research": {
+          "label": "리서치",
+          "description": "공개 자료와 출처 조사"
+        },
+        "design": {
+          "label": "시나리오",
+          "description": "공격 가설·탐지 질문 설계"
+        },
+        "investigation": {
+          "label": "로그 헌팅",
+          "description": "허용 로그의 자율 조사"
+        },
+        "verification": {
+          "label": "근거 판정",
+          "description": "원문 검증과 남은 확인"
+        }
+      },
+      "state": {
+        "idle": "시작 전",
+        "pending": "대기",
+        "running": "진행 중",
+        "completed": "완료",
+        "insufficient_data": "자료 부족",
+        "failed": "실패",
+        "cancelled": "중지",
+        "interrupted": "중단",
+        "partial_verification": "부분 판정",
+        "budget_exhausted": "한도 도달",
+        "model_error": "모델 오류"
+      }
     }
   }
 }

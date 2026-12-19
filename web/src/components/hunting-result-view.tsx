@@ -10,13 +10,13 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useHuntingStatusLabel } from "@/hooks/use-hunting-status-label";
 import {
   type HuntingEvent,
   type HuntingResearchSource,
   type HuntingResult,
   type HuntingRun,
   huntingRunActive,
-  huntingStatusLabel,
 } from "@/lib/hunting-api";
 import { HUNTING_PHASES, type HuntingPhaseId } from "@/lib/hunting-progress";
 import type { InvestigationCollection, InvestigationEvent } from "@/lib/investigation-api";
@@ -228,6 +228,8 @@ export function HuntingResultView({
   tabsId: string;
 }) {
   const t = useTranslations("hunting.result");
+  const tp = useTranslations("hunting.progress");
+  const statusLabel = useHuntingStatusLabel();
   const result = run.result;
   const events = React.useMemo(() => normalizedEvents(run, t), [run, t]);
   const research = result?.research ?? latestSnapshot<HuntingResult["research"]>(events, "research_completed");
@@ -284,7 +286,7 @@ export function HuntingResultView({
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="min-w-0 max-w-full break-words font-semibold text-sm">{run.request.term}</h2>
           <Badge aria-live="polite" variant={huntingRunActive(run.status) ? "secondary" : "outline"}>
-            {huntingStatusLabel(run.status)}
+            {statusLabel(run.status)}
           </Badge>
           <span className="text-muted-foreground text-xs">#{run.id}</span>
         </div>
@@ -331,7 +333,7 @@ export function HuntingResultView({
                 data-hunting-phase={phase.id}
                 className="min-w-0 px-1 text-[11px] sm:text-sm"
               >
-                {phase.label}
+                {tp(`phase.${phase.id}.label`)}
               </TabsTrigger>
             ))}
           </TabsList>

@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useHuntingStatusLabel } from "@/hooks/use-hunting-status-label";
 import { HttpError } from "@/lib/api";
 import {
   type HuntingRequest,
@@ -32,7 +33,6 @@ import {
   type HuntingTrendReport,
   huntingApi,
   huntingRunActive,
-  huntingStatusLabel,
 } from "@/lib/hunting-api";
 import type { HuntingPhaseId } from "@/lib/hunting-progress";
 import { DEFAULT_INVESTIGATION_MAPPING, type InvestigationMapping } from "@/lib/investigation-api";
@@ -85,6 +85,7 @@ function updateRunQuery(id: string) {
 
 export default function HuntingPage() {
   const t = useTranslations("hunting.page");
+  const huntingStatusLabel = useHuntingStatusLabel();
   const fieldId = React.useId();
   const [sources, setSources] = React.useState<SecuritySource[]>([]);
   const [runs, setRuns] = React.useState<HuntingRunSummary[]>([]);

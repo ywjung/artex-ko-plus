@@ -30,7 +30,7 @@ test("live persisted completion and started events advance exactly the active ph
   assert.deepEqual(states(run("running")), ["running", "pending", "pending", "pending"]);
 });
 
-test("direct stored evidence collections and hunting aliases identify Splunk work", () => {
+test("direct stored evidence collections and hunting aliases identify log hunting work", () => {
   const current = run("running", {
     events: [storedEvent("hunting", "stage_started"), { kind: "evidence_collection", payload: { collection: {} } }],
   });
@@ -59,7 +59,7 @@ test("exported flat engine events and investigate/verify aliases are supported",
 test("a final data gap is not displayed as four green completed phases", () => {
   const current = run("insufficient_data", { result: { stage: "verification", events: [] } });
   assert.deepEqual(states(current), ["completed", "completed", "completed", "insufficient_data"]);
-  assert.equal(getHuntingProgress(current)[3].statusLabel, "자료 부족");
+  assert.equal(getHuntingProgress(current)[3].statusKey, "insufficient_data");
   assert.deepEqual(states(run("completed", { result: { stage: "verification", events: [] } })), [
     "completed",
     "completed",
@@ -70,15 +70,15 @@ test("a final data gap is not displayed as four green completed phases", () => {
 
 test("failure stops only the reached phase and leaves subsequent phases pending", () => {
   for (const [terminal, expected, label] of [
-    ["failed", "failed", "실패"],
-    ["model_error", "failed", "모델 오류"],
-    ["cancelled", "cancelled", "중지"],
-    ["budget_exhausted", "interrupted", "한도 도달"],
-    ["interrupted", "interrupted", "중단"],
+    ["failed", "failed", "failed"],
+    ["model_error", "failed", "model_error"],
+    ["cancelled", "cancelled", "cancelled"],
+    ["budget_exhausted", "interrupted", "budget_exhausted"],
+    ["interrupted", "interrupted", "interrupted"],
   ]) {
     const current = run(terminal, { events: [storedEvent("design")] });
     assert.deepEqual(states(current), ["completed", expected, "pending", "pending"], terminal);
-    assert.equal(getHuntingProgress(current)[1].statusLabel, label, terminal);
+    assert.equal(getHuntingProgress(current)[1].statusKey, label, terminal);
   }
 });
 
@@ -102,7 +102,7 @@ test("best-effort partial verification does not imply investigation or final pha
     assert.equal(progress[1].status, "completed", terminal);
     assert.ok(["failed", "cancelled", "interrupted"].includes(progress[2].status), terminal);
     assert.equal(progress[3].status, "pending", terminal);
-    assert.equal(progress[3].statusLabel, "부분 판정", terminal);
+    assert.equal(progress[3].statusKey, "partial_verification", terminal);
   }
 });
 

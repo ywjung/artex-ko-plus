@@ -20,11 +20,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useHuntingStatusLabel } from "@/hooks/use-hunting-status-label";
 import { type AegisOverview, aegisApi } from "@/lib/defensive-api";
-import { type HuntingRunSummary, huntingApi, huntingRunActive, huntingStatusLabel } from "@/lib/hunting-api";
+import { type HuntingRunSummary, huntingApi, huntingRunActive } from "@/lib/hunting-api";
 
 export default function DashboardPage() {
   const t = useTranslations("Aegis");
+  const huntingStatusLabel = useHuntingStatusLabel();
   const [data, setData] = React.useState<AegisOverview | null>(null);
   const [hunts, setHunts] = React.useState<HuntingRunSummary[] | null>(null);
   const [historyTruncated, setHistoryTruncated] = React.useState(false);

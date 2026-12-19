@@ -5253,6 +5253,60 @@
         "waiting": "正在等待执行记录。",
         "empty": "没有已保存的执行记录。"
       }
+    },
+    "status": {
+      "queued": "排队中",
+      "running": "执行中",
+      "researching": "资料调研中",
+      "designing": "设计攻击假设与检测问题中",
+      "investigating": "日志连接证据调查中",
+      "verifying": "证据验证中",
+      "completed": "调查执行完成",
+      "insufficient_data": "数据不足",
+      "budget_exhausted": "达到执行上限",
+      "cancelled": "用户停止",
+      "interrupted": "执行中断",
+      "model_error": "模型连接错误",
+      "failed": "执行失败"
+    },
+    "progress": {
+      "title": "引擎进度",
+      "ariaLabel": "4 个引擎的进度",
+      "loadingRun": "正在加载执行",
+      "loading": "加载中",
+      "ready": "准备新建狩猎",
+      "phaseAria": "{phase}：{status}。打开结果标签页",
+      "phase": {
+        "research": {
+          "label": "调研",
+          "description": "调查公开资料与来源"
+        },
+        "design": {
+          "label": "场景",
+          "description": "设计攻击假设与检测问题"
+        },
+        "investigation": {
+          "label": "日志狩猎",
+          "description": "对已授权日志的自主调查"
+        },
+        "verification": {
+          "label": "证据判定",
+          "description": "原文验证与待确认事项"
+        }
+      },
+      "state": {
+        "idle": "未开始",
+        "pending": "等待",
+        "running": "进行中",
+        "completed": "完成",
+        "insufficient_data": "数据不足",
+        "failed": "失败",
+        "cancelled": "已停止",
+        "interrupted": "已中断",
+        "partial_verification": "部分判定",
+        "budget_exhausted": "达到上限",
+        "model_error": "模型错误"
+      }
     }
   }
 }

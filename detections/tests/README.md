@@ -12,6 +12,10 @@ Reproducible regression tests that prove the rules under [`../`](../) actually f
 important, stay silent on benign traffic. A detection rule you cannot run is a claim; these tests turn the
 claims in the rule files and the defense guide into something a reviewer can re-run from source.
 
+> This distribution does not ship the CI workflow (`.github/workflows/detections.yml`) or the pre-commit
+> configuration (`.pre-commit-config.yaml`). Where the text below mentions CI or pre-commit, it describes the
+> upstream repository; here, run the same suites directly with [`run-all.sh`](run-all.sh).
+
 No binary packet capture is committed. The capture is **synthesized deterministically on every run** and
 removed afterwards, so the test ships as readable source, not as an opaque fixture, and never bloats the
 repository.
@@ -23,7 +27,7 @@ have to invoke the eight `run.sh` scripts by hand. Each suite runs to completion
 the script prints a one-line PASS/FAIL summary per suite at the end, and it exits non-zero if any suite failed.
 
 Before the suites, it runs a harness self-check ([`check-harness-sync.sh`](check-harness-sync.sh)) that fails
-the run if this suite list, the per-suite steps in [CI](../../.github/workflows/detections.yml), and the suite
+the run if this suite list, the per-suite steps in CI, and the suite
 directories on disk ever name different suites or a different order. That is the one gap the eight suites
 cannot see on their own: a suite wired into only one of the three (a new CI step with no `run-all.sh` entry, or
 a directory never added to either) would otherwise pass every per-suite test while a green local `run-all.sh`
@@ -58,7 +62,7 @@ RESULT: PASS
 ```
 
 Because it exits non-zero on any failure, it drops straight into a pre-commit hook. A ready-to-use example
-lives in [`.pre-commit-config.yaml`](../../.pre-commit-config.yaml) at the repository root: install it with
+lives in `.pre-commit-config.yaml` at the repository root: install it with
 `pip install pre-commit && pre-commit install`, and the runner then fires on commits that touch the detection
 rules or the upstream source files they pin — the same scope as CI. The image and version overrides the
 individual suites honour (`PYTHON_IMAGE`, `SIGMA_CLI_VERSION`, `SIGMAHQ_VALIDATORS_VERSION`, `SURICATA_IMAGE`)
@@ -375,8 +379,8 @@ each indicator, bidirectionally:
   published CSV cannot silently drift from the source it claims to come from, in either direction.
 - **Both gates fire on each pinned source** — every upstream source the test reads is covered by the two
   gates that run it: the CI workflow's `push` and `pull_request` paths filter
-  ([`.github/workflows/detections.yml`](../../.github/workflows/detections.yml)) and the local pre-commit
-  hook's `files` regex ([`.pre-commit-config.yaml`](../../.pre-commit-config.yaml)). The required set is
+  (`.github/workflows/detections.yml`) and the local pre-commit
+  hook's `files` regex (`.pre-commit-config.yaml`). The required set is
   derived from the indicators themselves, so pinning a new source (as the `cmd/artex/main.go` ports once were)
   without wiring it into *both* gates fails here — otherwise a change touching only that source skips the test
   on whichever gate omits it: on CI it passes the merge gate green, on the hook it is never caught locally
@@ -456,7 +460,7 @@ deterministically, assert engine-version-independent properties exactly (and sof
 recorded reference), and avoid any content that reads as attack guidance. See
 `../../CONTRIBUTING.en.md` and the rule indexes in [`../README.md`](../README.md).
 
-All eight suites run in CI (see [`../../.github/workflows/detections.yml`](../../.github/workflows/detections.yml))
+All eight suites run in CI (see `../../.github/workflows/detections.yml`)
 on every push or pull request that touches `detections/` — and the indicator test also runs when the upstream
 source files it pins (`enrich/`, `selfupdate/`, `guard/`, `db/`, `cmd/artex/main.go`) change — so a rule
 change that drops an indicator, drifts from the ATT&CK layer, stops converting on a documented backend,

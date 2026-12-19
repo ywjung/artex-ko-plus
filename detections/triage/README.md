@@ -107,7 +107,7 @@ The `--self-test` builds a synthetic host — a data directory with a planted CA
 log containing each marker; a port listing; and a captured process-environment dump — and asserts every
 check fires on it, then asserts a clean host, a benign log, and a corporate-proxy process produce **zero**
 findings (no false positives). It is wired into the
-[`detections` CI workflow](../../.github/workflows/detections.yml) and re-run by
+`detections` CI workflow and re-run by
 [`detections/tests/run-all.sh`](../tests/run-all.sh), so a change that breaks a check, or that drifts an
 indicator away from the source string it greps for, fails the merge gate. A detection you cannot run is
 only a claim.

@@ -11,7 +11,7 @@ COPY docs/ ../docs/
 FROM web-source AS web-build
 RUN npm run build:static
 
-FROM golang:1.26.3-bookworm AS go-source
+FROM golang:1.26.12-bookworm AS go-source
 WORKDIR /src
 ENV CGO_ENABLED=0 GOMAXPROCS=4
 COPY go.mod go.sum ./

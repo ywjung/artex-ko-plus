@@ -1,5 +1,6 @@
 #!/bin/sh
 # 로컬 실습용 OpenSearch 를 띄우고 ARTEX 「로그 연결 → OpenSearch」로 바로 시험할 수 있게 준비한다.
+# 로그를 눈으로 보는 OpenSearch Dashboards(http://127.0.0.1:5602)도 함께 띄운다.
 # 여러 번 실행해도 안전하다: 비밀번호와 데이터는 유지하고, 샘플 로그만 현재 시각 기준으로 다시 만든다.
 # local-start.sh 로 앱 컨테이너가 다시 만들어지면 네트워크 연결이 풀리므로 이 스크립트를 다시 실행한다.
 # 정지: docker compose --env-file .local-runtime/practice-opensearch/compose.env \
@@ -31,14 +32,30 @@ if [ ! -s "$env_file" ]; then
   fi
   printf 'PRACTICE_OS_ADMIN_PASSWORD=%s\nPRACTICE_OS_WRITER_PASSWORD=%s\n' "$(secret)" "$(secret)" > "$env_file"
 fi
+grep -q '^PRACTICE_OS_DASHBOARDS_PASSWORD=' "$env_file" ||
+  printf 'PRACTICE_OS_DASHBOARDS_PASSWORD=%s\n' "$(secret)" >> "$env_file"
 [ -s "$secrets/reader.password" ] || secret > "$secrets/reader.password"
 chmod 600 "$env_file" "$secrets/reader.password"
 
 compose config --quiet
 compose up -d --wait --wait-timeout 240 practice-opensearch
 compose exec -T practice-opensearch cat /usr/share/opensearch/config/esnode.pem > "$secrets/esnode.pem"
+compose exec -T practice-opensearch cat /usr/share/opensearch/config/root-ca.pem > "$secrets/root-ca.pem"
+chmod 644 "$secrets/root-ca.pem" # 공개 데모 CA. Dashboards 컨테이너(uid 1000)가 읽는다.
 python3 -I scripts/practice-opensearch-setup.py --secrets "$secrets"
 compose up -d practice-log-shipper
+
+# Dashboards 서버 계정 kibanaserver 는 데모 기본 비밀번호를 가진 예약 계정이라 관리자 API 로는
+# 바꿀 수 없다. 노드 안에서 데모 슈퍼 관리자 인증서로 바꾼다(비밀번호는 표준 입력으로만 넘긴다).
+dash_password=$(sed -n 's/^PRACTICE_OS_DASHBOARDS_PASSWORD=//p' "$env_file")
+printf '{"password":"%s","description":"실습 Dashboards 서버 계정"}' "$dash_password" |
+  compose exec -T practice-opensearch curl -sS --fail -o /dev/null -X PUT \
+    --cacert config/root-ca.pem --cert config/kirk.pem --key config/kirk-key.pem \
+    -H 'Content-Type: application/json' --data-binary @- \
+    https://localhost:9200/_plugins/_security/api/internalusers/kibanaserver
+unset dash_password
+compose up -d --wait --wait-timeout 300 practice-dashboards
+python3 -I scripts/practice-opensearch-setup.py --secrets "$secrets" --step dashboards
 
 if [ "$(docker inspect --format '{{.State.Running}}' "$app" 2>/dev/null || true)" != true ]; then
   printf '\n%s 가 실행 중이 아닙니다. ./scripts/local-start.sh 후 이 스크립트를 다시 실행하세요.\n' "$app" >&2
@@ -52,4 +69,5 @@ if [ "$status" != 401 ]; then
 fi
 printf '\nARTEX 앱 → https://practice-opensearch:9200 연결 확인 완료\n'
 printf '호스트에서 직접 확인: https://127.0.0.1:9201 (연결 정보: %s/connection.txt)\n' "$secrets"
+printf 'Dashboards: http://127.0.0.1:5602  계정 admin, 비밀번호: sed -n %s %s\n' "'s/^PRACTICE_OS_ADMIN_PASSWORD=//p'" "$env_file"
 printf '실제 공격 로그까지 쌓으려면 ./scripts/practice-logs-start.sh 로 감사 프록시 경로를 켜세요.\n'

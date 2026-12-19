@@ -174,13 +174,47 @@ def reseed(node):
     return len(lines) // 2
 
 
+INDEX_PATTERNS = (
+    ("practice-juice-shop", "practice-juice-shop-*"),
+    ("practice-sample-web", SAMPLE_INDEX),
+)
+
+
+def dashboards(host, port, password):
+    """Index patterns for Discover; reapplied on every run (overwrite)."""
+    auth = "Basic " + base64.b64encode(f"admin:{password}".encode()).decode()
+
+    def call(method, path, body):
+        conn = http.client.HTTPConnection(host, port, timeout=60)
+        try:
+            conn.request(method, path, body=json.dumps(body).encode("utf-8"), headers={
+                "Authorization": auth, "Content-Type": "application/json", "osd-xsrf": "true"})
+            res = conn.getresponse()
+            raw = res.read()
+        finally:
+            conn.close()
+        if res.status not in (200, 201):
+            sys.exit(f"Dashboards {method} {path} 실패: HTTP {res.status} {raw[:400].decode(errors='replace')}")
+
+    for object_id, title in INDEX_PATTERNS:
+        call("POST", f"/api/saved_objects/index-pattern/{object_id}?overwrite=true",
+             {"attributes": {"title": title, "timeFieldName": "@timestamp"}})
+    call("POST", "/api/opensearch-dashboards/settings", {"changes": {"defaultIndex": INDEX_PATTERNS[0][0]}})
+    print("Dashboards 인덱스 패턴: " + ", ".join(title for _, title in INDEX_PATTERNS))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--secrets", required=True, type=Path)
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", default=9201, type=int)
+    p.add_argument("--dashboards-port", default=5602, type=int)
+    p.add_argument("--step", choices=("cluster", "dashboards"), default="cluster")
     a = p.parse_args()
     env = env_file(a.secrets / "compose.env")
+    if a.step == "dashboards":
+        dashboards(a.host, a.dashboards_port, env["PRACTICE_OS_ADMIN_PASSWORD"])
+        return
     reader_password = (a.secrets / "reader.password").read_text().strip()
     pem = (a.secrets / "esnode.pem").read_text()
     pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()

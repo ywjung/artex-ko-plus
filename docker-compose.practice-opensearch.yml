@@ -49,6 +49,32 @@ services:
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
 
+  # 실습 로그를 눈으로 확인하는 OpenSearch Dashboards. http://127.0.0.1:5602 (5601 은 다른 실습
+  # 스택이 쓸 수 있다). admin 으로 로그인한다. 노드 인증서는 데모 루트 CA 로 검증한다.
+  practice-dashboards:
+    image: opensearchproject/opensearch-dashboards:2.19.7@sha256:d43c49f52add7f687e4b079c5caa8d9e95cc52682a089f9ea875bab2d8fd3a12
+    environment:
+      # Dashboards 서버 계정(kibanaserver)의 비밀번호. 시작 스크립트가 데모 기본값에서 바꾼다.
+      OPENSEARCH_PASSWORD: ${PRACTICE_OS_DASHBOARDS_PASSWORD:?Run ./scripts/practice-opensearch-start.sh first}
+    ports: ["127.0.0.1:5602:5601"]
+    volumes:
+      - ./lab/practice-opensearch/dashboards.yml:/usr/share/opensearch-dashboards/config/opensearch_dashboards.yml:ro
+      - ./.local-runtime/practice-opensearch/root-ca.pem:/usr/share/opensearch-dashboards/config/practice-root-ca.pem:ro
+    depends_on:
+      practice-opensearch:
+        condition: service_healthy
+    mem_limit: 1g
+    cpus: 1
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      # 503 = 아직 기동 중. 200·401·302 면 로그인 화면을 줄 수 있는 상태.
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5601/api/status | grep -qE '^(200|302|401)$'"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
 volumes:
   practice-os-data:
   practice-os-shipper-state:

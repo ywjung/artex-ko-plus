@@ -1,0 +1,15 @@
+# 실습용 OpenSearch Dashboards 설정 (docker-compose.practice-opensearch.yml 의 practice-dashboards).
+# 서버 계정 비밀번호는 환경 변수 OPENSEARCH_PASSWORD 로 받는다(이 파일에 두지 않는다).
+server.host: "0.0.0.0"
+server.name: practice-opensearch-dashboards
+opensearch.hosts: [https://practice-opensearch:9200]
+opensearch.username: kibanaserver
+# 데모 노드 인증서는 호스트 이름이 practice-opensearch 가 아니므로 CA 서명만 검증한다.
+opensearch.ssl.verificationMode: certificate
+opensearch.ssl.certificateAuthorities: [/usr/share/opensearch-dashboards/config/practice-root-ca.pem]
+opensearch.requestHeadersAllowlist: [authorization, securitytenant]
+# 실습에서는 테넌트 선택 없이 공용 저장 객체(인덱스 패턴)를 바로 쓰도록 멀티 테넌시를 끈다.
+opensearch_security.multitenancy.enabled: false
+opensearch_security.readonly_mode.roles: [kibana_read_only]
+# 127.0.0.1 의 http 로만 연다.
+opensearch_security.cookie.secure: false

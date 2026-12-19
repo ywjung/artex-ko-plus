@@ -37,7 +37,7 @@ export default function SetupPage() {
       setError(t("setup.errorMismatch"));
       return;
     }
-    if (password.length < 8) {
+    if (Array.from(password).length < 8) {
       setError(t("setup.errorTooShort"));
       return;
     }

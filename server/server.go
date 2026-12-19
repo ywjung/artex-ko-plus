@@ -218,6 +218,9 @@ type Server struct {
 
 	// loginLimit 은 주소별 로그인 실패 기록이다(login_limit.go).
 	loginLimit loginLimiter
+
+	// tokenGen 은 지금 통하는 token 세대다(auth_sessions.go).
+	tokenGen tokenGeneration
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -888,6 +891,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/init", s.authInit)
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
 	mux.HandleFunc("POST /api/auth/change-password", s.authChangePassword)
+	mux.HandleFunc("POST /api/auth/logout-all", s.authLogoutAll)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/stats", s.stats)

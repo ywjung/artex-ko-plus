@@ -155,5 +155,7 @@ func (s *Server) loginRejected(w http.ResponseWriter, key string) {
 		writeLoginLocked(w, wait)
 		return
 	}
+	// 입력한 사용자 이름은 남기지 않는다. 이름 칸에 비밀번호를 잘못 넣는 일이 있다.
+	log.Printf("[auth] 로그인 실패 (%s)", key)
 	writeErr(w, 401, authErrBadCredential)
 }

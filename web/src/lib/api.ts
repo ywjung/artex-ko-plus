@@ -134,7 +134,9 @@ export async function http<T>(path: string, init?: RequestInit, responseType: "j
       ...(init?.headers as Record<string, string> | undefined),
     },
   });
-  if (r.status === 401) {
+  // 로그인·비밀번호 변경이 돌려주는 401 은 "입력이 틀렸다"는 뜻이다. 로그인 화면으로 보내면 안내가
+  // 뜨기도 전에 화면이 새로 그려지고, 비밀번호 변경에서는 멀쩡한 로그인이 지워진다.
+  if (r.status === 401 && !path.startsWith("/auth/")) {
     if (typeof window !== "undefined") {
       localStorage.removeItem("artex_token");
       document.cookie = "artex_token=; path=/; max-age=0";
@@ -254,7 +256,11 @@ export const api = {
   login: (username: string, password: string) => post<{ token: string }>("/auth/login", { username, password }),
   initPassword: (password: string) => post<{ token: string }>("/auth/init", { password }),
   changePassword: (oldPassword: string, newPassword: string) =>
-    post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
+    post<{ ok: boolean; token?: string; sessions_revoked?: boolean }>("/auth/change-password", {
+      old_password: oldPassword,
+      new_password: newPassword,
+    }),
+  logoutAll: () => post<{ ok: boolean }>("/auth/logout-all", {}),
 
   // ---- tasks ----
   tasks: () =>

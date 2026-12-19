@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { Check, KeyRound, LogOut } from "lucide-react";
+import { Check, KeyRound, LogOut, MonitorX } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -13,10 +13,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { auth } from "@/lib/auth";
 import { cn, getInitials } from "@/lib/utils";
 
 import { ChangePasswordDialog } from "./change-password-dialog";
+import { useLogout } from "./use-logout";
 
 export function AccountSwitcher({
   users,
@@ -33,10 +33,7 @@ export function AccountSwitcher({
   const [activeUser, setActiveUser] = useState(users[0]);
   const [pwOpen, setPwOpen] = useState(false);
 
-  function handleLogout() {
-    auth.clearToken();
-    window.location.href = "/login";
-  }
+  const { logout, logoutAll } = useLogout();
 
   if (!activeUser) {
     return null;
@@ -84,7 +81,11 @@ export function AccountSwitcher({
             <KeyRound />
             {t("changePassword")}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={handleLogout} className="text-destructive focus:text-destructive">
+          <DropdownMenuItem onClick={logoutAll}>
+            <MonitorX />
+            {t("logoutAll")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={logout} className="text-destructive focus:text-destructive">
             <LogOut />
             {t("logout")}
           </DropdownMenuItem>

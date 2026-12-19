@@ -40,6 +40,8 @@ const (
 	authErrCurrentPasswordWrong = "현재 비밀번호가 올바르지 않습니다"
 	authErrBadCredential        = "사용자 이름 또는 비밀번호가 올바르지 않습니다"
 	authErrTooManyAttemptsFmt   = "로그인 실패가 이어져 잠시 막았습니다. %s 뒤에 다시 시도해 주세요"
+	authErrPasswordTooShortFmt  = "비밀번호는 %d자 이상이어야 합니다"
+	authErrPasswordTooLongFmt   = "비밀번호가 너무 깁니다. %d바이트 이하로 입력해 주세요"
 )
 
 // loadOrCreateJWTKey reads the 32-byte signing key from keyDir/jwt.key. keyDir is
@@ -81,23 +83,45 @@ func loadOrCreateJWTKey(keyDir, dataDir string) ([]byte, error) {
 }
 
 // signJWT issues a 7-day HS256 token for user ARTEX.
-func signJWT(key []byte) (string, error) {
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
-		Subject:   "ARTEX",
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
-		IssuedAt:  jwt.NewNumericDate(time.Now()),
+func signJWT(key []byte) (string, error) { return signJWTVersion(key, 0) }
+
+// tokenClaims 의 Ver 은 token 을 발급할 때의 세대 번호다(auth_sessions.go). 세대를 올리면 그 전에
+// 발급된 token 은 서명과 기한이 멀쩡해도 통하지 않는다.
+type tokenClaims struct {
+	jwt.RegisteredClaims
+	Ver int64 `json:"ver,omitempty"`
+}
+
+func signJWTVersion(key []byte, ver int64) (string, error) {
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, tokenClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   "ARTEX",
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+		},
+		Ver: ver,
 	}).SignedString(key)
 }
 
 // verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
+// It does not look at the token generation; use Server.validToken for requests.
 func verifyJWT(tokenStr string, key []byte) bool {
-	t, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
+	_, ok := parseJWT(tokenStr, key)
+	return ok
+}
+
+func parseJWT(tokenStr string, key []byte) (*tokenClaims, bool) {
+	claims := &tokenClaims{}
+	t, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method")
 		}
 		return key, nil
 	})
-	return err == nil && t.Valid
+	if err != nil || !t.Valid {
+		return nil, false
+	}
+	return claims, true
 }
 
 // extractToken reads the JWT from Authorization: Bearer header,
@@ -126,7 +150,7 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			writeErr(w, 401, authErrUnauthorized)
 			return
 		}
-		if !verifyJWT(tok, s.jwtKey) {
+		if !s.validToken(tok) {
 			writeErr(w, 401, authErrTokenInvalid)
 			return
 		}
@@ -162,6 +186,10 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, authErrPasswordEmpty)
 		return
 	}
+	if msg := passwordPolicyError(req.Password); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		writeErr(w, 500, authErrPasswordHash)
@@ -171,7 +199,8 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, authErrSaveFailedPrefix+err.Error())
 		return
 	}
-	tok, err := signJWT(s.jwtKey)
+	log.Printf("[auth] 관리자 비밀번호를 처음 설정했습니다 (%s)", loginClientKey(r))
+	tok, err := s.issueToken()
 	if err != nil {
 		writeErr(w, 500, authErrTokenGen)
 		return
@@ -182,13 +211,22 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 // POST /api/auth/change-password — changes the admin password. Requires a valid
 // token (this route is under /api/auth/* which requireAuth exempts, so the token
 // is validated here) AND the current password.
+//
+// 바꾸고 나면 그 전에 발급된 token 은 모두 못 쓰게 된다. 바꾼 사람이 로그아웃되지 않도록 새 token 을
+// 응답에 담아 준다.
 func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
 		return
 	}
-	if !verifyJWT(extractToken(r), s.jwtKey) {
+	if !s.validToken(extractToken(r)) {
 		writeErr(w, 401, authErrUnauthorized)
+		return
+	}
+	// 현재 비밀번호를 틀리는 것도 로그인 실패와 같이 센다. 훔친 token 으로 비밀번호를 대입하지 못하게 한다.
+	client := loginClientKey(r)
+	if wait := s.loginLimit.retryAfter(client); wait > 0 {
+		writeLoginLocked(w, wait)
 		return
 	}
 	var req struct {
@@ -203,15 +241,26 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, authErrNewPasswordEmpty)
 		return
 	}
+	if msg := passwordPolicyError(req.NewPassword); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	hash, ok, _ := pg.GetSetting(authPassKey)
 	if !ok || hash == "" {
 		writeErr(w, 403, authErrPasswordNotInit)
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.OldPassword)); err != nil {
+		if wait := s.loginLimit.fail(client); wait > 0 {
+			log.Printf("[auth] 현재 비밀번호 확인 실패가 이어져 %s 의 시도를 %s 동안 막습니다", client, loginWaitText(wait))
+			writeLoginLocked(w, wait)
+			return
+		}
+		log.Printf("[auth] 비밀번호 변경 실패: 현재 비밀번호가 틀렸습니다 (%s)", client)
 		writeErr(w, 401, authErrCurrentPasswordWrong)
 		return
 	}
+	s.loginLimit.succeed(client)
 	newHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
 	if err != nil {
 		writeErr(w, 500, authErrPasswordHash)
@@ -221,6 +270,35 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, authErrSaveFailedPrefix+err.Error())
 		return
 	}
+	log.Printf("[auth] 비밀번호를 바꿨습니다 (%s)", client)
+	out := map[string]any{"ok": true}
+	// 비밀번호는 이미 바뀌었다. 예전 token 을 끊지 못했으면 그 사실을 알려 다시 시도하게 한다.
+	if err := s.revokeTokens(); err != nil {
+		log.Printf("[auth] 비밀번호는 바꿨지만 예전 token 을 끊지 못했습니다: %v", err)
+		out["sessions_revoked"] = false
+	} else {
+		out["sessions_revoked"] = true
+		if tok, err := s.issueToken(); err == nil {
+			out["token"] = tok
+		}
+	}
+	writeJSON(w, 200, out)
+}
+
+// POST /api/auth/logout-all — 지금까지 발급된 token 을 모두 못 쓰게 한다. 호출한 쪽도 로그아웃된다.
+func (s *Server) authLogoutAll(w http.ResponseWriter, r *http.Request) {
+	if s.pg(w) == nil {
+		return
+	}
+	if !s.validToken(extractToken(r)) {
+		writeErr(w, 401, authErrUnauthorized)
+		return
+	}
+	if err := s.revokeTokens(); err != nil {
+		writeErr(w, 500, authErrSaveFailedPrefix+err.Error())
+		return
+	}
+	log.Printf("[auth] 모든 기기에서 로그아웃했습니다 (%s)", loginClientKey(r))
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -258,10 +336,11 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.loginLimit.succeed(client)
-	tok, err := signJWT(s.jwtKey)
+	tok, err := s.issueToken()
 	if err != nil {
 		writeErr(w, 500, authErrTokenGen)
 		return
 	}
+	log.Printf("[auth] 로그인 성공 (%s)", client)
 	writeJSON(w, 200, map[string]any{"token": tok})
 }

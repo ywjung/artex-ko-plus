@@ -16,7 +16,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -304,7 +303,6 @@ function OfflineClosedLoopPanel() {
     <div className="flex flex-1 flex-col">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 lg:px-6">
         <div className="flex items-center gap-3">
-          <SidebarTrigger className="-ml-1" />
           <Repeat2Icon className="size-5 text-violet-500" />
           <h1 className="font-semibold">{t("title")}</h1>
           <Badge variant="outline">{t("offlineBadge")}</Badge>

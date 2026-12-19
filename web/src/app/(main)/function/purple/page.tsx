@@ -15,7 +15,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { type PurpleOverview, purpleApi } from "@/lib/purple-api";
@@ -75,7 +74,6 @@ export default function PurplePage() {
     <div className="flex flex-1 flex-col">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 lg:px-6">
         <div className="flex items-center gap-3">
-          <SidebarTrigger className="-ml-1" />
           <ShieldCheckIcon className="size-5 text-violet-500" />
           <h1 className="font-semibold">{t("title")}</h1>
           <Badge variant="outline">PURPLE</Badge>

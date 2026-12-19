@@ -5017,5 +5017,15 @@
       "reference": "참고 자료"
     },
     "screenHelp": "이 화면의 사용법을 새 탭에서 엽니다"
+  },
+  "common": {
+    "toggleSidebar": "사이드바 접기·펼치기",
+    "close": "닫기",
+    "themeCycle": "현재 테마: {mode} · 눌러서 전환",
+    "theme": {
+      "light": "밝게",
+      "dark": "어둡게",
+      "system": "시스템 설정"
+    }
   }
 }

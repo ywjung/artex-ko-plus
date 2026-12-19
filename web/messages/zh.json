@@ -5017,5 +5017,15 @@
       "reference": "参考资料"
     },
     "screenHelp": "在新标签页中打开此页面的用法说明"
+  },
+  "common": {
+    "toggleSidebar": "折叠/展开侧边栏",
+    "close": "关闭",
+    "themeCycle": "当前主题：{mode} · 点击切换",
+    "theme": {
+      "light": "浅色",
+      "dark": "深色",
+      "system": "跟随系统"
+    }
   }
 }

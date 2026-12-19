@@ -165,7 +165,7 @@ export function SearchDialog() {
           <span className="text-xs">⌘</span>J
         </kbd>
       </Button>
-      <CommandDialog open={open} onOpenChange={handleOpenChange}>
+      <CommandDialog open={open} onOpenChange={handleOpenChange} title={t("button")} description={t("placeholder")}>
         <Command>
           <CommandInput placeholder={t("placeholder")} value={query} onValueChange={setQuery} />
           <CommandList>

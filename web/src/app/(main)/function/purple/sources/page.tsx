@@ -25,7 +25,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { HttpError } from "@/lib/api";
@@ -392,7 +391,6 @@ export default function PurpleSourcesPage() {
   return (
     <div className="flex flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b px-4 py-3 lg:px-6">
-        <SidebarTrigger className="-ml-1" />
         <Button asChild variant="ghost" size="sm">
           <Link href="/function/purple">
             <ArrowLeftIcon />

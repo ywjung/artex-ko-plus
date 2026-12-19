@@ -36,8 +36,13 @@ test("the persisted profile format accepts orcarouter without touching other for
   for (const format of ["'openai'", "'anthropic'", "'ollama'", "'bedrock'"]) {
     assert.ok(checks[0].includes(format), `lost existing format ${format}`);
   }
-  assert.match(types, /"orcarouter"/);
-  assert.match(types, /format:\s*"openai" \| "anthropic"/);
+  // The profile format union is wrapped one member per line once it outgrows
+  // the formatter's line width, so compare its members instead of its layout.
+  const union = types.match(/format:\s*((?:\|?\s*"[\w-]+"\s*)+);/)?.[1] ?? "";
+  const members = [...union.matchAll(/"([\w-]+)"/g)].map((member) => member[1]);
+  for (const format of ["openai", "anthropic", "ollama", "bedrock", "orcarouter"]) {
+    assert.ok(members.includes(format), `profile format union lost "${format}": ${members.join(", ")}`);
+  }
 });
 
 test("the UI offers the provider and its own default endpoint/model", () => {

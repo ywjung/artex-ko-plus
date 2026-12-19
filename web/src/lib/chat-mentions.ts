@@ -44,8 +44,7 @@ export function mentionSearch(query: string) {
     }
   }
   const categories = mentionKinds.filter(
-    (item) =>
-      item.label.toLowerCase().startsWith(text) || item.legacy.startsWith(text) || item.alias.startsWith(text),
+    (item) => item.label.toLowerCase().startsWith(text) || item.legacy.startsWith(text) || item.alias.startsWith(text),
   );
   return { kind: "" as const, query: query.trim(), categories };
 }
@@ -71,13 +70,11 @@ export interface SelectedMention {
 // 보이는 분류명은 여기서 영어 kind 로 되돌려 주고, 소비 컴포넌트가 mentionTextarea.kind 로
 // 한국어화한다.
 export function selectedMentions(value: string): SelectedMention[] {
-  return [...value.matchAll(mentionTokenPattern)].map(
-    (match) => ({
-      token: match[0],
-      kind: mentionKinds.find((entry) => entry.label === match[1] || entry.legacy === match[1])?.kind ?? "asset",
-      id: match[2],
-      text: match[3] ?? "",
-      start: match.index,
-    }),
-  );
+  return [...value.matchAll(mentionTokenPattern)].map((match) => ({
+    token: match[0],
+    kind: mentionKinds.find((entry) => entry.label === match[1] || entry.legacy === match[1])?.kind ?? "asset",
+    id: match[2],
+    text: match[3] ?? "",
+    start: match.index,
+  }));
 }

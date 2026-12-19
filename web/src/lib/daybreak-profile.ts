@@ -15,10 +15,6 @@ export function daybreakEditorState(format: string, storedProgram?: string) {
 
 // An off switch must omit access_programs from the API request, rather than
 // silently asking for Blue or explicit Standard treatment.
-export function daybreakRequestProgram(
-  format: string,
-  enabled: boolean,
-  program: string,
-): "" | CyberAccessProgram {
+export function daybreakRequestProgram(format: string, enabled: boolean, program: string): "" | CyberAccessProgram {
   return format === "openai-responses" && enabled && isCyberAccessProgram(program) ? program : "";
 }

@@ -1,7 +1,6 @@
+import { daybreakEditorState, daybreakRequestProgram } from "./daybreak-profile.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-
-import { daybreakEditorState, daybreakRequestProgram } from "./daybreak-profile.ts";
 
 test("new and legacy Responses profiles keep Daybreak off and omit the request field", () => {
   const editor = daybreakEditorState("openai-responses", "");

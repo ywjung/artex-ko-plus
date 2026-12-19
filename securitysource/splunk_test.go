@@ -1,11 +1,13 @@
 package securitysource
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,7 +17,16 @@ import (
 
 func sourceFixture(t *testing.T, h http.HandlerFunc) (Config, Credentials) {
 	t.Helper()
-	s := httptest.NewTLSServer(h)
+	// The connector sends "Connection: close", so net/http does not drain an
+	// unread request body before closing the socket. Closing with unread bytes
+	// makes the kernel send RST, which can discard a large response the client
+	// is still reading. A real search head always consumes the form, so buffer
+	// it here and hand the handler an equivalent replayable body.
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		h(w, r)
+	}))
 	t.Cleanup(s.Close)
 	fp := sha256.Sum256(s.Certificate().Raw)
 	return Config{BaseURL: s.URL, Index: "security", AuditSourcetype: "app:audit", AlertSourcetype: "waf:alert", CorrelationField: "artex_verification_id", ActionField: "action", TLSFingerprint: hex.EncodeToString(fp[:])}, Credentials{Username: "reader", Password: "test-only"}

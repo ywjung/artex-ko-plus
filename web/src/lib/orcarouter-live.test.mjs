@@ -9,15 +9,16 @@
 // run without credentials. The key is read from the environment only and is
 // never printed.
 
+import { filterChatModels, parseCatalog } from "./orcarouter-catalog.ts";
+import { catalogURL, requestCatalog, requestCompletion } from "./orcarouter-client.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { catalogURL, requestCatalog, requestCompletion } from "./orcarouter-client.ts";
-import { filterChatModels, parseCatalog } from "./orcarouter-catalog.ts";
-
 const apiKey = process.env.ORCAROUTER_API_KEY ?? "";
+// node:test reports a string `skip` as the reason; false runs the test.
+const skip = apiKey ? false : "ORCAROUTER_API_KEY is not set";
 
-test("live: the authoritative chat catalog answers through the provider client", async () => {
+test("live: the authoritative chat catalog answers through the provider client", { skip }, async () => {
   assert.ok(apiKey, "ORCAROUTER_API_KEY is not set; live wiring check needs it");
   const payload = await requestCatalog(apiKey);
   const chat = filterChatModels(parseCatalog(payload));
@@ -27,7 +28,7 @@ test("live: the authoritative chat catalog answers through the provider client",
   console.log(`catalog ok: ${chat.length} chat models from api.orcarouter.ai`);
 });
 
-test("live: one chat completion succeeds on the OpenAI wire format", async () => {
+test("live: one chat completion succeeds on the OpenAI wire format", { skip }, async () => {
   assert.ok(apiKey, "ORCAROUTER_API_KEY is not set; live wiring check needs it");
   // Discover first, then call a model the account's own catalog advertises. The
   // recommended cyber models come first because this provider is positioned for
@@ -56,8 +57,5 @@ test("live: one chat completion succeeds on the OpenAI wire format", async () =>
 });
 
 test("live: a rejected key surfaces as a clean error, not a crash", async () => {
-  await assert.rejects(
-    () => requestCatalog("sk-orca-invalid-wiring-check"),
-    /catalog request failed: (401|403)/,
-  );
+  await assert.rejects(() => requestCatalog("sk-orca-invalid-wiring-check"), /catalog request failed: (401|403)/);
 });

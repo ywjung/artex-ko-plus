@@ -1,12 +1,4 @@
-import assert from "node:assert/strict";
-import test from "node:test";
-
 import {
-  ORCAROUTER_API_BASE,
-  ORCAROUTER_DEFAULT_MODEL,
-  ORCAROUTER_DISPLAY_NAME,
-  ORCAROUTER_PROVIDER_ID,
-  ORCAROUTER_SEED_MODELS,
   buildSelectorOptions,
   catalogFromPayload,
   downloadModelsURL,
@@ -14,12 +6,19 @@ import {
   filterChatModels,
   filterMultimodalModels,
   modelsRequestHeaders,
+  ORCAROUTER_API_BASE,
+  ORCAROUTER_DEFAULT_MODEL,
+  ORCAROUTER_DISPLAY_NAME,
+  ORCAROUTER_PROVIDER_ID,
+  ORCAROUTER_SEED_MODELS,
   optionsFromIDs,
   parseCatalog,
   parseCatalogRecord,
   reconcileSelection,
   redactAPIKey,
 } from "./orcarouter-catalog.ts";
+import assert from "node:assert/strict";
+import test from "node:test";
 
 // Realistic catalog records, shaped like GET https://api.orcarouter.ai/v1/models.
 const textOnly = {
@@ -112,17 +111,16 @@ test("catalog parsing keeps vendor/model namespace and drops malformed records",
 
 test("text selector options exclude non-chat models and undeclared capabilities fail closed", () => {
   const ids = filterChatModels(parseCatalog(catalog)).map((model) => model.id);
-  assert.deepEqual(ids, [
-    "deepseek/deepseek-v4-pro",
-    "deepseek/deepseek-v4-flash-vision-exp",
-    "orcarouter/auto",
-  ]);
+  assert.deepEqual(ids, ["deepseek/deepseek-v4-pro", "deepseek/deepseek-v4-flash-vision-exp", "orcarouter/auto"]);
   assert.ok(!ids.includes("vendor/flux-pro"));
   assert.ok(!ids.includes("vendor/video-1"));
   assert.ok(!ids.includes("vendor/jina-reranker"));
   assert.ok(!ids.includes("vendor/text-embedding-3"));
   // A model with no declared endpoint family is not guessed into the list.
-  assert.equal(filterChatModels([{ id: "vendor/mystery", capabilities: { endpointTypes: [], inputModalities: [] } }]).length, 0);
+  assert.equal(
+    filterChatModels([{ id: "vendor/mystery", capabilities: { endpointTypes: [], inputModalities: [] } }]).length,
+    0,
+  );
 });
 
 test("multimodal options keep only chat models that declare image input", () => {
@@ -155,7 +153,10 @@ test("outage and error paths fall back only to the verified seed, flagged degrad
   const options = buildSelectorOptions(failed);
   assert.equal(options.degraded, true);
   assert.equal(options.source, "seed");
-  assert.deepEqual(options.ids, ORCAROUTER_SEED_MODELS.map((model) => model.id));
+  assert.deepEqual(
+    options.ids,
+    ORCAROUTER_SEED_MODELS.map((model) => model.id),
+  );
   // The seed keeps the metadata the UI relies on.
   const gpt55 = ORCAROUTER_SEED_MODELS.find((model) => model.id === "openai/gpt-5.5");
   assert.deepEqual(gpt55.capabilities.reasoningEfforts, ["low", "medium", "high", "xhigh"]);
@@ -175,7 +176,10 @@ test("backend discovery results bind straight into the selector options", () => 
 
 test("a stale selection is cleared when it leaves the compatible list", () => {
   const options = optionsFromIDs(["deepseek/deepseek-v4-flash-vision-exp"]);
-  assert.equal(reconcileSelection("deepseek/deepseek-v4-flash-vision-exp", options), "deepseek/deepseek-v4-flash-vision-exp");
+  assert.equal(
+    reconcileSelection("deepseek/deepseek-v4-flash-vision-exp", options),
+    "deepseek/deepseek-v4-flash-vision-exp",
+  );
   assert.equal(reconcileSelection("deepseek/deepseek-v4-pro", options), "");
   // Regression: other providers' free-text selections are untouched because they
   // never go through this helper (the OrcaRouter picker is the only caller).

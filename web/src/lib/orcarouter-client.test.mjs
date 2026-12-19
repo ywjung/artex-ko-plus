@@ -1,12 +1,6 @@
+import { catalogURL, ORCAROUTER_CLIENT_API_BASE, requestCatalog, requestCompletion } from "./orcarouter-client.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-
-import {
-  ORCAROUTER_CLIENT_API_BASE,
-  catalogURL,
-  requestCatalog,
-  requestCompletion,
-} from "./orcarouter-client.ts";
 
 function fakeFetch(handler) {
   const calls = [];

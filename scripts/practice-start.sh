@@ -1,6 +1,6 @@
 #!/bin/sh
 # 로컬 실습 대상(OWASP Juice Shop)을 띄우고 AegisLoop 앱이 http://juice-shop:3000 으로 닿게 한다.
-# 여러 번 실행해도 안전하다. local-start.sh 로 앱 컨테이너가 다시 만들어지면 이 스크립트를 다시 실행한다.
+# 여러 번 실행해도 안전하다. local-start.sh 는 실습 대상이 떠 있으면 앱 컨테이너를 다시 만든 뒤 네트워크를 스스로 다시 붙인다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 app=artex-local-artex-1

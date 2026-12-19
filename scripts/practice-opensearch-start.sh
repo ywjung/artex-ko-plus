@@ -2,7 +2,7 @@
 # 로컬 실습용 OpenSearch 를 띄우고 ARTEX 「로그 연결 → OpenSearch」로 바로 시험할 수 있게 준비한다.
 # 로그를 눈으로 보는 OpenSearch Dashboards(http://127.0.0.1:5602)도 함께 띄운다.
 # 여러 번 실행해도 안전하다: 비밀번호와 데이터는 유지하고, 샘플 로그만 현재 시각 기준으로 다시 만든다.
-# local-start.sh 로 앱 컨테이너가 다시 만들어지면 네트워크 연결이 풀리므로 이 스크립트를 다시 실행한다.
+# local-start.sh 는 이 실습 환경이 떠 있으면 앱 컨테이너를 다시 만든 뒤 네트워크를 스스로 다시 붙인다.
 # 정지: docker compose --env-file .local-runtime/practice-opensearch/compose.env \
 #         -f docker-compose.practice-opensearch.yml down      (데이터 유지, 끝에 -v 를 붙이면 초기화)
 set -eu

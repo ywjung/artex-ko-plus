@@ -27,3 +27,44 @@ if docker network inspect aegis-offensive-lab aegis-vuln-bank-lab >/dev/null 2>&
 fi
 docker compose "$@" config --quiet
 docker compose "$@" up -d --build --wait --wait-timeout 180
+
+# 앱 컨테이너가 다시 만들어지면 compose 밖에서 붙인 실습 네트워크가 풀린다. 실습 환경이 떠 있으면
+# 여기서 다시 붙여, 재빌드 뒤에 실습 스크립트를 따로 돌리지 않아도 되게 한다.
+# 감사 프록시 경로와 직접 경로는 둘 다 juice-shop 이름을 내주므로 하나만 붙인다(감사 프록시 우선).
+app=$(docker compose "$@" ps -q artex)
+running() { [ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || true)" = true ]; }
+member() {
+  docker inspect --format '{{json .NetworkSettings.Networks}}' "$app" |
+    python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(sys.stdin) else 1)' "$1"
+}
+attach() {
+  member "$1" && return 0
+  docker network connect "$1" "$app"
+  printf '실습 네트워크 다시 연결: %s\n' "$1"
+  reattached=true
+}
+reattached=false
+if running artex-practice-observer-observer-1; then
+  attach artex-practice-observe
+elif running artex-practice-juice-shop-1; then
+  attach artex-practice_default
+fi
+if running artex-practice-opensearch-practice-opensearch-1; then
+  attach artex-practice-opensearch_default
+fi
+# Docker Desktop 은 네트워크가 바뀐 뒤 게시 포트 전달을 잃을 때가 있다. 그때는 컨테이너만 다시 시작한다.
+if [ "$reattached" = true ]; then
+  port=$(docker compose "$@" port artex 8787 | sed 's/.*://')
+  if ! curl --noproxy '*' --fail --silent --max-time 5 "http://127.0.0.1:$port/api/health" >/dev/null; then
+    docker restart "$app" >/dev/null
+    attempt=0
+    until curl --noproxy '*' --fail --silent --max-time 3 "http://127.0.0.1:$port/api/health" >/dev/null; do
+      attempt=$((attempt + 1))
+      if [ "$attempt" -ge 20 ]; then
+        printf '게시 포트가 돌아오지 않았습니다. 컨테이너 상태를 확인하세요.\n' >&2
+        exit 1
+      fi
+      sleep 1
+    done
+  fi
+fi

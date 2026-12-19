@@ -4,12 +4,15 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { usePathname } from "next/navigation";
 
+import { LifeBuoyIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import { api } from "@/lib/api";
+import { helpDocUrl, SCREEN_GUIDE_ID, screenHelpSection } from "@/lib/help-docs";
 import { cn } from "@/lib/utils";
 
 import { AccountSwitcher } from "./sidebar/account-switcher";
@@ -37,6 +40,7 @@ export function MainContent({ children }: { children: ReactNode }) {
   const currentUser = useCurrentUser();
   const pathname = usePathname();
   const t = useTranslations("header");
+  const th = useTranslations("help");
   const [version, setVersion] = useState("");
 
   useEffect(() => {
@@ -74,6 +78,18 @@ export function MainContent({ children }: { children: ReactNode }) {
               </span>
             )}
             <UpdateBadge />
+            {/* Opens this screen's section of the screen guide; a new tab keeps a half-filled form. */}
+            <Button asChild size="icon" variant="ghost">
+              <a
+                href={helpDocUrl(SCREEN_GUIDE_ID, screenHelpSection(pathname))}
+                target="_blank"
+                rel="noreferrer"
+                title={th("screenHelp")}
+                aria-label={th("screenHelp")}
+              >
+                <LifeBuoyIcon />
+              </a>
+            </Button>
             <LayoutControls />
             <ThemeSwitcher />
             <AccountSwitcher users={[currentUser]} />

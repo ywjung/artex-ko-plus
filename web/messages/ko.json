@@ -5009,9 +5009,11 @@
     "open": "도움말",
     "openTitle": "이 화면의 사용 가이드를 새 탭에서 엽니다",
     "group": {
+      "screens": "화면 안내",
       "workflow": "업무 가이드",
       "siem": "OpenSearch SIEM",
       "reference": "참고 자료"
-    }
+    },
+    "screenHelp": "이 화면의 사용법을 새 탭에서 엽니다"
   }
 }

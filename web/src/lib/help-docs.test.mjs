@@ -5,6 +5,9 @@ import {
   prepareHelpMarkdown,
   resolveHelpImage,
   resolveHelpLink,
+  SCREEN_GUIDE_ID,
+  SCREEN_HELP,
+  screenHelpSection,
 } from "./help-docs.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -104,5 +107,38 @@ test("every listed guide exists and its links to other guides and anchors resolv
         assert.ok(anchors.get(target.id).has(target.hash), `${doc.file}: ${match[2]}`);
       }
     }
+  }
+});
+
+test("a page maps to the most specific screen section", () => {
+  assert.equal(screenHelpSection("/function/tasks/"), "작업");
+  assert.equal(screenHelpSection("/function/tasks/detail/"), "작업-상세");
+  assert.equal(screenHelpSection("/function/purple/sources/"), "로그-연결");
+  assert.equal(screenHelpSection("/function/purple/"), "공격방어-검증");
+  assert.equal(screenHelpSection("/system/intercept/approvals"), "승인-기록");
+  assert.equal(screenHelpSection("/system/agents/detail/"), "에이전트");
+  assert.equal(screenHelpSection("/function/tasksx"), "");
+  assert.equal(screenHelpSection("/"), "");
+});
+
+test("every sidebar screen has a section in the screen guide", { skip: !existsSync(docsDir) }, () => {
+  const guide = docs.find((doc) => doc.id === SCREEN_GUIDE_ID);
+  assert.ok(guide, "the screen guide is not listed");
+  const sections = new Set(
+    helpHeadings(readFileSync(join(docsDir, guide.file), "utf8"))
+      .filter((heading) => heading.depth === 3)
+      .map((heading) => heading.slug),
+  );
+  for (const [route, heading] of SCREEN_HELP) {
+    assert.ok(sections.has(headingSlug(heading)), `${route}: no "${heading}" section`);
+  }
+  const sidebar = readFileSync(join(here, "..", "navigation", "sidebar", "sidebar-items.ts"), "utf8");
+  const routes = [...sidebar.matchAll(/url: "(\/[^"]*)"/g)].map((match) => match[1]);
+  assert.ok(routes.length > 20, "sidebar routes were not found");
+  for (const route of routes) {
+    assert.ok(
+      SCREEN_HELP.some(([mapped]) => mapped === route),
+      `${route} is in the sidebar but has no screen guide section`,
+    );
   }
 });

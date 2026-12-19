@@ -170,7 +170,7 @@ function DocView({ doc }: { doc: HelpDoc }) {
     };
   }, [text]);
 
-  const sections = headings.filter((heading) => heading.depth === 2);
+  const sections = headings.filter((heading) => heading.depth === 2 || heading.depth === 3);
   return (
     <div
       ref={columns}
@@ -199,7 +199,10 @@ function DocView({ doc }: { doc: HelpDoc }) {
               <li key={section.slug}>
                 <a
                   href={`#${encodeURIComponent(section.slug)}`}
-                  className="-ml-px block border-transparent border-l py-1 pl-3 text-muted-foreground text-xs leading-5 hover:border-primary hover:text-foreground"
+                  className={cn(
+                    "-ml-px block border-transparent border-l py-1 text-muted-foreground text-xs leading-5 hover:border-primary hover:text-foreground",
+                    section.depth === 3 ? "pl-6" : "pl-3 font-medium",
+                  )}
                 >
                   {section.text}
                 </a>

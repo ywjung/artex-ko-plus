@@ -125,3 +125,53 @@ export function resolveHelpImage(src: string): string | null {
 export function helpDocUrl(id: string, hash = ""): string {
   return `/help/?doc=${encodeURIComponent(id)}${hash ? `#${encodeURIComponent(hash)}` : ""}`;
 }
+
+// The guide that describes every screen, and the heading of each screen's section
+// in it (docs/SCREEN_GUIDE_KO.md). The header's help button uses this to open the
+// section for the screen the user is on.
+export const SCREEN_GUIDE_ID = "screens";
+
+export const SCREEN_HELP: ReadonlyArray<readonly [route: string, heading: string]> = [
+  ["/dashboard", "통합 현황"],
+  ["/offensive", "진단 현황"],
+  ["/function/tasks", "작업"],
+  ["/function/tasks/detail", "작업 상세"],
+  ["/function/assets", "자산"],
+  ["/function/findings", "취약점"],
+  ["/function/findings/detail", "취약점 상세"],
+  ["/function/traffic", "트래픽"],
+  ["/defensive/hunting", "자율헌팅"],
+  ["/function/purple/sources", "로그 연결"],
+  ["/closed-loop", "개선·성능 평가"],
+  ["/function/purple", "공격·방어 검증"],
+  ["/chat", "대화"],
+  ["/function/commands", "도구 실행"],
+  ["/function/llm-records", "LLM 기록"],
+  ["/function/sync", "자산 동기화"],
+  ["/function/workspace", "작업 공간"],
+  ["/help", "도움말"],
+  ["/system/llm", "LLM"],
+  ["/system/agents", "에이전트"],
+  ["/system/mcp", "MCP"],
+  ["/system/skills", "스킬"],
+  ["/system/tools", "도구"],
+  ["/system/notify", "알림 발송"],
+  ["/system/intercept", "가로채기 규칙"],
+  ["/system/intercept/assets", "자산 차단"],
+  ["/system/intercept/approvals", "승인 기록"],
+  ["/system/logs", "로그"],
+  ["/system/settings", "시스템 설정"],
+];
+
+// The anchor of the screen guide section for a page, or "" when the page has none.
+// A detail page falls back to its list screen unless it has a section of its own.
+export function screenHelpSection(pathname: string): string {
+  const path = safeDecode(pathname).replace(/\/+$/, "") || "/";
+  let best: readonly [string, string] | undefined;
+  for (const entry of SCREEN_HELP) {
+    if ((path === entry[0] || path.startsWith(`${entry[0]}/`)) && (!best || entry[0].length > best[0].length)) {
+      best = entry;
+    }
+  }
+  return best ? headingSlug(best[1]) : "";
+}

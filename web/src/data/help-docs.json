@@ -1,5 +1,12 @@
 [
   {
+    "id": "screens",
+    "file": "SCREEN_GUIDE_KO.md",
+    "group": "screens",
+    "title": "화면별 사용 안내",
+    "summary": "모든 화면의 구성과 사용 순서를 사이드바 순서대로 설명"
+  },
+  {
     "id": "offensive-diagnosis",
     "file": "OFFENSIVE_DIAGNOSIS_KO.md",
     "group": "workflow",

@@ -5009,9 +5009,11 @@
     "open": "帮助",
     "openTitle": "在新标签页中打开此页面的使用指南",
     "group": {
+      "screens": "界面说明",
       "workflow": "业务指南",
       "siem": "OpenSearch SIEM",
       "reference": "参考资料"
-    }
+    },
+    "screenHelp": "在新标签页中打开此页面的用法说明"
   }
 }

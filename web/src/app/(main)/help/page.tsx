@@ -3,23 +3,40 @@
 import * as React from "react";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 
-import { BookOpenIcon, LifeBuoyIcon } from "lucide-react";
+import { BookOpenIcon, LifeBuoyIcon, SearchIcon, XIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { HelpMarkdown } from "@/components/help-markdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { SidebarTrigger } from "@/components/ui/sidebar";
+import { Input } from "@/components/ui/input";
 import helpDocs from "@/data/help-docs.json";
-import { HELP_ASSET_BASE, type HelpDoc, helpDocUrl, helpHeadings, prepareHelpMarkdown } from "@/lib/help-docs";
+import {
+  HELP_ASSET_BASE,
+  type HelpDoc,
+  helpDocUrl,
+  helpHeadings,
+  prepareHelpMarkdown,
+  searchHelp,
+} from "@/lib/help-docs";
 import { cn } from "@/lib/utils";
 
 const DOCS: readonly HelpDoc[] = helpDocs;
 const GROUPS = [...new Set(DOCS.map((doc) => doc.group))];
 
 type Loaded = { id: string; text: string } | { id: string; error: true };
+
+// The embedded server answers an unknown route with the app shell, so a guide
+// that is missing from the build can arrive as HTML.
+async function fetchGuide(id: string): Promise<string> {
+  const response = await fetch(`${HELP_ASSET_BASE}/${id}.md`);
+  if (!response.ok || (response.headers.get("content-type") ?? "").includes("text/html")) {
+    throw new Error("missing guide");
+  }
+  return prepareHelpMarkdown(await response.text());
+}
 
 function currentHash(): string {
   const raw = window.location.hash.slice(1);
@@ -109,6 +126,7 @@ function DocIndex() {
 
 function DocView({ doc }: { doc: HelpDoc }) {
   const t = useTranslations("help");
+  const router = useRouter();
   const [loaded, setLoaded] = React.useState<Loaded | null>(null);
   const article = React.useRef<HTMLElement>(null);
   const columns = React.useRef<HTMLDivElement>(null);
@@ -117,18 +135,10 @@ function DocView({ doc }: { doc: HelpDoc }) {
   React.useEffect(() => {
     let live = true;
     setLoaded(null);
-    fetch(`${HELP_ASSET_BASE}/${doc.id}.md`)
-      .then((response) => {
-        // The embedded server answers an unknown path with the app shell, so a
-        // missing guide arrives as HTML with status 200.
-        if (!response.ok || (response.headers.get("content-type") ?? "").includes("text/html")) {
-          throw new Error("missing guide");
-        }
-        return response.text();
-      })
+    fetchGuide(doc.id)
       .then((text) => {
         if (live) {
-          setLoaded({ id: doc.id, text: prepareHelpMarkdown(text) });
+          setLoaded({ id: doc.id, text });
         }
       })
       .catch(() => {
@@ -181,6 +191,42 @@ function DocView({ doc }: { doc: HelpDoc }) {
         <DocList activeId={doc.id} />
       </aside>
       <article ref={article} className="min-w-0 lg:min-h-0 lg:overflow-y-auto lg:pr-3 [&>div]:max-w-4xl">
+        {/* Narrow screens have no side columns: the guide list and the contents move here. */}
+        <div className="mb-4 space-y-2 xl:hidden">
+          <select
+            aria-label={t("docs")}
+            value={doc.id}
+            onChange={(event) => router.push(helpDocUrl(event.target.value))}
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm lg:hidden"
+          >
+            {GROUPS.map((group) => (
+              <optgroup key={group} label={t(`group.${group}`)}>
+                {DOCS.filter((item) => item.group === group).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          {sections.length ? (
+            <details className="rounded-md border px-3 py-2 text-sm">
+              <summary className="cursor-pointer font-medium">{t("toc")}</summary>
+              <ul className="mt-2 space-y-1">
+                {sections.map((section) => (
+                  <li key={section.slug} className={section.depth === 3 ? "pl-4" : "font-medium"}>
+                    <a
+                      href={`#${encodeURIComponent(section.slug)}`}
+                      className="block py-0.5 text-muted-foreground text-xs leading-5 hover:text-foreground"
+                    >
+                      {section.text}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </div>
         {loaded === null ? <p className="text-muted-foreground text-sm">{t("loading")}</p> : null}
         {loaded && "error" in loaded ? (
           <Alert variant="destructive">
@@ -215,14 +261,78 @@ function DocView({ doc }: { doc: HelpDoc }) {
   );
 }
 
+type Corpus = ReadonlyArray<{ id: string; title: string; text: string }>;
+
+// Guides are fetched for searching once, the first time the box is used. One
+// that fails to load is left out rather than failing the whole search.
+function useHelpCorpus(wanted: boolean): Corpus | null {
+  const [corpus, setCorpus] = React.useState<Corpus | null>(null);
+  React.useEffect(() => {
+    if (!wanted) {
+      return;
+    }
+    let live = true;
+    void Promise.all(
+      DOCS.map((doc) =>
+        fetchGuide(doc.id).then(
+          (text) => ({ id: doc.id, title: doc.title, text }),
+          () => null,
+        ),
+      ),
+    ).then((loaded) => {
+      if (live) {
+        setCorpus(loaded.filter((item) => item !== null));
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [wanted]);
+  return corpus;
+}
+
+function SearchResults({ corpus, query, onOpen }: { corpus: Corpus | null; query: string; onOpen: () => void }) {
+  const t = useTranslations("help");
+  const hits = React.useMemo(() => (corpus ? searchHelp(corpus, query) : []), [corpus, query]);
+  if (!corpus) {
+    return <p className="p-4 text-muted-foreground text-sm lg:p-6">{t("loading")}</p>;
+  }
+  if (!hits.length) {
+    return <p className="p-4 text-muted-foreground text-sm lg:p-6">{t("searchEmpty", { query })}</p>;
+  }
+  return (
+    <div className="max-w-4xl space-y-3 p-4 lg:p-6">
+      <p className="text-muted-foreground text-xs">{t("searchCount", { count: hits.length })}</p>
+      <ul className="space-y-2">
+        {hits.map((hit) => (
+          <li key={`${hit.doc}#${hit.slug}`}>
+            <Link
+              href={helpDocUrl(hit.doc, hit.slug)}
+              onClick={onOpen}
+              className="block rounded-lg border bg-card p-3 hover:border-primary/60 hover:bg-muted/40"
+            >
+              <span className="block font-medium text-sm">{hit.heading || hit.title}</span>
+              <span className="block text-muted-foreground text-xs">{hit.title}</span>
+              {hit.snippet ? <span className="mt-1 block text-xs leading-5">{hit.snippet}</span> : null}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function HelpInner() {
   const t = useTranslations("help");
   const requested = useSearchParams().get("doc") ?? "";
   const doc = DOCS.find((item) => item.id === requested);
+  const [query, setQuery] = React.useState("");
+  const [searched, setSearched] = React.useState(false);
+  const corpus = useHelpCorpus(searched);
+  const searching = query.trim().length > 0;
   return (
     <div className="flex flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b px-4 py-3 lg:px-6">
-        <SidebarTrigger className="-ml-1" />
         <LifeBuoyIcon className="size-5 text-violet-500" />
         <h1 className="font-semibold">{t("title")}</h1>
         {doc ? (
@@ -230,8 +340,45 @@ function HelpInner() {
             <Link href="/help">{t("allDocs")}</Link>
           </Button>
         ) : null}
+        <div className="relative ml-auto w-full sm:w-72">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            value={query}
+            onFocus={() => setSearched(true)}
+            onChange={(event) => {
+              setSearched(true);
+              setQuery(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setQuery("");
+              }
+            }}
+            placeholder={t("searchPlaceholder")}
+            aria-label={t("searchPlaceholder")}
+            className="h-9 px-8 [&::-webkit-search-cancel-button]:hidden"
+          />
+          {searching ? (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label={t("searchClear")}
+              title={t("searchClear")}
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+            >
+              <XIcon className="size-4" />
+            </button>
+          ) : null}
+        </div>
       </header>
-      {doc ? <DocView doc={doc} /> : <DocIndex />}
+      {searching ? (
+        <SearchResults corpus={corpus} query={query.trim()} onOpen={() => setQuery("")} />
+      ) : doc ? (
+        <DocView doc={doc} />
+      ) : (
+        <DocIndex />
+      )}
     </div>
   );
 }

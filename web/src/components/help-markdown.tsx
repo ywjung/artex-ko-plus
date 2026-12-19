@@ -4,10 +4,12 @@ import * as React from "react";
 
 import Link from "next/link";
 
+import { useTranslations } from "next-intl";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { MermaidDiagram } from "@/components/mermaid-diagram";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { type HelpDoc, type HelpHeading, helpDocUrl, resolveHelpImage, resolveHelpLink } from "@/lib/help-docs";
 
 const LINK = "text-primary underline underline-offset-2";
@@ -32,6 +34,9 @@ export function HelpMarkdown({
   docs: readonly HelpDoc[];
   diagramFallback: string;
 }) {
+  const t = useTranslations("help");
+  const zoomLabel = t("zoomImage");
+  const [zoomed, setZoomed] = React.useState<{ url: string; alt: string } | null>(null);
   const components = React.useMemo<Components>(() => {
     const slugs = new Map(headings.map((heading) => [heading.line, heading.slug]));
     const heading = (Tag: "h1" | "h2" | "h3" | "h4"): Components["h1"] =>
@@ -88,10 +93,15 @@ export function HelpMarkdown({
           return alt ? <span className="text-muted-foreground">[{alt}]</span> : null;
         }
         return (
-          <a href={url} target="_blank" rel="noreferrer" className="my-2 block">
+          <button
+            type="button"
+            onClick={() => setZoomed({ url, alt })}
+            title={zoomLabel}
+            className="my-2 block cursor-zoom-in"
+          >
             {/* biome-ignore lint/performance/noImgElement: a static-export screenshot, nothing for next/image to optimise */}
             <img src={url} alt={alt} loading="lazy" className="h-auto max-w-full rounded-lg border shadow-sm" />
-          </a>
+          </button>
         );
       },
       pre: ({ node, children }) => {
@@ -125,13 +135,23 @@ export function HelpMarkdown({
       ),
       td: ({ node, ...p }) => <td className="border border-border px-3 py-2 align-top leading-6" {...p} />,
     };
-  }, [headings, docs, diagramFallback]);
+  }, [headings, docs, diagramFallback, zoomLabel]);
 
   return (
     <div className="min-w-0 space-y-4 text-sm [&>*:first-child]:mt-0">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>
+      <Dialog open={zoomed !== null} onOpenChange={(open) => !open && setZoomed(null)}>
+        <DialogContent className="max-w-[min(96vw,1400px)] gap-2 p-3 sm:max-w-[min(96vw,1400px)]">
+          <DialogTitle className="pr-8 font-medium text-sm">{zoomed?.alt || zoomLabel}</DialogTitle>
+          <DialogDescription className="sr-only">{zoomLabel}</DialogDescription>
+          {zoomed ? (
+            // biome-ignore lint/performance/noImgElement: a static-export screenshot, nothing for next/image to optimise
+            <img src={zoomed.url} alt={zoomed.alt} className="mx-auto h-auto max-w-full rounded-md border" />
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

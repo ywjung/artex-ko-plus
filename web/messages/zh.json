@@ -5016,7 +5016,12 @@
       "siem": "OpenSearch SIEM",
       "reference": "参考资料"
     },
-    "screenHelp": "在新标签页中打开此页面的用法说明"
+    "screenHelp": "在新标签页中打开此页面的用法说明",
+    "searchPlaceholder": "搜索帮助",
+    "searchClear": "清除搜索词",
+    "searchEmpty": "没有找到与“{query}”相关的内容，请换个词试试。",
+    "searchCount": "搜索结果 {count} 条",
+    "zoomImage": "放大查看图片"
   },
   "common": {
     "toggleSidebar": "折叠/展开侧边栏",

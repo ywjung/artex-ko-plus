@@ -8,6 +8,7 @@ import {
   SCREEN_GUIDE_ID,
   SCREEN_HELP,
   screenHelpSection,
+  searchHelp,
 } from "./help-docs.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -141,4 +142,66 @@ test("every sidebar screen has a section in the screen guide", { skip: !existsSy
       `${route} is in the sidebar but has no screen guide section`,
     );
   }
+});
+
+test("search finds sections by heading and by text, headings first", () => {
+  const guides = [
+    {
+      id: "a",
+      title: "Guide A",
+      text: [
+        "# Guide A",
+        "intro about log sources",
+        "## Log connection",
+        "Register a **Splunk** or [OpenSearch](https://example.com) endpoint.",
+        "```",
+        "curl opensearch-secret-command",
+        "```",
+        "## Other",
+        "nothing here",
+      ].join("\n"),
+    },
+    { id: "b", title: "Guide B", text: "## Hunting\nPick a log connection before you start hunting." },
+  ];
+  const hits = searchHelp(guides, "log connection");
+  assert.deepEqual(
+    hits.map((hit) => [hit.doc, hit.slug]),
+    [
+      ["a", "log-connection"],
+      ["b", "hunting"],
+    ],
+  );
+  assert.equal(hits[0].title, "Guide A");
+  assert.equal(hits[0].heading, "Log connection");
+
+  // Markdown syntax is stripped from the snippet and matching ignores case.
+  const [hit] = searchHelp(guides, "OPENSEARCH endpoint");
+  assert.equal(hit.slug, "log-connection");
+  assert.equal(hit.snippet, "Register a Splunk or OpenSearch endpoint.");
+
+  // List markers, emphasis and table rules do not leak into the snippet.
+  const [listed] = searchHelp(
+    [{ id: "d", title: "D", text: "## Flow\n- **Requests** pass the proxy.\n\n| a | b |\n| --- | :---: |\n| one | two |" }],
+    "proxy",
+  );
+  assert.equal(listed.snippet, "Requests pass the proxy. a b one two");
+
+  // Text above the first heading belongs to the guide's top section.
+  assert.deepEqual(
+    searchHelp(guides, "intro").map((entry) => entry.slug),
+    ["guide-a"],
+  );
+  // Code blocks are not searched; every word has to be present; blank finds nothing.
+  assert.deepEqual(searchHelp(guides, "opensearch-secret-command"), []);
+  assert.deepEqual(searchHelp(guides, "splunk hunting"), []);
+  assert.deepEqual(searchHelp(guides, "   "), []);
+  assert.equal(searchHelp(guides, "log", 1).length, 1);
+});
+
+test("search shortens a long section around the first match", () => {
+  const text = `## Long\n${"filler ".repeat(60)}needle ${"tail ".repeat(60)}`;
+  const [hit] = searchHelp([{ id: "c", title: "C", text }], "needle");
+  assert.ok(hit.snippet.startsWith("…") && hit.snippet.endsWith("…"));
+  assert.ok(hit.snippet.includes("needle"));
+  assert.ok(hit.snippet.length <= 142);
 });

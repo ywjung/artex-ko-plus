@@ -80,6 +80,87 @@ export function helpHeadings(markdown: string): HelpHeading[] {
   return headings;
 }
 
+export interface HelpSearchHit {
+  doc: string;
+  title: string;
+  /** Section heading; empty for text above a guide's first heading. */
+  heading: string;
+  slug: string;
+  snippet: string;
+}
+
+function plainText(lines: readonly string[]): string {
+  return lines
+    .map((line) => line.replace(/^\s*(?:[-+*]|\d+\.)\s+/, ""))
+    .join(" ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*`]/g, "")
+    .replace(/:?-{3,}:?/g, " ")
+    .replace(/[|#>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const SNIPPET_BEFORE = 40;
+const SNIPPET_LENGTH = 140;
+
+// Finds the sections of the given guides that contain every word of the query,
+// in the heading or in the text below it. A section whose heading alone holds
+// all the words comes first; otherwise guides and sections keep their order.
+// Code blocks (diagram sources, commands) are not searched.
+export function searchHelp(
+  guides: ReadonlyArray<{ id: string; title: string; text: string }>,
+  query: string,
+  limit = 30,
+): HelpSearchHit[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) {
+    return [];
+  }
+  const inHeading: HelpSearchHit[] = [];
+  const inText: HelpSearchHit[] = [];
+  for (const guide of guides) {
+    const prose: string[] = [];
+    outsideFences(guide.text, (line, index) => {
+      prose[index] = line;
+      return line;
+    });
+    const total = guide.text.split("\n").length;
+    const headings = helpHeadings(guide.text);
+    const bounds = [
+      { heading: "", slug: "", from: 0 },
+      ...headings.map((h) => ({ heading: h.text, slug: h.slug, from: h.line })),
+    ];
+    bounds.forEach((section, index) => {
+      const until = index + 1 < bounds.length ? bounds[index + 1].from - 1 : total;
+      const lines: string[] = [];
+      for (let line = section.from; line < until; line++) {
+        if (prose[line]) {
+          lines.push(prose[line]);
+        }
+      }
+      const body = plainText(lines);
+      const heading = section.heading.toLowerCase();
+      const whole = `${heading} ${body.toLowerCase()}`;
+      if (!words.every((word) => whole.includes(word))) {
+        return;
+      }
+      const lower = body.toLowerCase();
+      const found = words.map((word) => lower.indexOf(word)).filter((at) => at >= 0);
+      const start = Math.max(0, (found.length ? Math.min(...found) : 0) - SNIPPET_BEFORE);
+      const snippet =
+        (start > 0 ? "…" : "") +
+        body.slice(start, start + SNIPPET_LENGTH).trim() +
+        (start + SNIPPET_LENGTH < body.length ? "…" : "");
+      const hit = { doc: guide.id, title: guide.title, heading: section.heading, slug: section.slug, snippet };
+      (words.every((word) => heading.includes(word)) ? inHeading : inText).push(hit);
+    });
+  }
+  return [...inHeading, ...inText].slice(0, limit);
+}
+
 // The guides use a little inline HTML that the Markdown renderer would print as
 // text: collapsible sections and line breaks inside table cells.
 export function prepareHelpMarkdown(markdown: string): string {

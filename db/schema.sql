@@ -1699,3 +1699,21 @@ CREATE TABLE IF NOT EXISTS defensive_hunt_trend_collection (
     last_success TIMESTAMPTZ,
     last_error TEXT NOT NULL DEFAULT ''
 );
+
+-- =====================================================================
+-- 접속 기록
+--
+-- 계정 하나를 여럿이 함께 쓰므로, 로그인과 상태를 바꾸는 요청을 접속 주소와 함께 남긴다. 누가 한 일인지
+-- 주소로 가려내는 데 쓴다. 서버가 최근 것만 남기고 지운다(server/access_log.go).
+--   via     local(서버가 있는 기기) / remote(원격 접속) / cli(서버의 명령줄)
+--   action  login.ok, access.update 처럼 뜻이 정해진 이름. 그 밖의 요청은 api
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS access_events (
+    id     BIGSERIAL PRIMARY KEY,
+    at     TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    addr   TEXT NOT NULL DEFAULT '',
+    via    TEXT NOT NULL DEFAULT 'local',
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    status INTEGER NOT NULL DEFAULT 0
+);

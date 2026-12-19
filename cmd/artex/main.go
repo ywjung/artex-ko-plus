@@ -53,6 +53,10 @@ func printBanner(addr string) {
 const idleConnTimeout = 2 * time.Minute
 
 func main() {
+	// 서버를 띄우지 않고, 이미 떠 있는 서버에 일을 시키는 명령이다(cli.go).
+	if len(os.Args) > 1 && isCLICommand(os.Args[1]) {
+		os.Exit(runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	os.Exit(run())
 }
 

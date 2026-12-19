@@ -4,7 +4,17 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { PlusIcon, RefreshCwIcon, RouterIcon, ShieldCheckIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import {
+  ClockIcon,
+  HistoryIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  RouterIcon,
+  SendIcon,
+  ShieldCheckIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
@@ -13,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
@@ -23,12 +34,23 @@ function looksLikeAddress(value: string): boolean {
   return /^[0-9a-fA-F:.]+(\/\d{1,3})?$/.test(value);
 }
 
+// 허용을 얼마 동안 둘지. 값은 초이고 "0" 은 계속 허용이다. 서버가 자기 시계로 끝나는 시각을 정한다.
+const TTL_CHOICES = [
+  ["0", "ttlNone"],
+  ["3600", "ttl1h"],
+  ["28800", "ttl8h"],
+  ["86400", "ttl1d"],
+  ["604800", "ttl7d"],
+  ["2592000", "ttl30d"],
+] as const;
+
 export default function RemoteAccessPage() {
   const t = useTranslations("remoteAccessPage");
   const code = (chunks: React.ReactNode) => <code className="rounded bg-muted px-1 py-0.5 font-mono">{chunks}</code>;
   const [state, setState] = React.useState<RemoteAccess | null>(null);
   const [cidr, setCidr] = React.useState("");
   const [note, setNote] = React.useState("");
+  const [ttl, setTtl] = React.useState("0");
   const [saving, setSaving] = React.useState(false);
 
   const load = React.useCallback(async () => {
@@ -47,7 +69,9 @@ export default function RemoteAccessPage() {
     setSaving(true);
     try {
       // internal 은 서버가 붙여 주는 표시라 보내지 않는다.
-      const next = await api.saveRemoteAccess(entries.map(({ cidr, note }) => ({ cidr, note })));
+      const next = await api.saveRemoteAccess(
+        entries.map(({ cidr, note, expires, expires_in }) => ({ cidr, note, expires, expires_in })),
+      );
       setState(next);
       toast.success(done);
       return next;
@@ -59,7 +83,7 @@ export default function RemoteAccessPage() {
     }
   }
 
-  async function add(address: string, memo: string) {
+  async function add(address: string, memo: string, seconds = 0) {
     if (!state) return;
     const value = address.trim();
     if (!value) {
@@ -71,10 +95,13 @@ export default function RemoteAccessPage() {
       return;
     }
     const before = new Set(state.entries.map((entry) => entry.cidr));
-    const next = await save([...state.entries, { cidr: value, note: memo.trim() }], t("toast.added"));
+    const entry: RemoteAccessEntry = { cidr: value, note: memo.trim() };
+    if (seconds > 0) entry.expires_in = seconds;
+    const next = await save([...state.entries, entry], t("toast.added"));
     if (next) {
       setCidr("");
       setNote("");
+      setTtl("0");
       // 방금 넣은 범위가 Docker 내부 주소를 품으면 모든 기기가 통과하게 된다. 바로 알린다.
       if (next.entries.some((entry) => entry.internal && !before.has(entry.cidr))) {
         toast.warning(t("toast.addedInternal"), { duration: 12000 });
@@ -92,6 +119,32 @@ export default function RemoteAccessPage() {
     try {
       setState(await api.setRemoteAlerts(enabled));
       toast.success(enabled ? t("toast.alertsOn") : t("toast.alertsOff"));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function testAlerts() {
+    setSaving(true);
+    try {
+      const { sent, results } = await api.testRemoteAlerts();
+      const failed = results.filter((result) => !result.ok);
+      if (results.length === 0) {
+        toast.error(t("toast.alertTestNone"));
+      } else if (failed.length === 0) {
+        toast.success(t("toast.alertTestOk", { sent }));
+      } else {
+        toast.error(
+          t("toast.alertTestFailed", {
+            sent,
+            total: results.length,
+            failed: failed.map((result) => `${result.channel}: ${result.error ?? ""}`).join(" / "),
+          }),
+          { duration: 15000 },
+        );
+      }
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -203,6 +256,7 @@ export default function RemoteAccessPage() {
           <TableRow className="hover:bg-transparent">
             <TableHead>{t("list.colAddress")}</TableHead>
             <TableHead>{t("list.colNote")}</TableHead>
+            <TableHead>{t("list.colExpires")}</TableHead>
             <TableHead className="w-[56px]" />
           </TableRow>
         </TableHeader>
@@ -219,6 +273,16 @@ export default function RemoteAccessPage() {
                 ) : null}
               </TableCell>
               <TableCell className="text-muted-foreground text-sm">{entry.note}</TableCell>
+              <TableCell className="text-sm">
+                {entry.expires ? (
+                  <span className="inline-flex items-center gap-1">
+                    <ClockIcon className="h-3 w-3 shrink-0 text-muted-foreground" />
+                    {t("list.until", { at: new Date(entry.expires).toLocaleString() })}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">{t("list.forever")}</span>
+                )}
+              </TableCell>
               <TableCell>
                 <Button
                   size="icon"
@@ -242,10 +306,16 @@ export default function RemoteAccessPage() {
     <div className="flex flex-1 flex-col gap-5 p-6">
       <div className="flex items-center gap-2.5">
         <RouterIcon className="h-5 w-5 shrink-0" />
-        <div>
+        <div className="min-w-0 flex-1">
           <h1 className="font-semibold text-lg leading-tight">{t("title")}</h1>
           <p className="mt-0.5 text-muted-foreground text-sm">{t("subtitle")}</p>
         </div>
+        <Button size="sm" variant="outline" asChild>
+          <Link href="/system/audit">
+            <HistoryIcon className="h-3.5 w-3.5" />
+            {t("auditLink")}
+          </Link>
+        </Button>
       </div>
 
       {state && !state.listener ? (
@@ -283,10 +353,10 @@ export default function RemoteAccessPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <form
-            className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
+            className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_auto] sm:items-end"
             onSubmit={(event) => {
               event.preventDefault();
-              void add(cidr, note);
+              void add(cidr, note, Number(ttl));
             }}
           >
             <div className="space-y-1.5">
@@ -309,6 +379,21 @@ export default function RemoteAccessPage() {
                 placeholder={t("form.notePlaceholder")}
                 maxLength={80}
               />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="remote-access-ttl">{t("form.ttl")}</Label>
+              <Select value={ttl} onValueChange={setTtl}>
+                <SelectTrigger id="remote-access-ttl" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {TTL_CHOICES.map(([value, key]) => (
+                    <SelectItem key={value} value={value}>
+                      {t(`form.${key}`)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <Button type="submit" disabled={saving || !state}>
               <PlusIcon className="h-4 w-4" />
@@ -353,7 +438,7 @@ export default function RemoteAccessPage() {
                 disabled={saving}
                 onCheckedChange={(checked) => void setAlerts(checked)}
               />
-              <div className="space-y-0.5">
+              <div className="min-w-0 flex-1 space-y-0.5">
                 <Label htmlFor="remote-access-alerts">{t("alerts.label")}</Label>
                 <p className="text-muted-foreground text-xs leading-relaxed">
                   {alerts.channels > 0
@@ -367,6 +452,16 @@ export default function RemoteAccessPage() {
                       })}
                 </p>
               </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="shrink-0"
+                disabled={saving || alerts.channels === 0}
+                onClick={() => void testAlerts()}
+              >
+                <SendIcon className="h-3.5 w-3.5" />
+                {t("alerts.test")}
+              </Button>
             </div>
           ) : null}
           {denied.length === 0 ? (

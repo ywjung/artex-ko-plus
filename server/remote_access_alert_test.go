@@ -73,13 +73,13 @@ func TestLoginLockSendsAlert(t *testing.T) {
 	s.remote.alerts.on = true
 	sent := captureAlerts(s)
 	for range loginFreeFailures {
-		s.loginRejected(httptest.NewRecorder(), "10.9.9.9")
+		s.loginRejected(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/auth/login", nil), "10.9.9.9")
 	}
 	if len(*sent) != 0 {
 		t.Fatalf("잠기기 전에 알렸습니다: %d", len(*sent))
 	}
-	s.loginRejected(httptest.NewRecorder(), "10.9.9.9")
-	s.loginRejected(httptest.NewRecorder(), "10.9.9.9")
+	s.loginRejected(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/auth/login", nil), "10.9.9.9")
+	s.loginRejected(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/auth/login", nil), "10.9.9.9")
 	if len(*sent) != 1 {
 		t.Fatalf("잠금은 한 번만 알려야 합니다: %d", len(*sent))
 	}

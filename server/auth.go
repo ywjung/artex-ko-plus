@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"log"
@@ -151,6 +152,11 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			return
 		}
 		if !s.validToken(tok) {
+			// 서버의 명령줄 도구는 허용 목록만 다룬다(auth_cli.go).
+			if strings.HasPrefix(p, "/api/remote-access") && s.cliRequest(r, tok) {
+				h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), cliRequestKey{}, true)))
+				return
+			}
 			writeErr(w, 401, authErrTokenInvalid)
 			return
 		}
@@ -200,6 +206,7 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("[auth] 관리자 비밀번호를 처음 설정했습니다 (%s)", loginClientKey(r))
+	s.recordAccess(r, "auth.password.init", "", 200)
 	tok, err := s.issueToken()
 	if err != nil {
 		writeErr(w, 500, authErrTokenGen)
@@ -254,10 +261,12 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		if wait := s.loginLimit.fail(client); wait > 0 {
 			log.Printf("[auth] 현재 비밀번호 확인 실패가 이어져 %s 의 시도를 %s 동안 막습니다", client, loginWaitText(wait))
 			s.alertAccess(accessAlertLocked, client, loginWaitText(wait))
+			s.recordAccess(r, "auth.login.locked", loginWaitText(wait), 429)
 			writeLoginLocked(w, wait)
 			return
 		}
 		log.Printf("[auth] 비밀번호 변경 실패: 현재 비밀번호가 틀렸습니다 (%s)", client)
+		s.recordAccess(r, "auth.password.fail", "", 401)
 		writeErr(w, 401, authErrCurrentPasswordWrong)
 		return
 	}
@@ -272,6 +281,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("[auth] 비밀번호를 바꿨습니다 (%s)", client)
+	s.recordAccess(r, "auth.password.change", "", 200)
 	out := map[string]any{"ok": true}
 	// 비밀번호는 이미 바뀌었다. 예전 token 을 끊지 못했으면 그 사실을 알려 다시 시도하게 한다.
 	if err := s.revokeTokens(); err != nil {
@@ -300,6 +310,7 @@ func (s *Server) authLogoutAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("[auth] 모든 기기에서 로그아웃했습니다 (%s)", loginClientKey(r))
+	s.recordAccess(r, "auth.logout_all", "", 200)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -324,7 +335,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Username != "ARTEX" {
-		s.loginRejected(w, client)
+		s.loginRejected(w, r, client)
 		return
 	}
 	hash, ok, _ := pg.GetSetting(authPassKey)
@@ -333,7 +344,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
-		s.loginRejected(w, client)
+		s.loginRejected(w, r, client)
 		return
 	}
 	s.loginLimit.succeed(client)
@@ -343,5 +354,6 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("[auth] 로그인 성공 (%s)", client)
+	s.recordAccess(r, "auth.login.ok", "", 200)
 	writeJSON(w, 200, map[string]any{"token": tok})
 }

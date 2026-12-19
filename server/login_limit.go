@@ -123,6 +123,13 @@ func (l *loginLimiter) succeed(key string) {
 	l.mu.Unlock()
 }
 
+// reset 은 모든 주소의 실패 기록을 지운다. 서버에서 비밀번호를 다시 정했을 때 쓴다.
+func (l *loginLimiter) reset() {
+	l.mu.Lock()
+	l.byKey = nil
+	l.mu.Unlock()
+}
+
 // loginClientKey 는 로그인 실패를 세는 단위인 접속 주소다.
 func loginClientKey(r *http.Request) string {
 	if a, ok := remoteClient(r); ok {
@@ -149,14 +156,16 @@ func writeLoginLocked(w http.ResponseWriter, wait time.Duration) {
 }
 
 // loginRejected 는 틀린 자격 증명에 답한다. 이 실패로 막히게 됐으면 그 사실을 알린다.
-func (s *Server) loginRejected(w http.ResponseWriter, key string) {
+func (s *Server) loginRejected(w http.ResponseWriter, r *http.Request, key string) {
 	if wait := s.loginLimit.fail(key); wait > 0 {
 		log.Printf("[auth] 로그인 실패가 이어져 %s 의 시도를 %s 동안 막습니다", key, loginWaitText(wait))
 		s.alertAccess(accessAlertLocked, key, loginWaitText(wait))
+		s.recordAccess(r, "auth.login.locked", loginWaitText(wait), 429)
 		writeLoginLocked(w, wait)
 		return
 	}
 	// 입력한 사용자 이름은 남기지 않는다. 이름 칸에 비밀번호를 잘못 넣는 일이 있다.
 	log.Printf("[auth] 로그인 실패 (%s)", key)
+	s.recordAccess(r, "auth.login.fail", "", 401)
 	writeErr(w, 401, authErrBadCredential)
 }

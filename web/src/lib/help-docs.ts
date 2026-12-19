@@ -242,6 +242,7 @@ export const SCREEN_HELP: ReadonlyArray<readonly [route: string, heading: string
   ["/system/intercept/approvals", "승인 기록"],
   ["/system/logs", "로그"],
   ["/system/access", "접속 허용 IP"],
+  ["/system/audit", "접속 기록"],
   ["/system/settings", "시스템 설정"],
 ];
 

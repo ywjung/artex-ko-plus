@@ -87,7 +87,7 @@ func (s *Server) validToken(tok string) bool {
 		return false
 	}
 	claims, ok := parseJWT(tok, s.jwtKey)
-	if !ok {
+	if !ok || claims.Subject == cliTokenSubject {
 		return false
 	}
 	gen, ok := s.tokenGenerationNow()

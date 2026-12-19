@@ -8,6 +8,7 @@ import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
 import type {
+  AccessLog,
   ActiveFindingRetest,
   Activity,
   Agent,
@@ -73,6 +74,7 @@ import type {
   PromptVersion,
   RemoteAccess,
   RemoteAccessEntry,
+  RemoteAlertTest,
   SessionTokenUsage,
   Settings,
   Severity,
@@ -1265,6 +1267,9 @@ export const api = {
   saveRemoteAccess: (entries: RemoteAccessEntry[]) => put<RemoteAccess>("/remote-access", { entries }),
   clearRemoteDenied: () => del<RemoteAccess>("/remote-access/denied"),
   setRemoteAlerts: (enabled: boolean) => put<RemoteAccess>("/remote-access/alerts", { enabled }),
+  testRemoteAlerts: () => post<RemoteAlertTest>("/remote-access/alerts/test", {}),
+  accessLog: (kind: string, before?: number) =>
+    get<AccessLog>(`/access-log?limit=100&kind=${encodeURIComponent(kind)}${before ? `&before=${before}` : ""}`),
 
   // ---- intercept pending (ask) ----
   interceptPending: () => get<{ pending: InterceptPending[] }>("/intercept/pending").then((r) => arr(r.pending)),

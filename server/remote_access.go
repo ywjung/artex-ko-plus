@@ -30,9 +30,11 @@ const (
 	remoteInternalSettingKey = "remote_access_internal"
 	remoteAccessMaxEntries   = 64
 	remoteAccessMaxNote      = 80
-	remoteDeniedKeep         = 20
-	remoteInternalKeep       = 8
-	remoteDeniedLogEvery     = time.Minute
+	// 기한을 둔 허용은 길어도 이만큼이다. 더 길게 열어 둘 것이면 기한 없이 등록하고 직접 지운다.
+	remoteAccessMaxTTL   = 30 * 24 * time.Hour
+	remoteDeniedKeep     = 20
+	remoteInternalKeep   = 8
+	remoteDeniedLogEvery = time.Minute
 	// 거부 기록은 바뀐 뒤 이만큼 모아서 한 번에 저장한다. 거부될 때마다 저장하면 접속을 쏟아붓는
 	// 쪽이 저장소에 쓰기를 쏟아붓게 된다.
 	remoteDeniedSaveDelay = 10 * time.Second
@@ -50,6 +52,11 @@ const (
 type RemoteAccessEntry struct {
 	CIDR string `json:"cidr"`
 	Note string `json:"note"`
+	// Expires 가 있으면 그 시각까지만 허용한다. 지나면 서버가 목록에서 지운다. 외부 인력이나 임시 기기를
+	// 잠깐 열어 주고 지우는 것을 잊는 일을 막는다.
+	Expires *time.Time `json:"expires,omitempty"`
+	// ExpiresIn 은 요청에만 쓴다. 「지금부터 몇 초」로 받아 서버의 시계로 Expires 를 정한다. 저장하지 않는다.
+	ExpiresIn int64 `json:"expires_in,omitempty"`
 }
 
 type remoteDenied struct {
@@ -79,6 +86,8 @@ type remoteAccess struct {
 	entries  []RemoteAccessEntry
 	prefixes []netip.Prefix
 	denied   []remoteDenied // 최근 것이 앞
+	// nextExpiry 는 기한을 둔 항목 가운데 가장 먼저 끝나는 시각이다. 없으면 제로 값이다.
+	nextExpiry time.Time
 
 	deniedSaveQueued bool
 	forwarder        remoteForwarder
@@ -120,6 +129,11 @@ func remoteClient(r *http.Request) (netip.Addr, bool) {
 
 // normalizeRemoteEntries 는 입력을 검증하고 표준 표기로 바꾼다. 같은 범위는 한 번만 남긴다.
 func normalizeRemoteEntries(in []RemoteAccessEntry) ([]RemoteAccessEntry, []netip.Prefix, error) {
+	return normalizeRemoteEntriesAt(in, time.Now())
+}
+
+// normalizeRemoteEntriesAt 은 now 를 기준으로 기한을 정하고, 이미 기한이 지난 항목은 뺀다.
+func normalizeRemoteEntriesAt(in []RemoteAccessEntry, now time.Time) ([]RemoteAccessEntry, []netip.Prefix, error) {
 	if len(in) > remoteAccessMaxEntries {
 		return nil, nil, fmt.Errorf("허용 주소는 최대 %d개까지 등록할 수 있습니다", remoteAccessMaxEntries)
 	}
@@ -139,11 +153,25 @@ func normalizeRemoteEntries(in []RemoteAccessEntry) ([]RemoteAccessEntry, []neti
 		if err != nil {
 			return nil, nil, fmt.Errorf("%q: %w", raw, err)
 		}
+		entry := RemoteAccessEntry{CIDR: p.String(), Note: note}
+		switch {
+		case e.ExpiresIn < 0 || time.Duration(e.ExpiresIn)*time.Second > remoteAccessMaxTTL:
+			return nil, nil, fmt.Errorf("%q: 기한은 최대 %d일까지 둘 수 있습니다", raw, int(remoteAccessMaxTTL/(24*time.Hour)))
+		case e.ExpiresIn > 0:
+			until := now.Add(time.Duration(e.ExpiresIn) * time.Second).UTC().Truncate(time.Second)
+			entry.Expires = &until
+		case e.Expires != nil:
+			if !e.Expires.After(now) {
+				continue // 기한이 지났다
+			}
+			until := e.Expires.UTC().Truncate(time.Second)
+			entry.Expires = &until
+		}
 		if seen[p] {
 			continue
 		}
 		seen[p] = true
-		out = append(out, RemoteAccessEntry{CIDR: p.String(), Note: note})
+		out = append(out, entry)
 		prefixes = append(prefixes, p)
 	}
 	return out, prefixes, nil
@@ -216,6 +244,7 @@ func (s *Server) loadRemoteAccess() {
 	s.remote.mu.Lock()
 	if !s.remote.loaded {
 		s.remote.entries, s.remote.prefixes, s.remote.loaded = entries, prefixes, true
+		s.remote.nextExpiry = nextRemoteExpiry(entries)
 		// 읽기 전에 쌓인 거부 기록이 있으면 그것이 더 새것이다.
 		if len(s.remote.denied) == 0 {
 			s.remote.denied = dropAllowedDenied(denied, prefixes)
@@ -360,9 +389,65 @@ func (s *Server) saveRemoteDenied() {
 	}
 }
 
+// nextRemoteExpiry 는 가장 먼저 끝나는 기한을 돌려준다. 기한을 둔 항목이 없으면 제로 값이다.
+func nextRemoteExpiry(entries []RemoteAccessEntry) time.Time {
+	var next time.Time
+	for _, e := range entries {
+		if e.Expires != nil && (next.IsZero() || e.Expires.Before(next)) {
+			next = *e.Expires
+		}
+	}
+	return next
+}
+
+// pruneRemoteExpired 는 기한이 지난 항목을 목록에서 지운다. 기한이 된 것이 없으면 읽기 잠금 한 번으로 끝난다.
+func (s *Server) pruneRemoteExpired() {
+	now := s.remoteNow()
+	s.remote.mu.RLock()
+	due := !s.remote.nextExpiry.IsZero() && !now.Before(s.remote.nextExpiry)
+	s.remote.mu.RUnlock()
+	if !due {
+		return
+	}
+	s.remote.mu.Lock()
+	entries := make([]RemoteAccessEntry, 0, len(s.remote.entries))
+	prefixes := make([]netip.Prefix, 0, len(s.remote.prefixes))
+	var gone []string
+	for i, e := range s.remote.entries {
+		if e.Expires != nil && !e.Expires.After(now) {
+			gone = append(gone, e.CIDR)
+			continue
+		}
+		entries = append(entries, e)
+		if i < len(s.remote.prefixes) {
+			prefixes = append(prefixes, s.remote.prefixes[i])
+		}
+	}
+	s.remote.entries, s.remote.prefixes = entries, prefixes
+	s.remote.nextExpiry = nextRemoteExpiry(entries)
+	s.remote.mu.Unlock()
+	if len(gone) == 0 {
+		return
+	}
+	log.Printf("[remote-access] 기한이 지나 허용 목록에서 지웠습니다: %s", strings.Join(gone, ", "))
+	s.recordAccessFrom("", accessViaLocal, "access.expired", strings.Join(gone, ", "), 0)
+	store := s.remoteStore()
+	if store == nil {
+		return
+	}
+	raw, err := json.Marshal(entries)
+	if err == nil {
+		err = store.SetSetting(remoteAccessSettingKey, string(raw))
+	}
+	if err != nil {
+		log.Printf("[remote-access] 기한이 지난 항목을 지운 목록을 저장하지 못했습니다: %v", err)
+	}
+}
+
 func (s *Server) setRemoteAccess(entries []RemoteAccessEntry, prefixes []netip.Prefix) {
 	s.remote.mu.Lock()
 	s.remote.entries, s.remote.prefixes, s.remote.loaded = entries, prefixes, true
+	s.remote.nextExpiry = nextRemoteExpiry(entries)
 	// 방금 허용한 주소는 거부 기록에서 지운다.
 	before := len(s.remote.denied)
 	s.remote.denied = dropAllowedDenied(s.remote.denied, prefixes)
@@ -386,6 +471,7 @@ func (s *Server) remoteAllowed(a netip.Addr) bool {
 		return true
 	}
 	s.loadRemoteAccess()
+	s.pruneRemoteExpired()
 	s.remote.mu.RLock()
 	defer s.remote.mu.RUnlock()
 	return prefixesContain(s.remote.prefixes, a)
@@ -499,6 +585,7 @@ func (s *Server) RemoteAccessHandler(next http.Handler) http.Handler {
 // GET /api/remote-access
 func (s *Server) remoteAccessGet(w http.ResponseWriter, r *http.Request) {
 	s.loadRemoteAccess()
+	s.pruneRemoteExpired()
 	s.remote.mu.RLock()
 	internal := append([]string{}, s.remote.internal...)
 	// internal 표시는 보여 주기만 한다. 저장하는 목록(RemoteAccessEntry)에는 넣지 않는다.
@@ -568,7 +655,7 @@ func (s *Server) remoteAccessPut(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, remoteErrBadRequest)
 		return
 	}
-	entries, prefixes, err := normalizeRemoteEntries(req.Entries)
+	entries, prefixes, err := normalizeRemoteEntriesAt(req.Entries, s.remoteNow())
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -591,8 +678,14 @@ func (s *Server) remoteAccessPut(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, remoteErrSave+err.Error())
 		return
 	}
+	s.remote.mu.RLock()
+	before := append([]RemoteAccessEntry{}, s.remote.entries...)
+	s.remote.mu.RUnlock()
 	s.setRemoteAccess(entries, prefixes)
 	log.Printf("[remote-access] 허용 목록을 바꿨습니다: %d개", len(entries))
+	if change := describeRemoteChange(before, entries); change != "" {
+		s.recordAccess(r, "access.update", change, 200)
+	}
 	s.remoteAccessGet(w, r)
 }
 
@@ -603,5 +696,44 @@ func (s *Server) remoteAccessClearDenied(w http.ResponseWriter, r *http.Request)
 	s.remote.denied = nil
 	s.remote.mu.Unlock()
 	s.saveRemoteDenied()
+	s.recordAccess(r, "access.denied_clear", "", 200)
 	s.remoteAccessGet(w, r)
+}
+
+// describeRemoteChange 는 허용 목록이 어떻게 바뀌었는지 접속 기록에 남길 글로 만든다.
+func describeRemoteChange(before, after []RemoteAccessEntry) string {
+	label := func(e RemoteAccessEntry) string {
+		out := e.CIDR
+		if e.Note != "" {
+			out += "(" + e.Note + ")"
+		}
+		if e.Expires != nil {
+			out += " ~" + e.Expires.Local().Format("2006-01-02 15:04 MST")
+		}
+		return out
+	}
+	same := func(a, b RemoteAccessEntry) bool {
+		return a.Note == b.Note && (a.Expires == nil) == (b.Expires == nil) && (a.Expires == nil || a.Expires.Equal(*b.Expires))
+	}
+	old := map[string]RemoteAccessEntry{}
+	for _, e := range before {
+		old[e.CIDR] = e
+	}
+	var parts []string
+	for _, e := range after {
+		prev, had := old[e.CIDR]
+		delete(old, e.CIDR)
+		switch {
+		case !had:
+			parts = append(parts, "추가 "+label(e))
+		case !same(prev, e):
+			parts = append(parts, "수정 "+label(e))
+		}
+	}
+	for _, e := range before {
+		if _, gone := old[e.CIDR]; gone {
+			parts = append(parts, "삭제 "+e.CIDR)
+		}
+	}
+	return strings.Join(parts, " · ")
 }

@@ -102,37 +102,93 @@ func (s *Server) sendAccessAlert(kind, addr, detail string) {
 	if s.m == nil || s.m.pg == nil {
 		return
 	}
-	pg := s.m.pg
-	if !pg.GetBool(settingNotifyEnabled, true) {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), accessAlertSendTimeout)
 	defer cancel()
+	s.deliverAccessAlert(ctx, func(baseURL string) notify.Message {
+		return accessAlertMessage(kind, addr, detail, baseURL)
+	})
+}
+
+// accessAlertResult 는 채널 하나에 보낸 결과다.
+type accessAlertResult struct {
+	Channel string `json:"channel"`
+	OK      bool   `json:"ok"`
+	Error   string `json:"error,omitempty"`
+}
+
+// deliverAccessAlert 는 사용 중인 채널마다 알림을 보내고 채널별 결과를 돌려준다. 「알림 발송」 전체가
+// 꺼져 있거나 채널이 없으면 빈 결과다.
+func (s *Server) deliverAccessAlert(ctx context.Context, build func(baseURL string) notify.Message) []accessAlertResult {
+	pg := s.m.pg
+	if !pg.GetBool(settingNotifyEnabled, true) {
+		return nil
+	}
 	channels, err := pg.ListNotificationChannels(ctx)
 	if err != nil {
 		log.Printf("[remote-access] 알림 채널을 읽지 못했습니다: %v", err)
-		return
+		return nil
 	}
-	msg := accessAlertMessage(kind, addr, detail, s.notifierBaseURL(pg))
+	msg := build(s.notifierBaseURL(pg))
+	var out []accessAlertResult
 	for _, ch := range channels {
 		if !ch.IsEnabled() {
 			continue
 		}
-		channel, ok := notify.Get(ch.Kind)
-		if !ok {
-			continue
-		}
+		res := accessAlertResult{Channel: ch.Name}
 		cfg := map[string]any{}
 		if len(ch.Config) > 0 {
 			_ = json.Unmarshal(ch.Config, &cfg)
 		}
-		if channel.Validate(cfg) != nil {
-			continue
+		channel, ok := notify.Get(ch.Kind)
+		switch {
+		case !ok:
+			res.Error = "지원하지 않는 채널 종류입니다"
+		case channel.Validate(cfg) != nil:
+			res.Error = "채널 설정이 올바르지 않습니다"
+		default:
+			if _, err := channel.Send(ctx, cfg, msg); err != nil {
+				res.Error = err.Error()
+				log.Printf("[remote-access] 접속 보안 알림을 보내지 못했습니다 channel=%d: %v", ch.ID, err)
+			} else {
+				res.OK = true
+			}
 		}
-		if _, err := channel.Send(ctx, cfg, msg); err != nil {
-			log.Printf("[remote-access] 접속 보안 알림을 보내지 못했습니다 channel=%d: %v", ch.ID, err)
+		out = append(out, res)
+	}
+	return out
+}
+
+// POST /api/remote-access/alerts/test — 사용 중인 채널로 시험 알림을 보낸다. 스위치가 꺼져 있어도 보낸다.
+// 실제로 거부당해 보지 않고도 알림이 도착하는지 확인하려는 것이다.
+func (s *Server) remoteAccessTestAlert(w http.ResponseWriter, r *http.Request) {
+	if s.pg(w) == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), accessAlertSendTimeout)
+	defer cancel()
+	results := s.deliverAccessAlert(ctx, func(baseURL string) notify.Message {
+		item := notify.Item{
+			Name:      "접속 보안 알림 시험",
+			VulnClass: "접속 보안",
+			Severity:  "low",
+			Summary:   "「접속 허용 IP」 화면에서 보낸 시험 알림입니다. 이 글이 보이면 허용 목록에 없는 주소의 접속 시도와 로그인 잠금도 이 채널로 도착합니다.",
+		}
+		if baseURL != "" {
+			item.DetailURL = baseURL + "/system/access/"
+		}
+		return notify.Message{Items: []notify.Item{item}, HomeURL: baseURL}
+	})
+	sent := 0
+	for _, res := range results {
+		if res.OK {
+			sent++
 		}
 	}
+	if results == nil {
+		results = []accessAlertResult{}
+	}
+	s.recordAccess(r, "access.alert_test", fmt.Sprintf("%d/%d", sent, len(results)), 200)
+	writeJSON(w, 200, map[string]any{"sent": sent, "results": results})
 }
 
 // accessAlertChannels 는 알림을 받을 수 있는 채널 수다. 화면이 「채널이 없다」를 알려 주는 데 쓴다.
@@ -180,5 +236,6 @@ func (s *Server) remoteAccessSetAlerts(w http.ResponseWriter, r *http.Request) {
 	s.remote.alerts.on = *req.Enabled
 	s.remote.alerts.mu.Unlock()
 	log.Printf("[remote-access] 접속 보안 알림: %s", value)
+	s.recordAccess(r, "access.alerts", map[string]string{"true": "켬", "false": "끔"}[value], 200)
 	s.remoteAccessGet(w, r)
 }

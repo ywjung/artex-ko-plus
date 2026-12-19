@@ -1633,6 +1633,36 @@ export interface RemoteAccessEntry {
   note: string;
   // 이 범위가 Docker 내부 주소를 품는다. 접속 주소가 가려지는 환경에서는 모든 기기가 이 항목으로 통과한다.
   internal?: boolean;
+  // 이 시각까지만 허용한다. 지나면 서버가 목록에서 지운다. 없으면 계속 허용한다.
+  expires?: string | null;
+  // 넣을 때만 쓴다. 「지금부터 몇 초」로 보내면 서버가 자기 시계로 expires 를 정한다.
+  expires_in?: number;
+}
+
+// 시험 알림을 채널마다 보낸 결과.
+export interface RemoteAlertTest {
+  sent: number;
+  results: { channel: string; ok: boolean; error?: string }[];
+}
+
+// 접속 기록(시스템 → 접속 기록). 로그인과 상태를 바꾸는 요청을 접속 주소와 함께 남긴 것.
+export interface AccessEvent {
+  id: number;
+  at: string;
+  // 원격 접속이면 그 기기의 주소. 서버가 있는 기기에서 온 것은 빈 글자다.
+  addr: string;
+  via: "local" | "remote" | "cli";
+  // auth.login.ok 처럼 뜻이 정해진 이름. 그 밖의 요청은 api 이고 detail 에 메서드와 경로가 있다.
+  action: string;
+  detail: string;
+  // HTTP 응답 코드. 서버가 스스로 한 일(기한 만료)은 0 이다.
+  status: number;
+}
+
+export interface AccessLog {
+  events: AccessEvent[];
+  more: boolean;
+  keep: number;
 }
 
 export interface RemoteAccessDenied {

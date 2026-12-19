@@ -158,25 +158,26 @@
       "approvals": "审批记录",
       "asset-intercept": "资产拦截",
       "assets": "资产",
+      "audit": "访问记录",
       "chat": "对话",
       "commands": "工具执行",
       "dashboard": "仪表盘",
       "findings": "发现",
+      "help": "帮助",
       "intercept": "拦截规则",
       "llm": "LLM",
       "llm-records": "LLM 录制",
       "logs": "日志",
       "mcp": "MCP",
       "notify": "通知推送",
+      "purple": "防御验证",
       "settings": "系统配置",
       "skills": "Skill",
       "sync": "资产同步",
       "tasks": "任务",
       "tools": "工具",
       "traffic": "流量",
-      "workspace": "工作空间",
-      "purple": "防御验证",
-      "help": "帮助"
+      "workspace": "工作空间"
     }
   },
   "notFound": {
@@ -5345,7 +5346,14 @@
       "note": "备注",
       "notePlaceholder": "谁的哪台设备",
       "add": "添加",
-      "hint": "填写单个地址（192.168.0.10）或 CIDR 网段（192.168.0.0/24），支持 IPv6。最多登记 64 条。"
+      "hint": "填写单个地址（192.168.0.10）或 CIDR 网段（192.168.0.0/24），支持 IPv6。最多登记 64 条。",
+      "ttl": "期限",
+      "ttlNone": "一直允许",
+      "ttl1h": "1小时",
+      "ttl8h": "8小时",
+      "ttl1d": "1天",
+      "ttl7d": "7天",
+      "ttl30d": "30天"
     },
     "list": {
       "title": "白名单",
@@ -5355,7 +5363,10 @@
       "colNote": "备注",
       "remove": "移除 {cidr}",
       "internalBadge": "所有设备可通过",
-      "internalNote": "标有「所有设备可通过」的条目允许了 Docker 内部地址。在接入设备地址被隐藏的环境中，所有远程连接都显示为该地址，因此能访问接入端口的所有设备都能到达登录页面。如需按设备限制，请删除该条目并在主机上运行转发器。"
+      "internalNote": "标有「所有设备可通过」的条目允许了 Docker 内部地址。在接入设备地址被隐藏的环境中，所有远程连接都显示为该地址，因此能访问接入端口的所有设备都能到达登录页面。如需按设备限制，请删除该条目并在主机上运行转发器。",
+      "colExpires": "期限",
+      "forever": "一直",
+      "until": "至 {at}"
     },
     "denied": {
       "title": "最近被拒绝的访问",
@@ -5380,7 +5391,10 @@
       "deniedCleared": "已清除拒绝记录",
       "addedInternal": "刚添加的范围包含 Docker 内部地址。能访问接入端口的所有设备都可能通过。",
       "alertsOn": "已开启拒绝与锁定通知",
-      "alertsOff": "已关闭拒绝与锁定通知"
+      "alertsOff": "已关闭拒绝与锁定通知",
+      "alertTestOk": "已向 {sent} 个渠道发送测试通知，请确认是否收到。",
+      "alertTestFailed": "{total} 个渠道中仅 {sent} 个发送成功。失败：{failed}",
+      "alertTestNone": "没有可发送的渠道。请在「通知推送」中添加渠道并启用。"
     },
     "forwarder": {
       "on": "转发器运行中 · {scheme} · 端口 {port}",
@@ -5398,7 +5412,56 @@
     "alerts": {
       "label": "拒绝与登录锁定通知",
       "hint": "当不在允许列表中的地址尝试接入或登录被锁定时，通过「通知发送」的 {count} 个渠道通知。同一地址每小时只通知一次，总计每小时最多十次。",
-      "noChannels": "即使开启也没有可发送的渠道。请在<link>系统 → 通知发送</link>中添加渠道并启用。"
+      "noChannels": "即使开启也没有可发送的渠道。请在<link>系统 → 通知发送</link>中添加渠道并启用。",
+      "test": "发送测试通知"
+    },
+    "auditLink": "访问记录"
+  },
+  "accessLogPage": {
+    "title": "访问记录",
+    "subtitle": "按来源地址显示登录以及修改设置、数据的请求。",
+    "note": "所有人共用一个账号，因此通过来源地址区分是谁的操作。远程访问以「访问白名单」中登记的设备地址记录，在服务器本机打开的页面（含 SSH 隧道）只记为「服务器」。只读请求不记录。保留最近 {keep} 条，从最旧的开始删除。",
+    "refresh": "刷新",
+    "more": "加载更多",
+    "loading": "加载中...",
+    "empty": "暂无记录。",
+    "loadFailed": "访问记录加载失败",
+    "filter": {
+      "all": "全部",
+      "auth": "登录·密码",
+      "access": "访问许可",
+      "api": "其他修改"
+    },
+    "col": {
+      "at": "时间",
+      "from": "来源",
+      "action": "操作",
+      "result": "结果"
+    },
+    "from": {
+      "local": "服务器",
+      "cli": "服务器命令行"
+    },
+    "result": {
+      "ok": "成功",
+      "fail": "失败 {status}",
+      "system": "自动"
+    },
+    "action": {
+      "auth_login_ok": "登录",
+      "auth_login_fail": "登录失败",
+      "auth_login_locked": "登录锁定",
+      "auth_password_init": "首次设置密码",
+      "auth_password_change": "修改密码",
+      "auth_password_fail": "修改密码失败（当前密码错误）",
+      "auth_password_reset": "重置密码",
+      "auth_logout_all": "退出所有设备",
+      "access_update": "修改白名单",
+      "access_expired": "到期后自动移除",
+      "access_alerts": "拒绝·锁定通知设置",
+      "access_alert_test": "测试通知",
+      "access_denied_clear": "清空拒绝记录",
+      "api": "请求"
     }
   }
 }

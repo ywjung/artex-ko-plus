@@ -219,6 +219,8 @@ type Server struct {
 	// loginLimit 은 주소별 로그인 실패 기록이다(login_limit.go).
 	loginLimit loginLimiter
 
+	// audit 는 접속 기록이다(access_log.go).
+	audit accessLog
 	// tokenGen 은 지금 통하는 token 세대다(auth_sessions.go).
 	tokenGen tokenGeneration
 }
@@ -892,6 +894,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
 	mux.HandleFunc("POST /api/auth/change-password", s.authChangePassword)
 	mux.HandleFunc("POST /api/auth/logout-all", s.authLogoutAll)
+	mux.HandleFunc("POST /api/auth/cli-reset", s.authCLIReset)
+	mux.HandleFunc("GET /api/access-log", s.accessLogList)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/stats", s.stats)
@@ -1048,6 +1052,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/remote-access", s.remoteAccessPut)
 	mux.HandleFunc("DELETE /api/remote-access/denied", s.remoteAccessClearDenied)
 	mux.HandleFunc("PUT /api/remote-access/alerts", s.remoteAccessSetAlerts)
+	mux.HandleFunc("POST /api/remote-access/alerts/test", s.remoteAccessTestAlert)
 	// 漏洞 IM 推送。渠道是「多实例 + 各自过滤规则」的资源，因此独立成一组
 	// REST 接口，而不是塞进扁平的 /api/settings 键值里。
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)
@@ -1184,7 +1189,7 @@ func (s *Server) Handler() http.Handler {
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the
 	// no-embed build the webui handler just 404s (run `next dev` separately).
-	api := cors(s.requireAuth(mux))
+	api := cors(s.requireAuth(s.logAccess(mux)))
 	root := http.NewServeMux()
 	root.Handle("/api/", api)
 	root.Handle("/", s.webuiHandler())
@@ -1194,7 +1199,22 @@ func (s *Server) Handler() http.Handler {
 // --- handlers ---
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"ok": true, "service": "artex", "version": BuildVersion})
+	// DB 가 죽으면 화면은 떠도 아무 일도 못 한다. 상태 점검이 그것을 알 수 있게 함께 본다.
+	out := map[string]any{"ok": true, "service": "artex", "version": BuildVersion, "db": "none"}
+	code := http.StatusOK
+	if s.m != nil && s.m.pg != nil {
+		// 요청의 context 를 쓰지 않는다. 상태를 묻는 쪽이 보내자마자 연결을 반쯤 닫으면 context 가 취소돼
+		// DB 가 멀쩡한데도 죽었다고 답하게 된다.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := s.m.pg.PingContext(ctx); err != nil {
+			out["ok"], out["db"] = false, "down"
+			code = http.StatusServiceUnavailable
+		} else {
+			out["db"] = "ok"
+		}
+	}
+	writeJSON(w, code, out)
 }
 
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {

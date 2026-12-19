@@ -158,25 +158,26 @@
       "approvals": "승인 기록",
       "asset-intercept": "자산 차단",
       "assets": "자산",
+      "audit": "접속 기록",
       "chat": "대화",
       "commands": "도구 실행",
       "dashboard": "대시보드",
       "findings": "취약점",
+      "help": "도움말",
       "intercept": "가로채기 규칙",
       "llm": "LLM",
       "llm-records": "LLM 기록",
       "logs": "로그",
       "mcp": "MCP",
       "notify": "알림 발송",
+      "purple": "방어 검증",
       "settings": "시스템 설정",
       "skills": "스킬",
       "sync": "자산 동기화",
       "tasks": "작업",
       "tools": "도구",
       "traffic": "트래픽",
-      "workspace": "작업 공간",
-      "purple": "방어 검증",
-      "help": "도움말"
+      "workspace": "작업 공간"
     }
   },
   "notFound": {
@@ -5345,7 +5346,14 @@
       "note": "메모",
       "notePlaceholder": "누구의 어떤 기기인지",
       "add": "추가",
-      "hint": "주소 하나(192.168.0.10) 또는 CIDR 대역(192.168.0.0/24)을 넣습니다. IPv6도 됩니다. 최대 64개까지 등록할 수 있습니다."
+      "hint": "주소 하나(192.168.0.10) 또는 CIDR 대역(192.168.0.0/24)을 넣습니다. IPv6도 됩니다. 최대 64개까지 등록할 수 있습니다.",
+      "ttl": "기한",
+      "ttlNone": "계속 허용",
+      "ttl1h": "1시간",
+      "ttl8h": "8시간",
+      "ttl1d": "1일",
+      "ttl7d": "7일",
+      "ttl30d": "30일"
     },
     "list": {
       "title": "허용 목록",
@@ -5355,7 +5363,10 @@
       "colNote": "메모",
       "remove": "{cidr} 삭제",
       "internalBadge": "모든 기기 통과",
-      "internalNote": "「모든 기기 통과」로 표시된 항목은 Docker 내부 주소를 허용합니다. 접속한 기기의 주소가 가려지는 환경에서는 모든 원격 접속이 이 주소로 보이므로, 접속 포트에 닿는 모든 기기가 로그인 화면까지 들어옵니다. 기기별로 막아야 하면 이 항목을 지우고 포워더를 호스트에서 실행하세요."
+      "internalNote": "「모든 기기 통과」로 표시된 항목은 Docker 내부 주소를 허용합니다. 접속한 기기의 주소가 가려지는 환경에서는 모든 원격 접속이 이 주소로 보이므로, 접속 포트에 닿는 모든 기기가 로그인 화면까지 들어옵니다. 기기별로 막아야 하면 이 항목을 지우고 포워더를 호스트에서 실행하세요.",
+      "colExpires": "기한",
+      "forever": "계속",
+      "until": "{at}까지"
     },
     "denied": {
       "title": "최근 거부된 접속",
@@ -5380,7 +5391,10 @@
       "deniedCleared": "거부 기록을 지웠습니다",
       "addedInternal": "방금 넣은 범위에 Docker 내부 주소가 들어 있습니다. 접속 포트에 닿는 모든 기기가 통과할 수 있습니다.",
       "alertsOn": "거부·잠금 알림을 켰습니다",
-      "alertsOff": "거부·잠금 알림을 껐습니다"
+      "alertsOff": "거부·잠금 알림을 껐습니다",
+      "alertTestOk": "채널 {sent}개로 시험 알림을 보냈습니다. 도착했는지 확인하세요.",
+      "alertTestFailed": "채널 {total}개 가운데 {sent}개로만 보냈습니다. 실패: {failed}",
+      "alertTestNone": "보낼 채널이 없습니다. 「알림 발송」에서 채널을 등록하고 사용으로 두세요."
     },
     "forwarder": {
       "on": "포워더 실행 중 · {scheme} · 포트 {port}",
@@ -5398,7 +5412,56 @@
     "alerts": {
       "label": "거부·로그인 잠금 알림",
       "hint": "허용 목록에 없는 주소가 접속을 시도하거나 로그인이 잠기면 「알림 발송」의 채널 {count}개로 알립니다. 같은 주소는 한 시간에 한 번, 전체는 한 시간에 열 번까지만 보냅니다.",
-      "noChannels": "켜 두어도 보낼 채널이 없습니다. <link>시스템 → 알림 발송</link>에서 채널을 등록하고 사용으로 두세요."
+      "noChannels": "켜 두어도 보낼 채널이 없습니다. <link>시스템 → 알림 발송</link>에서 채널을 등록하고 사용으로 두세요.",
+      "test": "시험 알림 보내기"
+    },
+    "auditLink": "접속 기록"
+  },
+  "accessLogPage": {
+    "title": "접속 기록",
+    "subtitle": "로그인과 설정·데이터를 바꾼 요청을 접속 주소와 함께 보여 줍니다.",
+    "note": "계정 하나를 함께 쓰므로 누가 한 일인지는 접속 주소로 가려냅니다. 원격 접속은 「접속 허용 IP」에 등록한 기기의 주소로 남고, 서버가 있는 기기에서 연 화면(SSH 터널 포함)은 「서버」로만 남습니다. 읽기만 한 요청은 남기지 않습니다. 최근 {keep}건을 남기고 오래된 것부터 지웁니다.",
+    "refresh": "새로 고침",
+    "more": "더 보기",
+    "loading": "불러오는 중...",
+    "empty": "기록이 없습니다.",
+    "loadFailed": "접속 기록을 불러오지 못했습니다",
+    "filter": {
+      "all": "전체",
+      "auth": "로그인·비밀번호",
+      "access": "접속 허용",
+      "api": "그 밖의 변경"
+    },
+    "col": {
+      "at": "시각",
+      "from": "어디서",
+      "action": "한 일",
+      "result": "결과"
+    },
+    "from": {
+      "local": "서버",
+      "cli": "서버 명령줄"
+    },
+    "result": {
+      "ok": "성공",
+      "fail": "실패 {status}",
+      "system": "자동"
+    },
+    "action": {
+      "auth_login_ok": "로그인",
+      "auth_login_fail": "로그인 실패",
+      "auth_login_locked": "로그인 잠금",
+      "auth_password_init": "비밀번호 처음 설정",
+      "auth_password_change": "비밀번호 변경",
+      "auth_password_fail": "비밀번호 변경 실패(현재 비밀번호 틀림)",
+      "auth_password_reset": "비밀번호 재설정",
+      "auth_logout_all": "모든 기기에서 로그아웃",
+      "access_update": "허용 목록 변경",
+      "access_expired": "기한이 지나 허용 해제",
+      "access_alerts": "거부·잠금 알림 설정",
+      "access_alert_test": "시험 알림",
+      "access_denied_clear": "거부 기록 지움",
+      "api": "요청"
     }
   }
 }

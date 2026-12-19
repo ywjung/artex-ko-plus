@@ -23,7 +23,13 @@ remote_access_export() {
   # 인증서(소유자만 읽을 수 있다)를 읽도록 컨테이너를 지금 사용자로 실행한다.
   ARTEX_REMOTE_UID=$(id -u)
   ARTEX_REMOTE_GID=$(id -g)
-  export ARTEX_REMOTE_PORT ARTEX_REMOTE_BIND ARTEX_REMOTE_TLS_MOUNT ARTEX_REMOTE_UID ARTEX_REMOTE_GID
+  # rootless Docker 는 게시 포트로 들어온 연결의 출발지를 내부 주소로 바꾼다. 컨테이너 안에서는 이를 알 수
+  # 없으므로 여기서 알아내 포워더에 넘긴다. 포워더가 서버에 알려 화면이 경고한다.
+  ARTEX_REMOTE_MASKED=0
+  if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then
+    ARTEX_REMOTE_MASKED=1
+  fi
+  export ARTEX_REMOTE_PORT ARTEX_REMOTE_BIND ARTEX_REMOTE_TLS_MOUNT ARTEX_REMOTE_UID ARTEX_REMOTE_GID ARTEX_REMOTE_MASKED
 }
 
 # 켜 둔 설정 그대로 내보낸다.

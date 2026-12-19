@@ -253,6 +253,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.OldPassword)); err != nil {
 		if wait := s.loginLimit.fail(client); wait > 0 {
 			log.Printf("[auth] 현재 비밀번호 확인 실패가 이어져 %s 의 시도를 %s 동안 막습니다", client, loginWaitText(wait))
+			s.alertAccess(accessAlertLocked, client, loginWaitText(wait))
 			writeLoginLocked(w, wait)
 			return
 		}

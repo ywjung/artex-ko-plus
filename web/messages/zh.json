@@ -5353,7 +5353,9 @@
       "empty": "尚未登记地址。目前只能从服务器所在设备访问。",
       "colAddress": "地址",
       "colNote": "备注",
-      "remove": "移除 {cidr}"
+      "remove": "移除 {cidr}",
+      "internalBadge": "所有设备可通过",
+      "internalNote": "标有「所有设备可通过」的条目允许了 Docker 内部地址。在接入设备地址被隐藏的环境中，所有远程连接都显示为该地址，因此能访问接入端口的所有设备都能到达登录页面。如需按设备限制，请删除该条目并在主机上运行转发器。"
     },
     "denied": {
       "title": "最近被拒绝的访问",
@@ -5365,7 +5367,9 @@
       "colLast": "最后一次",
       "allow": "放行",
       "clear": "清除记录",
-      "clearConfirm": "要清除所有被拒绝的访问记录吗？"
+      "clearConfirm": "要清除所有被拒绝的访问记录吗？",
+      "internalBadge": "Docker 内部地址",
+      "allowInternalConfirm": "{ip} 是 Docker 内部地址。接入设备的地址正被隐藏，允许该地址后，能访问接入端口的所有设备都能到达登录页面。仍要允许吗？"
     },
     "toast": {
       "loadFailed": "加载白名单失败",
@@ -5373,7 +5377,10 @@
       "addressInvalid": "不是有效的 IP 地址或 CIDR",
       "added": "已允许访问",
       "removed": "已移除访问许可",
-      "deniedCleared": "已清除拒绝记录"
+      "deniedCleared": "已清除拒绝记录",
+      "addedInternal": "刚添加的范围包含 Docker 内部地址。能访问接入端口的所有设备都可能通过。",
+      "alertsOn": "已开启拒绝与锁定通知",
+      "alertsOff": "已关闭拒绝与锁定通知"
     },
     "forwarder": {
       "on": "转发器运行中 · {scheme} · 端口 {port}",
@@ -5382,7 +5389,16 @@
       "plain": "当前以未加密的 HTTP 接收。密码和登录信息会在内网中明文传输。",
       "lastRemote": "最近一次远程访问：<code>{ip}</code> · {at}",
       "noRemote": "服务器启动后尚无远程访问。",
-      "masked": "转发器看不到接入设备的真实地址。这是因为 Docker Desktop（macOS、Windows）会把进入容器的连接的来源改写为同一个内部地址（通常是 <code>192.168.65.1</code>）。因此无法按设备允许或拒绝，允许该地址后所有能访问此端口的设备都会通过。在 Linux 服务器的 Docker Engine 上可以看到真实地址，没有此限制。如需在本机按设备限制，请运行 <code>ARTEX_REMOTE_MODE=host ./scripts/remote-access-start.sh</code> 在主机上启动转发器。"
+      "masked": "转发器看不到接入设备的真实地址。这是因为 Docker Desktop（macOS、Windows）和 rootless Docker 会把进入容器的连接的来源改写为同一个内部地址（Docker Desktop 通常是 <code>192.168.65.1</code>）。因此无法按设备允许或拒绝，允许该地址后所有能访问此端口的设备都会通过。在 Linux 服务器的 Docker Engine 上可以看到真实地址，没有此限制。如需在本机按设备限制，请运行 <code>ARTEX_REMOTE_MODE=host ./scripts/remote-access-start.sh</code> 在主机上启动转发器。",
+      "certUntil": "证书到期日：{date}",
+      "certSoon": "证书将在 {days} 天后（{date}）到期。请在服务器上运行 <code>ARTEX_REMOTE_RENEW_CERT=1 ./scripts/remote-access-start.sh</code> 重新生成。如果是自行获取的证书，请替换为新文件后重新启动转发器。重新生成后指纹会改变，浏览器会再次警告一次。",
+      "certExpired": "证书已于 {date} 到期，浏览器可能会阻止访问。请在服务器上运行 <code>ARTEX_REMOTE_RENEW_CERT=1 ./scripts/remote-access-start.sh</code> 重新生成。如果是自行获取的证书，请替换为新文件后重新启动转发器。",
+      "internalSeen": "有连接来自 Docker 内部地址（<code>{ips}</code>）。如果不是从服务器本机访问接入端口，则说明接入设备的地址正被隐藏。请不要允许该地址，否则所有设备都能通过。"
+    },
+    "alerts": {
+      "label": "拒绝与登录锁定通知",
+      "hint": "当不在允许列表中的地址尝试接入或登录被锁定时，通过「通知发送」的 {count} 个渠道通知。同一地址每小时只通知一次，总计每小时最多十次。",
+      "noChannels": "即使开启也没有可发送的渠道。请在<link>系统 → 通知发送</link>中添加渠道并启用。"
     }
   }
 }

@@ -1631,12 +1631,16 @@ export interface InterceptExecution {
 export interface RemoteAccessEntry {
   cidr: string;
   note: string;
+  // 이 범위가 Docker 내부 주소를 품는다. 접속 주소가 가려지는 환경에서는 모든 기기가 이 항목으로 통과한다.
+  internal?: boolean;
 }
 
 export interface RemoteAccessDenied {
   ip: string;
   count: number;
   last_at: string;
+  // Docker 내부 주소다. 허용하면 접속 포트에 닿는 모든 기기가 통과할 수 있다.
+  internal?: boolean;
 }
 
 export interface RemoteAccessForwarder {
@@ -1648,6 +1652,8 @@ export interface RemoteAccessForwarder {
   container?: boolean;
   // 포워더에 실제 접속 주소가 보이지 않는다(Docker Desktop 의 컨테이너). 기기별 허용이 안 된다.
   masked?: boolean;
+  // 포워더가 쓰는 인증서가 끝나는 시각. HTTP 로 받거나 알 수 없으면 null.
+  cert_expires?: string | null;
 }
 
 export interface RemoteAccess {
@@ -1660,4 +1666,8 @@ export interface RemoteAccess {
   forwarder?: RemoteAccessForwarder;
   // 허용돼 통과한 마지막 원격 접속.
   last_remote?: { ip: string; at: string } | null;
+  // 포워더가 Docker 내부 주소로 봤다고 알려 온 접속 주소들.
+  internal?: string[];
+  // 거부·로그인 잠금 알림. channels 는 알림을 받을 수 있는 채널 수.
+  alerts?: { enabled: boolean; channels: number };
 }

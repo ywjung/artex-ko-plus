@@ -109,8 +109,10 @@ fingerprint() {
   openssl x509 -in "$tls_dir/cert.pem" -noout -fingerprint -sha256 2>/dev/null | sed 's/^.*=//'
 }
 masked_addresses() {
-  # Docker Desktop 의 가상 머신은 커널 이름에 linuxkit 이 들어간다. 그 안의 컨테이너에는 실제 접속 주소가 보이지 않는다.
-  docker info --format '{{.KernelVersion}} {{.OperatingSystem}}' 2>/dev/null | grep -qi -e linuxkit -e 'docker desktop'
+  # Docker Desktop 의 가상 머신은 커널 이름에 linuxkit 이 들어간다. 그 안의 컨테이너와 rootless Docker 의
+  # 컨테이너에는 실제 접속 주소가 보이지 않는다.
+  docker info --format '{{.KernelVersion}} {{.OperatingSystem}} {{.SecurityOptions}}' 2>/dev/null |
+    grep -qi -e linuxkit -e 'docker desktop' -e rootless
 }
 show() {
   # $1 = container | host, $2 = https | http
@@ -124,7 +126,7 @@ show() {
   fi
   printf '허용할 주소는 화면의 시스템 → 접속 허용 IP 에서 등록합니다(서버가 있는 기기에서: http://127.0.0.1:%s/system/access).\n' "${ARTEX_LOCAL_PORT:-8787}"
   if [ "$1" = container ] && masked_addresses; then
-    printf '주의: 이 기기의 Docker(Docker Desktop)는 접속한 기기의 주소를 내부 주소 하나(보통 192.168.65.1)로 바꿉니다.\n'
+    printf '주의: 이 기기의 Docker(Docker Desktop 또는 rootless)는 접속한 기기의 주소를 내부 주소 하나로 바꿉니다.\n'
     printf '      기기별로 허용·차단할 수 없습니다. Linux 서버의 Docker Engine 에서는 이 제한이 없습니다.\n'
     printf '      이 기기에서 기기별로 막으려면 ARTEX_REMOTE_MODE=host 로 다시 실행하세요.\n'
   fi

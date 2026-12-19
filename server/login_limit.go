@@ -152,6 +152,7 @@ func writeLoginLocked(w http.ResponseWriter, wait time.Duration) {
 func (s *Server) loginRejected(w http.ResponseWriter, key string) {
 	if wait := s.loginLimit.fail(key); wait > 0 {
 		log.Printf("[auth] 로그인 실패가 이어져 %s 의 시도를 %s 동안 막습니다", key, loginWaitText(wait))
+		s.alertAccess(accessAlertLocked, key, loginWaitText(wait))
 		writeLoginLocked(w, wait)
 		return
 	}

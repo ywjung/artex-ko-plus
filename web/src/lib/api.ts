@@ -1264,6 +1264,7 @@ export const api = {
   remoteAccess: () => get<RemoteAccess>("/remote-access"),
   saveRemoteAccess: (entries: RemoteAccessEntry[]) => put<RemoteAccess>("/remote-access", { entries }),
   clearRemoteDenied: () => del<RemoteAccess>("/remote-access/denied"),
+  setRemoteAlerts: (enabled: boolean) => put<RemoteAccess>("/remote-access/alerts", { enabled }),
 
   // ---- intercept pending (ask) ----
   interceptPending: () => get<{ pending: InterceptPending[] }>("/intercept/pending").then((r) => arr(r.pending)),

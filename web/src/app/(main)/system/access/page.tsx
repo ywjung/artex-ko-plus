@@ -2,6 +2,8 @@
 
 import * as React from "react";
 
+import Link from "next/link";
+
 import { PlusIcon, RefreshCwIcon, RouterIcon, ShieldCheckIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -11,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import type { RemoteAccess, RemoteAccessEntry } from "@/lib/types";
@@ -40,15 +43,17 @@ export default function RemoteAccessPage() {
     void load();
   }, [load]);
 
-  async function save(entries: RemoteAccessEntry[], done: string): Promise<boolean> {
+  async function save(entries: RemoteAccessEntry[], done: string): Promise<RemoteAccess | null> {
     setSaving(true);
     try {
-      setState(await api.saveRemoteAccess(entries));
+      // internal 은 서버가 붙여 주는 표시라 보내지 않는다.
+      const next = await api.saveRemoteAccess(entries.map(({ cidr, note }) => ({ cidr, note })));
+      setState(next);
       toast.success(done);
-      return true;
+      return next;
     } catch (e) {
       toast.error((e as Error).message);
-      return false;
+      return null;
     } finally {
       setSaving(false);
     }
@@ -65,9 +70,32 @@ export default function RemoteAccessPage() {
       toast.error(t("toast.addressInvalid"));
       return;
     }
-    if (await save([...state.entries, { cidr: value, note: memo.trim() }], t("toast.added"))) {
+    const before = new Set(state.entries.map((entry) => entry.cidr));
+    const next = await save([...state.entries, { cidr: value, note: memo.trim() }], t("toast.added"));
+    if (next) {
       setCidr("");
       setNote("");
+      // 방금 넣은 범위가 Docker 내부 주소를 품으면 모든 기기가 통과하게 된다. 바로 알린다.
+      if (next.entries.some((entry) => entry.internal && !before.has(entry.cidr))) {
+        toast.warning(t("toast.addedInternal"), { duration: 12000 });
+      }
+    }
+  }
+
+  async function allowDenied(ip: string, internal: boolean) {
+    if (internal && !window.confirm(t("denied.allowInternalConfirm", { ip }))) return;
+    await add(ip, "");
+  }
+
+  async function setAlerts(enabled: boolean) {
+    setSaving(true);
+    try {
+      setState(await api.setRemoteAlerts(enabled));
+      toast.success(enabled ? t("toast.alertsOn") : t("toast.alertsOff"));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -96,9 +124,29 @@ export default function RemoteAccessPage() {
   const denied = state?.denied ?? [];
   const forwarder = state?.forwarder;
   const lastRemote = state?.last_remote;
+  const internal = state?.internal ?? [];
+  const alerts = state?.alerts;
   // 포워더가 알려 온 값이 있으면 그 주소로 안내하고, 없으면 기본값으로 안내한다.
   const scheme = forwarder?.seen_at && !forwarder.tls ? "http" : "https";
   const port = forwarder?.port || 8790;
+
+  function renderCertificate() {
+    if (!forwarder?.tls || !forwarder.cert_expires) return null;
+    const expires = new Date(forwarder.cert_expires);
+    const days = Math.floor((expires.getTime() - Date.now()) / 86_400_000);
+    const date = expires.toLocaleDateString();
+    if (days < 0) {
+      return (
+        <p className="text-amber-600 text-xs leading-relaxed">{t.rich("forwarder.certExpired", { date, code })}</p>
+      );
+    }
+    if (days <= 30) {
+      return (
+        <p className="text-amber-600 text-xs leading-relaxed">{t.rich("forwarder.certSoon", { days, date, code })}</p>
+      );
+    }
+    return <p className="text-muted-foreground text-xs">{t("forwarder.certUntil", { date })}</p>;
+  }
 
   function renderForwarder() {
     if (!state?.listener) return null;
@@ -118,6 +166,12 @@ export default function RemoteAccessPage() {
         {on && forwarder?.masked ? (
           <p className="text-amber-600 text-xs leading-relaxed">{t.rich("forwarder.masked", { code })}</p>
         ) : null}
+        {on && !forwarder?.masked && internal.length > 0 ? (
+          <p className="text-amber-600 text-xs leading-relaxed">
+            {t.rich("forwarder.internalSeen", { ips: internal.join(", "), code })}
+          </p>
+        ) : null}
+        {on ? renderCertificate() : null}
         {on ? null : <p className="text-muted-foreground text-xs">{t.rich("forwarder.offHint", { code })}</p>}
         <p className="text-muted-foreground text-xs">
           {lastRemote
@@ -157,6 +211,12 @@ export default function RemoteAccessPage() {
             <TableRow key={entry.cidr}>
               <TableCell>
                 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{entry.cidr}</code>
+                {entry.internal ? (
+                  <span className="ml-2 inline-flex items-center gap-1 rounded border border-amber-500/50 px-1.5 py-0.5 text-amber-600 text-xs">
+                    <TriangleAlertIcon className="h-3 w-3" />
+                    {t("list.internalBadge")}
+                  </span>
+                ) : null}
               </TableCell>
               <TableCell className="text-muted-foreground text-sm">{entry.note}</TableCell>
               <TableCell>
@@ -258,6 +318,9 @@ export default function RemoteAccessPage() {
           <p className="text-muted-foreground text-xs">{t("form.hint")}</p>
 
           {renderEntries()}
+          {entries.some((entry) => entry.internal) ? (
+            <p className="text-amber-600 text-xs leading-relaxed">{t("list.internalNote")}</p>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -280,7 +343,32 @@ export default function RemoteAccessPage() {
             </Button>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          {alerts ? (
+            <div className="flex items-start gap-3 rounded-md border px-3 py-2">
+              <Switch
+                id="remote-access-alerts"
+                className="mt-0.5"
+                checked={alerts.enabled}
+                disabled={saving}
+                onCheckedChange={(checked) => void setAlerts(checked)}
+              />
+              <div className="space-y-0.5">
+                <Label htmlFor="remote-access-alerts">{t("alerts.label")}</Label>
+                <p className="text-muted-foreground text-xs leading-relaxed">
+                  {alerts.channels > 0
+                    ? t("alerts.hint", { count: alerts.channels })
+                    : t.rich("alerts.noChannels", {
+                        link: (chunks) => (
+                          <Link href="/system/notify" className="underline underline-offset-2">
+                            {chunks}
+                          </Link>
+                        ),
+                      })}
+                </p>
+              </div>
+            </div>
+          ) : null}
           {denied.length === 0 ? (
             <p className="text-muted-foreground text-sm">{t("denied.empty")}</p>
           ) : (
@@ -298,13 +386,21 @@ export default function RemoteAccessPage() {
                   <TableRow key={item.ip}>
                     <TableCell>
                       <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{item.ip}</code>
+                      {item.internal ? (
+                        <span className="ml-2 text-amber-600 text-xs">{t("denied.internalBadge")}</span>
+                      ) : null}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{item.count}</TableCell>
                     <TableCell className="text-muted-foreground text-sm">
                       {new Date(item.last_at).toLocaleString()}
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button size="sm" variant="outline" disabled={saving} onClick={() => void add(item.ip, "")}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={saving}
+                        onClick={() => void allowDenied(item.ip, item.internal === true)}
+                      >
                         {t("denied.allow")}
                       </Button>
                     </TableCell>

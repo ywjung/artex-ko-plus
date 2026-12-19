@@ -25,12 +25,14 @@ import (
 // 실제 접속 주소를 넘겨야 한다(proxyproto.go).
 
 const (
-	remoteAccessSettingKey = "remote_access_allowlist"
-	remoteDeniedSettingKey = "remote_access_denied"
-	remoteAccessMaxEntries = 64
-	remoteAccessMaxNote    = 80
-	remoteDeniedKeep       = 20
-	remoteDeniedLogEvery   = time.Minute
+	remoteAccessSettingKey   = "remote_access_allowlist"
+	remoteDeniedSettingKey   = "remote_access_denied"
+	remoteInternalSettingKey = "remote_access_internal"
+	remoteAccessMaxEntries   = 64
+	remoteAccessMaxNote      = 80
+	remoteDeniedKeep         = 20
+	remoteInternalKeep       = 8
+	remoteDeniedLogEvery     = time.Minute
 	// 거부 기록은 바뀐 뒤 이만큼 모아서 한 번에 저장한다. 거부될 때마다 저장하면 접속을 쏟아붓는
 	// 쪽이 저장소에 쓰기를 쏟아붓게 된다.
 	remoteDeniedSaveDelay = 10 * time.Second
@@ -66,6 +68,8 @@ type remoteForwarder struct {
 	// masked 는 포워더에 실제 접속 주소가 보이지 않는다는 뜻이다(Docker Desktop 의 컨테이너). 모든 원격
 	// 접속이 내부 주소 하나로 보여 기기별로 허용·차단할 수 없다. 화면이 이를 경고하는 데 쓴다.
 	masked bool
+	// certExpires 는 포워더가 쓰는 인증서가 끝나는 시각이다. 모르면 제로 값이다.
+	certExpires time.Time
 }
 
 type remoteAccess struct {
@@ -80,6 +84,10 @@ type remoteAccess struct {
 	forwarder        remoteForwarder
 	lastRemoteIP     string // 허용돼 통과한 마지막 원격 주소
 	lastRemoteAt     time.Time
+	// internal 은 포워더가 「Docker 내부 주소로 보였다」고 알려 온 접속 주소들이다. 접속 주소가 가려지는
+	// 환경에서는 이 주소 하나로 모든 기기가 들어온다. 허용 목록에서 이 주소를 경고하는 데 쓴다.
+	internal []string
+	alerts   accessAlerts
 
 	store settingStore     // 테스트에서 바꾼다. nil 이면 서버의 저장소를 쓴다
 	now   func() time.Time // 테스트에서 바꾼다
@@ -181,6 +189,8 @@ func (s *Server) loadRemoteAccess() {
 	var entries []RemoteAccessEntry
 	var prefixes []netip.Prefix
 	var denied []remoteDenied
+	var internal []string
+	alertsOn := false
 	if store := s.remoteStore(); store != nil {
 		raw, ok, err := store.GetSetting(remoteAccessSettingKey)
 		if err != nil {
@@ -188,6 +198,10 @@ func (s *Server) loadRemoteAccess() {
 			return // 다음 요청에서 다시 읽는다
 		}
 		denied = loadRemoteDenied(store)
+		internal = loadRemoteInternal(store)
+		if v, ok, err := store.GetSetting(remoteAlertSettingKey); err == nil && ok {
+			alertsOn = v == "true"
+		}
 		if ok && raw != "" {
 			var stored []RemoteAccessEntry
 			if err := json.Unmarshal([]byte(raw), &stored); err == nil {
@@ -206,8 +220,84 @@ func (s *Server) loadRemoteAccess() {
 		if len(s.remote.denied) == 0 {
 			s.remote.denied = dropAllowedDenied(denied, prefixes)
 		}
+		if len(s.remote.internal) == 0 {
+			s.remote.internal = internal
+		}
+		s.remote.alerts.mu.Lock()
+		s.remote.alerts.on = alertsOn
+		s.remote.alerts.mu.Unlock()
 	}
 	s.remote.mu.Unlock()
+}
+
+// loadRemoteInternal 은 저장해 둔 Docker 내부 주소들을 읽는다.
+func loadRemoteInternal(store settingStore) []string {
+	raw, ok, err := store.GetSetting(remoteInternalSettingKey)
+	if err != nil || !ok || raw == "" {
+		return nil
+	}
+	var stored []string
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		return nil
+	}
+	return cleanRemoteInternal(stored)
+}
+
+// cleanRemoteInternal 은 주소 표기를 맞추고 겹치는 것을 뺀다. 최근 것부터 remoteInternalKeep 개만 남긴다.
+func cleanRemoteInternal(in []string) []string {
+	out := make([]string, 0, min(len(in), remoteInternalKeep))
+	for _, raw := range in {
+		a, err := netip.ParseAddr(raw)
+		if err != nil || a.IsLoopback() || len(out) == remoteInternalKeep {
+			continue
+		}
+		ip := a.Unmap().WithZone("").String()
+		dup := false
+		for _, have := range out {
+			dup = dup || have == ip
+		}
+		if !dup {
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
+// setRemoteInternal 은 포워더가 알려 온 내부 주소를 반영한다. 호스트에서 도는 포워더에는 실제 접속 주소가
+// 보이므로 목록을 비운다. 바뀌었으면 저장한다.
+func (s *Server) setRemoteInternal(container bool, reported []string) {
+	s.remote.mu.Lock()
+	next := cleanRemoteInternal(append(append([]string{}, reported...), s.remote.internal...))
+	if !container {
+		next = nil
+	}
+	changed := strings.Join(next, ",") != strings.Join(s.remote.internal, ",")
+	s.remote.internal = next
+	s.remote.mu.Unlock()
+	if !changed {
+		return
+	}
+	store := s.remoteStore()
+	if store == nil {
+		return
+	}
+	raw, err := json.Marshal(next)
+	if err == nil {
+		err = store.SetSetting(remoteInternalSettingKey, string(raw))
+	}
+	if err != nil {
+		log.Printf("[remote-access] Docker 내부 주소 기록을 저장하지 못했습니다: %v", err)
+	}
+}
+
+// coversInternal 은 prefix 가 Docker 내부 주소를 품는지 본다.
+func coversInternal(p netip.Prefix, internal []string) bool {
+	for _, raw := range internal {
+		if a, err := netip.ParseAddr(raw); err == nil && p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // loadRemoteDenied 는 저장해 둔 거부 기록을 읽는다. 읽지 못하면 빈 기록으로 시작한다.
@@ -307,7 +397,6 @@ func (s *Server) noteRemoteDenied(a netip.Addr) {
 	now := s.remoteNow()
 	ip := a.String()
 	s.remote.mu.Lock()
-	defer s.remote.mu.Unlock()
 	entry := remoteDenied{IP: ip}
 	rest := make([]remoteDenied, 0, len(s.remote.denied)+1)
 	for _, d := range s.remote.denied {
@@ -328,6 +417,8 @@ func (s *Server) noteRemoteDenied(a netip.Addr) {
 		s.remote.denied = s.remote.denied[:remoteDeniedKeep]
 	}
 	s.queueDeniedSaveLocked()
+	s.remote.mu.Unlock()
+	s.alertAccess(accessAlertDenied, ip, "")
 }
 
 // noteRemoteAllowed 는 허용돼 통과한 원격 주소를 남긴다. 같은 주소는 1초에 한 번만 고쳐 쓴다.
@@ -353,18 +444,26 @@ func (s *Server) forwarderHeartbeat(w http.ResponseWriter, r *http.Request, a ne
 		return
 	}
 	var req struct {
-		TLS       bool `json:"tls"`
-		Port      int  `json:"port"`
-		Container bool `json:"container"`
-		Masked    bool `json:"masked"`
+		TLS         bool     `json:"tls"`
+		Port        int      `json:"port"`
+		Container   bool     `json:"container"`
+		Masked      bool     `json:"masked"`
+		CertExpires int64    `json:"cert_expires"`
+		Internal    []string `json:"internal"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || req.Port < 1 || req.Port > 65535 {
 		http.Error(w, "Bad Request", http.StatusBadRequest)
 		return
 	}
+	fwd := remoteForwarder{seenAt: s.remoteNow(), tls: req.TLS, port: req.Port, container: req.Container, masked: req.Masked}
+	if req.CertExpires > 0 {
+		fwd.certExpires = time.Unix(req.CertExpires, 0).UTC()
+	}
+	s.loadRemoteAccess()
 	s.remote.mu.Lock()
-	s.remote.forwarder = remoteForwarder{seenAt: s.remoteNow(), tls: req.TLS, port: req.Port, container: req.Container, masked: req.Masked}
+	s.remote.forwarder = fwd
 	s.remote.mu.Unlock()
+	s.setRemoteInternal(req.Container, req.Internal)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -401,13 +500,39 @@ func (s *Server) RemoteAccessHandler(next http.Handler) http.Handler {
 func (s *Server) remoteAccessGet(w http.ResponseWriter, r *http.Request) {
 	s.loadRemoteAccess()
 	s.remote.mu.RLock()
-	entries := append([]RemoteAccessEntry{}, s.remote.entries...)
-	denied := append([]remoteDenied{}, s.remote.denied...)
+	internal := append([]string{}, s.remote.internal...)
+	// internal 표시는 보여 주기만 한다. 저장하는 목록(RemoteAccessEntry)에는 넣지 않는다.
+	type entryView struct {
+		RemoteAccessEntry
+		Internal bool `json:"internal"`
+	}
+	entries := make([]entryView, 0, len(s.remote.entries))
+	for i, e := range s.remote.entries {
+		entries = append(entries, entryView{e, i < len(s.remote.prefixes) && coversInternal(s.remote.prefixes[i], internal)})
+	}
+	type deniedView struct {
+		remoteDenied
+		Internal bool `json:"internal"`
+	}
+	denied := make([]deniedView, 0, len(s.remote.denied))
+	for _, d := range s.remote.denied {
+		known := false
+		for _, ip := range internal {
+			known = known || ip == d.IP
+		}
+		denied = append(denied, deniedView{d, known})
+	}
 	listen := s.remote.listen
 	fwd := s.remote.forwarder
 	lastIP, lastAt := s.remote.lastRemoteIP, s.remote.lastRemoteAt
 	s.remote.mu.RUnlock()
-	forwarder := map[string]any{"active": false, "tls": false, "port": 0, "seen_at": nil, "container": false, "masked": false}
+	s.remote.alerts.mu.Lock()
+	alertsOn := s.remote.alerts.on
+	s.remote.alerts.mu.Unlock()
+	forwarder := map[string]any{"active": false, "tls": false, "port": 0, "seen_at": nil, "container": false, "masked": false, "cert_expires": nil}
+	if !fwd.certExpires.IsZero() {
+		forwarder["cert_expires"] = fwd.certExpires
+	}
 	if !fwd.seenAt.IsZero() {
 		forwarder["seen_at"] = fwd.seenAt
 		forwarder["tls"], forwarder["port"] = fwd.tls, fwd.port
@@ -425,6 +550,8 @@ func (s *Server) remoteAccessGet(w http.ResponseWriter, r *http.Request) {
 		"client_ip":   "",
 		"forwarder":   forwarder,
 		"last_remote": lastRemote,
+		"internal":    internal,
+		"alerts":      map[string]any{"enabled": alertsOn, "channels": s.accessAlertChannels(r.Context())},
 	}
 	if a, ok := remoteClient(r); ok {
 		out["client_ip"] = a.String()

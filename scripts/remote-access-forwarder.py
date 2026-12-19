@@ -19,6 +19,7 @@
 """
 import argparse
 import asyncio
+import ipaddress
 import json
 import os
 import platform
@@ -27,8 +28,10 @@ import signal
 import socket
 import ssl
 import sys
+import time
 
 MAX_CONNECTIONS = 256
+INTERNAL_KEEP = 8
 CONNECT_TIMEOUT = 5
 FIRST_BYTE_TIMEOUT = 10
 HANDSHAKE_TIMEOUT = 10
@@ -57,6 +60,59 @@ def tls_context(cert, key):
         # 오래된 TLS 라이브러리는 최소 버전을 지정하지 못한다. 옛 버전을 하나씩 끈다.
         context.options |= ssl.OP_NO_TLSv1 | ssl.OP_NO_TLSv1_1
     return context
+
+
+def certificate_expiry(cert):
+    """인증서가 끝나는 시각(유닉스 초). 알아내지 못하면 None 이다. 화면에 보여 줄 값일 뿐이다."""
+    try:
+        return int(ssl.cert_time_to_seconds(ssl._ssl._test_decode_cert(cert)["notAfter"]))
+    except Exception:  # 표준 라이브러리의 비공개 함수라 없거나 달라질 수 있다
+        return None
+
+
+def onlink_networks():
+    """이 컨테이너가 직접 붙어 있는 네트워크(Docker 의 브리지)들.
+
+    밖에서 온 접속의 출발지가 이 안의 주소로 보이면 Docker 가 출발지를 바꾼 것이다(서버 자신에서 게시 포트로
+    접속했을 때도 그렇다). 실제 접속 주소가 넘어오는 환경에서는 밖의 기기가 이 대역으로 보일 일이 없다.
+    """
+    networks = []
+    try:
+        with open("/proc/net/route", encoding="ascii") as routes:
+            for line in list(routes)[1:]:
+                fields = line.split()
+                if len(fields) < 8 or fields[2] != "00000000" or fields[1] == "00000000":
+                    continue
+                address = socket.inet_ntoa(bytes.fromhex(fields[1])[::-1])
+                mask = socket.inet_ntoa(bytes.fromhex(fields[7])[::-1])
+                networks.append(ipaddress.ip_network(f"{address}/{mask}", strict=False))
+    except (OSError, ValueError):
+        pass
+    return networks
+
+
+class Peers:
+    """Docker 내부 주소로 보인 접속 주소를 기억한다. 서버에 알려 화면이 경고하게 한다."""
+
+    def __init__(self, masked, networks):
+        self.masked = masked
+        self.networks = networks
+        self.internal = {}
+
+    def note(self, address):
+        if not self.masked:
+            try:
+                ip = ipaddress.ip_address(address)
+            except ValueError:
+                return
+            if not any(ip in network for network in self.networks):
+                return
+        self.internal[address] = time.monotonic()
+        while len(self.internal) > INTERNAL_KEEP:
+            del self.internal[min(self.internal, key=self.internal.get)]
+
+    def addresses(self):
+        return sorted(self.internal)
 
 
 async def first_byte(loop, sock):
@@ -140,7 +196,8 @@ async def pump(reader, writer):
             pass
 
 
-async def handle(loop, sock, peer, upstream, slots, context, public_port):
+async def handle(loop, sock, peer, upstream, slots, context, public_port, peers):
+    peers.note(peer[0])
     if slots.locked():
         sock.close()
         return
@@ -180,15 +237,15 @@ async def handle(loop, sock, peer, upstream, slots, context, public_port):
                 sock.close()
 
 
-async def heartbeat(upstream, info):
+async def heartbeat(upstream, info, peers):
     """서버에 포워더가 살아 있음을 알린다. 관리 화면이 포워더 상태를 보여 주는 데 쓴다."""
-    body = json.dumps(info).encode("ascii")
-    request = (
-        f"PROXY TCP4 127.0.0.1 127.0.0.1 1 {upstream[1]}\r\n"
-        f"POST {HEARTBEAT_PATH} HTTP/1.1\r\nHost: forwarder\r\nContent-Type: application/json\r\n"
-        f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
-    ).encode("ascii") + body
     while True:
+        body = json.dumps(dict(info, internal=peers.addresses())).encode("ascii")
+        request = (
+            f"PROXY TCP4 127.0.0.1 127.0.0.1 1 {upstream[1]}\r\n"
+            f"POST {HEARTBEAT_PATH} HTTP/1.1\r\nHost: forwarder\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+        ).encode("ascii") + body
         writer = None
         try:
             reader, writer = await asyncio.wait_for(asyncio.open_connection(*upstream), CONNECT_TIMEOUT)
@@ -203,7 +260,7 @@ async def heartbeat(upstream, info):
         await asyncio.sleep(HEARTBEAT_EVERY)
 
 
-async def serve(listen, upstream, context, public_port, in_container):
+async def serve(listen, upstream, context, public_port, in_container, cert_expires):
     loop = asyncio.get_running_loop()
     slots = asyncio.Semaphore(MAX_CONNECTIONS)
     # IPv4 로만 받는다. 서버에 넘기는 주소 표기를 한 가지로 유지한다.
@@ -216,6 +273,16 @@ async def serve(listen, upstream, context, public_port, in_container):
     print(f"원격 접속 포워더({scheme}): {listen[0]}:{listen[1]} -> {upstream[0]}:{upstream[1]}", flush=True)
 
     connections = set()
+    # Docker Desktop 의 가상 머신(커널 이름에 linuxkit)과 rootless Docker 는 게시 포트로 들어온 연결의
+    # 출발지를 내부 주소로 바꾼다. 그 안에서 돌면 실제 접속 주소를 볼 수 없으므로 서버에 알려 화면이
+    # 경고하게 한다. rootless 인지는 컨테이너 안에서 알 수 없어 시작 스크립트가 환경 변수로 알려 준다.
+    masked = in_container and (
+        "linuxkit" in platform.release().lower() or os.environ.get("ARTEX_REMOTE_MASKED") == "1"
+    )
+    peers = Peers(masked, onlink_networks() if in_container else [])
+    info = {"tls": context is not None, "port": public_port, "container": in_container, "masked": masked}
+    if cert_expires:
+        info["cert_expires"] = cert_expires
 
     async def accept():
         while True:
@@ -224,15 +291,11 @@ async def serve(listen, upstream, context, public_port, in_container):
             except OSError:
                 await asyncio.sleep(0.1)  # 열린 파일이 가득 찼을 때 등. 잠깐 쉬고 다시 받는다.
                 continue
-            task = asyncio.ensure_future(handle(loop, sock, peer, upstream, slots, context, public_port))
+            task = asyncio.ensure_future(handle(loop, sock, peer, upstream, slots, context, public_port, peers))
             connections.add(task)
             task.add_done_callback(connections.discard)
 
-    # Docker Desktop 의 가상 머신(커널 이름에 linuxkit)은 게시 포트로 들어온 연결의 출발지를 내부 주소
-    # 하나로 바꾼다. 그 안에서 돌면 실제 접속 주소를 볼 수 없으므로 서버에 알려 화면이 경고하게 한다.
-    masked = in_container and "linuxkit" in platform.release().lower()
-    info = {"tls": context is not None, "port": public_port, "container": in_container, "masked": masked}
-    background = [asyncio.ensure_future(accept()), asyncio.ensure_future(heartbeat(upstream, info))]
+    background = [asyncio.ensure_future(accept()), asyncio.ensure_future(heartbeat(upstream, info, peers))]
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
@@ -280,6 +343,7 @@ def main():
         if os.path.isfile(cert) and os.path.isfile(key):
             args.cert, args.key = cert, key
     context = None
+    cert_expires = None
     if args.cert:
         # 분리하기 전에 읽어, 인증서가 잘못됐으면 호출한 쪽이 바로 알게 한다.
         try:
@@ -287,6 +351,7 @@ def main():
         except (OSError, ssl.SSLError) as error:
             print(f"인증서를 읽지 못했습니다: {error}", file=sys.stderr)
             return 1
+        cert_expires = certificate_expiry(os.path.abspath(args.cert))
     if args.daemon:
         # 분리하기 전에 포트를 쓸 수 있는지 확인해, 실패를 호출한 쪽이 바로 알게 한다.
         probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -299,7 +364,9 @@ def main():
         finally:
             probe.close()
         daemonize(args.log, args.pid)
-    asyncio.run(serve(args.listen, args.upstream, context, args.public_port or args.listen[1], args.container))
+    asyncio.run(
+        serve(args.listen, args.upstream, context, args.public_port or args.listen[1], args.container, cert_expires)
+    )
     return 0
 
 

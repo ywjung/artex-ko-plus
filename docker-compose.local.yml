@@ -100,6 +100,9 @@ services:
       - "${ARTEX_REMOTE_PORT:-8790}"
       - --tls-dir
       - "${ARTEX_REMOTE_TLS_MOUNT-/tls}"
+    environment:
+      # rootless Docker 처럼 접속 주소가 가려지는 환경이면 시작 스크립트가 1 로 넘긴다(scripts/remote-access-env.sh).
+      ARTEX_REMOTE_MASKED: "${ARTEX_REMOTE_MASKED:-0}"
     logging: *logging
     ports:
       - "${ARTEX_REMOTE_BIND:-0.0.0.0}:${ARTEX_REMOTE_PORT:-8790}:8790"

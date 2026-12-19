@@ -1263,6 +1263,7 @@ export const api = {
   // ---- 원격 접속 허용 목록 ----
   remoteAccess: () => get<RemoteAccess>("/remote-access"),
   saveRemoteAccess: (entries: RemoteAccessEntry[]) => put<RemoteAccess>("/remote-access", { entries }),
+  clearRemoteDenied: () => del<RemoteAccess>("/remote-access/denied"),
 
   // ---- intercept pending (ask) ----
   interceptPending: () => get<{ pending: InterceptPending[] }>("/intercept/pending").then((r) => arr(r.pending)),

@@ -5,19 +5,34 @@
 가상 머신 주소로 바꾼다). 그래서 이 포워더를 호스트에서 띄워, 연결마다 첫 줄에 PROXY protocol v1 로
 실제 접속 주소를 적어 보낸다. 서버는 그 주소가 허용 목록에 있을 때만 응답한다.
 
-이 프로그램은 바이트를 그대로 옮기기만 한다. 누구를 통과시킬지는 서버가 정한다.
+인증서를 주면(--cert, --key) 접속을 HTTPS 로 받아 암호를 풀고 서버에는 평문으로 넘긴다. 서버는 같은
+기기의 127.0.0.1 에 있으므로 암호화되지 않은 구간은 이 기기 안뿐이다. 같은 포트에 평문 HTTP 로 온
+요청은 https 주소로 돌려보낸다.
+
+이 프로그램은 바이트를 옮기기만 한다. 누구를 통과시킬지는 서버가 정한다.
 직접 실행하기보다 scripts/remote-access-start.sh 를 쓴다.
 """
 import argparse
 import asyncio
+import json
 import os
+import re
 import signal
 import socket
+import ssl
 import sys
 
 MAX_CONNECTIONS = 256
 CONNECT_TIMEOUT = 5
+FIRST_BYTE_TIMEOUT = 10
+HANDSHAKE_TIMEOUT = 10
+REDIRECT_READ_TIMEOUT = 5
+HEARTBEAT_EVERY = 20
 CHUNK = 65536
+TLS_HANDSHAKE_RECORD = 0x16
+HEARTBEAT_PATH = "/api/remote-access/forwarder"
+HOST_HEADER = re.compile(r"^([A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::([0-9]{1,5}))?$")
+REQUEST_TARGET = re.compile(r"^/[\x21-\x7e]*$")
 
 
 def endpoint(value):
@@ -25,6 +40,79 @@ def endpoint(value):
     if not host or not port.isdigit() or not 0 < int(port) < 65536:
         raise argparse.ArgumentTypeError(f"주소:포트 형식이 아닙니다: {value}")
     return host, int(port)
+
+
+def tls_context(cert, key):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    try:
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+    except (AttributeError, ValueError, ssl.SSLError):
+        # 오래된 TLS 라이브러리는 최소 버전을 지정하지 못한다. 옛 버전을 하나씩 끈다.
+        context.options |= ssl.OP_NO_TLSv1 | ssl.OP_NO_TLSv1_1
+    return context
+
+
+async def first_byte(loop, sock):
+    """연결에서 첫 바이트를 꺼내지 않고 들여다본다. TLS 인지 평문인지 가르는 데 쓴다."""
+    seen = loop.create_future()
+
+    def ready():
+        if seen.done():
+            return
+        try:
+            data = sock.recv(1, socket.MSG_PEEK)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as error:
+            seen.set_exception(error)
+            return
+        seen.set_result(data)
+
+    loop.add_reader(sock.fileno(), ready)
+    try:
+        return await asyncio.wait_for(seen, FIRST_BYTE_TIMEOUT)
+    finally:
+        loop.remove_reader(sock.fileno())
+
+
+async def streams(loop, sock, context=None):
+    """받아 둔 소켓을 읽고 쓰는 스트림으로 바꾼다. context 가 있으면 TLS 로 받는다."""
+    reader = asyncio.StreamReader(limit=CHUNK, loop=loop)
+    protocol = asyncio.StreamReaderProtocol(reader, loop=loop)
+    options = {"ssl": context, "ssl_handshake_timeout": HANDSHAKE_TIMEOUT} if context else {}
+    transport, _ = await loop.connect_accepted_socket(lambda: protocol, sock, **options)
+    return reader, asyncio.StreamWriter(transport, protocol, reader, loop)
+
+
+async def redirect_to_https(loop, sock, port):
+    """HTTPS 포트에 평문으로 온 요청을 https 주소로 돌려보낸다."""
+    reader, writer = await streams(loop, sock)
+    try:
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), REDIRECT_READ_TIMEOUT)
+        lines = head.decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ")
+        host = next((line.split(":", 1)[1].strip() for line in lines[1:] if line.lower().startswith("host:")), "")
+        named = HOST_HEADER.match(host)
+        if len(parts) == 3 and named and REQUEST_TARGET.match(parts[1]):
+            location = f"https://{named.group(1)}:{named.group(2) or port}{parts[1]}"
+            body = "HTTPS 로 다시 접속합니다.\n".encode("utf-8")
+            status = f"HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}\r\n"
+        else:
+            body = "이 포트는 HTTPS 로만 받습니다. 주소를 https:// 로 시작해 주세요.\n".encode("utf-8")
+            status = "HTTP/1.1 400 Bad Request\r\n"
+        writer.write(
+            (
+                f"{status}Content-Type: text/plain; charset=utf-8\r\n"
+                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+            ).encode("ascii")
+            + body
+        )
+        await writer.drain()
+    except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError):
+        pass
+    finally:
+        writer.close()
 
 
 async def pump(reader, writer):
@@ -46,15 +134,25 @@ async def pump(reader, writer):
             pass
 
 
-async def handle(client_reader, client_writer, upstream, slots):
-    peer = client_writer.get_extra_info("peername")
-    local = client_writer.get_extra_info("sockname")
-    upstream_writer = None
+async def handle(loop, sock, peer, upstream, slots, context, public_port):
     if slots.locked():
-        client_writer.close()
+        sock.close()
         return
     async with slots:
+        local = sock.getsockname()
+        client_writer = upstream_writer = None
         try:
+            encrypted = False
+            if context is not None:
+                head = await first_byte(loop, sock)
+                if not head:
+                    sock.close()
+                    return
+                if head[0] != TLS_HANDSHAKE_RECORD:
+                    await redirect_to_https(loop, sock, public_port)
+                    return
+                encrypted = True
+            client_reader, client_writer = await streams(loop, sock, context if encrypted else None)
             upstream_reader, upstream_writer = await asyncio.wait_for(
                 asyncio.open_connection(*upstream), CONNECT_TIMEOUT
             )
@@ -66,27 +164,74 @@ async def handle(client_reader, client_writer, upstream, slots):
             to_upstream.cancel()
             await asyncio.gather(to_upstream, return_exceptions=True)
         except (OSError, asyncio.TimeoutError):
+            # TLS 가 아닌 것을 보냈거나 인증서 경고에서 돌아선 접속도 여기로 온다.
             pass
         finally:
             for writer in (client_writer, upstream_writer):
                 if writer is not None:
                     writer.close()
+            if client_writer is None:
+                sock.close()
 
 
-async def serve(listen, upstream):
+async def heartbeat(upstream, info):
+    """서버에 포워더가 살아 있음을 알린다. 관리 화면이 포워더 상태를 보여 주는 데 쓴다."""
+    body = json.dumps(info).encode("ascii")
+    request = (
+        f"PROXY TCP4 127.0.0.1 127.0.0.1 1 {upstream[1]}\r\n"
+        f"POST {HEARTBEAT_PATH} HTTP/1.1\r\nHost: forwarder\r\nContent-Type: application/json\r\n"
+        f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+    ).encode("ascii") + body
+    while True:
+        writer = None
+        try:
+            reader, writer = await asyncio.wait_for(asyncio.open_connection(*upstream), CONNECT_TIMEOUT)
+            writer.write(request)
+            await writer.drain()
+            await asyncio.wait_for(reader.read(1024), CONNECT_TIMEOUT)
+        except (OSError, asyncio.TimeoutError):
+            pass  # 서버가 다시 뜨는 중일 수 있다. 다음 차례에 다시 알린다.
+        finally:
+            if writer is not None:
+                writer.close()
+        await asyncio.sleep(HEARTBEAT_EVERY)
+
+
+async def serve(listen, upstream, context):
+    loop = asyncio.get_running_loop()
     slots = asyncio.Semaphore(MAX_CONNECTIONS)
     # IPv4 로만 받는다. 서버에 넘기는 주소 표기를 한 가지로 유지한다.
-    server = await asyncio.start_server(
-        lambda r, w: handle(r, w, upstream, slots),
-        host=listen[0], port=listen[1], family=socket.AF_INET, reuse_address=True,
-    )
-    print(f"원격 접속 포워더: {listen[0]}:{listen[1]} -> {upstream[0]}:{upstream[1]}", flush=True)
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(listen)
+    listener.listen(128)
+    listener.setblocking(False)
+    scheme = "https" if context else "http"
+    print(f"원격 접속 포워더({scheme}): {listen[0]}:{listen[1]} -> {upstream[0]}:{upstream[1]}", flush=True)
+
+    connections = set()
+
+    async def accept():
+        while True:
+            try:
+                sock, peer = await loop.sock_accept(listener)
+            except OSError:
+                await asyncio.sleep(0.1)  # 열린 파일이 가득 찼을 때 등. 잠깐 쉬고 다시 받는다.
+                continue
+            task = asyncio.ensure_future(handle(loop, sock, peer, upstream, slots, context, listen[1]))
+            connections.add(task)
+            task.add_done_callback(connections.discard)
+
+    info = {"tls": context is not None, "port": listen[1], "bind": listen[0]}
+    background = [asyncio.ensure_future(accept()), asyncio.ensure_future(heartbeat(upstream, info))]
     stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    async with server:
-        await stop.wait()
+    await stop.wait()
+    for task in background + list(connections):
+        task.cancel()
+    await asyncio.gather(*background, *connections, return_exceptions=True)
+    listener.close()
     print("원격 접속 포워더를 멈췄습니다.", flush=True)
 
 
@@ -110,10 +255,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--listen", type=endpoint, required=True, help="다른 기기가 접속할 주소:포트")
     parser.add_argument("--upstream", type=endpoint, required=True, help="서버의 원격 접속 리스너 주소:포트")
+    parser.add_argument("--cert", help="HTTPS 로 받을 때 쓸 인증서(PEM). --key 와 함께 준다")
+    parser.add_argument("--key", help="인증서의 개인 키(PEM)")
     parser.add_argument("--daemon", action="store_true", help="백그라운드로 분리해 실행")
     parser.add_argument("--log", default="remote-access.log")
     parser.add_argument("--pid", default="remote-access.pid")
     args = parser.parse_args()
+    if bool(args.cert) != bool(args.key):
+        parser.error("--cert 와 --key 는 함께 줘야 합니다")
+    context = None
+    if args.cert:
+        # 분리하기 전에 읽어, 인증서가 잘못됐으면 호출한 쪽이 바로 알게 한다.
+        try:
+            context = tls_context(os.path.abspath(args.cert), os.path.abspath(args.key))
+        except (OSError, ssl.SSLError) as error:
+            print(f"인증서를 읽지 못했습니다: {error}", file=sys.stderr)
+            return 1
     if args.daemon:
         # 분리하기 전에 포트를 쓸 수 있는지 확인해, 실패를 호출한 쪽이 바로 알게 한다.
         probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -126,7 +283,7 @@ def main():
         finally:
             probe.close()
         daemonize(args.log, args.pid)
-    asyncio.run(serve(args.listen, args.upstream))
+    asyncio.run(serve(args.listen, args.upstream, context))
     return 0
 
 

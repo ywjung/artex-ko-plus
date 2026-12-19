@@ -26,10 +26,17 @@ import (
 
 const (
 	remoteAccessSettingKey = "remote_access_allowlist"
+	remoteDeniedSettingKey = "remote_access_denied"
 	remoteAccessMaxEntries = 64
 	remoteAccessMaxNote    = 80
 	remoteDeniedKeep       = 20
 	remoteDeniedLogEvery   = time.Minute
+	// 거부 기록은 바뀐 뒤 이만큼 모아서 한 번에 저장한다. 거부될 때마다 저장하면 접속을 쏟아붓는
+	// 쪽이 저장소에 쓰기를 쏟아붓게 된다.
+	remoteDeniedSaveDelay = 10 * time.Second
+	// 포워더는 20초마다 살아 있음을 알린다(scripts/remote-access-forwarder.py). 세 번 놓치면 꺼진 것으로 본다.
+	remoteForwarderAlive = 65 * time.Second
+	remoteForwarderPath  = "/api/remote-access/forwarder"
 )
 
 const (
@@ -50,6 +57,13 @@ type remoteDenied struct {
 	logged time.Time
 }
 
+// remoteForwarder 는 호스트의 포워더가 마지막으로 알려 온 상태다.
+type remoteForwarder struct {
+	seenAt time.Time
+	tls    bool
+	port   int
+}
+
 type remoteAccess struct {
 	mu       sync.RWMutex
 	loaded   bool
@@ -57,6 +71,31 @@ type remoteAccess struct {
 	entries  []RemoteAccessEntry
 	prefixes []netip.Prefix
 	denied   []remoteDenied // 최근 것이 앞
+
+	deniedSaveQueued bool
+	forwarder        remoteForwarder
+	lastRemoteIP     string // 허용돼 통과한 마지막 원격 주소
+	lastRemoteAt     time.Time
+
+	store settingStore     // 테스트에서 바꾼다. nil 이면 서버의 저장소를 쓴다
+	now   func() time.Time // 테스트에서 바꾼다
+}
+
+func (s *Server) remoteStore() settingStore {
+	if s.remote.store != nil {
+		return s.remote.store
+	}
+	if s.m == nil || s.m.pg == nil {
+		return nil
+	}
+	return s.m.pg
+}
+
+func (s *Server) remoteNow() time.Time {
+	if s.remote.now != nil {
+		return s.remote.now()
+	}
+	return time.Now()
 }
 
 type remoteClientKey struct{}
@@ -137,12 +176,14 @@ func (s *Server) loadRemoteAccess() {
 	}
 	var entries []RemoteAccessEntry
 	var prefixes []netip.Prefix
-	if s.m != nil && s.m.pg != nil {
-		raw, ok, err := s.m.pg.GetSetting(remoteAccessSettingKey)
+	var denied []remoteDenied
+	if store := s.remoteStore(); store != nil {
+		raw, ok, err := store.GetSetting(remoteAccessSettingKey)
 		if err != nil {
 			log.Printf("[remote-access] 허용 목록을 읽지 못했습니다: %v", err)
 			return // 다음 요청에서 다시 읽는다
 		}
+		denied = loadRemoteDenied(store)
 		if ok && raw != "" {
 			var stored []RemoteAccessEntry
 			if err := json.Unmarshal([]byte(raw), &stored); err == nil {
@@ -157,21 +198,83 @@ func (s *Server) loadRemoteAccess() {
 	s.remote.mu.Lock()
 	if !s.remote.loaded {
 		s.remote.entries, s.remote.prefixes, s.remote.loaded = entries, prefixes, true
+		// 읽기 전에 쌓인 거부 기록이 있으면 그것이 더 새것이다.
+		if len(s.remote.denied) == 0 {
+			s.remote.denied = dropAllowedDenied(denied, prefixes)
+		}
 	}
 	s.remote.mu.Unlock()
+}
+
+// loadRemoteDenied 는 저장해 둔 거부 기록을 읽는다. 읽지 못하면 빈 기록으로 시작한다.
+func loadRemoteDenied(store settingStore) []remoteDenied {
+	raw, ok, err := store.GetSetting(remoteDeniedSettingKey)
+	if err != nil || !ok || raw == "" {
+		return nil
+	}
+	var stored []remoteDenied
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		return nil
+	}
+	out := make([]remoteDenied, 0, min(len(stored), remoteDeniedKeep))
+	for _, d := range stored {
+		a, err := netip.ParseAddr(d.IP)
+		if err != nil || d.Count < 1 || len(out) == remoteDeniedKeep {
+			continue
+		}
+		d.IP = a.String()
+		out = append(out, d)
+	}
+	return out
+}
+
+func dropAllowedDenied(denied []remoteDenied, prefixes []netip.Prefix) []remoteDenied {
+	kept := denied[:0]
+	for _, d := range denied {
+		if a, err := netip.ParseAddr(d.IP); err != nil || !prefixesContain(prefixes, a) {
+			kept = append(kept, d)
+		}
+	}
+	return kept
+}
+
+// queueDeniedSaveLocked 는 거부 기록 저장을 예약한다. 이미 예약돼 있으면 그 저장에 함께 실린다.
+// s.remote.mu 를 쥔 채로 부른다.
+func (s *Server) queueDeniedSaveLocked() {
+	if s.remote.deniedSaveQueued || s.remoteStore() == nil {
+		return
+	}
+	s.remote.deniedSaveQueued = true
+	time.AfterFunc(remoteDeniedSaveDelay, s.saveRemoteDenied)
+}
+
+func (s *Server) saveRemoteDenied() {
+	s.remote.mu.Lock()
+	s.remote.deniedSaveQueued = false
+	denied := append([]remoteDenied{}, s.remote.denied...)
+	s.remote.mu.Unlock()
+	store := s.remoteStore()
+	if store == nil {
+		return
+	}
+	raw, err := json.Marshal(denied)
+	if err == nil {
+		err = store.SetSetting(remoteDeniedSettingKey, string(raw))
+	}
+	if err != nil {
+		log.Printf("[remote-access] 거부 기록을 저장하지 못했습니다: %v", err)
+	}
 }
 
 func (s *Server) setRemoteAccess(entries []RemoteAccessEntry, prefixes []netip.Prefix) {
 	s.remote.mu.Lock()
 	s.remote.entries, s.remote.prefixes, s.remote.loaded = entries, prefixes, true
 	// 방금 허용한 주소는 거부 기록에서 지운다.
-	kept := s.remote.denied[:0]
-	for _, d := range s.remote.denied {
-		if a, err := netip.ParseAddr(d.IP); err != nil || !prefixesContain(prefixes, a) {
-			kept = append(kept, d)
-		}
+	before := len(s.remote.denied)
+	s.remote.denied = dropAllowedDenied(s.remote.denied, prefixes)
+	if len(s.remote.denied) != before {
+		s.queueDeniedSaveLocked()
 	}
-	s.remote.denied = kept
 	s.remote.mu.Unlock()
 }
 
@@ -197,7 +300,7 @@ func (s *Server) remoteAllowed(a netip.Addr) bool {
 // noteRemoteDenied 는 거부한 주소를 관리 화면에 보여 줄 수 있게 남긴다. 같은 주소의 로그는 1분에
 // 한 번만 쓴다.
 func (s *Server) noteRemoteDenied(a netip.Addr) {
-	now := time.Now()
+	now := s.remoteNow()
 	ip := a.String()
 	s.remote.mu.Lock()
 	defer s.remote.mu.Unlock()
@@ -220,6 +323,43 @@ func (s *Server) noteRemoteDenied(a netip.Addr) {
 	if len(s.remote.denied) > remoteDeniedKeep {
 		s.remote.denied = s.remote.denied[:remoteDeniedKeep]
 	}
+	s.queueDeniedSaveLocked()
+}
+
+// noteRemoteAllowed 는 허용돼 통과한 원격 주소를 남긴다. 같은 주소는 1초에 한 번만 고쳐 쓴다.
+func (s *Server) noteRemoteAllowed(a netip.Addr) {
+	now := s.remoteNow()
+	ip := a.String()
+	s.remote.mu.RLock()
+	fresh := s.remote.lastRemoteIP == ip && now.Sub(s.remote.lastRemoteAt) < time.Second
+	s.remote.mu.RUnlock()
+	if fresh {
+		return
+	}
+	s.remote.mu.Lock()
+	s.remote.lastRemoteIP, s.remote.lastRemoteAt = ip, now
+	s.remote.mu.Unlock()
+}
+
+// forwarderHeartbeat 는 포워더가 알려 온 상태를 받는다. 호스트의 포워더만 보낼 수 있도록 루프백에서
+// 온 것만 받는다. 화면에 보여 줄 정보일 뿐, 누구를 통과시킬지에는 쓰지 않는다.
+func (s *Server) forwarderHeartbeat(w http.ResponseWriter, r *http.Request, a netip.Addr) {
+	if !a.IsLoopback() || r.Method != http.MethodPost {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	var req struct {
+		TLS  bool `json:"tls"`
+		Port int  `json:"port"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || req.Port < 1 || req.Port > 65535 {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+	s.remote.mu.Lock()
+	s.remote.forwarder = remoteForwarder{seenAt: s.remoteNow(), tls: req.TLS, port: req.Port}
+	s.remote.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // RemoteAccessHandler 는 원격 접속 리스너에 거는 문지기다. 허용되지 않은 주소에는 화면도 API 도
@@ -240,6 +380,13 @@ func (s *Server) RemoteAccessHandler(next http.Handler) http.Handler {
 			fmt.Fprintf(w, "접속이 허용되지 않은 주소입니다: %s\n관리자에게 이 주소의 접속 허용을 요청하세요.\n", a)
 			return
 		}
+		if r.URL.Path == remoteForwarderPath {
+			s.forwarderHeartbeat(w, r, a)
+			return
+		}
+		if !a.IsLoopback() {
+			s.noteRemoteAllowed(a)
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), remoteClientKey{}, a)))
 	})
 }
@@ -251,12 +398,26 @@ func (s *Server) remoteAccessGet(w http.ResponseWriter, r *http.Request) {
 	entries := append([]RemoteAccessEntry{}, s.remote.entries...)
 	denied := append([]remoteDenied{}, s.remote.denied...)
 	listen := s.remote.listen
+	fwd := s.remote.forwarder
+	lastIP, lastAt := s.remote.lastRemoteIP, s.remote.lastRemoteAt
 	s.remote.mu.RUnlock()
+	forwarder := map[string]any{"active": false, "tls": false, "port": 0, "seen_at": nil}
+	if !fwd.seenAt.IsZero() {
+		forwarder["seen_at"] = fwd.seenAt
+		forwarder["tls"], forwarder["port"] = fwd.tls, fwd.port
+		forwarder["active"] = s.remoteNow().Sub(fwd.seenAt) < remoteForwarderAlive
+	}
+	var lastRemote any
+	if lastIP != "" {
+		lastRemote = map[string]any{"ip": lastIP, "at": lastAt}
+	}
 	out := map[string]any{
-		"listener":  listen != "",
-		"entries":   entries,
-		"denied":    denied,
-		"client_ip": "",
+		"listener":    listen != "",
+		"entries":     entries,
+		"denied":      denied,
+		"client_ip":   "",
+		"forwarder":   forwarder,
+		"last_remote": lastRemote,
 	}
 	if a, ok := remoteClient(r); ok {
 		out["client_ip"] = a.String()
@@ -298,5 +459,15 @@ func (s *Server) remoteAccessPut(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setRemoteAccess(entries, prefixes)
 	log.Printf("[remote-access] 허용 목록을 바꿨습니다: %d개", len(entries))
+	s.remoteAccessGet(w, r)
+}
+
+// DELETE /api/remote-access/denied — 거부 기록을 비운다.
+func (s *Server) remoteAccessClearDenied(w http.ResponseWriter, r *http.Request) {
+	s.loadRemoteAccess()
+	s.remote.mu.Lock()
+	s.remote.denied = nil
+	s.remote.mu.Unlock()
+	s.saveRemoteDenied()
 	s.remoteAccessGet(w, r)
 }

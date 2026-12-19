@@ -1639,6 +1639,14 @@ export interface RemoteAccessDenied {
   last_at: string;
 }
 
+export interface RemoteAccessForwarder {
+  // 호스트의 포워더가 최근에 살아 있음을 알려 왔는지.
+  active: boolean;
+  tls: boolean;
+  port: number;
+  seen_at: string | null;
+}
+
 export interface RemoteAccess {
   // 서버의 원격 접속 리스너가 켜져 있는지.
   listener: boolean;
@@ -1646,4 +1654,7 @@ export interface RemoteAccess {
   denied: RemoteAccessDenied[];
   // 원격 접속 리스너로 들어온 요청일 때만 채워진다.
   client_ip: string;
+  forwarder?: RemoteAccessForwarder;
+  // 허용돼 통과한 마지막 원격 접속.
+  last_remote?: { ip: string; at: string } | null;
 }

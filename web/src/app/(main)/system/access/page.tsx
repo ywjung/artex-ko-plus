@@ -71,6 +71,19 @@ export default function RemoteAccessPage() {
     }
   }
 
+  async function clearDenied() {
+    if (!window.confirm(t("denied.clearConfirm"))) return;
+    setSaving(true);
+    try {
+      setState(await api.clearRemoteDenied());
+      toast.success(t("toast.deniedCleared"));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function remove(entry: RemoteAccessEntry) {
     if (!state || !window.confirm(t("deleteConfirm", { cidr: entry.cidr }))) return;
     await save(
@@ -81,6 +94,40 @@ export default function RemoteAccessPage() {
 
   const entries = state?.entries ?? [];
   const denied = state?.denied ?? [];
+  const forwarder = state?.forwarder;
+  const lastRemote = state?.last_remote;
+  // 포워더가 알려 온 값이 있으면 그 주소로 안내하고, 없으면 기본값으로 안내한다.
+  const scheme = forwarder?.seen_at && !forwarder.tls ? "http" : "https";
+  const port = forwarder?.port || 8790;
+
+  function renderForwarder() {
+    if (!state?.listener) return null;
+    const on = forwarder?.active === true;
+    return (
+      <div className="flex flex-col gap-1 rounded-md border px-3 py-2 text-sm">
+        <p className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 shrink-0 rounded-full ${on ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
+          />
+          <span className="font-medium">
+            {on ? t("forwarder.on", { scheme: scheme.toUpperCase(), port }) : t("forwarder.off")}
+          </span>
+        </p>
+        {on && !forwarder?.tls ? <p className="text-amber-600 text-xs">{t("forwarder.plain")}</p> : null}
+        {on ? null : <p className="text-muted-foreground text-xs">{t.rich("forwarder.offHint", { code })}</p>}
+        <p className="text-muted-foreground text-xs">
+          {lastRemote
+            ? t.rich("forwarder.lastRemote", {
+                ip: lastRemote.ip,
+                at: new Date(lastRemote.at).toLocaleString(),
+                code,
+              })
+            : t("forwarder.noRemote")}
+        </p>
+      </div>
+    );
+  }
 
   function renderEntries() {
     if (!state) {
@@ -152,10 +199,11 @@ export default function RemoteAccessPage() {
           <CardDescription>{t("how.desc")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
+          {renderForwarder()}
           <ol className="list-decimal space-y-1.5 pl-5">
             <li>{t.rich("how.step1", { code })}</li>
             <li>{t("how.step2")}</li>
-            <li>{t.rich("how.step3", { code })}</li>
+            <li>{t.rich("how.step3", { code, scheme, port })}</li>
           </ol>
           <p className="text-muted-foreground text-xs leading-relaxed">{t("how.caution")}</p>
           <p className="flex items-center gap-1.5 text-xs">
@@ -216,10 +264,18 @@ export default function RemoteAccessPage() {
             <CardTitle className="text-base">{t("denied.title")}</CardTitle>
             <CardDescription>{t("denied.desc")}</CardDescription>
           </div>
-          <Button size="sm" variant="outline" onClick={() => void load()}>
-            <RefreshCwIcon className="h-3.5 w-3.5" />
-            {t("denied.refresh")}
-          </Button>
+          <div className="flex shrink-0 gap-2">
+            {denied.length > 0 ? (
+              <Button size="sm" variant="outline" disabled={saving} onClick={() => void clearDenied()}>
+                <Trash2Icon className="h-3.5 w-3.5" />
+                {t("denied.clear")}
+              </Button>
+            ) : null}
+            <Button size="sm" variant="outline" onClick={() => void load()}>
+              <RefreshCwIcon className="h-3.5 w-3.5" />
+              {t("denied.refresh")}
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           {denied.length === 0 ? (

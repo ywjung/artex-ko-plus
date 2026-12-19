@@ -68,3 +68,8 @@ if [ "$reattached" = true ]; then
     done
   fi
 fi
+# 원격 접속 포워더를 켜 둔 적이 있으면 같은 설정으로 다시 띄운다. 이미 떠 있으면 건드리지 않는다.
+if [ -f .local-runtime/remote-access.conf ]; then
+  ./scripts/remote-access-start.sh --resume ||
+    printf '원격 접속 포워더를 다시 띄우지 못했습니다. ./scripts/remote-access-start.sh 를 직접 실행해 보세요.\n' >&2
+fi

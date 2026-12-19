@@ -457,18 +457,18 @@ func (d *DB) AddDefenseValidation(ctx context.Context, findingID int64, in Defen
 }
 
 type PurpleStats struct {
-	TotalFindings           int64 `json:"total_findings"`
-	Planned                 int64 `json:"planned"`
-	Validated               int64 `json:"validated"`
-	NeedsRevalidation       int64 `json:"needs_revalidation"`
-	Detected                int64 `json:"detected"`
-	Missed                  int64 `json:"missed"`
-	Blocked                 int64 `json:"blocked"`
-	ExecutionTotal          int64 `json:"execution_total"`
-	ExecutionDetected       int64 `json:"execution_detected"`
-	ExecutionMissed         int64 `json:"execution_missed"`
-	ExecutionBlocked        int64 `json:"execution_blocked"`
-	ExecutionInconclusive   int64 `json:"execution_inconclusive"`
+	TotalFindings         int64 `json:"total_findings"`
+	Planned               int64 `json:"planned"`
+	Validated             int64 `json:"validated"`
+	NeedsRevalidation     int64 `json:"needs_revalidation"`
+	Detected              int64 `json:"detected"`
+	Missed                int64 `json:"missed"`
+	Blocked               int64 `json:"blocked"`
+	ExecutionTotal        int64 `json:"execution_total"`
+	ExecutionDetected     int64 `json:"execution_detected"`
+	ExecutionMissed       int64 `json:"execution_missed"`
+	ExecutionBlocked      int64 `json:"execution_blocked"`
+	ExecutionInconclusive int64 `json:"execution_inconclusive"`
 }
 
 type PurpleItem struct {

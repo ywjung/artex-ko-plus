@@ -25,7 +25,7 @@ func TestDefenseScenarioPersistenceCacheAndStaleness(t *testing.T) {
 	draft := DefenseScenario{Title: "가정된 요청 흐름", AttackSteps: []DefenseAttackStep{{ID: "step-1", Description: "허가된 진단 요청", Basis: "hypothetical", Evidence: "보고된 취약점"}},
 		Stages: []DefenseScenarioStage{{ID: "stage-1", AttackStepID: "step-1", Title: "HTTP 경계", Equipment: []DefenseEquipment{{Kind: "WAF", Presence: "unknown", Basis: "근거 없음"}},
 			LogSources: []string{"HTTP 요청 로그"}, RequiredFields: []string{"path"}, SplunkSources: []DefenseSplunkSource{{ID: 999, Name: "irrelevant-connection"}},
-			RuleDraft: DefenseRuleDraft{Format: "spl", Query: "index=<index> | stats count by path", Rationale: "동일 경로 요청"},
+			RuleDraft:      DefenseRuleDraft{Format: "spl", Query: "index=<index> | stats count by path", Rationale: "동일 경로 요청"},
 			BenignBaseline: "정상 요청", SuccessCriteria: "실제 로그와 대조", Limitations: []string{"로그 연동 미확인"}}}}
 	state, err := d.SaveDefenseScenario(ctx, findingID, input, draft)
 	if err != nil || state.Scenario == nil || state.Scenario.State != "current" || state.Scenario.ID <= 0 || state.Plan == nil || state.Plan.Revision != before.Plan.Revision {

@@ -65,7 +65,7 @@ func wrapHuntProviderError(err error) error {
 // resets the campaign's cost envelope. Reserve before sending, including failed
 // calls and gateways that omit usage. No extra retries are introduced here.
 const (
-	huntProviderMaxCalls     = 24
+	huntProviderMaxCalls      = 24
 	huntProviderReservedBytes = 1 << 20
 )
 

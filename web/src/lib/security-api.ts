@@ -63,6 +63,13 @@ export function securitySourceSourcetypes(source?: SecuritySource): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }
 
+// The investigation scope names streams by sourcetype, so a prefilled list drops
+// every stream saved without one (an OpenSearch stream that reads detector
+// findings, for instance). An empty scope queries all saved streams.
+export function securitySourceDefaultScope(source?: SecuritySource): string[] {
+  return source?.config?.streams?.some((stream) => !stream.sourcetype) ? [] : securitySourceSourcetypes(source);
+}
+
 export interface SecuritySourceInput {
   name: string;
   config: SecuritySourceConfig;

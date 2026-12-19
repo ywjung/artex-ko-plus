@@ -40,7 +40,7 @@ import {
   investigationApi,
 } from "@/lib/investigation-api";
 import { investigationMappingForSource } from "@/lib/investigation-mapping";
-import { downloadSecurityJSON, type SecuritySource, securityApi, securitySourceSourcetypes } from "@/lib/security-api";
+import { downloadSecurityJSON, type SecuritySource, securityApi, securitySourceDefaultScope } from "@/lib/security-api";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const PAGE_SIZE = 25;
@@ -1016,7 +1016,7 @@ export function FindingInvestigationPanel({
                         const id = event.target.value;
                         setSourceId(id);
                         const source = sources.find((item) => item.id === id);
-                        setSourcetypes(securitySourceSourcetypes(source).join(", "));
+                        setSourcetypes(securitySourceDefaultScope(source).join(", "));
                       }}
                     >
                       <option value="">{t("chooseSource")}</option>

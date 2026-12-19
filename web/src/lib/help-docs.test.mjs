@@ -181,7 +181,13 @@ test("search finds sections by heading and by text, headings first", () => {
 
   // List markers, emphasis and table rules do not leak into the snippet.
   const [listed] = searchHelp(
-    [{ id: "d", title: "D", text: "## Flow\n- **Requests** pass the proxy.\n\n| a | b |\n| --- | :---: |\n| one | two |" }],
+    [
+      {
+        id: "d",
+        title: "D",
+        text: "## Flow\n- **Requests** pass the proxy.\n\n| a | b |\n| --- | :---: |\n| one | two |",
+      },
+    ],
     "proxy",
   );
   assert.equal(listed.snippet, "Requests pass the proxy. a b one two");

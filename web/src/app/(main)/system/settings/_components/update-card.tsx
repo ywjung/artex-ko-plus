@@ -286,26 +286,29 @@ export function UpdateCard() {
 
         {unsupported && <p className="text-muted-foreground text-xs">{t("update.unsupported")}</p>}
 
-        <div className={unsupported ? "hidden" : "flex flex-wrap gap-2"}>
-          <Button variant="outline" size="sm" onClick={() => check(false)} disabled={checking || busy || restarting}>
-            <RefreshCwIcon className={checking ? "size-4 animate-spin" : "size-4"} />
-            {t("update.check")}
-          </Button>
-          <Button
-            size="sm"
-            onClick={doUpdate}
-            disabled={busy || restarting || !info?.has_update || info?.asset_available === false}
-          >
-            <DownloadIcon className="size-4" />
-            {info?.has_update ? t("update.updateToVersion", { latest: info.latest ?? "" }) : t("update.updateNow")}
-          </Button>
-          {info?.has_backup && (
-            <Button variant="ghost" size="sm" onClick={doRollback} disabled={busy || restarting}>
-              <RotateCcwIcon className="size-4" />
-              {t("update.rollback")}
+        {/* Nothing to check or install in a build that cannot update itself. */}
+        {!unsupported && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => check(false)} disabled={checking || busy || restarting}>
+              <RefreshCwIcon className={checking ? "size-4 animate-spin" : "size-4"} />
+              {t("update.check")}
             </Button>
-          )}
-        </div>
+            <Button
+              size="sm"
+              onClick={doUpdate}
+              disabled={busy || restarting || !info?.has_update || info?.asset_available === false}
+            >
+              <DownloadIcon className="size-4" />
+              {info?.has_update ? t("update.updateToVersion", { latest: info.latest ?? "" }) : t("update.updateNow")}
+            </Button>
+            {info?.has_backup && (
+              <Button variant="ghost" size="sm" onClick={doRollback} disabled={busy || restarting}>
+                <RotateCcwIcon className="size-4" />
+                {t("update.rollback")}
+              </Button>
+            )}
+          </div>
+        )}
 
         {!unsupported && <p className="text-xs text-muted-foreground">{t.rich("update.footer", richTags)}</p>}
       </CardContent>

@@ -10,12 +10,18 @@
 요청은 https 주소로 돌려보낸다.
 
 이 프로그램은 바이트를 옮기기만 한다. 누구를 통과시킬지는 서버가 정한다.
-직접 실행하기보다 scripts/remote-access-start.sh 를 쓴다.
+직접 실행하기보다 scripts/remote-access-start.sh 를 쓴다. 그 스크립트는 기본으로 이 프로그램을
+컨테이너로 띄운다(Dockerfile.remote-access).
+
+컨테이너로 띄울 때 알아 둘 점: Docker Desktop(macOS·Windows)은 게시 포트로 들어온 연결의 출발지를
+내부 주소 하나로 바꾼다. 그러면 이 프로그램에도 실제 접속 주소가 보이지 않아, 서버는 모든 원격 접속을
+같은 주소로 본다. 기기별로 허용·차단하려면 호스트에서 직접 실행해야 한다(ARTEX_REMOTE_MODE=host).
 """
 import argparse
 import asyncio
 import json
 import os
+import platform
 import re
 import signal
 import socket
@@ -197,7 +203,7 @@ async def heartbeat(upstream, info):
         await asyncio.sleep(HEARTBEAT_EVERY)
 
 
-async def serve(listen, upstream, context):
+async def serve(listen, upstream, context, public_port, in_container):
     loop = asyncio.get_running_loop()
     slots = asyncio.Semaphore(MAX_CONNECTIONS)
     # IPv4 로만 받는다. 서버에 넘기는 주소 표기를 한 가지로 유지한다.
@@ -218,11 +224,14 @@ async def serve(listen, upstream, context):
             except OSError:
                 await asyncio.sleep(0.1)  # 열린 파일이 가득 찼을 때 등. 잠깐 쉬고 다시 받는다.
                 continue
-            task = asyncio.ensure_future(handle(loop, sock, peer, upstream, slots, context, listen[1]))
+            task = asyncio.ensure_future(handle(loop, sock, peer, upstream, slots, context, public_port))
             connections.add(task)
             task.add_done_callback(connections.discard)
 
-    info = {"tls": context is not None, "port": listen[1], "bind": listen[0]}
+    # Docker Desktop 의 가상 머신(커널 이름에 linuxkit)은 게시 포트로 들어온 연결의 출발지를 내부 주소
+    # 하나로 바꾼다. 그 안에서 돌면 실제 접속 주소를 볼 수 없으므로 서버에 알려 화면이 경고하게 한다.
+    masked = in_container and "linuxkit" in platform.release().lower()
+    info = {"tls": context is not None, "port": public_port, "container": in_container, "masked": masked}
     background = [asyncio.ensure_future(accept()), asyncio.ensure_future(heartbeat(upstream, info))]
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -257,12 +266,19 @@ def main():
     parser.add_argument("--upstream", type=endpoint, required=True, help="서버의 원격 접속 리스너 주소:포트")
     parser.add_argument("--cert", help="HTTPS 로 받을 때 쓸 인증서(PEM). --key 와 함께 준다")
     parser.add_argument("--key", help="인증서의 개인 키(PEM)")
+    parser.add_argument("--tls-dir", help="cert.pem 과 key.pem 이 있는 폴더. 비어 있거나 파일이 없으면 HTTP 로 받는다")
+    parser.add_argument("--public-port", type=int, help="다른 기기가 접속하는 포트. 받는 포트와 다를 때 준다")
+    parser.add_argument("--container", action="store_true", help="컨테이너에서 실행 중임을 서버에 알린다")
     parser.add_argument("--daemon", action="store_true", help="백그라운드로 분리해 실행")
     parser.add_argument("--log", default="remote-access.log")
     parser.add_argument("--pid", default="remote-access.pid")
     args = parser.parse_args()
     if bool(args.cert) != bool(args.key):
         parser.error("--cert 와 --key 는 함께 줘야 합니다")
+    if args.tls_dir and not args.cert:
+        cert, key = os.path.join(args.tls_dir, "cert.pem"), os.path.join(args.tls_dir, "key.pem")
+        if os.path.isfile(cert) and os.path.isfile(key):
+            args.cert, args.key = cert, key
     context = None
     if args.cert:
         # 분리하기 전에 읽어, 인증서가 잘못됐으면 호출한 쪽이 바로 알게 한다.
@@ -283,7 +299,7 @@ def main():
         finally:
             probe.close()
         daemonize(args.log, args.pid)
-    asyncio.run(serve(args.listen, args.upstream, context))
+    asyncio.run(serve(args.listen, args.upstream, context, args.public_port or args.listen[1], args.container))
     return 0
 
 

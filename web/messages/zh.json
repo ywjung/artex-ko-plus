@@ -5330,7 +5330,7 @@
     "how": {
       "title": "从其他设备访问",
       "desc": "默认地址只对服务器所在设备开放。其他设备按以下步骤接入。",
-      "step1": "在服务器所在设备上运行 <code>./scripts/remote-access-start.sh</code> 启动远程访问转发器。启动一次后，重新启动服务器时会一并启动。",
+      "step1": "在服务器所在设备上运行 <code>./scripts/remote-access-start.sh</code> 启动远程访问转发器。转发器以容器方式运行，启动一次后会随 Docker 重启一并启动。",
       "step2": "把要访问的设备 IP 地址加入下面的白名单。",
       "step3": "在该设备的浏览器中访问 <code>{scheme}://服务器 IP:{port}/</code>。启动转发器时会输出准确地址和证书指纹。",
       "caution": "不在允许列表中的地址既看不到页面也访问不了 API。通信使用 HTTPS 加密，但证书是在本机自行生成的，浏览器首次访问时会警告一次。请确认警告页面中的证书指纹与转发器输出的指纹一致。请逐台设备登记而不是登记大网段；已登记的地址仍需登录。"
@@ -5381,7 +5381,8 @@
       "offHint": "其他设备无法访问。请在服务器所在设备上运行 <code>./scripts/remote-access-start.sh</code>。如果刚刚启动，请约 20 秒后刷新。",
       "plain": "当前以未加密的 HTTP 接收。密码和登录信息会在内网中明文传输。",
       "lastRemote": "最近一次远程访问：<code>{ip}</code> · {at}",
-      "noRemote": "服务器启动后尚无远程访问。"
+      "noRemote": "服务器启动后尚无远程访问。",
+      "masked": "转发器看不到接入设备的真实地址。这是因为 Docker Desktop（macOS、Windows）会把进入容器的连接的来源改写为同一个内部地址（通常是 <code>192.168.65.1</code>）。因此无法按设备允许或拒绝，允许该地址后所有能访问此端口的设备都会通过。在 Linux 服务器的 Docker Engine 上可以看到真实地址，没有此限制。如需在本机按设备限制，请运行 <code>ARTEX_REMOTE_MODE=host ./scripts/remote-access-start.sh</code> 在主机上启动转发器。"
     }
   }
 }

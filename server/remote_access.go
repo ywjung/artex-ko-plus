@@ -59,9 +59,13 @@ type remoteDenied struct {
 
 // remoteForwarder 는 호스트의 포워더가 마지막으로 알려 온 상태다.
 type remoteForwarder struct {
-	seenAt time.Time
-	tls    bool
-	port   int
+	seenAt    time.Time
+	tls       bool
+	port      int
+	container bool
+	// masked 는 포워더에 실제 접속 주소가 보이지 않는다는 뜻이다(Docker Desktop 의 컨테이너). 모든 원격
+	// 접속이 내부 주소 하나로 보여 기기별로 허용·차단할 수 없다. 화면이 이를 경고하는 데 쓴다.
+	masked bool
 }
 
 type remoteAccess struct {
@@ -349,15 +353,17 @@ func (s *Server) forwarderHeartbeat(w http.ResponseWriter, r *http.Request, a ne
 		return
 	}
 	var req struct {
-		TLS  bool `json:"tls"`
-		Port int  `json:"port"`
+		TLS       bool `json:"tls"`
+		Port      int  `json:"port"`
+		Container bool `json:"container"`
+		Masked    bool `json:"masked"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || req.Port < 1 || req.Port > 65535 {
 		http.Error(w, "Bad Request", http.StatusBadRequest)
 		return
 	}
 	s.remote.mu.Lock()
-	s.remote.forwarder = remoteForwarder{seenAt: s.remoteNow(), tls: req.TLS, port: req.Port}
+	s.remote.forwarder = remoteForwarder{seenAt: s.remoteNow(), tls: req.TLS, port: req.Port, container: req.Container, masked: req.Masked}
 	s.remote.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -401,10 +407,11 @@ func (s *Server) remoteAccessGet(w http.ResponseWriter, r *http.Request) {
 	fwd := s.remote.forwarder
 	lastIP, lastAt := s.remote.lastRemoteIP, s.remote.lastRemoteAt
 	s.remote.mu.RUnlock()
-	forwarder := map[string]any{"active": false, "tls": false, "port": 0, "seen_at": nil}
+	forwarder := map[string]any{"active": false, "tls": false, "port": 0, "seen_at": nil, "container": false, "masked": false}
 	if !fwd.seenAt.IsZero() {
 		forwarder["seen_at"] = fwd.seenAt
 		forwarder["tls"], forwarder["port"] = fwd.tls, fwd.port
+		forwarder["container"], forwarder["masked"] = fwd.container, fwd.masked
 		forwarder["active"] = s.remoteNow().Sub(fwd.seenAt) < remoteForwarderAlive
 	}
 	var lastRemote any

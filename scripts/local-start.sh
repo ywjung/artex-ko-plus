@@ -25,6 +25,13 @@ fi
 if docker network inspect aegis-offensive-lab aegis-vuln-bank-lab >/dev/null 2>&1; then
   set -- "$@" -f docker-compose.offensive-app.yml
 fi
+# 원격 접속 포워더를 컨테이너로 켜 뒀으면 같은 설정으로 함께 띄운다(scripts/remote-access-start.sh).
+. scripts/remote-access-env.sh
+if remote_access_container_enabled; then
+  remote_access_export_saved
+  mkdir -p .local-runtime/remote-access-tls
+  set -- "$@" --profile remote-access
+fi
 docker compose "$@" config --quiet
 docker compose "$@" up -d --build --wait --wait-timeout 180
 
@@ -68,8 +75,9 @@ if [ "$reattached" = true ]; then
     done
   fi
 fi
-# 원격 접속 포워더를 켜 둔 적이 있으면 같은 설정으로 다시 띄운다. 이미 떠 있으면 건드리지 않는다.
-if [ -f .local-runtime/remote-access.conf ]; then
+# 원격 접속 포워더를 호스트 방식으로 켜 둔 적이 있으면 같은 설정으로 다시 띄운다. 이미 떠 있으면 건드리지 않는다.
+# 컨테이너 방식은 위에서 스택과 함께 떴다.
+if [ -f .local-runtime/remote-access.conf ] && ! remote_access_container_enabled; then
   ./scripts/remote-access-start.sh --resume ||
     printf '원격 접속 포워더를 다시 띄우지 못했습니다. ./scripts/remote-access-start.sh 를 직접 실행해 보세요.\n' >&2
 fi

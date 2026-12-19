@@ -1645,6 +1645,9 @@ export interface RemoteAccessForwarder {
   tls: boolean;
   port: number;
   seen_at: string | null;
+  container?: boolean;
+  // 포워더에 실제 접속 주소가 보이지 않는다(Docker Desktop 의 컨테이너). 기기별 허용이 안 된다.
+  masked?: boolean;
 }
 
 export interface RemoteAccess {

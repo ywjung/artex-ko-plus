@@ -115,6 +115,9 @@ export default function RemoteAccessPage() {
           </span>
         </p>
         {on && !forwarder?.tls ? <p className="text-amber-600 text-xs">{t("forwarder.plain")}</p> : null}
+        {on && forwarder?.masked ? (
+          <p className="text-amber-600 text-xs leading-relaxed">{t.rich("forwarder.masked", { code })}</p>
+        ) : null}
         {on ? null : <p className="text-muted-foreground text-xs">{t.rich("forwarder.offHint", { code })}</p>}
         <p className="text-muted-foreground text-xs">
           {lastRemote

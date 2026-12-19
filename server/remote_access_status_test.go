@@ -53,11 +53,11 @@ func TestForwarderHeartbeatIsReportedAndExpires(t *testing.T) {
 		t.Fatalf("거절한 알림이 반영됐습니다: %v", fwd)
 	}
 
-	if w := remoteRequest(h, "POST", remoteForwarderPath, "127.0.0.1:40000", `{"tls":true,"port":8790,"bind":"0.0.0.0"}`); w.Code != 204 {
+	if w := remoteRequest(h, "POST", remoteForwarderPath, "127.0.0.1:40000", `{"tls":true,"port":8790,"container":true,"masked":true}`); w.Code != 204 {
 		t.Fatalf("알림: %d, want 204", w.Code)
 	}
 	fwd := remoteStatus(t, s)["forwarder"].(map[string]any)
-	if fwd["active"] != true || fwd["tls"] != true || fwd["port"] != float64(8790) {
+	if fwd["active"] != true || fwd["tls"] != true || fwd["port"] != float64(8790) || fwd["container"] != true || fwd["masked"] != true {
 		t.Errorf("알림 직후: %v", fwd)
 	}
 	now = now.Add(remoteForwarderAlive + time.Second)

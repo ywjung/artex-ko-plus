@@ -127,7 +127,7 @@ export function NavMain({ items }: NavMainProps) {
   };
 
   const groupLabel = (group: NavGroup) => {
-    if (group.id === 1) return ta("nav.workspace");
+    if (group.id === 1) return ta("nav.workspaceGroup");
     if (group.id === 3) return ta("nav.operations");
     const key = GROUP_MESSAGE_KEY[group.id];
     return key ? t(`group.${key}`) : group.label;

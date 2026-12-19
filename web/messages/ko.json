@@ -4426,7 +4426,7 @@
     "loading": "불러오는 중…",
     "close": "닫기",
     "nav": {
-      "workspace": "보안 운영",
+      "workspaceGroup": "보안 운영",
       "operations": "공통 도구",
       "dashboard": "통합 현황",
       "offensive": "Offensive",

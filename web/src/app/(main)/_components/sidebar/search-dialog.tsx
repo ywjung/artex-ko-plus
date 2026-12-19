@@ -126,7 +126,7 @@ export function SearchDialog() {
   const renderGroups = (items: SearchItem[]) =>
     groupBy(items).map(({ headingKey, items: groupItems }, index) => {
       const headings: Record<string, string> = {
-        "group.function": ta("nav.workspace"),
+        "group.function": ta("nav.workspaceGroup"),
         "group.3": ta("nav.operations"),
       };
       const heading = headings[headingKey] ?? tNav(headingKey);

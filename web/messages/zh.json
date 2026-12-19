@@ -4426,7 +4426,7 @@
     "loading": "加载中…",
     "close": "关闭",
     "nav": {
-      "workspace": "安全运营",
+      "workspaceGroup": "安全运营",
       "operations": "公共工具",
       "dashboard": "综合概览",
       "offensive": "Offensive",

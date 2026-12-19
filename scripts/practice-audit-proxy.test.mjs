@@ -208,3 +208,21 @@ test('journal records continuous healthy heartbeats and graceful shutdown', asyn
     assert.equal(row.scope, 'local-practice-detector');
   }
 });
+
+test('audit and alert rows record the TCP peer and a bounded printable User-Agent', async (t) => {
+  const f = await fixture(t);
+  await request(f.port, '/ftp', { headers: { 'User-Agent': 'sqlmap/1.8 (test)', 'X-Forwarded-For': '203.0.113.9' } });
+  await request(f.port, '/', { headers: { 'User-Agent': `a\tb${'x'.repeat(300)}` } });
+  await request(f.port, '/');
+  const audit = rows(f.dir, 'audit.jsonl');
+  const alerts = rows(f.dir, 'alerts.jsonl');
+  assert.equal(audit[0].source_ip, '127.0.0.1');
+  assert.equal(audit[0].user_agent, 'sqlmap/1.8 (test)');
+  assert.equal(alerts[0].source_ip, '127.0.0.1');
+  assert.equal(alerts[0].user_agent, 'sqlmap/1.8 (test)');
+  assert.equal(audit[1].user_agent.length, 256);
+  assert.equal(audit[1].user_agent.startsWith('a?b'), true);
+  assert.equal(audit[1].user_agent_truncated, true);
+  assert.equal(Object.hasOwn(audit[2], 'user_agent'), false);
+  assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('203.0.113.9'), false);
+});

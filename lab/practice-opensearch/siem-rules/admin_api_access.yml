@@ -1,0 +1,22 @@
+title: ARTEX practice - Administrative API access
+id: 6f1d1c0a-7a1e-4c57-9a43-0d6c5f1a0003
+description: A request reached an administrative or user-listing API of the practice target.
+status: experimental
+author: ARTEX practice lab
+date: 2026/12/19
+logsource:
+  category: artex_web
+detection:
+  selection_kind:
+    event_kind: audit
+  selection_admin:
+    path|startswith: '/rest/admin/'
+  selection_users:
+    path|startswith: '/api/Users'
+  condition: selection_kind and (selection_admin or selection_users)
+level: medium
+tags:
+  - attack.discovery
+  - attack.t1087
+falsepositives:
+  - Signed-in administrators using the admin console

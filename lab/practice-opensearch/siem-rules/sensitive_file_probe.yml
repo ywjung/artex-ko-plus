@@ -1,0 +1,27 @@
+title: ARTEX practice - Backup or confidential file probe
+id: 6f1d1c0a-7a1e-4c57-9a43-0d6c5f1a0002
+description: A request asked for a backup, key store or other non-public file type, or used a null-byte suffix to bypass an extension filter.
+status: experimental
+author: ARTEX practice lab
+date: 2026/12/19
+logsource:
+  category: artex_web
+detection:
+  selection_kind:
+    event_kind: audit
+  selection_extension:
+    path|endswith:
+      - '.bak'
+      - '.kdbx'
+      - '.gg'
+      - '.pyc'
+      - '.sql'
+  selection_nullbyte:
+    path|contains: '%00'
+  condition: selection_kind and (selection_extension or selection_nullbyte)
+level: high
+tags:
+  - attack.collection
+  - attack.t1005
+falsepositives:
+  - Administrators retrieving their own backups

@@ -31,6 +31,22 @@ function correlation(req) {
   return { correlation_status: 'valid', artex_verification_id: values[0].toLowerCase() };
 }
 
+// Who sent the request, as this proxy saw it: the TCP peer (never a forwarded
+// header, which the client controls) and a bounded, printable User-Agent.
+// The query string stays unrecorded: it routinely carries tokens.
+function requester(req) {
+  const result = {};
+  const peer = req.socket.remoteAddress;
+  if (peer) result.source_ip = peer.startsWith('::ffff:') ? peer.slice(7) : peer;
+  const agent = req.headers['user-agent'];
+  if (typeof agent === 'string' && agent !== '') {
+    const printable = agent.replace(/[^\x20-\x7e]/g, '?');
+    result.user_agent = printable.slice(0, 256);
+    if (printable.length > 256) result.user_agent_truncated = true;
+  }
+  return result;
+}
+
 function requestPath(target) {
   if (!target?.startsWith('/')) return { path: '', invalid_path: true, matches: false };
   try {
@@ -126,7 +142,7 @@ export function createPracticeProxy({
     const path = requestPath(req.url);
     const match = path.matches;
     delete path.matches;
-    const fields = { ...correlation(req), method: req.method, ...path };
+    const fields = { ...correlation(req), ...requester(req), method: req.method, ...path };
     let recorded = false;
     let upstreamComplete = false;
     let upstreamStatus = null;

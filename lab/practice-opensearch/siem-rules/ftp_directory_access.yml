@@ -1,0 +1,19 @@
+title: ARTEX practice - FTP directory access
+id: 6f1d1c0a-7a1e-4c57-9a43-0d6c5f1a0001
+description: A request reached the /ftp directory of the practice target (directory listing or file download).
+status: experimental
+author: ARTEX practice lab
+date: 2026/12/19
+logsource:
+  category: artex_web
+detection:
+  selection:
+    event_kind: audit
+    path|startswith: '/ftp'
+  condition: selection
+level: low
+tags:
+  - attack.discovery
+  - attack.t1083
+falsepositives:
+  - Legitimate downloads of published files

@@ -1,0 +1,29 @@
+title: ARTEX practice - Scanner user agent
+id: 6f1d1c0a-7a1e-4c57-9a43-0d6c5f1a0005
+status: experimental
+description: A request announced a well-known web scanner or exploitation tool in its User-Agent header.
+author: ARTEX practice lab
+date: 2026/12/19
+logsource:
+  category: artex_web
+detection:
+  selection:
+    event_kind: audit
+    user_agent|contains:
+      - 'sqlmap'
+      - 'Nikto'
+      - 'Nuclei'
+      - 'nmap'
+      - 'gobuster'
+      - 'ffuf'
+      - 'dirbuster'
+      - 'WPScan'
+      - 'masscan'
+      - 'zgrab'
+  condition: selection
+falsepositives:
+  - Authorized scanning of the practice target
+level: medium
+tags:
+  - attack.reconnaissance
+  - attack.t1595

@@ -1,6 +1,6 @@
 # OpenSearch 로그 연결 실습
 
-로컬 OpenSearch 단일 노드를 띄워 **Defensive → 로그 연결**의 OpenSearch 연결과 조사(investigation) 로그 검색을 실제 엔진으로 시험합니다. 운영용 구성이 아니라 실습용입니다.
+로컬 OpenSearch 단일 노드를 띄워 **Defensive → 로그 연결**의 OpenSearch 연결을 실제 엔진으로 시험합니다. 조사(investigation) 로그 검색뿐 아니라, OpenSearch를 SIEM처럼 써서 탐지 규칙·탐지 결과·진단 실행 검증·규칙 평가까지 확인할 수 있습니다. 운영용 구성이 아니라 실습용입니다.
 
 ## 구성
 
@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | `practice-opensearch` | ARTEX 앱: `https://practice-opensearch:9200`<br>호스트: `https://127.0.0.1:9201` | OpenSearch 2.19.7 단일 노드. 보안 플러그인(TLS·인증)을 켠 상태 |
 | `practice-log-shipper` | (내부) | Fluent Bit. 감사 프록시의 Juice Shop 요청 로그를 `practice-juice-shop-YYYY.MM.dd`로 보냄 |
-| `practice-dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.7. 쌓인 로그를 Discover에서 직접 확인 |
+| `practice-dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.7. SIEM 개요 대시보드와 Discover, Security Analytics 화면 |
+| 탐지기 `artex-practice-juice-shop` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 6개로 실제 요청 로그를 1분마다 검사 |
 | `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 25건. 모두 `sample: true` |
 
 호스트 포트가 9200·5601이 아니라 9201·5602인 이유는 다른 실습 스택이 9200·5601을 쓸 수 있기 때문입니다.
@@ -26,7 +27,8 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - 관리자·조회·수집기 비밀번호를 만들어 `.local-runtime/practice-opensearch/`에 보관합니다. 이미 있으면 그대로 씁니다.
 - OpenSearch를 띄우고 조회 전용 계정 `artex_reader`, 수집기 계정 `practice_writer`, 인덱스 템플릿과 인제스트 파이프라인을 적용합니다.
 - 샘플 인덱스를 현재 시각 기준으로 다시 만듭니다.
-- Dashboards 서버 계정(`kibanaserver`)의 비밀번호를 데모 기본값에서 생성한 값으로 바꾸고 Dashboards를 띄웁니다. 인덱스 패턴 `practice-juice-shop-*`(기본)과 `practice-sample-web`을 만듭니다.
+- Security Analytics에 로그 유형 `artex_web`, `lab/practice-opensearch/siem-rules/`의 Sigma 규칙, 탐지기 `artex-practice-juice-shop`을 만듭니다. 규칙 파일이 바뀌지 않았으면 그대로 둡니다.
+- Dashboards 서버 계정(`kibanaserver`)의 비밀번호를 데모 기본값에서 생성한 값으로 바꾸고 Dashboards를 띄웁니다. 인덱스 패턴 `practice-juice-shop-*`(기본)과 `practice-sample-web`, 대시보드 **ARTEX 실습 SIEM 개요**를 만듭니다.
 - ARTEX 앱 컨테이너를 OpenSearch 네트워크에 연결하고, 앱 안에서 접속되는지 확인합니다.
 - 마지막에 ARTEX에 입력할 연결 정보를 출력하고 `.local-runtime/practice-opensearch/connection.txt`에도 저장합니다.
 
@@ -43,8 +45,9 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 | 인증서 SHA-256 | 스크립트가 출력한 값 (`connection.txt`) |
 | 계정 / 비밀번호 | `artex_reader` / `cat .local-runtime/practice-opensearch/reader.password` 출력값 |
 | 시각 필드 · 데이터셋 필드 | 기본값 `@timestamp` · `event.dataset` |
+| 검증 ID 필드 · 차단·허용 결과 필드 | 기본값 `artex_verification_id` · `action` |
 
-로그 스트림은 다음 네 개를 등록합니다.
+로그 스트림은 다음 다섯 개를 등록합니다. 마지막 스트림은 **경보 스트림 추가** 후 **탐지 로그 유형**에 `artex_web`을 입력합니다.
 
 | 인덱스·패턴 | 데이터셋 | 종류 | 내용 |
 | --- | --- | --- | --- |
@@ -52,6 +55,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 | `practice-sample-web` | `practice.sample.alert` | 경보 | 샘플 `/ftp` 경보 |
 | `practice-juice-shop-*` | `juice_shop.audit` | 감사 | 감사 프록시 실제 요청 로그 |
 | `practice-juice-shop-*` | `juice_shop.alert` | 경보 | 감사 프록시 실제 `/ftp` 경보 |
+| `practice-juice-shop-*` | (비움) · 탐지 로그 유형 `artex_web` | 경보 | Security Analytics 탐지기의 탐지 결과 |
 
 저장한 뒤 **연결 테스트**, **인덱스 찾기**, 각 스트림의 **스트림 확인**을 눌러 봅니다. 실제 로그를 아직 쌓지 않았다면 `practice-juice-shop-*` 스트림은 "일치하는 인덱스가 없습니다"로 나옵니다. 이는 정상입니다.
 
@@ -72,7 +76,40 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 ./scripts/practice-logs-start.sh
 ```
 
-ARTEX → 감사 프록시 → Juice Shop 경로로 바뀝니다. 이후 ARTEX의 진단·방어 검증 요청이 `evidence-local/juice-shop-defense/logs`에 기록되고, 수집기가 몇 초 안에 `practice-juice-shop-YYYY.MM.dd`로 보냅니다. 인제스트 파이프라인이 `@timestamp`, `target`(`juice-shop:3000`), `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
+ARTEX → 감사 프록시 → Juice Shop 경로로 바뀝니다. 호스트에서 직접 요청을 보내 보려면 `http://127.0.0.1:8791`(감사 프록시)을 사용합니다. 이후 ARTEX의 진단·방어 검증 요청이 `evidence-local/juice-shop-defense/logs`에 기록되고, 수집기가 몇 초 안에 `practice-juice-shop-YYYY.MM.dd`로 보냅니다. 인제스트 파이프라인이 `@timestamp`, `target`(`juice-shop:3000`), `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
+
+프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(프록시가 본 TCP 상대 주소), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 쿼리 문자열과 `X-Forwarded-For` 같은 전달 헤더는 기록하지 않습니다.
+
+## SIEM으로 쓰기: 탐지 규칙과 탐지 결과
+
+OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐지기 `artex-practice-juice-shop`은 별칭 `practice-juice-shop`(모든 `practice-juice-shop-*` 인덱스)을 1분마다 검사하고, 규칙에 맞는 문서마다 탐지 결과(finding)와 경보를 남깁니다.
+
+| 규칙 (파일) | 수준 | 조건 |
+| --- | --- | --- |
+| Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.pyc`·`.sql`로 끝나거나 `%00` 포함 |
+| Repeated login failures from one source (`login_bruteforce.yml`) | high | 같은 출발지 IP의 로그인 실패(401)가 5건 초과 (집계 규칙) |
+| Administrative API access (`admin_api_access.yml`) | medium | `/rest/admin/`·`/api/Users` 경로 |
+| Scanner user agent (`scanner_user_agent.yml`) | medium | User-Agent에 sqlmap·Nikto·Nuclei 등 도구 이름 |
+| FTP directory access (`ftp_directory_access.yml`) | low | `/ftp` 경로 |
+| Login failure (`login_failure.yml`) | low | `/rest/user/login` 응답 401 |
+
+규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/practice-opensearch-start.sh`를 다시 실행하면 적용됩니다. 규칙이 바뀌면 탐지기를 새로 만들기 때문에 이전 탐지기의 탐지 결과는 더 이상 조회되지 않고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다.
+
+ARTEX는 **탐지 로그 유형**을 입력한 경보 스트림에서 인덱스를 검색하는 대신 이 탐지 결과를 읽습니다. 탐지된 원본 문서 하나가 경보 하나가 되며, 원본 문서의 필드(대상·경로·출발지·실행 UUID·시각)에 `rule_id`, `rule_name`, `matched_rules`, `severity`, `alert_id`, `audit_event_id`, `alert_created_at`, `detection_engine`(`opensearch-security-analytics`)이 더해집니다. 조사 화면의 검색식 미리보기에는 `findings` 항목으로 표시됩니다.
+
+- 스트림의 인덱스·패턴과 데이터셋은 탐지된 원본 문서의 범위를 제한합니다. 별칭이 아니라 실제 인덱스 이름이나 패턴을 입력하세요.
+- 집계 규칙은 조건이 유지되는 동안 탐지기가 실행될 때마다 같은 문서를 다시 보고합니다. ARTEX는 규칙·문서별로 가장 이른 탐지 결과 하나만 경보로 읽으며, 규칙 이름 대신 `aggregation rule <규칙 ID>`로 표시합니다.
+- 원본 문서가 삭제된 탐지 결과가 조회 구간에 있으면 범위를 확인할 수 없으므로 경고와 함께 수집을 불완전으로 표시합니다.
+- 연결 계정에는 로그 인덱스 읽기 외에 클러스터 권한 `cluster:admin/opensearch/securityanalytics/findings/get`, `cluster:admin/opensearch/securityanalytics/detector/search`가 필요합니다. 실습의 `artex_reader`에는 스크립트가 부여합니다.
+
+## SIEM으로 쓰기: 진단 실행 검증과 규칙 평가
+
+감사 로그 스트림과 경보 스트림이 모두 있는 OpenSearch 연결은 Splunk 연결과 같은 자리에서 쓸 수 있습니다.
+
+- **진단 실행 검증**: 취약점 상세의 방어 검증에서 근거 연결로 **로그 연결**을 고르고 이 연결을 선택합니다. ARTEX가 재진단 요청에 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를 붙이고, 수집할 때 검증 ID 필드가 그 UUID인 감사 로그·경보와 그 문서에 대한 탐지 결과만 근거로 삼습니다. 감사 로그의 `action` 값으로 차단 여부를, 경보·탐지 결과 유무로 탐지 여부를 판정합니다.
+- 탐지기는 1분 주기로 실행되므로 탐지 결과가 늦게 생깁니다. 마지막 감사 로그 뒤 2분이 지나지 않았는데 경보가 없으면 ARTEX는 미탐으로 판정하지 않고 "탐지기가 아직 평가하지 않았을 수 있습니다" 경고와 함께 보류합니다. 1~2분 뒤 다시 수집하세요.
+- **폐루프 규칙 평가**: 실행 UUID와 조사 범위로 감사 로그를 OpenSearch에서 읽어 온 뒤, 기준 규칙과 후보 규칙을 ARTEX가 직접 평가합니다(엔진 `opensearch-local-exact-contains-v1`). OpenSearch에 규칙을 배포하거나 탐지기를 바꾸지 않으며, 규칙 일치는 실제 경보 발생과 별개의 결과로 기록됩니다.
+- ARTEX는 OpenSearch에 아무것도 쓰지 않습니다. 탐지기·규칙 변경은 스크립트나 Dashboards의 Security Analytics 화면에서 합니다.
 
 ## Dashboards로 보기
 
@@ -81,6 +118,21 @@ ARTEX → 감사 프록시 → Juice Shop 경로로 바뀝니다. 이후 ARTEX�
 ```bash
 sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/compose.env
 ```
+
+**Dashboards → ARTEX 실습 SIEM 개요**(`http://127.0.0.1:5602/app/dashboards#/view/artex-siem-overview`)는 감사 프록시 요청 로그를 한 화면에 모읍니다. 기본 기간은 최근 24시간이며 1분마다 새로 고칩니다.
+
+| 패널 | 내용 |
+| --- | --- |
+| 요약 | 전체 요청, 탐지 규칙 조건 일치, 오류 응답(4xx·5xx), ARTEX 진단 요청, 프록시 경보 건수 |
+| 시간대별 요청 (응답 상태) | 2xx~5xx 응답 추이 |
+| 시간대별·규칙별 탐지 규칙 조건 일치 | 탐지기가 쓰는 규칙의 검색식을 로그에 적용한 요청 수 |
+| 응답 상태 코드 · 요청 메서드 | 분포 |
+| 출발지 IP 상위 · 의심 요청 경로 상위 · User-Agent 상위 | 상위 10개 |
+| 로그인 실패 추이 (출발지 IP) | `/rest/user/login` 401 응답 |
+| ARTEX 진단 실행별 요청 | 실행 UUID별 요청 수 |
+| 최근 의심 요청 | 규칙 조건에 맞는 요청 목록 |
+
+"탐지 규칙 조건 일치" 패널은 탐지기의 규칙 검색식을 그대로 가져와 로그에 적용한 값입니다. 집계 규칙(로그인 실패 반복)과 탐지기가 실제로 남긴 탐지 결과·경보는 대시보드 위쪽 안내의 링크(**Security Analytics → Findings / Alerts**)에서 확인합니다. 규칙을 바꾸고 시작 스크립트를 다시 실행하면 패널의 검색식도 함께 갱신됩니다. `user_agent`·`source_ip` 패널은 이 필드가 추가된 뒤에 기록된 요청부터 채워집니다.
 
 **Discover**에서 인덱스 패턴 `practice-juice-shop-*`(감사 프록시 실제 로그) 또는 `practice-sample-web`(샘플)을 고릅니다. 예를 들어 `event.dataset:juice_shop.alert`로 경보만, `path:/ftp*`로 `/ftp` 요청만 볼 수 있습니다. 실습에서는 테넌트 선택 없이 바로 쓰도록 멀티 테넌시를 껐습니다.
 
@@ -99,6 +151,7 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 
 - 데모 인증서를 쓰므로 ARTEX 연결에는 인증서 SHA-256 고정이 필요합니다. Dashboards는 데모 루트 CA로 노드 인증서를 검증합니다(호스트 이름은 검증하지 않음). 수집기는 같은 Docker 네트워크 안에서만 통신하며 인증서 검증을 끕니다.
 - 데모 보안 설정의 다른 기본 계정(`kibanaro`, `logstash`, `readall`, `snapshotrestore`, `anomalyadmin`)은 데모 기본 비밀번호 그대로입니다. 노드는 `127.0.0.1`에만 열려 있으며, 이 구성을 다른 곳에 열거나 운영에 쓰지 마세요.
-- `artex_reader`는 `practice-*` 인덱스만 읽을 수 있습니다. **인덱스 찾기**를 위해 모든 인덱스의 이름 조회만 허용했으므로 목록에 `security-auditlog-*` 같은 이름이 보일 수 있지만 내용은 읽을 수 없습니다.
+- `artex_reader`는 `practice-*` 인덱스와 Security Analytics 탐지 결과만 읽을 수 있습니다. **인덱스 찾기**를 위해 모든 인덱스의 이름 조회만 허용했으므로 목록에 `security-auditlog-*` 같은 이름이 보일 수 있지만 내용은 읽을 수 없습니다.
+- 탐지 규칙은 실습용 예시입니다. 탐지기 경보에는 알림 채널을 연결하지 않았습니다.
 - 샘플 이벤트는 기능 확인용이며 실제 공격 기록이 아닙니다. 조사 결과에서도 `sample: true`와 `practice.sample.*` 데이터셋으로 구분됩니다.
 - 비밀번호와 인증서 파일은 `.local-runtime/practice-opensearch/`에만 있으며 저장소에 커밋하지 않습니다.

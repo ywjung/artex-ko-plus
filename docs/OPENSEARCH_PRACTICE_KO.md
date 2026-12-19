@@ -127,7 +127,7 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 
 | 구역 | 패널 |
 | --- | --- |
-| 요약 | 전체 요청 · 의심 요청(규칙 조건 일치) · 오류 응답(4xx·5xx) · 출발지 IP 수 · ARTEX 진단 실행 수 · 프록시 경보. 의심 요청·오류·경보 수치는 0이면 초록, 1건 이상 노랑, 20건 이상 빨강 |
+| 요약 | 전체 요청 · 의심 요청(규칙 조건 일치) · 오류 응답(4xx·5xx) · 출발지 IP 수 · 진단 실행 수 · 프록시 경보. 의심 요청·오류·경보 수치는 0이면 초록, 1건 이상 노랑, 20건 이상 빨강 |
 | 탐지 | 탐지기가 실제로 남긴 탐지 결과의 추이(수준별)·규칙별·수준별 분포, 같은 규칙의 검색식을 로그에 적용한 시간대별·규칙별 요청 수 |
 | 트래픽 | 시간대별 요청(응답 상태), 상태 코드·메서드 분포, 경로별 요청 히트맵, 요청 경로 상위(요청 수·출발지 IP 수·마지막 요청) |
 | 출발지·클라이언트 | 출발지 IP 상위(요청 수·경로 수·마지막 요청), 출발지 IP별 요청 추이, User-Agent 상위 |
@@ -144,7 +144,7 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 
 ## 다시 연결·정지·초기화
 
-- `./scripts/local-start.sh`로 앱 컨테이너가 다시 만들어지면 네트워크 연결이 풀립니다. `./scripts/practice-opensearch-start.sh`를 다시 실행하세요. Juice Shop 연결은 `./scripts/practice-start.sh`로 다시 잡습니다.
+- `./scripts/local-start.sh`는 앱 컨테이너를 다시 만든 뒤, 떠 있는 실습 환경(Juice Shop, 감사 프록시, OpenSearch)의 네트워크를 스스로 다시 붙입니다. 실습 환경을 나중에 띄웠다면 해당 시작 스크립트가 연결합니다.
 - 정지(데이터 유지):
 
   ```bash

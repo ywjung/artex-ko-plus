@@ -441,7 +441,7 @@ def siem_objects(pattern, rules):
              (tile("suspicious", "의심 요청", count(), (suspicious, "lucene"), alarm), 8, False),
              (tile("errors", "오류 응답 (4xx·5xx)", count(), ("event_kind:audit and status >= 400", "kuery"), alarm), 8, False),
              (tile("sources", "출발지 IP 수", metric_agg("1", "cardinality", "source_ip", ""), (audit, "kuery")), 8, False),
-             (tile("runs", "ARTEX 진단 실행 수", metric_agg("1", "cardinality", "artex_verification_id", ""), (audit, "kuery")), 8, False),
+             (tile("runs", "진단 실행 수", metric_agg("1", "cardinality", "artex_verification_id", ""), (audit, "kuery")), 8, False),
              (tile("proxy-alerts", "프록시 경보", count(), ("event_kind:alert", "kuery"), alarm), 8, False)]),
 
         (5, [(section("detection", "탐지", f"위 줄은 탐지기 `{DETECTOR}`가 실제로 남긴 탐지 결과, 아래 줄은 같은 규칙의 검색식을 로그에 적용한 요청 수입니다."), 48, False)]),

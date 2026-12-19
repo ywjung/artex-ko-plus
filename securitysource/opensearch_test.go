@@ -18,7 +18,7 @@ import (
 
 func openSearchFixture(t *testing.T, h http.HandlerFunc) (Config, Credentials) {
 	t.Helper()
-	s := httptest.NewTLSServer(h)
+	s := httptest.NewTLSServer(readRequestFirst(h))
 	t.Cleanup(s.Close)
 	fp := sha256.Sum256(s.Certificate().Raw)
 	return Config{

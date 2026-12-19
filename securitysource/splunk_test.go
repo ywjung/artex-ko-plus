@@ -15,18 +15,23 @@ import (
 	"time"
 )
 
-func sourceFixture(t *testing.T, h http.HandlerFunc) (Config, Credentials) {
-	t.Helper()
-	// The connector sends "Connection: close", so net/http does not drain an
-	// unread request body before closing the socket. Closing with unread bytes
-	// makes the kernel send RST, which can discard a large response the client
-	// is still reading. A real search head always consumes the form, so buffer
-	// it here and hand the handler an equivalent replayable body.
-	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// readRequestFirst reads the whole request before the handler runs and hands it
+// a replayable copy. The connectors send "Connection: close", so net/http does
+// not drain an unread request body before closing the socket; closing with
+// unread bytes makes the kernel send RST, which can discard a large response the
+// client is still reading. A real search head or cluster always consumes the
+// request.
+func readRequestFirst(h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		h(w, r)
-	}))
+	})
+}
+
+func sourceFixture(t *testing.T, h http.HandlerFunc) (Config, Credentials) {
+	t.Helper()
+	s := httptest.NewTLSServer(readRequestFirst(h))
 	t.Cleanup(s.Close)
 	fp := sha256.Sum256(s.Certificate().Raw)
 	return Config{BaseURL: s.URL, Index: "security", AuditSourcetype: "app:audit", AlertSourcetype: "waf:alert", CorrelationField: "artex_verification_id", ActionField: "action", TLSFingerprint: hex.EncodeToString(fp[:])}, Credentials{Username: "reader", Password: "test-only"}

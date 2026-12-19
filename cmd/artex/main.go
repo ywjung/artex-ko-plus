@@ -48,6 +48,10 @@ func printBanner(addr string) {
 // of the update protocol — the supervising start script reads it to decide
 // whether to relaunch us (see selfupdate.ExitRestart) — so the body has to live
 // in a function that can *return* rather than os.Exit past its own defers.
+// idleConnTimeout 은 요청 사이에 가만히 있는 연결을 닫는 시간이다. 이 값이 없으면 연결만 열어 두는
+// 접속이 끝없이 쌓일 수 있다. 응답을 오래 흘려보내는 요청(SSE·내보내기)은 요청 도중이라 해당하지 않는다.
+const idleConnTimeout = 2 * time.Minute
+
 func main() {
 	os.Exit(run())
 }
@@ -127,6 +131,7 @@ func run() int {
 		Addr:              *addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       idleConnTimeout,
 	}
 	var remoteSrv *http.Server
 	if *remoteAddr != "" {
@@ -138,6 +143,7 @@ func run() int {
 		remoteSrv = &http.Server{
 			Handler:           srv.RemoteAccessHandler(handler),
 			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       idleConnTimeout,
 		}
 		go func() {
 			log.Printf("원격 접속 리스너 %s (PROXY protocol, 허용 목록에 있는 주소만 통과)", *remoteAddr)

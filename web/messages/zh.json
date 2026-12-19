@@ -4948,5 +4948,48 @@
       "candidateRule": "应用到实验的检测配置"
     },
     "unknownCycle": "无法打开请求的验证执行，请确认执行 ID 和连接状态。"
+  },
+  "preferences": {
+    "open": "打开偏好设置",
+    "title": "偏好设置",
+    "description": "自定义仪表盘的主题与布局。",
+    "themePreset": "主题预设",
+    "presetPlaceholder": "预设",
+    "preset": {
+      "default": "默认",
+      "brutalist": "粗野主义",
+      "soft-pop": "柔和流行",
+      "tangerine": "橘色"
+    },
+    "fonts": "字体",
+    "fontPlaceholder": "选择字体",
+    "themeMode": "主题模式",
+    "mode": {
+      "light": "浅色",
+      "dark": "深色",
+      "system": "跟随系统"
+    },
+    "pageLayout": "页面布局",
+    "layout": {
+      "centered": "居中",
+      "full-width": "全宽"
+    },
+    "navbarBehavior": "导航栏行为",
+    "navbar": {
+      "sticky": "固定",
+      "scroll": "随页面滚动"
+    },
+    "sidebarStyle": "侧边栏样式",
+    "sidebar": {
+      "inset": "内嵌",
+      "sidebar": "标准",
+      "floating": "浮动"
+    },
+    "sidebarCollapse": "侧边栏折叠方式",
+    "collapse": {
+      "icon": "仅显示图标",
+      "offcanvas": "完全隐藏"
+    },
+    "restore": "恢复默认"
   }
 }

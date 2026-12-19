@@ -4948,5 +4948,48 @@
       "candidateRule": "실습에 적용할 탐지 프로파일"
     },
     "unknownCycle": "요청한 검증 실행을 열지 못했습니다. 실행 ID와 연결 상태를 확인하세요."
+  },
+  "preferences": {
+    "open": "환경 설정 열기",
+    "title": "환경 설정",
+    "description": "대시보드의 테마와 레이아웃을 원하는 대로 바꿉니다.",
+    "themePreset": "테마 프리셋",
+    "presetPlaceholder": "프리셋",
+    "preset": {
+      "default": "기본",
+      "brutalist": "브루탈리스트",
+      "soft-pop": "소프트 팝",
+      "tangerine": "탠저린"
+    },
+    "fonts": "글꼴",
+    "fontPlaceholder": "글꼴 선택",
+    "themeMode": "테마 모드",
+    "mode": {
+      "light": "라이트",
+      "dark": "다크",
+      "system": "시스템 설정"
+    },
+    "pageLayout": "페이지 레이아웃",
+    "layout": {
+      "centered": "가운데 정렬",
+      "full-width": "전체 너비"
+    },
+    "navbarBehavior": "상단바 동작",
+    "navbar": {
+      "sticky": "고정",
+      "scroll": "함께 스크롤"
+    },
+    "sidebarStyle": "사이드바 스타일",
+    "sidebar": {
+      "inset": "인셋",
+      "sidebar": "기본",
+      "floating": "플로팅"
+    },
+    "sidebarCollapse": "사이드바 접기 방식",
+    "collapse": {
+      "icon": "아이콘만 표시",
+      "offcanvas": "완전히 숨김"
+    },
+    "restore": "기본값으로 복원"
   }
 }

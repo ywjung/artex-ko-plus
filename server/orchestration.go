@@ -495,13 +495,14 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedWorkerReadbackRebind()  // 修复旧迁移误删：把 search_all_worker_traces/get_worker_trace/node_detail 补绑回 worker(一次性)
 	s.seedAutoReportFindingBinding()
 	s.unbindGoalMetDefault()
-	s.reseedGoalsPrompt()             // goals 提示词加入「抽操作约束」步 → 旧库追加一版新默认(一次性)
-	s.reseedMainAgentPrompt()         // mainagent 提示词加入「目标达成后 add_intent 反问是否建目标」(一次性)
-	s.reseedPlannerPrompt()           // planner 提示词:重写「0 意图」正当理由 + 加量化验收核对(一次性)
-	s.reseedWorkerPrompt()            // worker 提示词:加否定结论证据门槛(一次性)
-	s.seedReporterAgent()             // 预置「보고서 작성」agent + 工具绑定 + finding 触发器(一次性)
-	s.upgradeReporterTriggerMessage() // 老库补迁移:让 reporter 回传 evidence_version(一次性)
-	s.seedFindingTrafficTools()       // 增加可选证据参数及只读证据工具，保留用户配置
+	s.reseedGoalsPrompt()              // goals 提示词加入「抽操作约束」步 → 旧库追加一版新默认(一次性)
+	s.reseedMainAgentPrompt()          // mainagent 提示词加入「目标达成后 add_intent 反问是否建目标」(一次性)
+	s.reseedPlannerPrompt()            // planner 提示词:重写「0 意图」正当理由 + 加量化验收核对(一次性)
+	s.reseedWorkerPrompt()             // worker 提示词:加否定结论证据门槛(一次性)
+	s.seedReporterAgent()              // 预置「보고서 작성」agent + 工具绑定 + finding 触发器(一次性)
+	s.upgradeReporterTriggerMessage()  // 老库补迁移:让 reporter 回传 evidence_version(一次性)
+	s.localizeReporterTriggerMessage() // 기본 문구 그대로인 reporter 트리거 메시지를 한국어로(1회성)
+	s.seedFindingTrafficTools()        // 增加可选证据参数及只读证据工具，保留用户配置
 	s.seedFindingWorkflowTools()
 	// 注：pentest 的默认工具绑定无需迁移——BuiltinToolSeeds 在全新初始化时就把
 	// list_assets/insert_assets/report_finding/list_findings/list_companies 连同
@@ -689,7 +690,19 @@ func (s *Server) reseedWorkerPrompt() {
 // 写成「启用自动绑定才读」,默认关闭配置下 reporter 就不会传 evidence_version,
 // SetFindingReportVersionByNodeID 便按 legacy 语义写 -1,漏洞详情与 Markdown 导出
 // 从此常驻「证据已变更，报告待更新」,而 UI 上没有任何入口能把它清掉。
-const reporterToolCallMessage = "上面刚有一个漏洞被 report_finding 登记。请读取返回 JSON 的 finding_id（独立漏洞记录 ID）与 finding_node_id（探索节点 ID），" +
+//
+// 이 문구는 reporter 대화 전사에 그대로 보이므로 한국어다(2026-12-19 사용자 결정: 트리거
+// 내용의 중국어 → 한국어). 기존 DB 는 localizeReporterTriggerMessage 가 기본 문구 그대로인
+// 행만 바꾼다.
+const reporterToolCallMessage = "방금 report_finding 으로 취약점 하나가 등록되었습니다. 반환 JSON 의 finding_id(독립 취약점 기록 ID)와 finding_node_id(탐색 노드 ID)를 읽고, " +
+	"먼저 get_finding_traffic(finding_id) 로 현재 증거 목록과 그 version 을 읽으세요(빈 목록도 정상이니 그대로 보고서를 작성합니다). " +
+	"실행 지침에서 자동 바인딩이 켜져 있으면 읽기 전에 이번 취약점의 트래픽을 확인해 연결하세요. 노드 상세 조회에는 finding_node_id 를 사용합니다. " +
+	"마지막으로 update_finding_report(finding_id=finding_node_id, report, evidence_version=실제로 읽은 버전) 으로 저장하세요. " +
+	"evidence_version 은 반드시 전달해야 하며, 빠뜨리면 보고서가 계속 '업데이트 필요'로 표시됩니다. 두 가지 번호를 섞어 쓰지 마세요."
+
+// 한국어화 이전의 기본 트리거 메시지(evidence_version 판). localizeReporterTriggerMessage 가
+// 이 문구와 글자 하나까지 같은 행만 한국어로 바꾼다.
+const reporterToolCallMessageZhV2 = "上面刚有一个漏洞被 report_finding 登记。请读取返回 JSON 的 finding_id（独立漏洞记录 ID）与 finding_node_id（探索节点 ID），" +
 	"先用 get_finding_traffic(finding_id) 读取当前证据清单及其 version（空清单是正常情况，照常写报告）；" +
 	"若运行指引启用自动绑定，在读取前先核实并关联本次漏洞的流量。节点详情使用 finding_node_id。" +
 	"最后调用 update_finding_report(finding_id=finding_node_id, report, evidence_version=实际读取版本) 保存，" +
@@ -728,9 +741,37 @@ func (s *Server) upgradeReporterTriggerMessage() {
 	}
 }
 
+const reporterTriggerKoFlag = "reporter_trigger_ko_v1"
+
+// localizeReporterTriggerMessage 는 기존 DB 의 reporter 트리거 메시지가 아직 중국어 기본
+// 문구(V1·evidence_version 판) 그대로일 때만 한국어 기본 문구로 바꾼다. 사용자가 고친 문구는
+// 건드리지 않는다. 한 번만 시도한다.
+func (s *Server) localizeReporterTriggerMessage() {
+	if v, _, _ := s.m.pg.GetSetting(reporterTriggerKoFlag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(reporterTriggerKoFlag, "true") }()
+	triggers, err := s.m.pg.ListTriggersFor("reporter")
+	if err != nil {
+		log.Printf("[reporter] 트리거 읽기 실패: %v", err)
+		return
+	}
+	for _, t := range triggers {
+		if !t.OnToolCall || (t.ToolCallMessage != reporterToolCallMessageZhV2 && t.ToolCallMessage != reporterToolCallMessageV1) {
+			continue
+		}
+		t.ToolCallMessage = reporterToolCallMessage
+		if err := s.m.pg.UpdateTrigger(t); err != nil {
+			log.Printf("[reporter] 트리거 메시지 한국어화 실패: %v", err)
+			return
+		}
+		log.Printf("[reporter] 트리거 #%d 메시지를 한국어 기본 문구로 바꿈", t.ID)
+	}
+}
+
 // reporterAgentName·reporterAgentDescription 은 시드되는 reporter 에이전트의 표시 전용
-// 라벨이다(한국어화). 에이전트의 두뇌(段[A] agent.ReporterDefaultPrompt)와 트리거 주입
-// 메시지(reporterToolCallMessage)는 모델 입력이라 중국어 원문을 보존하지만, 이 이름·설명은
+// 라벨이다(한국어화). 에이전트의 두뇌(段[A] agent.ReporterDefaultPrompt)는 모델 입력이라
+// 중국어 원문을 보존하지만(트리거 주입 메시지는 전사에 보여 한국어로 바꿨다), 이 이름·설명은
 // `agentDTO` 로 system/agents UI 에만 렌더되고(server_mgmt.go) 어떤 프롬프트·에이전트 선택에도
 // 들어가지 않는 순수 UI 라벨이라 한국어화한다(BRIEF 사용자 노출 산출물 한국어화 범위). 트리거는
 // report_finding 도구 호출 기반(OnToolCall·결정적)이라 reporter 는 key "reporter" 로 참조될 뿐

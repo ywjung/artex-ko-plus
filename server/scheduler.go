@@ -142,16 +142,41 @@ func (sc *Scheduler) fireIntervals(triggers []*db.AgentTrigger) {
 			continue
 		}
 		_ = sc.pg.TouchTriggerFire(tr.ID)
-		// [F10/F19 경계 판정 · 두뇌 입력 보존] 이 파일의 트리거 합성부(정기·finding·목표·초과·
-		// 생성·도구 fire* 메서드)가 만드는 `【本次…触发】…` 컨텍스트 블록과 trunc 의 `…(已截断…)`
-		// 절단 표시는 번역하지 않는다. StartTriggeredRun 의 message 인자로 들어가
-		// finalTriggerMessage → ca.Chat 의 에이전트 입력(두뇌)이자 전사에 노출되는 이중 용도
-		// 문자열이다(BRIEF 경계 #1·F16 동형, conversations.go taskContextHeader 보존 주석 참조).
-		// 반면 title 인자(`정기 트리거 · …` 등)는 ca.Chat 에 안 가고 CreateConversation 의 대화
-		// 제목으로만 쓰이는 표시 전용이라 한국어로 둔다(작업·채팅 화면의 대화 목록에 보인다).
-		ctx := "\n\n【本次为定时触发】" + now.Format(" 2006-01-02 15:04:05 MST")
-		sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("정기 트리거 · %s", now.Format("15:04")), tr.IntervalMessage+ctx, 0, false, "", "")
+		sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("정기 트리거 · %s", now.Format("15:04")), tr.IntervalMessage+intervalTriggerContext(now), 0, false, "", "")
 	}
+}
+
+// 트리거 컨텍스트 블록(아래 *TriggerContext)과 trunc 의 절단 표시는 한국어다. 이 문자열은
+// StartTriggeredRun → finalTriggerMessage 를 거쳐 에이전트가 받는 user 메시지이자 「대화」
+// 전사에 그대로 보이는 이중 용도라, 화면 한국어화를 위해 모델 입력도 한국어로 둔다
+// (2026-12-19 사용자 결정: 트리거 내용의 중국어 → 한국어. conversations.go 병합 문구와 짝).
+// 회귀 가드: trigger_merge_test.go TestTriggerSynthesisKorean.
+
+func intervalTriggerContext(now time.Time) string {
+	return "\n\n【이번 실행: 정기 트리거】" + now.Format(" 2006-01-02 15:04:05 MST")
+}
+
+func findingTriggerContext(vulnClass, severity, summary string) string {
+	return fmt.Sprintf("\n\n【이번 실행: 작업의 취약점(finding) 발견으로 트리거됨】\n발견: [%s/%s] %s", vulnClass, severity, summary)
+}
+
+func goalTriggerContext(summary string) string {
+	return fmt.Sprintf("\n\n【이번 실행: 작업 목표 달성으로 트리거됨】\n달성한 목표: %s", summary)
+}
+
+const (
+	taskTimeoutTriggerContext = "\n\n【이번 실행: 작업 시간 초과로 트리거됨】"
+	taskCreateTriggerContext  = "\n\n【이번 실행: 작업 생성으로 트리거됨】"
+)
+
+// toolCallTriggerContext carries the tool name with its (truncated) input and output.
+func toolCallTriggerContext(tool, input, output string, isErr bool) string {
+	errTag := ""
+	if isErr {
+		errTag = "[오류] "
+	}
+	return fmt.Sprintf("\n\n【이번 실행: 도구 호출로 트리거됨】\n도구: %s\n입력 인자: %s\n반환: %s%s",
+		tool, trunc(input, 1500), errTag, trunc(output, 1500))
 }
 
 // fireFindings fires on_finding triggers for findings above the persisted
@@ -179,8 +204,7 @@ func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger) {
 		if len(want) == 0 {
 			continue
 		}
-		msgCtx := fmt.Sprintf("\n\n【本次由任务发现 finding 触发】\n发现: [%s/%s] %s",
-			e.VulnClass, e.Severity, e.Summary)
+		msgCtx := findingTriggerContext(e.VulnClass, e.Severity, e.Summary)
 		for _, tr := range want {
 			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("finding 트리거 · task#%d", e.TaskID), tr.FindingMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
@@ -213,7 +237,7 @@ func (sc *Scheduler) fireGoals(triggers []*db.AgentTrigger) {
 		if len(want) == 0 {
 			continue
 		}
-		msgCtx := fmt.Sprintf("\n\n【本次由任务完成目标触发】\n达成目标: %s", e.Summary)
+		msgCtx := goalTriggerContext(e.Summary)
 		for _, tr := range want {
 			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("목표 트리거 · task#%d", e.TaskID), tr.GoalMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
@@ -246,9 +270,8 @@ func (sc *Scheduler) fireTaskTimeouts(triggers []*db.AgentTrigger) {
 		if len(want) == 0 {
 			continue
 		}
-		msgCtx := "\n\n【本次由任务超时触发】"
 		for _, tr := range want {
-			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("시간 초과 트리거 · task#%d", e.TaskID), tr.TaskTimeoutMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("시간 초과 트리거 · task#%d", e.TaskID), tr.TaskTimeoutMessage+taskTimeoutTriggerContext, e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
 	_ = sc.pg.SetSchedState(schedKeyLastTimeout, strconv.FormatInt(maxID, 10))
@@ -277,9 +300,8 @@ func (sc *Scheduler) fireTaskCreates(triggers []*db.AgentTrigger) {
 		if len(want) == 0 {
 			continue
 		}
-		msgCtx := "\n\n【本次由任务创建触发】"
 		for _, tr := range want {
-			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("작업 생성 트리거 · task#%d", e.TaskID), tr.TaskCreateMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("작업 생성 트리거 · task#%d", e.TaskID), tr.TaskCreateMessage+taskCreateTriggerContext, e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
 	_ = sc.pg.SetSchedState(schedKeyLastTaskCreate, strconv.FormatInt(maxID, 10))
@@ -314,12 +336,7 @@ func (sc *Scheduler) fireToolCalls(triggers []*db.AgentTrigger) {
 		if e.ToolIsErr && e.Tool == "report_finding" {
 			continue
 		}
-		errTag := ""
-		if e.ToolIsErr {
-			errTag = "[error] "
-		}
-		msgCtx := fmt.Sprintf("\n\n【本次由工具调用触发】\n工具: %s\n入参: %s\n返回: %s%s",
-			e.Tool, trunc(e.ToolInput, 1500), errTag, trunc(e.ToolOutput, 1500))
+		msgCtx := toolCallTriggerContext(e.Tool, e.ToolInput, e.ToolOutput, e.ToolIsErr)
 		for _, tr := range want {
 			if !containsFold(tr.ToolNames, e.Tool) {
 				continue
@@ -346,7 +363,7 @@ func trunc(s string, max int) string {
 	if len(r) <= max {
 		return s
 	}
-	return string(r[:max]) + fmt.Sprintf("…(已截断,共 %d 字)", len(r))
+	return string(r[:max]) + fmt.Sprintf("…(잘림, 전체 %d자)", len(r))
 }
 
 func (sc *Scheduler) mustState(key string) string {

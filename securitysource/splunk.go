@@ -44,6 +44,9 @@ type LogStream struct {
 }
 
 type Config struct {
+	// Type selects the remote search backend. Empty means Splunk, so
+	// connections saved before OpenSearch support keep their exact behavior.
+	Type             string      `json:"type,omitempty"`
 	BaseURL          string      `json:"base_url"`
 	Index            string      `json:"index"`
 	AuditSourcetype  string      `json:"audit_sourcetype"`
@@ -52,6 +55,10 @@ type Config struct {
 	CorrelationField string      `json:"correlation_field"`
 	ActionField      string      `json:"action_field"`
 	TLSFingerprint   string      `json:"tls_fingerprint"`
+	// OpenSearch only: the date field that bounds every search and becomes the
+	// event time, and the keyword field a stream's optional dataset filters on.
+	TimestampField  string `json:"timestamp_field,omitempty"`
+	SourcetypeField string `json:"sourcetype_field,omitempty"`
 }
 type Credentials struct {
 	Username string `json:"username"`
@@ -120,10 +127,18 @@ func splunkDeduplicateFields(fields ...string) string {
 }
 
 func Validate(c Config) (Config, error) {
-	c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	u, e := url.Parse(c.BaseURL)
-	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
-		return c, fmt.Errorf("%w: HTTPS 관리 주소만 입력해 주세요 (경로·계정·쿼리 제외)", ErrInvalid)
+	switch c.Type {
+	case "", TypeSplunk:
+	case TypeOpenSearch:
+		return validateOpenSearch(c)
+	default:
+		return c, fmt.Errorf("%w: 지원하지 않는 로그 연결 종류입니다", ErrInvalid)
+	}
+	// OpenSearch-only fields have no meaning in a Splunk search.
+	c.TimestampField, c.SourcetypeField = "", ""
+	var e error
+	if c, e = validateBaseURL(c); e != nil {
+		return c, e
 	}
 	if len(c.Streams) == 0 {
 		if !sourceName.MatchString(c.Index) || !sourceName.MatchString(c.AuditSourcetype) || !sourceName.MatchString(c.AlertSourcetype) || c.AuditSourcetype == c.AlertSourcetype {
@@ -166,6 +181,21 @@ func Validate(c Config) (Config, error) {
 	if !fieldName.MatchString(c.CorrelationField) || !fieldName.MatchString(c.ActionField) {
 		return c, fmt.Errorf("%w: 상관 ID·조치 필드 이름을 확인해 주세요", ErrInvalid)
 	}
+	return normalizeFingerprint(c)
+}
+
+// validateBaseURL accepts only a bare HTTPS origin for any backend. Paths,
+// userinfo, and queries would otherwise redirect credentials or requests.
+func validateBaseURL(c Config) (Config, error) {
+	c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+	u, e := url.Parse(c.BaseURL)
+	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
+		return c, fmt.Errorf("%w: HTTPS 관리 주소만 입력해 주세요 (경로·계정·쿼리 제외)", ErrInvalid)
+	}
+	return c, nil
+}
+
+func normalizeFingerprint(c Config) (Config, error) {
 	c.TLSFingerprint = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(c.TLSFingerprint), ":", ""))
 	if c.TLSFingerprint != "" {
 		b, e := hex.DecodeString(c.TLSFingerprint)
@@ -196,8 +226,10 @@ func EffectiveStreams(c Config) []LogStream {
 // legacy index fields into streams must not stale an execution or bump a
 // connection revision merely because the JSON representation changed.
 func EqualConfig(a, b Config) bool {
-	return a.BaseURL == b.BaseURL && a.CorrelationField == b.CorrelationField &&
+	return backendType(a) == backendType(b) && a.BaseURL == b.BaseURL &&
+		a.CorrelationField == b.CorrelationField &&
 		a.ActionField == b.ActionField && a.TLSFingerprint == b.TLSFingerprint &&
+		a.TimestampField == b.TimestampField && a.SourcetypeField == b.SourcetypeField &&
 		slices.Equal(EffectiveStreams(a), EffectiveStreams(b))
 }
 func ValidateCredentials(c Credentials) error {
@@ -295,6 +327,9 @@ func Test(ctx context.Context, c Config, auth Credentials) error {
 	if e = ValidateCredentials(auth); e != nil {
 		return e
 	}
+	if IsOpenSearch(c) {
+		return testOpenSearch(ctx, c, auth)
+	}
 	b, e := request(ctx, c, auth, "/services/server/info?output_mode=json", nil)
 	if e != nil {
 		return e
@@ -318,6 +353,9 @@ func ListIndexes(ctx context.Context, c Config, auth Credentials) ([]string, err
 	}
 	if err = ValidateCredentials(auth); err != nil {
 		return nil, err
+	}
+	if IsOpenSearch(c) {
+		return listOpenSearchIndexes(ctx, c, auth)
 	}
 	const limit = 128
 	body, err := request(ctx, c, auth, "/services/data/indexes?output_mode=json&count=128", nil)
@@ -374,6 +412,9 @@ func TestStream(ctx context.Context, c Config, auth Credentials, streamIndex int
 		return result, fmt.Errorf("%w: 로그 스트림 번호를 확인해 주세요", ErrInvalid)
 	}
 	s := c.Streams[streamIndex]
+	if IsOpenSearch(c) {
+		return testOpenSearchStream(ctx, c, auth, s)
+	}
 	result.Index, result.Sourcetype, result.Kind = s.Index, s.Sourcetype, s.Kind
 	now := time.Now().UTC()
 	search := fmt.Sprintf(`search index="%s" sourcetype="%s" | head 1`, s.Index, s.Sourcetype)
@@ -402,6 +443,9 @@ func Fetch(ctx context.Context, c Config, auth Credentials, q Query) (*Evidence,
 	c, e := Validate(c)
 	if e != nil {
 		return nil, e
+	}
+	if IsOpenSearch(c) {
+		return nil, ErrUnsupported
 	}
 	if e = ValidateCredentials(auth); e != nil {
 		return nil, e

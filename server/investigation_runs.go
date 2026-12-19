@@ -247,7 +247,7 @@ func (s *Server) investigationRunSource(ctx context.Context, base *db.FindingInv
 	// Old default-source records are compatible. Old custom selections need a
 	// new evidence collection because their authorization isn't separately stored.
 	if query != base.Collection.Query {
-		return nil, nil, fmt.Errorf("%w: 저장된 조회 범위가 달라졌습니다. Splunk 근거를 다시 수집해 주세요", db.ErrDefenseInvalid)
+		return nil, nil, fmt.Errorf("%w: 저장된 조회 범위가 달라졌습니다. 연결된 로그 근거를 다시 수집해 주세요", db.ErrDefenseInvalid)
 	}
 	return source, snapshot.InvestigationSourcetypes, nil
 }
@@ -348,7 +348,7 @@ func (s *Server) executeInvestigationRun(ctx context.Context, cancel context.Can
 			mu.Lock()
 			if persistErr != nil || remoteCalls >= 3 {
 				mu.Unlock()
-				return empty, fmt.Errorf("Splunk 후속 조회 한도에 도달했습니다")
+				return empty, fmt.Errorf("로그 연결 후속 조회 한도에 도달했습니다")
 			}
 			remoteCalls++
 			mu.Unlock()

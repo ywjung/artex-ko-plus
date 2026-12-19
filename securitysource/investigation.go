@@ -27,6 +27,10 @@ func BuildInvestigationSearch(c Config, scope investigation.Scope, mapping inves
 	if err != nil {
 		return "", err
 	}
+	if IsOpenSearch(c) {
+		_, query, err := openSearchInvestigationPlan(c, scope, mapping, sourcetypes, nil)
+		return query, err
+	}
 	selected, err := investigationStreams(c, sourcetypes)
 	if err != nil {
 		return "", err
@@ -185,6 +189,9 @@ func FetchInvestigation(ctx context.Context, c Config, auth Credentials, scope i
 	}
 	if err = ValidateCredentials(auth); err != nil {
 		return empty, err
+	}
+	if IsOpenSearch(c) {
+		return fetchOpenSearchInvestigation(ctx, c, auth, scope, mapping, sourcetypes, knownVerificationIDs, nil)
 	}
 	search, err := BuildInvestigationSearch(c, scope, mapping, sourcetypes)
 	if err != nil {

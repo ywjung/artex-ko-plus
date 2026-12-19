@@ -10,7 +10,11 @@ export interface SecurityLogStream {
   asset?: string;
 }
 
+export type SecuritySourceType = "splunk" | "opensearch";
+
 export interface SecuritySourceConfig {
+  // Missing on connections saved before OpenSearch support: those are Splunk.
+  type?: SecuritySourceType;
   base_url: string;
   streams?: SecurityLogStream[];
   // Kept for connections saved before multi-stream support.
@@ -20,6 +24,19 @@ export interface SecuritySourceConfig {
   correlation_field: string;
   action_field: string;
   tls_fingerprint: string;
+  // OpenSearch only.
+  timestamp_field?: string;
+  sourcetype_field?: string;
+}
+
+export function securitySourceType(config?: SecuritySourceConfig): SecuritySourceType {
+  return config?.type === "opensearch" ? "opensearch" : "splunk";
+}
+
+// Execution verification and closed-loop evaluation are Splunk-only for now;
+// OpenSearch connections serve connection checks and investigations.
+export function supportsExecutionVerification(source: SecuritySource): boolean {
+  return securitySourceType(source.config) === "splunk";
 }
 
 export interface SecuritySource {

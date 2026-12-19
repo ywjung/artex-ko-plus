@@ -181,6 +181,10 @@ func (s *Server) saveSecuritySource(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "연결 주소를 변경할 때 인증 정보를 다시 입력해 주세요")
 			return
 		}
+		if securitysource.IsOpenSearch(old.Config) != securitysource.IsOpenSearch(cfg) {
+			writeErr(w, 400, "연결 종류를 변경할 때 인증 정보를 다시 입력해 주세요")
+			return
+		}
 	}
 	out, e := pg.SaveSecuritySource(r.Context(), id, in.ExpectedRevision, in.Name, cfg, in.Enabled, encrypted)
 	if e != nil {
@@ -220,7 +224,11 @@ func (s *Server) testSecuritySource(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 502, e.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "detail": "Splunk 관리 API 연결과 인증을 확인했습니다. 실제 로그·경보 조회는 진단 실행별로 검증합니다"})
+	detail := "Splunk 관리 API 연결과 인증을 확인했습니다. 실제 로그·경보 조회는 진단 실행별로 검증합니다"
+	if securitysource.IsOpenSearch(source.Config) {
+		detail = "OpenSearch API 연결과 인증을 확인했습니다. 실제 로그 조회는 스트림 확인과 조사(investigation) 실행에서 검증합니다"
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "detail": detail})
 }
 
 // listSecuritySourceIndexes discovers names visible to the configured Splunk
@@ -250,6 +258,12 @@ func (s *Server) listSecuritySourceIndexes(w http.ResponseWriter, r *http.Reques
 	defer cancel()
 	indexes, err := securitysource.ListIndexes(ctx, source.Config, auth)
 	if err != nil {
+		if securitysource.IsOpenSearch(source.Config) {
+			// OpenSearch reasons are bounded and credential-free; they explain a
+			// refused wildcard listing, a missing index, or an endpoint issue.
+			writeErr(w, http.StatusBadGateway, "OpenSearch 인덱스 목록을 확인하지 못했습니다. 연결 권한을 확인하거나 인덱스·패턴을 직접 입력해 주세요 ("+err.Error()+")")
+			return
+		}
 		writeErr(w, http.StatusBadGateway, "Splunk 인덱스 목록을 확인하지 못했습니다. 연결 권한을 확인하거나 인덱스를 직접 입력해 주세요")
 		return
 	}
@@ -293,6 +307,10 @@ func (s *Server) testSecuritySourceStream(w http.ResponseWriter, r *http.Request
 	defer cancel()
 	result, err := securitysource.TestStream(ctx, source.Config, auth, int(streamIndex))
 	if err != nil {
+		if securitysource.IsOpenSearch(source.Config) {
+			writeErr(w, http.StatusBadGateway, "OpenSearch 로그 대상 조회에 실패했습니다. 인덱스·데이터셋·시각 필드·검색 권한을 확인해 주세요 ("+err.Error()+")")
+			return
+		}
 		writeErr(w, http.StatusBadGateway, "Splunk 로그 대상 조회에 실패했습니다. 인덱스·소스타입·검색 권한을 확인해 주세요")
 		return
 	}

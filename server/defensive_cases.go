@@ -76,13 +76,13 @@ func validateDefensiveCaseRequest(in defensiveCaseRequest) error {
 	}
 	if in.SourceKind == "file" {
 		if in.SourceID != 0 || in.ExpectedSourceRevision != 0 || len(in.Sourcetypes) > 0 {
-			return fmt.Errorf("파일 조사에는 Splunk 연결을 지정하지 않습니다")
+			return fmt.Errorf("파일 조사에는 로그 연결을 지정하지 않습니다")
 		}
 		if len([]rune(strings.TrimSpace(in.FileLabel))) < 1 || len([]rune(in.FileLabel)) > 120 || strings.ContainsRune(in.FileLabel, 0) {
 			return fmt.Errorf("파일 로그 출처 이름을 1~120자로 입력해 주세요")
 		}
 	} else if in.SourceID <= 0 || in.ExpectedSourceRevision <= 0 || len(in.Files) > 0 {
-		return fmt.Errorf("활성 Splunk 연결을 선택하고 파일은 별도로 조사해 주세요")
+		return fmt.Errorf("활성 로그 연결(Splunk·OpenSearch)을 선택하고 파일은 별도로 조사해 주세요")
 	}
 	return nil
 }
@@ -132,7 +132,7 @@ func (s *Server) previewDefensiveCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.SourceKind != "splunk" {
-		writeErr(w, 400, "검색 미리보기는 Splunk 연결에서 사용할 수 있습니다")
+		writeErr(w, 400, "검색 미리보기는 로그 연결(Splunk·OpenSearch)에서 사용할 수 있습니다")
 		return
 	}
 	pg := s.pg(w)

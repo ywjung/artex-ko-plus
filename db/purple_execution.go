@@ -249,6 +249,11 @@ func createDefenseExecutionTx(ctx context.Context, tx *sql.Tx, findingID int64, 
 		if _, err := securitysource.Validate(publicSource.Config); err != nil {
 			return nil, fmt.Errorf("%w: 증거 소스 설정을 확인해 주세요", ErrDefenseInvalid)
 		}
+		// Refuse before the retest runs: verification evidence could not be
+		// collected from this backend afterwards.
+		if securitysource.IsOpenSearch(publicSource.Config) {
+			return nil, fmt.Errorf("%w: OpenSearch 연결은 아직 진단 실행 검증을 지원하지 않습니다. 파일 업로드 또는 Splunk 연결을 사용해 주세요", ErrDefenseInvalid)
+		}
 	}
 	if in.BaselineID != nil {
 		baseline, err := getDefenseExecutionMetadataTx(ctx, tx, findingID, *in.BaselineID)

@@ -28,6 +28,7 @@ import {
   downloadSecurityJSON,
   type SecuritySource,
   securityApi,
+  supportsExecutionVerification,
 } from "@/lib/security-api";
 
 const SELECT_CLASS = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50";
@@ -297,7 +298,8 @@ export function FindingDefenseExecutionPanel({
   const [visible, setVisible] = React.useState(true);
   const seq = React.useRef(0);
   const selected = executions?.find((execution) => execution.id === selectedId);
-  const readySources = sources?.filter((source) => source.enabled && source.credential_set) ?? [];
+  const readySources =
+    sources?.filter((source) => source.enabled && source.credential_set && supportsExecutionVerification(source)) ?? [];
   const sourceReady =
     sourceKind === "file"
       ? Object.values(fileConfig).every((value) => value.trim())

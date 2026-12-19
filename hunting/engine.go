@@ -60,7 +60,7 @@ func NormalizeRequest(in Request) (Request, error) {
 		in.Mapping = investigation.DefaultMapping()
 	}
 	if !textValid(in.Term, 1, 200) || in.SourceID <= 0 || in.ExpectedSourceRevision <= 0 || !listValid(in.Sourcetypes, 8, 128) || !listValid(in.ResearchURLs, MaxResearchSources, 2048) {
-		return in, fmt.Errorf("%w: 검색어·Splunk 연결 버전·소스타입을 확인해 주세요", ErrInvalid)
+		return in, fmt.Errorf("%w: 검색어·로그 연결 버전·소스타입(데이터셋)을 확인해 주세요", ErrInvalid)
 	}
 	for _, raw := range in.ResearchURLs {
 		if !validURL(raw) {
@@ -279,7 +279,7 @@ func Run(parent context.Context, req Request, deps Dependencies) (Result, error)
 		return finish("interrupted", "시나리오 결과 보존에 실패했습니다", err)
 	}
 	out.Stage = "investigation"
-	if err = emit(Event{Stage: "investigation", Kind: "started", Summary: "허용된 Splunk 로그에서 단계별 읽기 전용 자율 조사를 시작합니다"}); err != nil {
+	if err = emit(Event{Stage: "investigation", Kind: "started", Summary: "허용된 연결 로그(Splunk·OpenSearch)에서 단계별 읽기 전용 자율 조사를 시작합니다"}); err != nil {
 		return finish("interrupted", "로그 조사를 시작하지 못했습니다", err)
 	}
 	out.Investigation, err = deps.Investigate(ctx, req, out.Design, emit)

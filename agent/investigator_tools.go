@@ -131,7 +131,7 @@ func ValidateInvestigationSearch(base investigation.Scope, q InvestigationSearch
 
 func (r *investigatorRun) searchTool() actool.CoreTool {
 	scopeSchema := certObject(map[string]any{"target": str("최초 대상 유지"), "path_prefix": str("최초 범위 안의 경로 접두어"), "start": str("RFC3339; 최초 시작 이후"), "end": str("RFC3339; 최초 종료 이전")})
-	return readTool("search_evidence", "구조화된 조건으로 로그를 조회합니다. 기본은 수집된 파일/로그에서 검색합니다. remote=true일 때만 연결된 Splunk에 읽기 전용 추가 조회합니다. 결과는 20개씩, 원문은 read_evidence로 확인하세요. 같은 조건 반복 대신 offset으로 다음 페이지를 요청하세요.", certObject(map[string]any{
+	return readTool("search_evidence", "구조화된 조건으로 로그를 조회합니다. 기본은 수집된 파일/로그에서 검색합니다. remote=true일 때만 연결된 로그 소스(Splunk·OpenSearch)에 읽기 전용 추가 조회합니다. 결과는 20개씩, 원문은 read_evidence로 확인하세요. 같은 조건 반복 대신 offset으로 다음 페이지를 요청하세요.", certObject(map[string]any{
 		"scope": scopeSchema, "source_ip": str("정확히 일치하는 출발 IP"), "user": str("정확히 일치하는 계정"), "session": str("정확히 일치하는 세션"), "event_kind": str("정확히 일치하는 이벤트 종류"), "path_contains": str("경로에 포함될 리터럴 문자열"), "remote": map[string]any{"type": "boolean"}, "offset": map[string]any{"type": "integer", "minimum": 0},
 	}), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 		var q InvestigationSearch
@@ -191,7 +191,7 @@ func (r *investigatorRun) searchTool() actool.CoreTool {
 		}
 		if q.Remote && (r.opts.Search == nil || r.remoteQueries >= 3) {
 			r.mu.Unlock()
-			return actool.Errorf("Splunk 추가 조회를 사용할 수 없거나 3회 한도를 소진했습니다. 필요한 로그를 기록하세요"), nil
+			return actool.Errorf("로그 연결 추가 조회를 사용할 수 없거나 3회 한도를 소진했습니다. 필요한 로그를 기록하세요"), nil
 		}
 		if err := r.provider.query(); err != nil {
 			r.mu.Unlock()
@@ -207,7 +207,7 @@ func (r *investigatorRun) searchTool() actool.CoreTool {
 		if q.Remote {
 			c, err := r.opts.Search(ctx, q)
 			if err != nil {
-				return actool.Errorf("Splunk 조회에 실패했습니다. 연결 상태·로그 필드·허용 범위를 확인하세요"), nil
+				return actool.Errorf("로그 연결 조회에 실패했습니다. 연결 상태·로그 필드·허용 범위를 확인하세요"), nil
 			}
 			body, err := json.Marshal(c)
 			r.mu.Lock()
@@ -230,7 +230,7 @@ func (r *investigatorRun) searchTool() actool.CoreTool {
 			r.evidenceBytes += len(body)
 			r.report.Gaps = certUniqueStrings(append(r.report.Gaps, c.Warnings...))
 			if !c.Complete {
-				r.report.Gaps = certUniqueStrings(append(r.report.Gaps, "추가 Splunk 조회 결과에 수집 범위 또는 절단 경고가 있습니다."))
+				r.report.Gaps = certUniqueStrings(append(r.report.Gaps, "추가 로그 연결 조회 결과에 수집 범위 또는 절단 경고가 있습니다."))
 			}
 			for _, e := range c.Events {
 				if e.Ref != "" && r.inScope(e, q.Scope) {

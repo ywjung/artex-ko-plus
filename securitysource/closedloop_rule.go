@@ -144,6 +144,9 @@ func BuildClosedLoopRuleSearch(c Config, q Query, scope investigation.Scope, map
 	if err != nil {
 		return "", err
 	}
+	if IsOpenSearch(c) {
+		return "", ErrUnsupported
+	}
 	if err = validateClosedLoopScope(c, q, scope, mapping); err != nil {
 		return "", err
 	}
@@ -247,6 +250,9 @@ func FetchClosedLoopRules(ctx context.Context, c Config, auth Credentials, q Que
 	c, err = Validate(c)
 	if err != nil {
 		return nil, err
+	}
+	if IsOpenSearch(c) {
+		return nil, ErrUnsupported
 	}
 	if err = ValidateCredentials(auth); err != nil {
 		return nil, err

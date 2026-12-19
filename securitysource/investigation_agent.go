@@ -17,26 +17,22 @@ type InvestigationFilters struct {
 }
 
 func BuildInvestigationFilteredSearch(c Config, scope investigation.Scope, mapping investigation.Mapping, sourcetypes []string, f InvestigationFilters) (string, error) {
+	if c.Type == TypeOpenSearch {
+		validated, err := Validate(c)
+		if err != nil {
+			return "", err
+		}
+		_, query, err := openSearchInvestigationPlan(validated, scope, mapping, sourcetypes, &f)
+		return query, err
+	}
 	search, err := BuildInvestigationSearch(c, scope, mapping, sourcetypes)
 	if err != nil {
 		return "", err
 	}
 	suffix := " | head " + strconv.Itoa(investigation.MaxRows+1)
 	search = strings.TrimSuffix(search, suffix)
-	for _, pair := range []struct {
-		field, value string
-		fold         bool
-	}{
-		{mapping.SourceIP, f.SourceIP, false}, {mapping.User, f.User, false},
-		{mapping.Session, f.Session, false}, {mapping.EventKind, f.EventKind, true},
-		{mapping.Path, f.PathContains, false},
-	} {
-		if pair.value == "" {
-			continue
-		}
-		if pair.field == "" || len(pair.value) > 256 || !utf8.ValidString(pair.value) || strings.ContainsAny(pair.value, "\x00\r\n") {
-			return "", fmt.Errorf("%w: 후속 조회 값과 원본 필드 매핑을 확인해 주세요", ErrInvalid)
-		}
+	if err = validateInvestigationFilters(mapping, f); err != nil {
+		return "", err
 	}
 	for _, pair := range []struct{ field, value string }{{mapping.SourceIP, f.SourceIP}, {mapping.User, f.User}, {mapping.Session, f.Session}} {
 		if pair.value != "" {
@@ -52,6 +48,24 @@ func BuildInvestigationFilteredSearch(c Config, scope investigation.Scope, mappi
 	return search + suffix, nil
 }
 
+// Pivot values are literal evidence, compared exactly after retrieval. Each
+// needs its mapped source field; control characters never reach a backend.
+func validateInvestigationFilters(mapping investigation.Mapping, f InvestigationFilters) error {
+	for _, pair := range []struct{ field, value string }{
+		{mapping.SourceIP, f.SourceIP}, {mapping.User, f.User},
+		{mapping.Session, f.Session}, {mapping.EventKind, f.EventKind},
+		{mapping.Path, f.PathContains},
+	} {
+		if pair.value == "" {
+			continue
+		}
+		if pair.field == "" || len(pair.value) > 256 || !utf8.ValidString(pair.value) || strings.ContainsAny(pair.value, "\x00\r\n") {
+			return fmt.Errorf("%w: 후속 조회 값과 원본 필드 매핑을 확인해 주세요", ErrInvalid)
+		}
+	}
+	return nil
+}
+
 func FetchInvestigationFiltered(ctx context.Context, c Config, auth Credentials, scope investigation.Scope, mapping investigation.Mapping, sourcetypes, knownIDs []string, filters InvestigationFilters) (investigation.Collection, error) {
 	var empty investigation.Collection
 	validated, err := Validate(c)
@@ -61,11 +75,17 @@ func FetchInvestigationFiltered(ctx context.Context, c Config, auth Credentials,
 	if err = ValidateCredentials(auth); err != nil {
 		return empty, err
 	}
-	query, err := BuildInvestigationFilteredSearch(validated, scope, mapping, sourcetypes, filters)
-	if err != nil {
-		return empty, err
+	var out investigation.Collection
+	if IsOpenSearch(validated) {
+		out, err = fetchOpenSearchInvestigation(ctx, validated, auth, scope, mapping, sourcetypes, knownIDs, &filters)
+	} else {
+		var query string
+		query, err = BuildInvestigationFilteredSearch(validated, scope, mapping, sourcetypes, filters)
+		if err != nil {
+			return empty, err
+		}
+		out, err = fetchInvestigationQuery(ctx, validated, auth, scope, mapping, knownIDs, query)
 	}
-	out, err := fetchInvestigationQuery(ctx, validated, auth, scope, mapping, knownIDs, query)
 	if err != nil {
 		return empty, err
 	}

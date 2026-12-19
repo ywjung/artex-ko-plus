@@ -32,8 +32,10 @@ import {
   type SecurityLogStream,
   type SecuritySource,
   type SecuritySourceConfig,
+  type SecuritySourceType,
   type SecurityStreamTest,
   securityApi,
+  securitySourceType,
 } from "@/lib/security-api";
 
 const DEFAULT_STREAMS: SecurityLogStream[] = [
@@ -42,8 +44,13 @@ const DEFAULT_STREAMS: SecurityLogStream[] = [
 ];
 const MAX_STREAMS = 16;
 const STREAM_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$/;
+// Lowercase local index, alias, data stream, or '*' pattern (mirrors the server).
+const OPENSEARCH_INDEX = /^[a-z0-9][a-z0-9._*-]{0,127}$/;
+const DEFAULT_TIMESTAMP_FIELD = "@timestamp";
+const DEFAULT_SOURCETYPE_FIELD = "event.dataset";
 
 const DEFAULT_CONFIG: SecuritySourceConfig = {
+  type: "splunk",
   base_url: "",
   streams: DEFAULT_STREAMS,
   index: "",
@@ -52,8 +59,15 @@ const DEFAULT_CONFIG: SecuritySourceConfig = {
   correlation_field: "artex_verification_id",
   action_field: "action",
   tls_fingerprint: "",
+  timestamp_field: DEFAULT_TIMESTAMP_FIELD,
+  sourcetype_field: DEFAULT_SOURCETYPE_FIELD,
 };
-const CONFIG_FIELDS = ["correlation_field", "action_field", "tls_fingerprint"] as const;
+const SPLUNK_CONFIG_FIELDS = ["correlation_field", "action_field", "tls_fingerprint"] as const;
+const OPENSEARCH_CONFIG_FIELDS = ["timestamp_field", "sourcetype_field", "tls_fingerprint"] as const;
+
+function streamTitle(stream: SecurityLogStream): string {
+  return stream.sourcetype ? `${stream.index} · ${stream.sourcetype}` : stream.index;
+}
 
 function configuredStreams(config: SecuritySourceConfig): SecurityLogStream[] {
   if (config.streams?.length) return config.streams.map((stream) => ({ ...stream }));
@@ -70,6 +84,9 @@ function editableConfig(config?: SecuritySourceConfig): SecuritySourceConfig {
   const base = config ?? DEFAULT_CONFIG;
   return {
     ...base,
+    type: securitySourceType(base),
+    timestamp_field: base.timestamp_field ?? DEFAULT_TIMESTAMP_FIELD,
+    sourcetype_field: base.sourcetype_field ?? DEFAULT_SOURCETYPE_FIELD,
     streams: configuredStreams(base),
     index: "",
     audit_sourcetype: "",
@@ -102,6 +119,11 @@ export default function PurpleSourcesPage() {
   const [discoveredIndexes, setDiscoveredIndexes] = React.useState<string[]>([]);
   const [discoveryMessage, setDiscoveryMessage] = React.useState("");
   const seq = React.useRef(0);
+  const sourceType = securitySourceType(config);
+  const isOpenSearch = sourceType === "opensearch";
+  // Saved credentials are never reused for a different backend type.
+  const typeChanged = !!editing && securitySourceType(editing.config) !== sourceType;
+  const configFields = isOpenSearch ? OPENSEARCH_CONFIG_FIELDS : SPLUNK_CONFIG_FIELDS;
 
   const load = React.useCallback(async () => {
     const request = ++seq.current;
@@ -140,6 +162,15 @@ export default function PurpleSourcesPage() {
     setDiscoveryMessage("");
   };
 
+  const changeType = (next: SecuritySourceType) => {
+    setConfig((current) => ({ ...current, type: next }));
+    setDiscoveredIndexes([]);
+    setDiscoveryMessage("");
+    if (editing && securitySourceType(editing.config) !== next) {
+      setAuthMode((mode) => (mode === "keep" ? "token" : mode));
+    }
+  };
+
   const updateStream = (index: number, patch: Partial<SecurityLogStream>) => {
     setConfig((current) => ({
       ...current,
@@ -167,7 +198,7 @@ export default function PurpleSourcesPage() {
   };
 
   const discoverIndexes = async () => {
-    if (!editing?.id || !editing.credential_set || busy) return;
+    if (!editing?.id || !editing.credential_set || typeChanged || busy) return;
     setBusy(`indexes:${editing.id}`);
     setDiscoveryMessage("");
     try {
@@ -194,24 +225,45 @@ export default function PurpleSourcesPage() {
       ...(stream.label?.trim() ? { label: stream.label.trim() } : {}),
       ...(stream.asset?.trim() ? { asset: stream.asset.trim() } : {}),
     }));
-    if (
-      streams.length > MAX_STREAMS ||
-      !streams.some((stream) => stream.kind === "audit") ||
-      !streams.some((stream) => stream.kind === "alert")
-    ) {
-      setError(t("streamsRequired"));
-      return;
-    }
-    if (streams.some((stream) => !STREAM_NAME.test(stream.index) || !STREAM_NAME.test(stream.sourcetype))) {
-      setError(t("streamInvalid"));
-      return;
+    if (isOpenSearch) {
+      // One stream of either kind is enough to investigate OpenSearch logs.
+      if (!streams.length || streams.length > MAX_STREAMS) {
+        setError(t("streamsRequiredOpenSearch"));
+        return;
+      }
+      if (
+        streams.some(
+          (stream) =>
+            !OPENSEARCH_INDEX.test(stream.index) || (stream.sourcetype !== "" && !STREAM_NAME.test(stream.sourcetype)),
+        )
+      ) {
+        setError(t("streamInvalidOpenSearch"));
+        return;
+      }
+    } else {
+      if (
+        streams.length > MAX_STREAMS ||
+        !streams.some((stream) => stream.kind === "audit") ||
+        !streams.some((stream) => stream.kind === "alert")
+      ) {
+        setError(t("streamsRequired"));
+        return;
+      }
+      if (streams.some((stream) => !STREAM_NAME.test(stream.index) || !STREAM_NAME.test(stream.sourcetype))) {
+        setError(t("streamInvalid"));
+        return;
+      }
     }
     const keys = streams.map((stream) => `${stream.index}\u0000${stream.sourcetype}`);
     if (new Set(keys).size !== keys.length) {
       setError(t("streamDuplicate"));
       return;
     }
-    if ((authMode === "token" && !token.trim()) || (authMode === "basic" && (!username.trim() || !password))) {
+    if (
+      (authMode === "keep" && typeChanged) ||
+      (authMode === "token" && !token.trim()) ||
+      (authMode === "basic" && (!username.trim() || !password))
+    ) {
       setError(t("credentialsRequired"));
       return;
     }
@@ -221,14 +273,23 @@ export default function PurpleSourcesPage() {
       let credentials: { token?: string; username?: string; password?: string } = {};
       if (authMode === "token") credentials = { token: token.trim() };
       else if (authMode === "basic") credentials = { username: username.trim(), password };
+      const { timestamp_field, sourcetype_field, ...shared } = config;
       await securityApi.saveSource(editing?.id ?? null, {
         name: name.trim(),
         config: {
-          ...config,
+          ...shared,
+          type: sourceType,
           streams,
           index: "",
           audit_sourcetype: "",
           alert_sourcetype: "",
+          // Splunk discards OpenSearch-only settings, so leave them out.
+          ...(isOpenSearch
+            ? {
+                timestamp_field: timestamp_field?.trim() || DEFAULT_TIMESTAMP_FIELD,
+                sourcetype_field: sourcetype_field?.trim() || DEFAULT_SOURCETYPE_FIELD,
+              }
+            : {}),
         },
         enabled,
         expected_revision: editing?.revision ?? 0,
@@ -352,30 +413,52 @@ export default function PurpleSourcesPage() {
                     />
                   </div>
                   <div className="flex flex-col gap-2">
-                    <Label htmlFor={`${fieldId}-url`}>{t("base_url")}</Label>
+                    <Label htmlFor={`${fieldId}-type`}>{t("type")}</Label>
+                    <select
+                      id={`${fieldId}-type`}
+                      className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                      value={sourceType}
+                      onChange={(event) => changeType(event.target.value as SecuritySourceType)}
+                    >
+                      <option value="splunk">{t("typeOption.splunk")}</option>
+                      <option value="opensearch">{t("typeOption.opensearch")}</option>
+                    </select>
+                    {isOpenSearch ? <p className="text-xs text-muted-foreground">{t("typeHelpOpenSearch")}</p> : null}
+                    {typeChanged ? (
+                      <p className="text-xs text-amber-700 dark:text-amber-300">{t("typeChangeCredentials")}</p>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor={`${fieldId}-url`}>{isOpenSearch ? t("base_url_opensearch") : t("base_url")}</Label>
                     <Input
                       id={`${fieldId}-url`}
                       type="url"
                       pattern="https://.+"
-                      placeholder="https://splunk.example.com:8089"
+                      placeholder={
+                        isOpenSearch ? "https://opensearch.example.com:9200" : "https://splunk.example.com:8089"
+                      }
                       required
                       maxLength={2048}
                       value={config.base_url}
                       onChange={(event) => setConfig({ ...config, base_url: event.target.value })}
                     />
-                    <p className="text-xs text-muted-foreground">{t("urlHelp")}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {isOpenSearch ? t("urlHelpOpenSearch") : t("urlHelp")}
+                    </p>
                   </div>
                   <div className="flex flex-col gap-3 rounded-lg border p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="text-sm font-medium">{t("streamsTitle")}</p>
-                        <p className="text-xs text-muted-foreground">{t("streamsHelp")}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {isOpenSearch ? t("streamsHelpOpenSearch") : t("streamsHelp")}
+                        </p>
                       </div>
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={!editing?.credential_set || !!busy}
+                        disabled={!editing?.credential_set || typeChanged || !!busy}
                         onClick={() => void discoverIndexes()}
                       >
                         {busy?.startsWith("indexes:") ? <Spinner /> : <RefreshCwIcon />}
@@ -383,7 +466,7 @@ export default function PurpleSourcesPage() {
                       </Button>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {editing?.credential_set ? t("manualIndexHelp") : t("discoverIndexesAfterSave")}
+                      {editing?.credential_set && !typeChanged ? t("manualIndexHelp") : t("discoverIndexesAfterSave")}
                     </p>
                     {discoveryMessage ? <p className="text-xs text-muted-foreground">{discoveryMessage}</p> : null}
                     <datalist id={`${fieldId}-index-options`}>
@@ -393,6 +476,8 @@ export default function PurpleSourcesPage() {
                     </datalist>
                     {(config.streams ?? []).map((stream, index) => {
                       const kindCount = (config.streams ?? []).filter((item) => item.kind === stream.kind).length;
+                      // Splunk verification needs both kinds; OpenSearch needs one stream.
+                      const removable = isOpenSearch ? (config.streams ?? []).length > 1 : kindCount > 1;
                       return (
                         <div
                           key={streamRowIds[index]}
@@ -404,7 +489,7 @@ export default function PurpleSourcesPage() {
                               type="button"
                               variant="ghost"
                               size="sm"
-                              disabled={kindCount <= 1}
+                              disabled={!removable}
                               onClick={() => removeStream(index)}
                               aria-label={t("removeStream")}
                             >
@@ -414,21 +499,26 @@ export default function PurpleSourcesPage() {
                           </div>
                           <div className="grid gap-3 sm:grid-cols-2">
                             <div className="flex flex-col gap-2">
-                              <Label htmlFor={`${fieldId}-stream-${index}-index`}>{t("index")}</Label>
+                              <Label htmlFor={`${fieldId}-stream-${index}-index`}>
+                                {isOpenSearch ? t("indexOpenSearch") : t("index")}
+                              </Label>
                               <Input
                                 id={`${fieldId}-stream-${index}-index`}
                                 list={`${fieldId}-index-options`}
                                 required
                                 maxLength={128}
+                                placeholder={isOpenSearch ? "logs-*" : undefined}
                                 value={stream.index}
                                 onChange={(event) => updateStream(index, { index: event.target.value })}
                               />
                             </div>
                             <div className="flex flex-col gap-2">
-                              <Label htmlFor={`${fieldId}-stream-${index}-sourcetype`}>{t("sourcetype")}</Label>
+                              <Label htmlFor={`${fieldId}-stream-${index}-sourcetype`}>
+                                {isOpenSearch ? t("datasetOptional") : t("sourcetype")}
+                              </Label>
                               <Input
                                 id={`${fieldId}-stream-${index}-sourcetype`}
-                                required
+                                required={!isOpenSearch}
                                 maxLength={128}
                                 value={stream.sourcetype}
                                 onChange={(event) => updateStream(index, { sourcetype: event.target.value })}
@@ -479,19 +569,20 @@ export default function PurpleSourcesPage() {
                     </div>
                   </div>
                   <div className="grid gap-4 sm:grid-cols-2">
-                    {CONFIG_FIELDS.map((key) => (
+                    {configFields.map((key) => (
                       <div key={key} className="flex flex-col gap-2">
                         <Label htmlFor={`${fieldId}-${key}`}>{t(key)}</Label>
                         <Input
                           id={`${fieldId}-${key}`}
                           required={key !== "tls_fingerprint"}
                           maxLength={128}
-                          value={config[key]}
+                          value={config[key] ?? ""}
                           onChange={(event) => setConfig({ ...config, [key]: event.target.value })}
                         />
                       </div>
                     ))}
                   </div>
+                  {isOpenSearch ? <p className="text-xs text-muted-foreground">{t("openSearchFieldsHelp")}</p> : null}
                   <p className="text-xs text-muted-foreground">{t("fingerprintHelp")}</p>
                   <div className="flex flex-col gap-2">
                     <Label htmlFor={`${fieldId}-auth`}>{t("authentication")}</Label>
@@ -506,7 +597,7 @@ export default function PurpleSourcesPage() {
                         setToken("");
                       }}
                     >
-                      {editing?.credential_set ? <option value="keep">{t("auth.keep")}</option> : null}
+                      {editing?.credential_set && !typeChanged ? <option value="keep">{t("auth.keep")}</option> : null}
                       <option value="token">{t("auth.token")}</option>
                       <option value="basic">{t("auth.basic")}</option>
                     </select>
@@ -598,7 +689,10 @@ export default function PurpleSourcesPage() {
                       <p className="font-medium">{source.name}</p>
                       <p className="mt-1 break-all text-xs text-muted-foreground">{source.config.base_url}</p>
                     </div>
-                    <Badge variant="outline">{source.enabled ? t("active") : t("disabled")}</Badge>
+                    <div className="flex flex-wrap gap-1">
+                      <Badge variant="secondary">{t(`typeOption.${securitySourceType(source.config)}`)}</Badge>
+                      <Badge variant="outline">{source.enabled ? t("active") : t("disabled")}</Badge>
+                    </div>
                   </div>
                   <p className="mt-2 text-xs text-muted-foreground">
                     {t("revision", { n: source.revision })} ·{" "}
@@ -613,13 +707,9 @@ export default function PurpleSourcesPage() {
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
                               <Badge variant="secondary">{t(`streamKind.${stream.kind}`)}</Badge>
-                              <span className="font-medium">
-                                {stream.label || `${stream.index} · ${stream.sourcetype}`}
-                              </span>
+                              <span className="font-medium">{stream.label || streamTitle(stream)}</span>
                               {stream.label ? (
-                                <span className="text-muted-foreground">
-                                  {stream.index} · {stream.sourcetype}
-                                </span>
+                                <span className="text-muted-foreground">{streamTitle(stream)}</span>
                               ) : null}
                               {stream.asset ? (
                                 <span className="text-muted-foreground">

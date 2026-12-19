@@ -210,7 +210,7 @@ func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Reque
 	initial, err := search(ctx, agent.InvestigationSearch{Scope: in.Scope, Remote: true})
 	if err != nil {
 		out.Status = "insufficient_data"
-		out.Gaps = append(out.Gaps, "초기 Splunk 근거를 수집하지 못했습니다")
+		out.Gaps = append(out.Gaps, "초기 로그 연결 근거를 수집하지 못했습니다")
 		return out, err
 	}
 	queries := int64(1) // the bootstrap is part of the same campaign budget

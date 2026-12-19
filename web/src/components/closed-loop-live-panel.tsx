@@ -44,6 +44,7 @@ import {
   downloadSecurityJSON,
   type SecuritySource,
   securityApi,
+  supportsExecutionVerification,
 } from "@/lib/security-api";
 import type { Finding } from "@/lib/types";
 
@@ -101,7 +102,9 @@ export function ClosedLoopLivePanel() {
   const findingSeq = React.useRef(0);
   const selectedRef = React.useRef<string | null>(null);
   const pendingCreate = React.useRef<{ key: string; requestId: string } | null>(null);
-  const readySources = sources.filter((source) => source.enabled && source.credential_set);
+  const readySources = sources.filter(
+    (source) => source.enabled && source.credential_set && supportsExecutionVerification(source),
+  );
   const sourceReady =
     sourceKind === "file"
       ? Object.values(fileConfig).every((value) => value.trim())

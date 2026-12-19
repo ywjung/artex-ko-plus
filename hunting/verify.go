@@ -175,10 +175,10 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 		}
 		if collection.SourceKind != "splunk" || !scopeWithin(req.Scope, collection.Scope) || collection.CollectedAt.IsZero() || collection.CollectedAt.After(time.Now().Add(5*time.Minute)) {
 			integrityIssue = true
-			out.Warnings = append(out.Warnings, "Splunk 출처·원래 대상·기간·경로 또는 수집 시각과 맞지 않는 근거 묶음을 제외했습니다.")
+			out.Warnings = append(out.Warnings, "연결된 로그 출처·원래 대상·기간·경로 또는 수집 시각과 맞지 않는 근거 묶음을 제외했습니다.")
 			continue
 		}
-		// Splunk uses _time even when another initial timestamp was selected.
+		// Connected sources (Splunk, OpenSearch) store the canonical _time.
 		expectedMapping := req.Mapping
 		if collection.SourceKind == "splunk" {
 			expectedMapping.Timestamp = "_time"

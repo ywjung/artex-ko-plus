@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { DefenseStateBadge } from "@/components/defense-state-badge";
 import { FindingDefenseExecutionPanel } from "@/components/finding-defense-execution-panel";
 import { FindingDefenseScenarioPanel } from "@/components/finding-defense-scenario-panel";
+import { HelpLink } from "@/components/help-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -229,10 +230,13 @@ export function FindingDefensePanel({
             </CardTitle>
             <CardDescription>{t("panelDescription")}</CardDescription>
           </div>
-          <Button variant="outline" size="sm" disabled={!!busy || dirty} onClick={() => void load()}>
-            <RefreshCwIcon className={busy === "load" ? "animate-spin" : undefined} />
-            {t("refresh")}
-          </Button>
+          <div className="flex items-center gap-2">
+            <HelpLink doc="finding-defense-investigation" section="2-방어-검증" />
+            <Button variant="outline" size="sm" disabled={!!busy || dirty} onClick={() => void load()}>
+              <RefreshCwIcon className={busy === "load" ? "animate-spin" : undefined} />
+              {t("refresh")}
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {error ? (

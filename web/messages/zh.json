@@ -174,7 +174,8 @@
       "tools": "工具",
       "traffic": "流量",
       "workspace": "工作空间",
-      "purple": "防御验证"
+      "purple": "防御验证",
+      "help": "帮助"
     }
   },
   "notFound": {
@@ -4995,5 +4996,22 @@
       "offcanvas": "完全隐藏"
     },
     "restore": "恢复默认"
+  },
+  "help": {
+    "title": "帮助",
+    "description": "说明界面用法与业务流程的指南（韩文）。请选择要阅读的文档。",
+    "allDocs": "全部文档",
+    "docs": "文档列表",
+    "toc": "本文目录",
+    "loading": "正在加载文档。",
+    "loadError": "无法加载帮助文档。请确认构建应用时已包含 docs 目录中的指南。",
+    "diagramFallback": "无法绘制流程图，显示原文。",
+    "open": "帮助",
+    "openTitle": "在新标签页中打开此页面的使用指南",
+    "group": {
+      "workflow": "业务指南",
+      "siem": "OpenSearch SIEM",
+      "reference": "参考资料"
+    }
   }
 }

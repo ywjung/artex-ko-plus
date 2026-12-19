@@ -1,0 +1,51 @@
+[
+  {
+    "id": "offensive-diagnosis",
+    "file": "OFFENSIVE_DIAGNOSIS_KO.md",
+    "group": "workflow",
+    "title": "Offensive 진단 가이드",
+    "summary": "진단 작업을 시작하고 자산·취약점·근거를 확인하는 순서"
+  },
+  {
+    "id": "finding-defense-investigation",
+    "file": "FINDING_DEFENSE_INVESTIGATION_KO.md",
+    "group": "workflow",
+    "title": "취약점에서 방어 검증과 침해 조사까지",
+    "summary": "취약점 하나를 기준으로 방어 검증과 침해 조사를 진행하는 방법"
+  },
+  {
+    "id": "autonomous-hunting",
+    "file": "AUTONOMOUS_HUNTING_KO.md",
+    "group": "workflow",
+    "title": "자율 위협 헌팅 실행 가이드",
+    "summary": "취약점·공격 기법 입력부터 로그 조회와 근거 판정까지"
+  },
+  {
+    "id": "opensearch-siem",
+    "file": "OPENSEARCH_SIEM_GUIDE_KO.md",
+    "group": "siem",
+    "title": "OpenSearch SIEM 사용 가이드",
+    "summary": "연결 등록부터 대시보드, 탐지 결과, 조사, 방어 검증까지 화면 그림으로 설명"
+  },
+  {
+    "id": "opensearch-practice",
+    "file": "OPENSEARCH_PRACTICE_KO.md",
+    "group": "siem",
+    "title": "OpenSearch 로그 연결 실습",
+    "summary": "실습용 OpenSearch의 구성 값과 동작 방식"
+  },
+  {
+    "id": "defense",
+    "file": "defense-ko.md",
+    "group": "reference",
+    "title": "자율 AI 공격 방어·탐지 가이드",
+    "summary": "방어자 관점의 관측 지점과 탐지 자료"
+  },
+  {
+    "id": "orcarouter",
+    "file": "ORCAROUTER_PROVIDER_KO.md",
+    "group": "reference",
+    "title": "OrcaRouter Cyber Inference 프로필",
+    "summary": "OrcaRouter 모델 제공자 연결 형식"
+  }
+]

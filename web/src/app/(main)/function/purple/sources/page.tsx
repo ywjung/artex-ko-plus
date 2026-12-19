@@ -8,6 +8,7 @@ import { ArrowLeftIcon, CableIcon, PencilIcon, RefreshCwIcon, Trash2Icon } from 
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { HelpLink } from "@/components/help-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -400,6 +401,7 @@ export default function PurpleSourcesPage() {
         </Button>
         <CableIcon className="size-5 text-violet-500" />
         <h1 className="font-semibold">{t("title")}</h1>
+        <HelpLink doc="opensearch-siem" section="2단계-artex에-opensearch-연결-등록" className="ml-auto" />
       </header>
       <div className="flex flex-col gap-5 p-4 lg:p-6">
         <p className="max-w-3xl text-sm text-muted-foreground">{t("description")}</p>

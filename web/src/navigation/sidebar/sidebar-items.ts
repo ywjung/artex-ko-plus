@@ -9,6 +9,7 @@ import {
   FolderOpen,
   FolderSync,
   LayoutDashboard,
+  LifeBuoy,
   type LucideIcon,
   MessageSquare,
   Network,
@@ -111,6 +112,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "llm-records", title: "LLM records", url: "/function/llm-records", icon: Radio },
       { id: "sync", title: "Asset synchronization", url: "/function/sync", icon: FolderSync },
       { id: "workspace", title: "Workspace", url: "/function/workspace", icon: FolderOpen },
+      { id: "help", title: "Help", url: "/help", icon: LifeBuoy },
     ],
   },
   {

@@ -174,7 +174,8 @@
       "tools": "도구",
       "traffic": "트래픽",
       "workspace": "작업 공간",
-      "purple": "방어 검증"
+      "purple": "방어 검증",
+      "help": "도움말"
     }
   },
   "notFound": {
@@ -4995,5 +4996,22 @@
       "offcanvas": "완전히 숨김"
     },
     "restore": "기본값으로 복원"
+  },
+  "help": {
+    "title": "도움말",
+    "description": "화면 사용법과 업무 흐름을 설명하는 가이드입니다. 읽을 문서를 고르세요.",
+    "allDocs": "전체 문서",
+    "docs": "문서 목록",
+    "toc": "이 문서의 목차",
+    "loading": "문서를 불러오는 중입니다.",
+    "loadError": "도움말 문서를 불러오지 못했습니다. 앱을 빌드할 때 docs 폴더의 가이드가 포함됐는지 확인하세요.",
+    "diagramFallback": "흐름도를 그리지 못해 원문을 표시합니다.",
+    "open": "도움말",
+    "openTitle": "이 화면의 사용 가이드를 새 탭에서 엽니다",
+    "group": {
+      "workflow": "업무 가이드",
+      "siem": "OpenSearch SIEM",
+      "reference": "참고 자료"
+    }
   }
 }

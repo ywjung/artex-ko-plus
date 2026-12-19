@@ -5,6 +5,8 @@ ENV NEXT_TELEMETRY_DISABLED=1 HUSKY=0 NODE_OPTIONS=--max-old-space-size=3072
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --include=dev
 COPY web/ ./
+# The in-app help page serves the user guides; sync-help.mjs copies them during the build.
+COPY docs/ ../docs/
 
 FROM web-source AS web-build
 RUN npm run build:static

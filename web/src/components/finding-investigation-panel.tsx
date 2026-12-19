@@ -17,6 +17,7 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
 import { FindingInvestigationAgentPanel } from "@/components/finding-investigation-agent-panel";
+import { HelpLink } from "@/components/help-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -770,10 +771,13 @@ export function FindingInvestigationPanel({
             </CardTitle>
             <CardDescription>{t("description")}</CardDescription>
           </div>
-          <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void load()}>
-            <RefreshCwIcon className={busy === "load" ? "animate-spin" : undefined} />
-            {t("refresh")}
-          </Button>
+          <div className="flex items-center gap-2">
+            <HelpLink doc="finding-defense-investigation" section="3-침해-조사" />
+            <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void load()}>
+              <RefreshCwIcon className={busy === "load" ? "animate-spin" : undefined} />
+              {t("refresh")}
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sky-700 text-sm dark:text-sky-300">{ta("workflow")}</p>

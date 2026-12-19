@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { ChevronDownIcon, DownloadIcon, PlayIcon, PlusIcon, RefreshCwIcon, SquareIcon } from "lucide-react";
 
+import { HelpLink } from "@/components/help-link";
 import { HuntingProgress } from "@/components/hunting-progress";
 import { HuntingResultView } from "@/components/hunting-result-view";
 import { HuntingTrendExplorer } from "@/components/hunting-trend-explorer";
@@ -468,6 +469,7 @@ export default function HuntingPage() {
             취약점·공격 기법을 조사하고 공격 가설과 탐지 질문을 설계한 뒤, 허용한 Splunk 로그에서 근거를 찾습니다.
           </p>
         </div>
+        <HelpLink doc="autonomous-hunting" />
       </div>
       <Tabs value={view} onValueChange={(next) => setView(next as "trends" | "hunt")} className="space-y-4">
         <TabsList aria-label="자율 위협 헌팅 화면">

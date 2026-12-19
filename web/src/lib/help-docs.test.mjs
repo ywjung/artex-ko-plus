@@ -1,0 +1,108 @@
+import {
+  headingSlug,
+  helpDocUrl,
+  helpHeadings,
+  prepareHelpMarkdown,
+  resolveHelpImage,
+  resolveHelpLink,
+} from "./help-docs.ts";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const docs = JSON.parse(readFileSync(join(here, "..", "data", "help-docs.json"), "utf8"));
+const docsDir = join(here, "..", "..", "..", "docs");
+
+test("heading anchors follow GitHub for Korean headings", () => {
+  assert.equal(headingSlug("2단계. ARTEX에 OpenSearch 연결 등록"), "2단계-artex에-opensearch-연결-등록");
+  assert.equal(headingSlug("SIEM으로 쓰기: 탐지 규칙과 탐지 결과"), "siem으로-쓰기-탐지-규칙과-탐지-결과");
+  assert.equal(headingSlug("3. 침해 조사"), "3-침해-조사");
+});
+
+test("headings skip code fences, drop inline markup and number repeats", () => {
+  const headings = helpHeadings(
+    ["# 제목", "```bash", "# 주석은 제목이 아니다", "```", "## `코드` 와 **굵게**", "## 반복", "### 반복"].join("\n"),
+  );
+  assert.deepEqual(
+    headings.map((heading) => [heading.depth, heading.text, heading.slug]),
+    [
+      [1, "제목", "제목"],
+      [2, "코드 와 굵게", "코드-와-굵게"],
+      [2, "반복", "반복"],
+      [3, "반복", "반복-1"],
+    ],
+  );
+});
+
+test("inline HTML is rewritten outside code fences only", () => {
+  const prepared = prepareHelpMarkdown(
+    ["<details>", "<summary>화면 캡처</summary>", "| a<br>b |", "</details>", "```mermaid", 'A["x<br>y"]', "```"].join(
+      "\n",
+    ),
+  );
+  assert.deepEqual(prepared.split("\n"), ["", "**화면 캡처**", "| a · b |", "", "```mermaid", 'A["x<br>y"]', "```"]);
+});
+
+test("links resolve to anchors, other guides, external sites, or nothing", () => {
+  assert.deepEqual(resolveHelpLink("#7단계-방어-검증", docs), { kind: "anchor", hash: "7단계-방어-검증" });
+  assert.deepEqual(resolveHelpLink("OPENSEARCH_PRACTICE_KO.md#주의", docs), {
+    kind: "doc",
+    id: "opensearch-practice",
+    hash: "주의",
+  });
+  assert.deepEqual(resolveHelpLink("FINDING_DEFENSE_INVESTIGATION_KO.md", docs), {
+    kind: "doc",
+    id: "finding-defense-investigation",
+    hash: "",
+  });
+  assert.deepEqual(resolveHelpLink("https://example.com/a", docs), { kind: "external", href: "https://example.com/a" });
+  assert.deepEqual(resolveHelpLink("../README.md", docs), { kind: "none" });
+  assert.deepEqual(resolveHelpLink("javascript:alert(1)", docs), { kind: "none" });
+  assert.deepEqual(resolveHelpLink("/etc/passwd", docs), { kind: "none" });
+});
+
+test("only copied screenshots get an image URL", () => {
+  assert.equal(resolveHelpImage("guide-images/a-1.jpg"), "/help-docs/guide-images/a-1.jpg");
+  assert.equal(resolveHelpImage("guide-images/../../secret.png"), null);
+  assert.equal(resolveHelpImage("https://example.com/a.png"), null);
+});
+
+test("help URLs encode Korean anchors", () => {
+  assert.equal(helpDocUrl("opensearch-siem"), "/help/?doc=opensearch-siem");
+  assert.equal(
+    helpDocUrl("opensearch-siem", "7단계-방어-검증"),
+    `/help/?doc=opensearch-siem#${encodeURIComponent("7단계-방어-검증")}`,
+  );
+});
+
+test("every listed guide exists and its links to other guides and anchors resolve", {
+  skip: !existsSync(docsDir),
+}, () => {
+  const anchors = new Map();
+  for (const doc of docs) {
+    const path = join(docsDir, doc.file);
+    assert.ok(existsSync(path), `${doc.file} is listed but missing`);
+    anchors.set(doc.id, new Set(helpHeadings(readFileSync(path, "utf8")).map((heading) => heading.slug)));
+  }
+  for (const doc of docs) {
+    const text = readFileSync(join(docsDir, doc.file), "utf8");
+    for (const match of text.matchAll(/(!?)\[[^\]]*\]\(([^)\s]+)\)/g)) {
+      if (match[1]) {
+        if (match[2].startsWith("guide-images/")) {
+          assert.ok(resolveHelpImage(match[2]), `${doc.file}: ${match[2]}`);
+          assert.ok(existsSync(join(docsDir, match[2])), `${doc.file}: ${match[2]} is missing`);
+        }
+        continue;
+      }
+      const target = resolveHelpLink(match[2], docs);
+      if (target.kind === "anchor") {
+        assert.ok(anchors.get(doc.id).has(target.hash), `${doc.file}: #${target.hash}`);
+      } else if (target.kind === "doc" && target.hash) {
+        assert.ok(anchors.get(target.id).has(target.hash), `${doc.file}: ${match[2]}`);
+      }
+    }
+  }
+});

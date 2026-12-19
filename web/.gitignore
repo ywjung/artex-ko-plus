@@ -40,3 +40,6 @@ next-env.d.ts
 # 용량이 크고 소스 수정 때마다 줄 번호가 밀려 diff 가 요동쳐 제외한다.
 # `npm run extract:i18n` 으로 언제든 재생성된다(B2 배선·B3 번역 때 사용).
 /messages/zh.sources.json
+
+# in-app help: copied from ../docs by scripts/sync-help.mjs
+/public/help-docs/

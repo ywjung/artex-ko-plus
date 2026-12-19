@@ -526,6 +526,8 @@ export function FindingInvestigationPanel({
   const requestSeq = React.useRef(0);
   const resultRef = React.useRef<HTMLDivElement>(null);
   const selectedSource = sources.find((source) => source.id === sourceId);
+  // OpenSearch 연결은 sourcetype 대신 데이터셋으로 스트림을 구분한다.
+  const datasetWording = selectedSource?.config?.type === "opensearch";
   const totalBytes = files.reduce((sum, file) => sum + file.bytes, 0);
   const previewKey = JSON.stringify({
     sourceId,
@@ -1033,13 +1035,15 @@ export function FindingInvestigationPanel({
                     </select>
                     {!sources.length ? <p className="text-muted-foreground text-sm">{t("noSources")}</p> : null}
                     <div className="space-y-2">
-                      <Label htmlFor={`${fieldId}-sourcetypes`}>{t("sourcetypes")}</Label>
+                      <Label htmlFor={`${fieldId}-sourcetypes`}>{t(datasetWording ? "datasets" : "sourcetypes")}</Label>
                       <Input
                         id={`${fieldId}-sourcetypes`}
                         value={sourcetypes}
                         onChange={(event) => setSourcetypes(event.target.value)}
                       />
-                      <p className="text-muted-foreground text-xs">{t("sourcetypesHelp")}</p>
+                      <p className="text-muted-foreground text-xs">
+                        {t(datasetWording ? "datasetsHelp" : "sourcetypesHelp")}
+                      </p>
                     </div>
                     <p className="text-muted-foreground text-xs leading-relaxed">{t("splunkHelp")}</p>
                     <p className="text-sm leading-relaxed">{t("splunkTargetMappingHelp", { field: mapping.target })}</p>

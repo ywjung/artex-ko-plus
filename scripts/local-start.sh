@@ -32,6 +32,15 @@ if remote_access_container_enabled; then
   mkdir -p .local-runtime/remote-access-tls
   set -- "$@" --profile remote-access
 fi
+# 화면 상단에 보이는 버전: 커밋 날짜와 커밋 ID. 커밋하지 않은 변경이 있으면 -dirty 가 붙는다.
+# git 저장소가 아니면(압축 파일로 받은 소스) local-dev 로 둔다.
+if [ -z "${ARTEX_VERSION:-}" ] && commit=$(git describe --always --dirty --abbrev=7 2>/dev/null); then
+  ARTEX_VERSION="$(git log -1 --format=%cd --date=format:%Y%m%d 2>/dev/null)-$commit"
+fi
+case "${ARTEX_VERSION:-}" in
+  '' | *[!A-Za-z0-9._-]*) ARTEX_VERSION=local-dev ;;
+esac
+export ARTEX_VERSION
 docker compose "$@" config --quiet
 docker compose "$@" up -d --build --wait --wait-timeout 180
 

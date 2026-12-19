@@ -12,6 +12,8 @@ server/webui/dist
 dist
 artex
 data
+data.before-restore-*
+backups
 demo-data
 transcripts
 bench

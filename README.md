@@ -214,12 +214,14 @@ cd artex-ko-plus
 # 변경된 소스를 빌드해 다시 실행
 ./scripts/local-start.sh
 
-# 앱을 중지하고 저장된 데이터는 유지 (원격 접속 포워더도 함께 멈춘다)
-docker compose --env-file .env.local -f docker-compose.local.yml --profile remote-access stop
+# 앱, DB, 원격 접속 포워더를 멈추고 저장된 데이터는 유지
+./scripts/local-stop.sh
 
 # 별도 임시 DB와 모의 모델·Splunk를 이용한 통합 테스트
 ./scripts/local-test.sh
 ```
+
+화면 상단의 **버전**은 빌드한 소스의 커밋 날짜와 커밋 ID입니다(예: `20261220-381644b`). 커밋하지 않은 변경이 있으면 끝에 `-dirty`가 붙습니다. 서버에 어느 소스가 올라가 있는지 확인할 때 씁니다.
 
 루트의 `docker-compose.yml`과 `install.sh`는 기반 프로젝트의 설치 경로입니다. 이 확장의 로컬 실행 명령은 `./scripts/local-start.sh`입니다.
 
@@ -248,6 +250,28 @@ docker compose --env-file .env.local -f docker-compose.local.yml --profile remot
 - 계정은 하나(`ARTEX`)를 함께 씁니다. 로그인을 연속으로 틀리면 그 주소의 로그인을 잠시 막습니다. 비밀번호를 바꾸면 다른 기기의 로그인이 모두 끊기며, 사용자 메뉴의 **모든 기기에서 로그아웃**으로도 끊을 수 있습니다.
 
 자세한 내용은 [화면 안내의 접속 허용 IP](docs/SCREEN_GUIDE_KO.md#접속-허용-ip)를 보세요.
+
+### 백업과 복원
+
+데이터는 DB(Docker 볼륨), `data/`, 비밀값(`.env.local`, `.local-runtime/`)에 나뉘어 있습니다. 아래 스크립트가 한 폴더에 모아 줍니다.
+
+```sh
+# 앱을 띄운 채로 backups/aegisloop-<날짜-시각>/ 에 백업
+./scripts/local-backup.sh
+
+# 다른 폴더 아래에 백업 (예: NAS)
+./scripts/local-backup.sh /mnt/nas/aegisloop
+
+# 무엇을 할지 확인한 뒤 되돌리기
+./scripts/local-restore.sh backups/aegisloop-20261220-103000
+./scripts/local-restore.sh backups/aegisloop-20261220-103000 --yes
+```
+
+- 백업 폴더에는 DB 비밀번호와 로그인 서명 키가 들어 있습니다. 접근 권한을 제한하고, 서버 밖으로 옮길 때는 암호화하세요. 로그인 서명 키는 저장해 둔 로그 연결의 인증 정보를 푸는 데도 쓰므로 DB와 함께 보관해야 합니다.
+- 되돌리기 전에 지금 상태를 `backups/before-restore/`에 먼저 백업하고, 지금의 `data/`는 지우지 않고 `data.before-restore-<시각>/`으로 옮겨 둡니다. 되돌리는 동안 앱이 멈춥니다.
+- **새 서버로 옮길 때**는 소스를 받은 뒤 `local-start.sh`를 실행하기 전에 `local-restore.sh <백업 폴더> --yes`를 실행합니다. 백업의 비밀값과 원격 접속 설정까지 그대로 옮깁니다.
+- 오래된 백업은 스크립트가 지우지 않습니다. 정기 백업은 서버의 cron에 `local-backup.sh`를 걸고, 보관 기간은 따로 정리하세요.
+- 진행 중인 작업이 있으면 그 작업의 파일과 DB가 조금 어긋날 수 있습니다. 조용한 시간에 받으세요.
 
 ### 실습 환경(선택)
 

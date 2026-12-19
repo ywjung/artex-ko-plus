@@ -9,5 +9,8 @@
 /data/
 # 실습 감사 프록시·랩이 남기는 실제 로그와 증적
 /evidence-local/
+# 백업(scripts/local-backup.sh)과 복원할 때 옮겨 둔 예전 data. 비밀값이 들어 있다
+/backups/
+/data.before-restore-*/
 # 릴리스 패키징 스크립트(scripts/package-release.py)가 패키지 안에 새로 만드는 체크섬 목록
 /SOURCE_MANIFEST.sha256

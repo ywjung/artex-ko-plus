@@ -1,5 +1,12 @@
 name: ${ARTEX_PROJECT_NAME:-artex-local}
 
+# 컨테이너 로그가 끝없이 쌓이지 않게 한다. Linux Docker Engine 의 기본 드라이버(json-file)는 크기 제한이 없다.
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -15,13 +22,17 @@ services:
       timeout: 3s
       retries: 30
     restart: unless-stopped
+    logging: *logging
 
   artex:
     image: ${ARTEX_LOCAL_IMAGE:-artex-ko-local:dev}
     build:
       context: .
       dockerfile: Dockerfile.local
+      args:
+        ARTEX_VERSION: ${ARTEX_VERSION:-local-dev}
     init: true
+    logging: *logging
     # Allows the container to reach Ollama running on the host, including on
     # Linux engines that do not provide host.docker.internal automatically.
     extra_hosts:
@@ -89,6 +100,7 @@ services:
       - "${ARTEX_REMOTE_PORT:-8790}"
       - --tls-dir
       - "${ARTEX_REMOTE_TLS_MOUNT-/tls}"
+    logging: *logging
     ports:
       - "${ARTEX_REMOTE_BIND:-0.0.0.0}:${ARTEX_REMOTE_PORT:-8790}:8790"
     volumes:

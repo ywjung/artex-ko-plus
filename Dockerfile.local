@@ -34,9 +34,11 @@ CMD ["/bin/sh", "-c", "/out/offensivereview.test -test.v && /out/closedloop.test
 
 FROM go-source AS go-build
 COPY --from=web-build /src/web/out/ ./server/webui/dist/
+# 화면 상단에 보이는 버전. local-start.sh 가 커밋 날짜와 커밋 ID 를 넣는다. 공백 없이 준다.
+ARG ARTEX_VERSION=local-dev
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go build -p 4 -trimpath -tags embedui -ldflags="-s -w -X main.version=local-dev" -o /out/artex ./cmd/artex
+    go build -p 4 -trimpath -tags embedui -ldflags="-s -w -X main.version=${ARTEX_VERSION}" -o /out/artex ./cmd/artex
 
 FROM node:22-bookworm-slim AS runtime
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright

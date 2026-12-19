@@ -144,14 +144,15 @@ func BuildClosedLoopRuleSearch(c Config, q Query, scope investigation.Scope, map
 	if err != nil {
 		return "", err
 	}
-	if IsOpenSearch(c) {
-		return "", ErrUnsupported
-	}
 	if err = validateClosedLoopScope(c, q, scope, mapping); err != nil {
 		return "", err
 	}
 	if err = validateClosedLoopRules(mapping, baseline, candidate); err != nil {
 		return "", err
+	}
+	if IsOpenSearch(c) {
+		_, query, err := openSearchClosedLoopPlan(c, q, scope, mapping)
+		return query, err
 	}
 	auditStreams := make([]LogStream, 0, len(c.Streams))
 	for _, stream := range c.Streams {
@@ -251,11 +252,11 @@ func FetchClosedLoopRules(ctx context.Context, c Config, auth Credentials, q Que
 	if err != nil {
 		return nil, err
 	}
-	if IsOpenSearch(c) {
-		return nil, ErrUnsupported
-	}
 	if err = ValidateCredentials(auth); err != nil {
 		return nil, err
+	}
+	if IsOpenSearch(c) {
+		return fetchOpenSearchClosedLoopRules(ctx, c, auth, q, scope, mapping, baseline, candidate)
 	}
 	search, err := BuildClosedLoopRuleSearch(c, q, scope, mapping, baseline, candidate)
 	if err != nil {

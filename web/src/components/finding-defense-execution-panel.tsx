@@ -707,7 +707,7 @@ export function FindingDefenseExecutionPanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-2">
                   <Badge variant="outline">
-                    {executionSourceKind(selected) === "file" ? tu("fileModeShort") : "Splunk"} ·{" "}
+                    {executionSourceKind(selected) === "file" ? tu("fileModeShort") : tu("connectionModeShort")} ·{" "}
                     {selected.source_snapshot.name} · v{selected.source_revision}
                   </Badge>
                   <Badge variant={selected.state === "stale" ? "secondary" : "outline"}>

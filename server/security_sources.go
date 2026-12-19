@@ -226,7 +226,7 @@ func (s *Server) testSecuritySource(w http.ResponseWriter, r *http.Request) {
 	}
 	detail := "Splunk 관리 API 연결과 인증을 확인했습니다. 실제 로그·경보 조회는 진단 실행별로 검증합니다"
 	if securitysource.IsOpenSearch(source.Config) {
-		detail = "OpenSearch API 연결과 인증을 확인했습니다. 실제 로그 조회는 스트림 확인과 조사(investigation) 실행에서 검증합니다"
+		detail = "OpenSearch API 연결과 인증을 확인했습니다. 실제 로그·경보 조회는 스트림 확인과 조사·진단 실행별로 검증합니다"
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "detail": detail})
 }

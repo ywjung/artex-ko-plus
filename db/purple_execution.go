@@ -249,10 +249,10 @@ func createDefenseExecutionTx(ctx context.Context, tx *sql.Tx, findingID int64, 
 		if _, err := securitysource.Validate(publicSource.Config); err != nil {
 			return nil, fmt.Errorf("%w: 증거 소스 설정을 확인해 주세요", ErrDefenseInvalid)
 		}
-		// Refuse before the retest runs: verification evidence could not be
-		// collected from this backend afterwards.
-		if securitysource.IsOpenSearch(publicSource.Config) {
-			return nil, fmt.Errorf("%w: OpenSearch 연결은 아직 진단 실행 검증을 지원하지 않습니다. 파일 업로드 또는 Splunk 연결을 사용해 주세요", ErrDefenseInvalid)
+		// Refuse before the retest runs: without both kinds of stream the
+		// evidence could not support a verdict afterwards.
+		if !securitysource.SupportsVerification(publicSource.Config) {
+			return nil, fmt.Errorf("%w: 진단 실행 검증에는 감사 로그 스트림과 경보 스트림이 각각 하나 이상 필요합니다. 로그 연결의 스트림 설정을 확인해 주세요", ErrDefenseInvalid)
 		}
 	}
 	if in.BaselineID != nil {
@@ -568,7 +568,7 @@ func assessDefenseEvidence(e *DefenseExecution, evidence *securitysource.Evidenc
 func validateDefenseEvidenceSource(e *DefenseExecution, evidence *securitysource.Evidence) error {
 	if e.SourceKind != "file" {
 		if evidence.Upload != nil {
-			return fmt.Errorf("%w: Splunk 실행에는 파일 증거를 저장할 수 없습니다", ErrDefenseInvalid)
+			return fmt.Errorf("%w: 로그 연결 실행에는 파일 증거를 저장할 수 없습니다", ErrDefenseInvalid)
 		}
 		return nil
 	}

@@ -8,6 +8,9 @@ export interface SecurityLogStream {
   kind: "audit" | "alert";
   label?: string;
   asset?: string;
+  // OpenSearch alert streams only: a Security Analytics log type whose
+  // detector findings are read as alerts about documents in `index`.
+  findings?: string;
 }
 
 export type SecuritySourceType = "splunk" | "opensearch";
@@ -33,10 +36,13 @@ export function securitySourceType(config?: SecuritySourceConfig): SecuritySourc
   return config?.type === "opensearch" ? "opensearch" : "splunk";
 }
 
-// Execution verification and closed-loop evaluation are Splunk-only for now;
-// OpenSearch connections serve connection checks and investigations.
+// Judging a run needs its audit events and a place an alert would appear.
+// Splunk connections always have both; an OpenSearch connection may have been
+// saved for investigation with a single stream (mirrors the server).
 export function supportsExecutionVerification(source: SecuritySource): boolean {
-  return securitySourceType(source.config) === "splunk";
+  if (securitySourceType(source.config) === "splunk") return true;
+  const streams = source.config.streams ?? [];
+  return streams.some((stream) => stream.kind === "audit") && streams.some((stream) => stream.kind === "alert");
 }
 
 export interface SecuritySource {

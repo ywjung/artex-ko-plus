@@ -46,6 +46,10 @@ const MAX_STREAMS = 16;
 const STREAM_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$/;
 // Lowercase local index, alias, data stream, or '*' pattern (mirrors the server).
 const OPENSEARCH_INDEX = /^[a-z0-9][a-z0-9._*-]{0,127}$/;
+// Security Analytics log type whose detector findings a stream reads as alerts.
+const OPENSEARCH_LOG_TYPE = /^[a-z0-9][a-z0-9_-]{1,49}$/;
+const DEFAULT_CORRELATION_FIELD = "artex_verification_id";
+const DEFAULT_ACTION_FIELD = "action";
 const DEFAULT_TIMESTAMP_FIELD = "@timestamp";
 const DEFAULT_SOURCETYPE_FIELD = "event.dataset";
 
@@ -56,17 +60,23 @@ const DEFAULT_CONFIG: SecuritySourceConfig = {
   index: "",
   audit_sourcetype: "",
   alert_sourcetype: "",
-  correlation_field: "artex_verification_id",
-  action_field: "action",
+  correlation_field: DEFAULT_CORRELATION_FIELD,
+  action_field: DEFAULT_ACTION_FIELD,
   tls_fingerprint: "",
   timestamp_field: DEFAULT_TIMESTAMP_FIELD,
   sourcetype_field: DEFAULT_SOURCETYPE_FIELD,
 };
 const SPLUNK_CONFIG_FIELDS = ["correlation_field", "action_field", "tls_fingerprint"] as const;
-const OPENSEARCH_CONFIG_FIELDS = ["timestamp_field", "sourcetype_field", "tls_fingerprint"] as const;
+const OPENSEARCH_CONFIG_FIELDS = [
+  "timestamp_field",
+  "sourcetype_field",
+  "correlation_field",
+  "action_field",
+  "tls_fingerprint",
+] as const;
 
 function streamTitle(stream: SecurityLogStream): string {
-  return stream.sourcetype ? `${stream.index} · ${stream.sourcetype}` : stream.index;
+  return [stream.index, stream.sourcetype, stream.findings].filter(Boolean).join(" · ");
 }
 
 function configuredStreams(config: SecuritySourceConfig): SecurityLogStream[] {
@@ -85,6 +95,9 @@ function editableConfig(config?: SecuritySourceConfig): SecuritySourceConfig {
   return {
     ...base,
     type: securitySourceType(base),
+    // OpenSearch connections saved before execution verification left these empty.
+    correlation_field: base.correlation_field || DEFAULT_CORRELATION_FIELD,
+    action_field: base.action_field || DEFAULT_ACTION_FIELD,
     timestamp_field: base.timestamp_field ?? DEFAULT_TIMESTAMP_FIELD,
     sourcetype_field: base.sourcetype_field ?? DEFAULT_SOURCETYPE_FIELD,
     streams: configuredStreams(base),
@@ -224,6 +237,9 @@ export default function PurpleSourcesPage() {
       sourcetype: stream.sourcetype.trim(),
       ...(stream.label?.trim() ? { label: stream.label.trim() } : {}),
       ...(stream.asset?.trim() ? { asset: stream.asset.trim() } : {}),
+      ...(isOpenSearch && stream.kind === "alert" && stream.findings?.trim()
+        ? { findings: stream.findings.trim() }
+        : {}),
     }));
     if (isOpenSearch) {
       // One stream of either kind is enough to investigate OpenSearch logs.
@@ -240,6 +256,10 @@ export default function PurpleSourcesPage() {
         setError(t("streamInvalidOpenSearch"));
         return;
       }
+      if (streams.some((stream) => stream.findings && !OPENSEARCH_LOG_TYPE.test(stream.findings))) {
+        setError(t("findingsInvalid"));
+        return;
+      }
     } else {
       if (
         streams.length > MAX_STREAMS ||
@@ -254,7 +274,7 @@ export default function PurpleSourcesPage() {
         return;
       }
     }
-    const keys = streams.map((stream) => `${stream.index}\u0000${stream.sourcetype}`);
+    const keys = streams.map((stream) => `${stream.index}\u0000${stream.sourcetype}\u0000${stream.findings ?? ""}`);
     if (new Set(keys).size !== keys.length) {
       setError(t("streamDuplicate"));
       return;
@@ -524,6 +544,19 @@ export default function PurpleSourcesPage() {
                                 onChange={(event) => updateStream(index, { sourcetype: event.target.value })}
                               />
                             </div>
+                            {isOpenSearch && stream.kind === "alert" ? (
+                              <div className="flex flex-col gap-2 sm:col-span-2">
+                                <Label htmlFor={`${fieldId}-stream-${index}-findings`}>{t("findingsOptional")}</Label>
+                                <Input
+                                  id={`${fieldId}-stream-${index}-findings`}
+                                  maxLength={50}
+                                  placeholder="artex_web"
+                                  value={stream.findings ?? ""}
+                                  onChange={(event) => updateStream(index, { findings: event.target.value })}
+                                />
+                                <p className="text-xs text-muted-foreground">{t("findingsHelp")}</p>
+                              </div>
+                            ) : null}
                             <div className="flex flex-col gap-2">
                               <Label htmlFor={`${fieldId}-stream-${index}-label`}>{t("streamLabel")}</Label>
                               <Input

@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/closedloop"
 	"github.com/Autumn-27/artex/investigation"
 )
 
@@ -458,21 +457,5 @@ func TestOpenSearchFilteredInvestigation(t *testing.T) {
 	mapping.User = ""
 	if _, err := BuildInvestigationFilteredSearch(c, scope, mapping, nil, filters); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("pivot without a mapped field accepted: %v", err)
-	}
-}
-
-func TestOpenSearchRefusesSplunkOnlyFlows(t *testing.T) {
-	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("unsupported flow reached the network: %s", r.URL.Path)
-	})
-	if _, err := Fetch(t.Context(), c, auth, sourceQuery()); !errors.Is(err, ErrUnsupported) || !errors.Is(err, ErrInvalid) {
-		t.Fatalf("execution verification = %v", err)
-	}
-	scope := historicalScope()
-	if _, err := BuildClosedLoopRuleSearch(c, sourceQuery(), scope, investigation.DefaultMapping(), closedloop.Rule{}, closedloop.Rule{}); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("closed-loop search = %v", err)
-	}
-	if _, err := FetchClosedLoopRules(t.Context(), c, auth, sourceQuery(), scope, investigation.DefaultMapping(), closedloop.Rule{}, closedloop.Rule{}); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("closed-loop fetch = %v", err)
 	}
 }

@@ -3782,7 +3782,7 @@
   },
   "purple": {
     "title": "防御验证",
-    "panelDescription": "为漏洞关联防御计划，通过 ARTEX 复测、实际日志文件及 Splunk 证据确认检测与阻断。",
+    "panelDescription": "为漏洞关联防御计划，通过 ARTEX 复测、实际日志文件及日志连接（Splunk·OpenSearch）证据确认检测与阻断。",
     "refresh": "刷新",
     "manualRecord": "手动验证记录",
     "revision": "计划 v{n}",
@@ -3900,7 +3900,7 @@
     "recordedAt": "记录时间",
     "snapshot": "查看记录时的防御计划",
     "boardTitle": "发现漏洞之后，验证防御效果",
-    "boardDescription": "ARTEX 复测后上传实际审计日志和告警文件，或通过 Splunk 查询。分别查看实际执行的证据判定与手动记录。",
+    "boardDescription": "ARTEX 复测后上传实际审计日志和告警文件，或通过日志连接（Splunk·OpenSearch）查询。分别查看实际执行的证据判定与手动记录。",
     "metrics": {
       "total_findings": "全部漏洞",
       "planned": "已制定计划",
@@ -3953,7 +3953,7 @@
       "removeStream": "删除日志流",
       "streamsRequired": "请至少配置一条审计日志流和一条告警流，总数不超过 16 条。",
       "streamInvalid": "索引和 sourcetype 须以英文字母、数字或下划线开头，且只能包含英文字母、数字、下划线、点、冒号和连字符。",
-      "streamDuplicate": "存在索引和 sourcetype 完全相同的重复日志流。",
+      "streamDuplicate": "存在索引、sourcetype（数据集）和检测日志类型完全相同的重复日志流。",
       "discoverIndexes": "查找索引",
       "discoverIndexesAfterSave": "保存连接后可读取索引列表。现在也可以手动输入索引名称。",
       "manualIndexHelp": "将查找当前已保存连接的索引。可从列表选择，也可以手动输入名称。",
@@ -4007,27 +4007,30 @@
         "splunk": "Splunk",
         "opensearch": "OpenSearch"
       },
-      "typeHelpOpenSearch": "OpenSearch 连接支持连接检查、索引查询和调查（investigation）日志检索。诊断执行验证与闭环规则评估仅支持 Splunk 连接。连接账号需要日志索引的 read 权限。",
+      "typeHelpOpenSearch": "OpenSearch 连接支持连接检查、索引查询、调查（investigation）日志检索，以及诊断执行验证与闭环规则评估。执行验证和规则评估至少需要一条审计日志流和一条告警流。连接账号需要日志索引的 read 权限；使用检测日志类型时还需要 Security Analytics 检测结果与检测器的查询权限。",
       "typeChangeCredentials": "更改连接类型后不会再使用已保存的凭据，请重新输入认证信息。",
       "base_url_opensearch": "OpenSearch API 地址（HTTPS）",
       "urlHelpOpenSearch": "请输入 OpenSearch REST API 的 HTTPS 地址（通常为 :9200），不包含路径、账号或查询参数。更改地址或连接类型时必须重新输入认证信息。",
       "indexOpenSearch": "索引 · 模式",
       "datasetOptional": "数据集（可选）",
-      "streamsHelpOpenSearch": "请至少配置一个 OpenSearch 索引、别名、数据流或模式（例如 logs-*）。填写数据集后仅查询数据集字段值匹配的文档。最多 16 条。",
+      "streamsHelpOpenSearch": "请至少配置一个 OpenSearch 索引、别名、数据流或模式（例如 logs-*）。填写数据集后仅查询数据集字段值匹配的文档。诊断执行验证需要同时配置审计日志流和告警流。最多 16 条。",
       "streamsRequiredOpenSearch": "请配置 1 至 16 条日志流。",
       "streamInvalidOpenSearch": "索引须以小写字母或数字开头，只能包含小写字母、数字、点、下划线、连字符和 *。数据集须以英文字母、数字或下划线开头。",
       "timestamp_field": "时间字段",
       "sourcetype_field": "数据集字段",
-      "openSearchFieldsHelp": "时间字段必须为 date 类型，作为所有查询的时间范围和事件时间。数据集字段建议使用 keyword 类型（ECS：event.dataset、data_stream.dataset）。"
+      "openSearchFieldsHelp": "时间字段必须为 date 类型，作为所有查询的时间范围和事件时间。数据集字段建议使用 keyword 类型（ECS：event.dataset、data_stream.dataset）。验证 ID 字段需记录诊断请求的 ARTEX 执行 UUID，拦截·放行结果字段需记录 blocked·allowed，才能使用诊断执行验证。",
+      "findingsOptional": "检测日志类型（可选）",
+      "findingsHelp": "填写 Security Analytics 日志类型名称（例如 artex_web）后，该日志流不再检索索引，而是把对应检测器的检测结果作为告警读取。上方的索引·模式和数据集用于限定被检测原始文档的范围。请填写实际索引名称或模式，而不是别名。",
+      "findingsInvalid": "检测日志类型须以小写字母或数字开头，只能包含小写字母、数字、下划线和连字符，长度 2 至 50。"
     },
     "execution": {
       "title": "ARTEX 诊断 → 基于证据的防御验证",
-      "description": "执行诊断后上传实际审计日志与告警，也可选择直接查询 Splunk。",
+      "description": "执行诊断后上传实际审计日志与告警，也可选择直接查询日志连接（Splunk·OpenSearch）。",
       "manageSources": "管理日志连接",
       "scope": "启动后，将在此漏洞原有任务范围内执行 ARTEX 复测。不会自动将保存的检测规则部署到 SIEM。",
       "correlationHelpTitle": "如何关联日志与诊断",
       "correlationHelp": "系统向诊断代理提供 X-ARTEX-Verification-ID 请求头和本次执行的验证 ID。此 ID 仅用于复现原漏洞的请求；登录、会话准备及正常对照请求单独记录。请在目标服务审计日志与安全设备告警中保留此值，并映射到文件或 Splunk 的验证 ID 字段。实际阻断和放行结果也须记录在配置的结果字段中。",
-      "noSources": "需要已启用且配置认证的 Splunk 连接。",
+      "noSources": "需要已启用且配置认证的日志连接（Splunk·OpenSearch）。OpenSearch 连接需同时包含审计日志流和告警流。",
       "source": "日志与告警连接",
       "chooseSource": "选择连接",
       "baselineChoice": "改进前基准执行（可选）",
@@ -4060,7 +4063,7 @@
       },
       "verdictBoundary": "ARTEX 的漏洞复现判定与基于日志的检测、阻断判定相互独立。",
       "remediationRecorded": "已记录的改进措施",
-      "collect": "查询 Splunk 日志与告警",
+      "collect": "查询连接日志与告警",
       "collected": "已保存实际日志和告警判定。",
       "settling": "诊断结束后方可查询。请等待结束后至少 60 秒以便日志到达。查询不完整时不会判定为漏检。",
       "detectionTitle": "基于证据的检测",
@@ -4104,7 +4107,7 @@
       "baseline": "改进前",
       "current": "改进后",
       "boardTitle": "ARTEX · 基于证据的防御验证",
-      "boardDescription": "将实际诊断关联到上传文件或 Splunk 查询证据。文件判定依赖用户确认完整收集。检测与阻断仅统计当前有效的最新判定。",
+      "boardDescription": "将实际诊断关联到上传文件或日志连接（Splunk·OpenSearch）查询证据。文件判定依赖用户确认完整收集。检测与阻断仅统计当前有效的最新判定。",
       "metrics": {
         "execution_total": "已有执行记录",
         "execution_detected": "确认检测",
@@ -4122,10 +4125,10 @@
     "upload": {
       "sourceKind": "1. 选择验证证据来源",
       "fileMode": "上传文件",
-      "splunkMode": "Splunk 连接（可选）",
+      "splunkMode": "日志连接（Splunk·OpenSearch，可选）",
       "fileModeShort": "上传文件",
       "fileModeHelp": "无需连接账户即可启动。诊断结束后，上传安全设备或服务导出的实际审计日志和告警。",
-      "splunkModeHelp": "使用已保存的 Splunk 搜索账户直接查询审计日志与告警。",
+      "splunkModeHelp": "使用已保存日志连接（Splunk·OpenSearch）的搜索账户直接查询审计日志与告警。",
       "label": "日志来源名称",
       "labelPlaceholder": "例如：Web 防火墙日志",
       "advancedMapping": "字段映射 · 高级设置",
@@ -4165,7 +4168,7 @@
       "invalidPeriod": "请输入有效的起止时间，结束时间须晚于开始时间。",
       "futurePeriod": "导出范围的结束时间尚未到达。请在诊断结束 60 秒后再次上传。",
       "fileEvidenceBoundary": "判定基于用户提供的文件和收集范围确认。",
-      "directEvidenceBoundary": "证据通过已配置的 Splunk 连接按验证 ID 查询。",
+      "directEvidenceBoundary": "证据通过已配置的日志连接按验证 ID 查询。",
       "fileComplete": "满足文件范围和完整性条件",
       "fileIncomplete": "文件证据不完整",
       "diagnostics": {
@@ -4189,7 +4192,8 @@
         "invalid_events": "字段或格式不明",
         "duplicate_events": "已排除重复",
         "truncated": "受处理上限排除"
-      }
+      },
+      "connectionModeShort": "日志连接"
     }
   },
   "investigation": {
@@ -4660,10 +4664,10 @@
     "openPlan": "查看与设置防御计划",
     "source": "日志证据方式",
     "file": "日志文件",
-    "sourceConnection": "Splunk 连接",
+    "sourceConnection": "日志连接",
     "chooseSource": "选择连接",
     "manageSources": "管理日志连接",
-    "noSources": "暂无可用 Splunk 连接。请配置连接或使用文件。",
+    "noSources": "暂无可用日志连接（Splunk·OpenSearch）。请配置包含审计日志流和告警流的连接，或使用文件。",
     "fileLabel": "日志来源名称",
     "fileMapping": "文件字段映射",
     "logScope": "设置日志目标与路径",
@@ -4770,7 +4774,7 @@
     "candidateNativeTitle": "归属于候选规则的实际告警",
     "candidateNativeDetected": "确认了候选规则引用匹配的实际告警",
     "candidateNativeNotAttributed": "缺少归属于候选规则的依据",
-    "candidateNativeHelp": "仅当从 Splunk 直接收集的新运行实际告警明确包含规则 ID，且 SHA-256 与候选哈希匹配时才归属。文件中的规则引用依赖上传者，不作为独立归属判定。缺少归属依据不代表候选漏报或部署失败。"
+    "candidateNativeHelp": "仅当从日志连接直接收集的新运行实际告警明确包含规则 ID，且 SHA-256 与候选哈希匹配时才归属。文件中的规则引用依赖上传者，不作为独立归属判定。缺少归属依据不代表候选漏报或部署失败。"
   },
   "RangeLoop": {
     "tab": "AWS Windows 实验",

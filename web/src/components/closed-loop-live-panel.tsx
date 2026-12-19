@@ -435,7 +435,7 @@ export function ClosedLoopLivePanel() {
                     onChange={(event) => setSourceKind(event.target.value as "file" | "splunk")}
                   >
                     <option value="file">{t("file")}</option>
-                    <option value="splunk">Splunk</option>
+                    <option value="splunk">{t("sourceConnection")}</option>
                   </select>
                 </div>
                 {sourceKind === "splunk" ? (

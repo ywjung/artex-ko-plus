@@ -23,9 +23,10 @@ import (
 )
 
 // OpenSearch support covers connection checks, index discovery, stream probes,
-// and read-only historical investigation searches. Execution verification
-// (Fetch) and closed-loop rule evaluation remain Splunk-only: both refuse an
-// OpenSearch connection with ErrUnsupported instead of guessing semantics.
+// read-only historical investigation searches, execution verification (Fetch)
+// and closed-loop rule evaluation. An alert stream may also name a Security
+// Analytics log type: its detector findings are then read as alert evidence
+// (see opensearch_siem.go). Nothing is ever written to the cluster.
 
 const (
 	TypeSplunk     = "splunk"
@@ -40,6 +41,11 @@ const (
 
 	defaultOpenSearchTimestampField  = "@timestamp"
 	defaultOpenSearchSourcetypeField = "event.dataset"
+	// Execution verification correlates on the ARTEX run UUID the target-side
+	// logger recorded and reads the block/allow outcome; both have conventional
+	// names, so an OpenSearch connection saved without them keeps working.
+	defaultOpenSearchCorrelationField = "artex_verification_id"
+	defaultOpenSearchActionField      = "action"
 	// from+size above index.max_result_window (10,000 by default) is rejected;
 	// track_total_hits one past the row limit reveals truncation instead.
 	openSearchPageSize      = 10000
@@ -54,9 +60,6 @@ var (
 	ErrOpenSearchPermission  = errors.New("OpenSearch 조회 권한이 없습니다")
 	ErrOpenSearchUnavailable = errors.New("OpenSearch 연결 또는 서비스에 실패했습니다")
 	ErrOpenSearchSearch      = errors.New("OpenSearch 검색을 완료하지 못했습니다")
-	// ErrUnsupported wraps ErrInvalid so handlers answer 400 with guidance
-	// rather than reporting an upstream failure.
-	ErrUnsupported = fmt.Errorf("%w: OpenSearch 연결은 현재 연결 확인·인덱스 조회·조사(investigation) 로그 검색만 지원합니다. 진단 실행 검증과 폐루프 규칙 평가에는 Splunk 연결 또는 파일을 사용해 주세요", ErrInvalid)
 )
 
 var (
@@ -105,7 +108,11 @@ func validateOpenSearch(c Config) (Config, error) {
 			(s.Kind != "audit" && s.Kind != "alert") || !safeStreamDescription(s.Label, 120) || !safeStreamDescription(s.Asset, 256) {
 			return c, fmt.Errorf("%w: OpenSearch 로그 스트림의 인덱스(소문자 이름·패턴)·데이터셋·종류·표시 이름을 확인해 주세요", ErrInvalid)
 		}
-		key := s.Index + "\x00" + s.Sourcetype
+		// Detector findings are alerts about documents; they are never audit logs.
+		if s.Findings != "" && (s.Kind != "alert" || !openSearchLogType.MatchString(s.Findings)) {
+			return c, fmt.Errorf("%w: 탐지 로그 유형은 경보 스트림에만, Security Analytics 로그 유형 이름(소문자·숫자·_·-)으로 입력해 주세요", ErrInvalid)
+		}
+		key := s.Index + "\x00" + s.Sourcetype + "\x00" + s.Findings
 		if seen[key] {
 			return c, fmt.Errorf("%w: 중복된 로그 스트림이 있습니다", ErrInvalid)
 		}
@@ -120,14 +127,24 @@ func validateOpenSearch(c Config) (Config, error) {
 	if !openSearchFieldName.MatchString(c.TimestampField) || !openSearchFieldName.MatchString(c.SourcetypeField) || c.TimestampField == c.SourcetypeField {
 		return c, fmt.Errorf("%w: OpenSearch 시각·데이터셋 필드 이름을 확인해 주세요", ErrInvalid)
 	}
-	// Execution verification does not use these yet, but supplied values must
-	// stay valid so a later release cannot inherit an unsafe field name.
-	for _, name := range []string{c.CorrelationField, c.ActionField} {
-		if name != "" && !fieldName.MatchString(name) {
-			return c, fmt.Errorf("%w: 상관 ID·조치 필드 이름을 확인해 주세요", ErrInvalid)
-		}
+	c.CorrelationField, c.ActionField = openSearchVerificationFields(c)
+	if !fieldName.MatchString(c.CorrelationField) || !fieldName.MatchString(c.ActionField) {
+		return c, fmt.Errorf("%w: 상관 ID·조치 필드 이름을 확인해 주세요", ErrInvalid)
 	}
 	return normalizeFingerprint(c)
+}
+
+// openSearchVerificationFields resolves the conventional defaults without
+// changing a saved config, so EqualConfig treats "" and the default alike.
+func openSearchVerificationFields(c Config) (correlation, action string) {
+	correlation, action = c.CorrelationField, c.ActionField
+	if correlation == "" {
+		correlation = defaultOpenSearchCorrelationField
+	}
+	if action == "" {
+		action = defaultOpenSearchActionField
+	}
+	return correlation, action
 }
 
 func openSearchRequest(ctx context.Context, c Config, auth Credentials, method, path string, body []byte) ([]byte, error) {
@@ -390,6 +407,20 @@ func openSearchRange(field string, start, end time.Time) map[string]any {
 func testOpenSearchStream(ctx context.Context, c Config, auth Credentials, s LogStream) (StreamTestResult, error) {
 	result := StreamTestResult{Index: s.Index, Sourcetype: s.Sourcetype, Kind: s.Kind}
 	now := time.Now().UTC()
+	if s.Findings != "" {
+		_, findings, _, err := openSearchFindings(ctx, c, auth, s.Findings, now.Add(-15*time.Minute), now, 1, maxResponseBytes)
+		if err != nil {
+			return result, err
+		}
+		result.Searchable = true
+		result.HasRecentEvents = len(findings) > 0
+		if result.HasRecentEvents {
+			result.Detail = "최근 15분 이내 Security Analytics 탐지 결과를 확인했습니다"
+		} else {
+			result.Detail = "탐지 결과 조회는 완료됐지만 최근 15분 이내 탐지 결과는 없습니다"
+		}
+		return result, nil
+	}
 	filter := []any{openSearchRange(c.TimestampField, now.Add(-15*time.Minute), now)}
 	if s.Sourcetype != "" {
 		filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: []string{s.Sourcetype}}})
@@ -429,6 +460,9 @@ type openSearchSearchPlan struct {
 type openSearchInvestigation struct {
 	Engine   string                 `json:"engine"`
 	Searches []openSearchSearchPlan `json:"searches"`
+	// Security Analytics findings read as alerts. Omitted when no stream names
+	// a log type, so plans stored before this field stay byte-identical.
+	Findings []openSearchFindingsPlan `json:"findings,omitempty"`
 }
 
 // openSearchInvestigationPlan returns the exact read-only searches of one
@@ -437,11 +471,19 @@ type openSearchInvestigation struct {
 // byte for byte, so saved collections stay comparable. Validated values only
 // ever become JSON strings inside fixed clauses, never executable syntax.
 func openSearchInvestigationPlan(c Config, scope investigation.Scope, mapping investigation.Mapping, sourcetypes []string, f *InvestigationFilters) (openSearchInvestigation, string, error) {
-	var plan openSearchInvestigation
 	streams, err := investigationStreams(c, sourcetypes)
 	if err != nil {
-		return plan, "", err
+		return openSearchInvestigation{}, "", err
 	}
+	return openSearchPlanForStreams(c, scope, mapping, streams, f, "")
+}
+
+// openSearchPlanForStreams builds the searches for explicit streams. A
+// correlation ID, when given, additionally bounds every search to one ARTEX
+// run (closed-loop evaluation); investigations pass none.
+func openSearchPlanForStreams(c Config, scope investigation.Scope, mapping investigation.Mapping, streams []LogStream, f *InvestigationFilters, correlation string) (openSearchInvestigation, string, error) {
+	var plan openSearchInvestigation
+	var err error
 	if len(streams) == 0 || len(streams) > maxLogStreams*8 {
 		return plan, "", fmt.Errorf("%w: 조사 로그 스트림 수를 확인해 주세요", ErrInvalid)
 	}
@@ -477,6 +519,10 @@ func openSearchInvestigationPlan(c Config, scope investigation.Scope, mapping in
 		if !openSearchIndexName.MatchString(s.Index) || (s.Sourcetype != "" && !sourceName.MatchString(s.Sourcetype)) {
 			return plan, "", fmt.Errorf("%w: 조사 로그 스트림 이름을 확인해 주세요", ErrInvalid)
 		}
+		if s.Findings != "" {
+			plan.Findings = appendFindingsPlan(plan.Findings, s, scope.Start, scope.End)
+			continue
+		}
 		g := byIndex[s.Index]
 		if g == nil {
 			g = &group{index: s.Index}
@@ -495,7 +541,7 @@ func openSearchInvestigationPlan(c Config, scope investigation.Scope, mapping in
 		if !g.all {
 			datasets = g.datasets
 		}
-		plan.Searches = append(plan.Searches, openSearchSearchPlan{Index: g.index, Body: openSearchInvestigationBody(c, scope, mapping, datasets, f)})
+		plan.Searches = append(plan.Searches, openSearchSearchPlan{Index: g.index, Body: openSearchInvestigationBody(c, scope, mapping, datasets, f, correlation)})
 	}
 	b, err := json.MarshalIndent(plan, "", "  ")
 	if err != nil {
@@ -504,7 +550,7 @@ func openSearchInvestigationPlan(c Config, scope investigation.Scope, mapping in
 	return plan, string(b), nil
 }
 
-func openSearchInvestigationBody(c Config, scope investigation.Scope, mapping investigation.Mapping, datasets []string, f *InvestigationFilters) map[string]any {
+func openSearchInvestigationBody(c Config, scope investigation.Scope, mapping investigation.Mapping, datasets []string, f *InvestigationFilters, correlation string) map[string]any {
 	filter := []any{
 		openSearchRange(c.TimestampField, scope.Start, scope.End),
 		map[string]any{"simple_query_string": map[string]any{
@@ -519,6 +565,9 @@ func openSearchInvestigationBody(c Config, scope investigation.Scope, mapping in
 	}
 	if len(datasets) > 0 {
 		filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
+	}
+	if correlation != "" {
+		filter = append(filter, openSearchMatch(c.CorrelationField, correlation))
 	}
 	if f != nil {
 		for _, pair := range []struct{ field, value string }{{mapping.SourceIP, f.SourceIP}, {mapping.User, f.User}, {mapping.Session, f.Session}} {
@@ -587,6 +636,97 @@ func simpleQueryEscape(s string) string {
 	return b.String()
 }
 
+// openSearchRun holds what one executed plan returned: the normalized rows the
+// shared parser reads and the exact raw responses kept as evidence.
+type openSearchRun struct {
+	results, export bytes.Buffer
+	complete        bool
+	warnings        []string
+	hits, truncated int
+	written         int
+}
+
+func (r *openSearchRun) warn(message string) {
+	r.complete = false
+	if !slices.Contains(r.warnings, message) {
+		r.warnings = append(r.warnings, message)
+	}
+}
+
+const openSearchOverLimit = "OpenSearch 조회가 10,000건을 초과했습니다. 기간 또는 경로를 좁혀 다시 조회하세요"
+
+// add appends one normalized row within the shared row, record and byte limits.
+func (r *openSearchRun) add(line []byte) {
+	switch {
+	case r.written >= investigation.MaxRows:
+		r.truncated++
+		r.warn(openSearchOverLimit)
+	case len(line) > investigation.MaxRecordBytes:
+		r.warn("보존 한도 128 KiB를 초과한 OpenSearch 이벤트가 분석에서 제외됐습니다")
+	case r.results.Len()+len(line)+1 > maxResponseBytes:
+		r.truncated++
+		r.warn("OpenSearch 이벤트 합계가 보존 한도를 넘어 일부가 분석에서 제외됐습니다. 기간 또는 대상을 좁혀 다시 조회하세요")
+	default:
+		r.results.Write(line)
+		r.results.WriteByte('\n')
+		r.written++
+	}
+}
+
+// runOpenSearchPlan executes a stored plan: every index search, then every
+// findings read. kindField and idField name the alert fields findings set.
+func runOpenSearchPlan(ctx context.Context, c Config, auth Credentials, plan openSearchInvestigation, kindField, idField string) (*openSearchRun, error) {
+	run := &openSearchRun{complete: true, warnings: []string{}}
+	seen := map[string]bool{}
+	for _, search := range plan.Searches {
+		body, err := json.Marshal(search.Body)
+		if err != nil {
+			return run, err
+		}
+		raw, resp, err := openSearchSearch(ctx, c, auth, search.Index, body)
+		if err != nil {
+			return run, err
+		}
+		// Together the raw responses stay within one Splunk export's 4 MiB, so a
+		// collection with its normalized rows fits the shared 8 MiB evidence bound.
+		if run.export.Len()+len(raw)+1 > maxResponseBytes {
+			return run, errors.New("OpenSearch 응답 합계가 4 MiB를 초과했습니다. 조사 기간이나 대상을 좁혀 주세요")
+		}
+		run.export.Write(raw)
+		run.export.WriteByte('\n')
+		if resp.Shards.Total == 0 {
+			run.warn("인덱스 패턴 " + search.Index + "와 일치하는 인덱스가 없습니다. 로그 스트림 설정을 확인하세요")
+		}
+		if !resp.shardsComplete() {
+			run.warn("OpenSearch 검색이 시간 초과 또는 일부 샤드 실패로 완료되지 않았습니다. 조사 기간을 좁혀 다시 조회하세요")
+		}
+		if resp.Hits.Total != nil && resp.Hits.Total.Value > len(resp.Hits.Hits) {
+			run.truncated += resp.Hits.Total.Value - len(resp.Hits.Hits)
+			run.warn(openSearchOverLimit)
+		}
+		for _, hit := range resp.Hits.Hits {
+			run.hits++
+			key := hit.Index + "\x00" + hit.ID
+			if seen[key] {
+				continue // Overlapping index patterns returned the same document.
+			}
+			seen[key] = true
+			line, ok := openSearchEventLine(c, hit)
+			if !ok {
+				run.warn("_source가 없거나 형식이 올바르지 않은 OpenSearch 문서가 분석에서 제외됐습니다")
+				continue
+			}
+			run.add(line)
+		}
+	}
+	for _, findings := range plan.Findings {
+		if err := run.addFindings(ctx, c, auth, findings, kindField, idField); err != nil {
+			return run, err
+		}
+	}
+	return run, nil
+}
+
 // fetchOpenSearchInvestigation performs no writes in OpenSearch. Every search
 // is the stored plan; raw responses are retained exactly next to the
 // normalized rows the shared parser reads.
@@ -596,75 +736,12 @@ func fetchOpenSearchInvestigation(ctx context.Context, c Config, auth Credential
 	if err != nil {
 		return empty, err
 	}
-	var results, export bytes.Buffer
-	complete := true
-	warnings := []string{}
-	warn := func(message string) {
-		complete = false
-		if !slices.Contains(warnings, message) {
-			warnings = append(warnings, message)
-		}
+	run, err := runOpenSearchPlan(ctx, c, auth, plan, mapping.EventKind, mapping.EventID)
+	if err != nil {
+		return empty, err
 	}
-	const overLimit = "OpenSearch 조회가 10,000건을 초과했습니다. 기간 또는 경로를 좁혀 다시 조회하세요"
-	hitsSeen, written, truncated := 0, 0, 0
-	seen := map[string]bool{}
-	for _, search := range plan.Searches {
-		body, err := json.Marshal(search.Body)
-		if err != nil {
-			return empty, err
-		}
-		raw, resp, err := openSearchSearch(ctx, c, auth, search.Index, body)
-		if err != nil {
-			return empty, err
-		}
-		// Together the raw responses stay within one Splunk export's 4 MiB, so a
-		// collection with its normalized rows fits the shared 8 MiB evidence bound.
-		if export.Len()+len(raw)+1 > maxResponseBytes {
-			return empty, errors.New("OpenSearch 응답 합계가 4 MiB를 초과했습니다. 조사 기간이나 대상을 좁혀 주세요")
-		}
-		export.Write(raw)
-		export.WriteByte('\n')
-		if resp.Shards.Total == 0 {
-			warn("인덱스 패턴 " + search.Index + "와 일치하는 인덱스가 없습니다. 로그 스트림 설정을 확인하세요")
-		}
-		if !resp.shardsComplete() {
-			warn("OpenSearch 검색이 시간 초과 또는 일부 샤드 실패로 완료되지 않았습니다. 조사 기간을 좁혀 다시 조회하세요")
-		}
-		if resp.Hits.Total != nil && resp.Hits.Total.Value > len(resp.Hits.Hits) {
-			truncated += resp.Hits.Total.Value - len(resp.Hits.Hits)
-			warn(overLimit)
-		}
-		for _, hit := range resp.Hits.Hits {
-			hitsSeen++
-			key := hit.Index + "\x00" + hit.ID
-			if seen[key] {
-				continue // Overlapping index patterns returned the same document.
-			}
-			seen[key] = true
-			if written >= investigation.MaxRows {
-				truncated++
-				warn(overLimit)
-				continue
-			}
-			line, ok := openSearchEventLine(c, hit)
-			if !ok {
-				warn("_source가 없거나 형식이 올바르지 않은 OpenSearch 문서가 분석에서 제외됐습니다")
-				continue
-			}
-			if len(line) > investigation.MaxRecordBytes {
-				warn("보존 한도 128 KiB를 초과한 OpenSearch 이벤트가 분석에서 제외됐습니다")
-				continue
-			}
-			if results.Len()+len(line)+1 > maxResponseBytes {
-				truncated++
-				warn("OpenSearch 이벤트 합계가 보존 한도를 넘어 일부가 분석에서 제외됐습니다. 기간 또는 대상을 좁혀 다시 조회하세요")
-				continue
-			}
-			results.Write(line)
-			results.WriteByte('\n')
-			written++
-		}
-	}
+	results, export := &run.results, &run.export
+	complete, warnings, hitsSeen, truncated := run.complete, run.warnings, run.hits, run.truncated
 	// The window bounds the configured timestamp field, which becomes _time,
 	// exactly as Splunk's export window bounds its canonical _time.
 	mapping.Timestamp = "_time"

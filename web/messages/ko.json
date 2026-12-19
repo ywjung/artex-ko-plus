@@ -3782,7 +3782,7 @@
   },
   "purple": {
     "title": "방어 검증",
-    "panelDescription": "취약점에 방어 계획을 연결하고, ARTEX 재진단과 실제 로그 파일·Splunk 근거로 탐지·차단을 확인합니다.",
+    "panelDescription": "취약점에 방어 계획을 연결하고, ARTEX 재진단과 실제 로그 파일·로그 연결(Splunk·OpenSearch) 근거로 탐지·차단을 확인합니다.",
     "refresh": "새로고침",
     "manualRecord": "수동 검증 기록",
     "revision": "계획 v{n}",
@@ -3900,7 +3900,7 @@
     "recordedAt": "기록 시각",
     "snapshot": "기록 당시 방어 계획 보기",
     "boardTitle": "취약점 발견 이후, 방어까지 확인",
-    "boardDescription": "ARTEX 재진단 후 실제 감사·경보 파일을 등록하거나 Splunk에서 조회하세요. 실제 실행의 근거 판정과 수동 기록을 구분합니다.",
+    "boardDescription": "ARTEX 재진단 후 실제 감사·경보 파일을 등록하거나 로그 연결(Splunk·OpenSearch)에서 조회하세요. 실제 실행의 근거 판정과 수동 기록을 구분합니다.",
     "metrics": {
       "total_findings": "전체 취약점",
       "planned": "계획 수립",
@@ -3953,7 +3953,7 @@
       "removeStream": "스트림 삭제",
       "streamsRequired": "감사로그와 경보 스트림을 각각 하나 이상, 전체 16개 이하로 입력하세요.",
       "streamInvalid": "인덱스와 sourcetype은 영문·숫자·밑줄로 시작하고 영문·숫자·밑줄·마침표·콜론·하이픈만 사용할 수 있습니다.",
-      "streamDuplicate": "인덱스와 sourcetype이 같은 스트림이 중복됐습니다.",
+      "streamDuplicate": "인덱스·sourcetype(데이터셋)·탐지 로그 유형이 같은 스트림이 중복됐습니다.",
       "discoverIndexes": "인덱스 찾기",
       "discoverIndexesAfterSave": "연결을 저장하면 인덱스 목록을 불러올 수 있습니다. 지금도 인덱스 이름을 직접 입력할 수 있습니다.",
       "manualIndexHelp": "현재 저장된 연결의 인덱스를 찾습니다. 목록에서 선택하거나 이름을 직접 입력할 수 있습니다.",
@@ -4007,27 +4007,30 @@
         "splunk": "Splunk",
         "opensearch": "OpenSearch"
       },
-      "typeHelpOpenSearch": "OpenSearch 연결은 연결 확인·인덱스 조회·조사(investigation) 로그 검색을 지원합니다. 진단 실행 검증과 폐루프 규칙 평가는 Splunk 연결에서만 사용할 수 있습니다. 연결 계정에는 로그 인덱스의 read 권한이 필요합니다.",
+      "typeHelpOpenSearch": "OpenSearch 연결은 연결 확인·인덱스 조회·조사(investigation) 로그 검색과 진단 실행 검증·폐루프 규칙 평가를 지원합니다. 실행 검증과 규칙 평가에는 감사 로그 스트림과 경보 스트림이 각각 하나 이상 필요합니다. 연결 계정에는 로그 인덱스의 read 권한이 필요하며, 탐지 로그 유형을 쓰는 경우 Security Analytics 탐지 결과·탐지기 조회 권한도 필요합니다.",
       "typeChangeCredentials": "연결 종류를 바꾸면 저장된 인증 정보를 쓰지 않습니다. 인증 정보를 다시 입력하세요.",
       "base_url_opensearch": "OpenSearch API 주소 (HTTPS)",
       "urlHelpOpenSearch": "경로·계정·쿼리 없이 OpenSearch REST API의 HTTPS 주소(보통 :9200)를 입력하세요. 주소나 연결 종류를 바꿀 때는 인증 정보를 다시 입력해야 합니다.",
       "indexOpenSearch": "인덱스·패턴",
       "datasetOptional": "데이터셋 (선택)",
-      "streamsHelpOpenSearch": "OpenSearch 인덱스·별칭·데이터 스트림 또는 패턴(예: logs-*)을 1개 이상 등록하세요. 데이터셋을 입력하면 데이터셋 필드 값이 일치하는 문서만 조회합니다. 최대 16개까지 추가할 수 있습니다.",
+      "streamsHelpOpenSearch": "OpenSearch 인덱스·별칭·데이터 스트림 또는 패턴(예: logs-*)을 1개 이상 등록하세요. 데이터셋을 입력하면 데이터셋 필드 값이 일치하는 문서만 조회합니다. 진단 실행 검증에는 감사 로그와 경보 스트림이 모두 필요합니다. 최대 16개까지 추가할 수 있습니다.",
       "streamsRequiredOpenSearch": "로그 스트림을 1개 이상, 16개 이하로 입력하세요.",
       "streamInvalidOpenSearch": "인덱스는 소문자·숫자로 시작하고 소문자·숫자·마침표·밑줄·하이픈·*만 사용할 수 있습니다. 데이터셋은 영문·숫자·밑줄로 시작해야 합니다.",
       "timestamp_field": "시각 필드",
       "sourcetype_field": "데이터셋 필드",
-      "openSearchFieldsHelp": "시각 필드는 date 형식이어야 하며 모든 조회의 기간 기준과 이벤트 시각이 됩니다. 데이터셋 필드는 keyword 형식을 권장합니다 (ECS: event.dataset, data_stream.dataset)."
+      "openSearchFieldsHelp": "시각 필드는 date 형식이어야 하며 모든 조회의 기간 기준과 이벤트 시각이 됩니다. 데이터셋 필드는 keyword 형식을 권장합니다 (ECS: event.dataset, data_stream.dataset). 검증 ID 필드에는 진단 요청의 ARTEX 실행 UUID가, 차단·허용 결과 필드에는 blocked·allowed 값이 기록돼야 진단 실행 검증을 사용할 수 있습니다.",
+      "findingsOptional": "탐지 로그 유형 (선택)",
+      "findingsHelp": "Security Analytics 로그 유형 이름(예: artex_web)을 입력하면 이 스트림은 인덱스를 검색하는 대신 해당 탐지기의 탐지 결과를 경보로 읽습니다. 위 인덱스·패턴과 데이터셋은 탐지된 원본 문서의 범위를 제한합니다. 별칭이 아닌 실제 인덱스 이름이나 패턴을 입력하세요.",
+      "findingsInvalid": "탐지 로그 유형은 소문자·숫자로 시작하고 소문자·숫자·밑줄·하이픈만 2~50자로 입력하세요."
     },
     "execution": {
       "title": "ARTEX 진단 → 증거 기반 방어 검증",
-      "description": "진단을 실행한 뒤 실제 감사·경보 파일을 등록합니다. Splunk 직접 조회도 선택할 수 있습니다.",
+      "description": "진단을 실행한 뒤 실제 감사·경보 파일을 등록합니다. 로그 연결(Splunk·OpenSearch) 직접 조회도 선택할 수 있습니다.",
       "manageSources": "로그 연결 관리",
       "scope": "시작하면 이 취약점의 기존 작업 범위에서 ARTEX 재진단을 수행합니다. 저장한 탐지 규칙을 SIEM에 자동 배포하지 않습니다.",
       "correlationHelpTitle": "로그와 진단을 연결하는 방법",
       "correlationHelp": "진단 에이전트에 X-ARTEX-Verification-ID 헤더와 실행별 검증 ID를 전달합니다. 이 ID는 원래 취약점을 재현하는 요청에만 사용하며, 로그인·세션 준비·정상 대조 요청은 별도로 기록합니다. 대상 서비스의 감사로그와 보안 장비 경보에 이 값을 보존하고, 파일 또는 Splunk의 검증 ID 필드에 매핑하세요. 실제 차단·허용 결과도 구성한 결과 필드에 기록되어야 합니다.",
-      "noSources": "활성화되고 인증이 설정된 Splunk 연결이 필요합니다.",
+      "noSources": "활성화되고 인증이 설정된 로그 연결(Splunk·OpenSearch)이 필요합니다. OpenSearch 연결에는 감사 로그와 경보 스트림이 모두 있어야 합니다.",
       "source": "로그·경보 연결",
       "chooseSource": "연결 선택",
       "baselineChoice": "개선 전 기준 실행 (선택)",
@@ -4060,7 +4063,7 @@
       },
       "verdictBoundary": "ARTEX의 취약점 재현 판정과 로그에 근거한 탐지·차단 판정은 별개입니다.",
       "remediationRecorded": "기록된 개선 조치",
-      "collect": "Splunk 로그·경보 조회",
+      "collect": "연결 로그·경보 조회",
       "collected": "실제 로그·경보 판정을 저장했습니다.",
       "settling": "진단 종료 후 조회할 수 있습니다. 로그 반영을 위해 종료 후 60초 이상 기다리세요. 조회가 불완전하면 미탐지로 확정하지 않습니다.",
       "detectionTitle": "증거 기반 탐지",
@@ -4104,7 +4107,7 @@
       "baseline": "개선 전",
       "current": "개선 후",
       "boardTitle": "ARTEX · 증거 기반 방어 검증",
-      "boardDescription": "실제 진단에 파일 업로드 또는 Splunk 조회 근거를 연결합니다. 파일 판정은 사용자의 전체 수집 확인에 의존합니다. 탐지·차단은 현재 유효한 최신 판정만 집계합니다.",
+      "boardDescription": "실제 진단에 파일 업로드 또는 로그 연결(Splunk·OpenSearch) 조회 근거를 연결합니다. 파일 판정은 사용자의 전체 수집 확인에 의존합니다. 탐지·차단은 현재 유효한 최신 판정만 집계합니다.",
       "metrics": {
         "execution_total": "실행 이력 있음",
         "execution_detected": "탐지 확인",
@@ -4122,10 +4125,10 @@
     "upload": {
       "sourceKind": "1. 검증 근거 연결",
       "fileMode": "파일 업로드",
-      "splunkMode": "Splunk 연결 (선택)",
+      "splunkMode": "로그 연결 (Splunk·OpenSearch, 선택)",
       "fileModeShort": "업로드 파일",
       "fileModeHelp": "계정 연결 없이 시작할 수 있습니다. 진단이 끝나면 보안 장비나 서비스에서 내보낸 실제 감사·경보 파일을 등록하세요.",
-      "splunkModeHelp": "저장된 Splunk 검색 계정으로 감사로그와 경보를 직접 조회합니다.",
+      "splunkModeHelp": "저장된 로그 연결(Splunk·OpenSearch)의 검색 계정으로 감사로그와 경보를 직접 조회합니다.",
       "label": "로그 출처 이름",
       "labelPlaceholder": "예: 웹 방화벽 로그",
       "advancedMapping": "필드 매핑 · 고급 설정",
@@ -4165,7 +4168,7 @@
       "invalidPeriod": "유효한 시작·종료 시각을 입력하세요. 종료는 시작보다 뒤여야 합니다.",
       "futurePeriod": "내보낸 구간의 종료 시각이 아직 지나지 않았습니다. 진단 종료 60초 후 다시 등록하세요.",
       "fileEvidenceBoundary": "사용자가 제공한 파일과 수집 범위 확인에 기반한 판정입니다.",
-      "directEvidenceBoundary": "설정한 Splunk 연결에서 검증 ID로 조회한 근거입니다.",
+      "directEvidenceBoundary": "설정한 로그 연결에서 검증 ID로 조회한 근거입니다.",
       "fileComplete": "파일 범위·완전성 조건 충족",
       "fileIncomplete": "파일 근거 불완전",
       "diagnostics": {
@@ -4189,7 +4192,8 @@
         "invalid_events": "필드·형식 불명",
         "duplicate_events": "중복 제외",
         "truncated": "처리 제한으로 제외"
-      }
+      },
+      "connectionModeShort": "로그 연결"
     }
   },
   "investigation": {
@@ -4660,10 +4664,10 @@
     "openPlan": "방어 계획 확인·설정",
     "source": "로그 근거 방식",
     "file": "로그 파일",
-    "sourceConnection": "Splunk 연결",
+    "sourceConnection": "로그 연결",
     "chooseSource": "사용할 연결 선택",
     "manageSources": "로그 연결 관리",
-    "noSources": "사용 가능한 Splunk 연결이 없습니다. 로그 연결을 등록하거나 파일을 사용하세요.",
+    "noSources": "사용 가능한 로그 연결(Splunk·OpenSearch)이 없습니다. 감사 로그와 경보 스트림이 있는 연결을 등록하거나 파일을 사용하세요.",
     "fileLabel": "로그 출처 이름",
     "fileMapping": "파일 필드 매핑",
     "logScope": "조사 로그 대상·경로 설정",
@@ -4770,7 +4774,7 @@
     "candidateNativeTitle": "후보 규칙에 귀속된 실제 경보",
     "candidateNativeDetected": "후보 규칙 참조가 일치하는 실제 경보 확인",
     "candidateNativeNotAttributed": "후보 규칙으로 귀속할 근거 없음",
-    "candidateNativeHelp": "Splunk에서 직접 수집한 새 실행의 실제 경보에 규칙 ID가 명시되고 SHA-256이 저장된 후보 해시와 일치할 때만 귀속합니다. 파일의 규칙 참조는 업로더 근거이며 독립 귀속으로 판정하지 않습니다. 귀속 근거 없음은 후보 미탐이나 배포 실패를 뜻하지 않습니다."
+    "candidateNativeHelp": "로그 연결에서 직접 수집한 새 실행의 실제 경보에 규칙 ID가 명시되고 SHA-256이 저장된 후보 해시와 일치할 때만 귀속합니다. 파일의 규칙 참조는 업로더 근거이며 독립 귀속으로 판정하지 않습니다. 귀속 근거 없음은 후보 미탐이나 배포 실패를 뜻하지 않습니다."
   },
   "RangeLoop": {
     "tab": "AWS Windows 실습",

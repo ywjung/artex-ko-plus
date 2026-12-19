@@ -41,6 +41,10 @@ type LogStream struct {
 	Kind       string `json:"kind"`
 	Label      string `json:"label,omitempty"`
 	Asset      string `json:"asset,omitempty"`
+	// OpenSearch alert streams only: a Security Analytics log type. The
+	// stream then reads that log type's detector findings as alerts about
+	// documents in Index (and Sourcetype, when set) instead of searching Index.
+	Findings string `json:"findings,omitempty"`
 }
 
 type Config struct {
@@ -164,7 +168,7 @@ func Validate(c Config) (Config, error) {
 		s := &c.Streams[i]
 		s.Label, s.Asset = strings.TrimSpace(s.Label), strings.TrimSpace(s.Asset)
 		if !sourceName.MatchString(s.Index) || !sourceName.MatchString(s.Sourcetype) || (s.Kind != "audit" && s.Kind != "alert") ||
-			!safeStreamDescription(s.Label, 120) || !safeStreamDescription(s.Asset, 256) {
+			s.Findings != "" || !safeStreamDescription(s.Label, 120) || !safeStreamDescription(s.Asset, 256) {
 			return c, fmt.Errorf("%w: 로그 스트림의 인덱스·sourcetype·종류·표시 이름을 확인해 주세요", ErrInvalid)
 		}
 		key := s.Index + "\x00" + s.Sourcetype
@@ -226,6 +230,10 @@ func EffectiveStreams(c Config) []LogStream {
 // legacy index fields into streams must not stale an execution or bump a
 // connection revision merely because the JSON representation changed.
 func EqualConfig(a, b Config) bool {
+	if IsOpenSearch(a) && IsOpenSearch(b) {
+		a.CorrelationField, a.ActionField = openSearchVerificationFields(a)
+		b.CorrelationField, b.ActionField = openSearchVerificationFields(b)
+	}
 	return backendType(a) == backendType(b) && a.BaseURL == b.BaseURL &&
 		a.CorrelationField == b.CorrelationField &&
 		a.ActionField == b.ActionField && a.TLSFingerprint == b.TLSFingerprint &&
@@ -444,9 +452,6 @@ func Fetch(ctx context.Context, c Config, auth Credentials, q Query) (*Evidence,
 	if e != nil {
 		return nil, e
 	}
-	if IsOpenSearch(c) {
-		return nil, ErrUnsupported
-	}
 	if e = ValidateCredentials(auth); e != nil {
 		return nil, e
 	}
@@ -455,6 +460,9 @@ func Fetch(ctx context.Context, c Config, auth Credentials, q Query) (*Evidence,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	if IsOpenSearch(c) {
+		return fetchOpenSearchEvidence(ctx, c, auth, q)
+	}
 	out := &Evidence{Events: []Event{}, Complete: true, Warnings: []string{}, WindowStart: q.Start.UTC(), WindowEnd: q.End.UTC()}
 	seen := make(map[string][32]byte)
 	for _, s := range c.Streams {

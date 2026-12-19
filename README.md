@@ -6,22 +6,16 @@
 
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
-[화면으로 보기](#실제-화면으로-보는-조사-흐름) · [자율헌팅](#defensive-자율헌팅) · [빠른 시작](#빠른-시작) · [사용 설명서](docs/FINDING_DEFENSE_INVESTIGATION_KO.md)
+[빠른 시작](#빠른-시작) · [서버에 설치해 팀이 함께 쓰기](#서버에-설치해-팀이-함께-쓰기) · [화면으로 보기](#실제-화면으로-보는-조사-흐름) · [자율헌팅](#defensive-자율헌팅) · [문서](#사용-범위와-문서)
 
 </div>
 
-AegisLoop는 [ARTEX](https://github.com/Autumn-27/ARTEX)의 [한국어판 artex-ko](https://github.com/jiwoochris/artex-ko)를 기반으로 한 보안 검증 프로젝트입니다. 허가된 자산에서 찾은 취약점을 출발점으로 공격·탐지 시나리오를 설계하고, 실제 실행 로그로 탐지·차단 여부를 검증하며, 과거 로그에서 관련 행동을 조사합니다. 별도의 Defensive 자율헌팅은 입력한 취약점·공격 기법을 조사하고 허용한 Splunk 로그에서 관련 근거를 찾습니다.
+AegisLoop는 [ARTEX](https://github.com/Autumn-27/ARTEX)의 [한국어판 artex-ko](https://github.com/jiwoochris/artex-ko)를 기반으로 한 보안 검증 프로젝트입니다. 허가된 자산에서 찾은 취약점을 출발점으로 공격·탐지 시나리오를 설계하고, 실제 실행 로그로 탐지·차단 여부를 검증하며, 과거 로그에서 관련 행동을 조사합니다. 별도의 Defensive 자율헌팅은 입력한 취약점·공격 기법을 조사하고 허용한 Splunk·OpenSearch 로그에서 관련 근거를 찾습니다.
 
 ## 전체 기능 한눈에 보기
 
-**시스템 → LLM → 새 프로필**에서 모델 연결을 직접 선택할 수 있습니다. 화면에서 제공하는 형식은 **Anthropic**, **OpenAI (Chat Completions)**, **OpenAI (Responses API)**, **Ollama**, **Amazon Bedrock Converse**, **OrcaRouter Cyber Inference**입니다. 프로필마다 모델 ID와 연결 주소를 지정할 수 있으며, 여러 프로필을 저장해 작업의 **LLM 설정 체인**에서 선택할 수도 있습니다.  
-  
-선택 가능 모델
--  Antropic
--  OpenAI
--  Ollama 로컬 모델
--  AWS Bedrock 모델
--  OrcaRouter Cyber Inference (API 기준 주소 `https://api.orcarouter.ai/v1`, 모델 목록 자동 조회)
+허가된 자산에서 시작하는 흐름과 공개 위협 동향에서 시작하는 흐름, 두 가지가 있습니다. AI 기능은 **시스템 → LLM**에 등록한 모델을 씁니다([모델 선택](#모델-선택과-출력-언어)).
+
 ```mermaid
 flowchart TB
     scope["허가된 자산·범위"] --> offensive["Offensive<br/>탐색·취약점 진단"]
@@ -33,21 +27,23 @@ flowchart TB
 
     feeds["CISA KEV·보안 RSS<br/>자동 수집"] --> reports["위협 동향 리포트<br/>자산 제품명 단서"]
     reports --> review["담당자 검토<br/>허용 로그 범위 확인"]
-    review --> hunt["자율헌팅<br/>리서치·시나리오·Splunk·근거 판정"]
+    review --> hunt["자율헌팅<br/>리서치·시나리오·로그 헌팅·근거 판정"]
     finding -. "취약점 직접 입력" .-> review
 ```
 
 ## 모델 선택과 출력 언어
 
-**시스템 → LLM → 새 프로필**에서 모델 연결을 직접 선택할 수 있습니다. 화면에서 제공하는 형식은 **Anthropic**, **OpenAI (Chat Completions)**, **OpenAI (Responses API)**, **Ollama (로컬)**, **Ollama (원격 서버)**, **Amazon Bedrock Converse**입니다. 프로필마다 모델 ID와 연결 주소를 지정할 수 있으며, 여러 프로필을 저장해 작업의 **LLM 설정 체인**에서 선택할 수도 있습니다.
+**시스템 → LLM → 새 프로필**에서 모델 연결을 직접 선택할 수 있습니다. 화면에서 제공하는 형식은 **Anthropic**, **OpenAI (Chat Completions)**, **OpenAI (Responses API)**, **Ollama (로컬)**, **Ollama (원격 서버)**, **Amazon Bedrock (Converse · 범용)**, **OrcaRouter Cyber Inference**입니다. 프로필마다 모델 ID와 연결 주소를 지정할 수 있으며, 여러 프로필을 저장해 작업의 **LLM 설정 체인**에서 선택할 수도 있습니다.
 
 ![새 프로필의 LLM 제공자 선택 목록](docs/guide-images/llm-model-selection-20261026.jpg)
 
-아래는 로컬 환경에 **이미 저장된** Ollama와 Amazon Bedrock Converse 프로필의 화면입니다. 두 프로필 모두 캡처 시점에 `정상`으로 표시됐으며, 인증 정보는 이미지에 포함하지 않았습니다.
+위 그림은 **Ollama (원격 서버)**와 **OrcaRouter Cyber Inference**가 추가되기 전에 찍은 것이라 목록에 두 형식이 보이지 않습니다.
+
+아래는 로컬 환경에 **이미 저장된** Ollama와 Amazon Bedrock 프로필의 화면입니다. 두 프로필 모두 캡처 시점에 `정상`으로 표시됐으며, 인증 정보는 이미지에 포함하지 않았습니다.
 
 ![저장된 Ollama·Bedrock 프로필 상태](docs/guide-images/llm-ollama-bedrock-status-20261026.jpg)
 
-1. Bedrock은 **Amazon Bedrock Converse**를 선택하고 해당 리전의 Runtime URL(예: `https://bedrock-runtime.ap-northeast-2.amazonaws.com`), 계정에서 사용할 수 있는 모델 ID 또는 추론 프로필 ID/ARN, **Amazon Bedrock API 키**를 입력합니다. 모델 목록은 자동 조회하지 않습니다. 모델의 직접 호출이 on-demand를 지원하지 않으면 AWS가 요구하는 추론 프로필 ID/ARN을 사용해야 합니다. 특정 모델 계열로 고정되지 않으며, 실제 Converse 지원 여부와 호출 권한은 연결 테스트에서 확인합니다.
+1. Bedrock은 **Amazon Bedrock (Converse · 범용)**을 선택하고 해당 리전의 Runtime URL(예: `https://bedrock-runtime.ap-northeast-2.amazonaws.com`), 계정에서 사용할 수 있는 모델 ID 또는 추론 프로필 ID/ARN, **Amazon Bedrock API 키**를 입력합니다. 모델 목록은 자동 조회하지 않습니다. 모델의 직접 호출이 on-demand를 지원하지 않으면 AWS가 요구하는 추론 프로필 ID/ARN을 사용해야 합니다. 특정 모델 계열로 고정되지 않으며, 실제 Converse 지원 여부와 호출 권한은 연결 테스트에서 확인합니다.
 2. 허가된 보안 검증 작업을 [OrcaRouter](https://www.orcarouter.ai)로 라우팅하려면 **OrcaRouter Cyber Inference**를 선택합니다. 연결 주소는 `https://api.orcarouter.ai/v1`, 인증은 `sk-orca-…` API 키이며, **모델**은 고정 목록이 아니라 해당 주소의 실시간 카탈로그에서 채워집니다. 기본값은 `orcarouter/auto`, 보안 팀 권장 모델은 `orcacyber-ultra-1.0`·`orcacyber-zero-1.5`입니다. 자세한 내용은 [OrcaRouter 프로필 안내](docs/ORCAROUTER_PROVIDER_KO.md)를 참고하세요.
 3. 별도 PC의 모델 서버는 **Ollama (원격 서버)**를 선택하고 서버 URL·인증 방식·동시 요청 수·대기 및 응답 제한을 지정합니다. **서버 상태 확인**은 모델 목록과 로드 상태만 조회하고, **응답 테스트**는 실제 모델을 호출합니다.
 4. **연결 테스트**로 실제 응답을 확인한 다음 저장하고, 전역에서 사용할 프로필은 **활성으로 설정**합니다. 작업에 LLM 설정 체인을 지정했다면 그 작업의 선택을 별도로 확인합니다.
@@ -114,9 +110,9 @@ Offensive의 ARTEX 작업이 기록한 취약점에서 대상 자산, 경로, �
 
 ### 2. 방어 검증
 
-**AI 시나리오 생성**은 취약점 근거로 공격 흐름과 구간별 탐지 설계를 만듭니다. 이 단계에는 Splunk 연결이 필요하지 않습니다. 각 구간에서 장비 후보, 필요한 로그·필드, 탐지 조건과 Splunk SPL **초안**을 검토한 뒤 필요한 내용을 방어 계획에 복사해 저장합니다. 장비가 실제 배치됐는지, 로그가 연동됐는지는 실제 환경에서 확인해야 합니다.
+**AI 시나리오 생성**은 취약점 근거로 공격 흐름과 구간별 탐지 설계를 만듭니다. 이 단계에는 로그 연결이 필요하지 않습니다. 각 구간에서 장비 후보, 필요한 로그·필드, 탐지 조건과 Splunk SPL **초안**을 검토한 뒤 필요한 내용을 방어 계획에 복사해 저장합니다. 장비가 실제 배치됐는지, 로그가 연동됐는지는 실제 환경에서 확인해야 합니다.
 
-다음으로 허가된 범위에서 ARTEX 재검증을 실행하고, 해당 실행의 감사·경보 로그를 파일 또는 Splunk로 연결합니다. 화면은 **취약점 재현**, **증거 기반 탐지**, **로그로 확인한 차단**을 각각 표시합니다. SPL 초안은 자동으로 실행하거나 SIEM 정책으로 배포하지 않습니다.
+다음으로 허가된 범위에서 ARTEX 재검증을 실행하고, 해당 실행의 감사·경보 로그를 파일 또는 저장된 로그 연결(Splunk·OpenSearch)로 연결합니다. 화면은 **취약점 재현**, **증거 기반 탐지**, **로그로 확인한 차단**을 각각 표시합니다. SPL 초안은 자동으로 실행하거나 SIEM 정책으로 배포하지 않습니다.
 
 ![취약점 #10의 재현과 로그 기반 탐지·차단 판단 불가](docs/guide-images/defense-finding-10-20261026.jpg)
 
@@ -124,7 +120,7 @@ Offensive의 ARTEX 작업이 기록한 취약점에서 대상 자산, 경로, �
 
 ### 3. 침해 조사
 
-**로그 근거 준비 → AI 조사 → 결과 확인** 순서로 진행합니다. 먼저 파일을 등록하거나 저장된 Splunk 연결에서 대상·기간·경로와 인덱스 범위를 지정해 과거 로그를 조회합니다. 준비된 근거를 확인한 뒤 AI 조사를 명시적으로 시작합니다. 결과의 관측, 추정, 미확인 항목을 나눠 읽고 인용 표시에서 원본 이벤트를 대조합니다.
+**로그 근거 준비 → AI 조사 → 결과 확인** 순서로 진행합니다. 먼저 파일을 등록하거나 저장된 로그 연결(Splunk·OpenSearch)에서 대상·기간·경로와 인덱스 범위를 지정해 과거 로그를 조회합니다. 준비된 근거를 확인한 뒤 AI 조사를 명시적으로 시작합니다. 결과의 관측, 추정, 미확인 항목을 나눠 읽고 인용 표시에서 원본 이벤트를 대조합니다.
 
 ![취약점 #10의 과거 로그 조사에서 추가 로그 필요 판정](docs/guide-images/investigation-finding-10-20261026.jpg)
 
@@ -132,27 +128,27 @@ Offensive의 ARTEX 작업이 기록한 취약점에서 대상 자산, 경로, �
 
 ## Defensive 자율헌팅
 
-**Defensive → 자율헌팅**에서 취약점 이름·CVE·공격 기법을 입력하고, 검색 권한이 있는 로그 연결(Splunk 또는 OpenSearch)과 조사할 로그 유형, 대상 자산, 과거 시간 범위를 지정합니다. 실행 전 조회 범위를 확인하면 네 엔진이 **리서치 → 공격·탐지 시나리오 → Splunk 자율헌팅 → 근거 판정** 순서로 진행합니다. 상단 엔진 상태를 누르면 해당 결과 탭으로 이동할 수 있고, 실행 이력에서 결과를 다시 보거나 중지·내보내기할 수 있습니다.
+**Defensive → 자율헌팅**에서 취약점 이름·CVE·공격 기법을 입력하고, 검색 권한이 있는 로그 연결(Splunk 또는 OpenSearch)과 조사할 로그 유형, 대상 자산, 과거 시간 범위를 지정합니다. 실행 전 조회 범위를 확인하면 네 엔진이 **리서치 → 공격·탐지 시나리오 → 로그 헌팅 → 근거 판정** 순서로 진행합니다. 상단 엔진 상태를 누르면 해당 결과 탭으로 이동할 수 있고, 실행 이력에서 결과를 다시 보거나 중지·내보내기할 수 있습니다.
 
-자율헌팅은 취약점 상세의 **AI 시나리오 생성** 및 위 **취약점 → 방어 검증 → 침해 조사** 흐름과 별도입니다. Splunk 조회는 지정한 연결·로그 유형·자산·기간 안에서 읽기 전용으로 실행합니다.
+자율헌팅은 취약점 상세의 **AI 시나리오 생성** 및 위 **취약점 → 방어 검증 → 침해 조사** 흐름과 별도입니다. 로그 조회는 지정한 연결·로그 유형·자산·기간 안에서 읽기 전용으로 실행합니다.
 
 ### 자동 위협 동향에서 헌팅 시작
 
 로그인 후 **Defensive → 자율헌팅 → 위협 동향**에서 CISA KEV와 보안뉴스·데일리시큐·BleepingComputer·The Hacker News의 공개 피드를 바탕으로 만든 리포트를 볼 수 있습니다. 서버가 15분마다 수집하며, 화면에서 검색과 **KEV / CVE 보도 / 보안 동향** 필터로 후보를 좁힐 수 있습니다. 리포트를 선택하면 요약, 헌팅 검토 이유, 원문 출처와 등록 자산의 제품명 일치 단서를 확인할 수 있습니다. 제품명 일치는 영향 버전·설정이나 실제 취약 상태를 확정하지 않습니다.
 
-**이 리포트로 헌팅 설정**을 누르면 조사 주제와 공개 참고 URL이 채워집니다. 자산 단서가 있으면 해당 자산을 대상 입력에 사용할 수 있습니다. 담당자가 **헌팅 작업**에서 Splunk 연결·로그 유형·대상·기간을 검토하고 읽기 전용 조회 범위를 확인한 뒤 실행합니다. 동향 수집만으로 Splunk 조회나 헌팅이 자동 시작되지는 않습니다.
+**이 리포트로 헌팅 설정**을 누르면 조사 주제와 공개 참고 URL이 채워집니다. 자산 단서가 있으면 해당 자산을 대상 입력에 사용할 수 있습니다. 담당자가 **헌팅 작업**에서 로그 연결·로그 유형·대상·기간을 검토하고 읽기 전용 조회 범위를 확인한 뒤 실행합니다. 동향 수집만으로 로그 조회나 헌팅이 자동 시작되지는 않습니다.
 
 ![자동 수집된 위협 동향을 목록과 상세에서 검토하는 자율헌팅 화면](docs/guide-images/autonomous-hunting-trends-20261219.jpg)
 
 ### 자율헌팅 엔진
 
-Offensive의 Planner·Worker 실행기와 독립된 네 단계입니다. 공개 자료의 주장, AI가 만든 가설, Splunk 원본 이벤트, 최종 판정을 각각 구분해 저장합니다.
+Offensive의 Planner·Worker 실행기와 독립된 네 단계입니다. 공개 자료의 주장, AI가 만든 가설, 로그의 원본 이벤트, 최종 판정을 각각 구분해 저장합니다.
 
 ```mermaid
 flowchart LR
     I["취약점·기법 + 허용 로그 범위"] --> R["Research: 공개 원문 확인"]
     R --> S["Scenario: 공격 가설·탐지 질문"]
-    S --> H["Hunting: Splunk 읽기 전용 조회"]
+    S --> H["Hunting: 연결 로그 읽기 전용 조회"]
     H --> V["Verification: 원문·범위·필드 검증"]
     R --> D[("출처·실행 이력")]
     S --> D
@@ -164,7 +160,7 @@ flowchart LR
 |---|---|---|
 | Research | 공개 원문을 가져와 관련성과 출처·발췌 해시 확인 | 출처에 연결된 조사 주장 |
 | Scenario | 출처를 바탕으로 최대 4개의 공격 가설과 탐지 질문 설계 | 필수 필드·정상 대안·판정 기준 |
-| Hunting | 허용한 Splunk 연결·자산·기간·로그 유형에서 조사 | 조회 범위·원본 이벤트·근거 참조 |
+| Hunting | 허용한 로그 연결(Splunk·OpenSearch)·자산·기간·로그 유형에서 조사 | 조회 범위·원본 이벤트·근거 참조 |
 | Verification | 원본 참조·허용 범위·필수 필드를 검증하고 정상 대안을 함께 표시 | 관측·미관측·자료 부족 및 남은 확인 사항 |
 
 #### 실제 php2shell 조사 증적
@@ -183,36 +179,43 @@ flowchart LR
 |---|---|---|
 | ARTEX 취약점 진단 | 허가된 자산을 작업 범위로 지정하고 Planner·Worker가 조사 | 원본 요청·응답과 재현 근거를 확인 |
 | 공격·탐지 시나리오 | 취약점 근거에서 AI가 단계별 공격 흐름, 장비·로그 후보, SPL 초안 생성 | 장비 배치와 로그 연동은 별도 확인 |
-| 방어 검증 | ARTEX 재검증과 같은 실행의 감사·경보 파일 또는 Splunk 로그를 연결 | 재현·탐지·차단을 독립적으로 판정 |
+| 방어 검증 | ARTEX 재검증과 같은 실행의 감사·경보 파일 또는 Splunk·OpenSearch 로그를 연결 | 재현·탐지·차단을 독립적으로 판정 |
 | 침해 조사 | 지정한 자산·기간·경로의 로그를 준비하고 AI 조사 실행 | 관측·추정·자료 부족을 구분하고 원문 확인 |
-| Defensive 자율헌팅 | 취약점·공격 기법과 허용한 Splunk 조회 범위에서 리서치·설계·조사·판정 | 단계별 근거 참조와 자료 부족 사유를 검토 |
+| Defensive 자율헌팅 | 취약점·공격 기법과 허용한 로그 조회 범위에서 리서치·설계·조사·판정 | 단계별 근거 참조와 자료 부족 사유를 검토 |
+| 로그 연결 | Splunk·OpenSearch를 로그 근거의 출처로 등록하고 스트림별 인덱스와 필드를 지정 | **연결 테스트**와 **스트림 확인**이 모두 성공하는지 확인 |
 | Closed-loop 평가 | 기준 실행과 개선 후 재실행의 로그·규칙 결과 비교 | 후보 규칙의 일치와 실제 SIEM 경보를 구분 |
 
-취약점 상세의 방어 검증·침해 조사는 Splunk 없이 파일 업로드로 시작할 수 있습니다. **자율헌팅은 활성화된 Splunk 연결과 LLM 설정이 필요합니다.** Splunk 연결의 인덱스와 `sourcetype`은 조사 범위에 맞게 설정합니다. 시나리오 생성, ARTEX 진단, AI 조사와 자율헌팅은 설정한 모델을 호출하므로 비용과 실행 한도가 발생할 수 있습니다.
+취약점 상세의 방어 검증·침해 조사는 로그 연결 없이 파일 업로드로 시작할 수 있습니다. **자율헌팅은 로그 연결(Splunk 또는 OpenSearch)과 LLM 설정이 필요합니다.** 연결의 인덱스와 로그 유형(Splunk는 `sourcetype`)은 조사 범위에 맞게 설정합니다. 시나리오 생성, ARTEX 진단, AI 조사와 자율헌팅은 설정한 모델을 호출하므로 비용과 실행 한도가 발생할 수 있습니다.
 
 ## 빠른 시작
 
-Docker Desktop 또는 Docker Engine과 Docker Compose v2가 필요합니다. 소스 폴더에서 다음 명령을 실행합니다. 최초 실행에는 컨테이너 이미지와 의존성 다운로드를 위한 인터넷 연결이 필요합니다.
+Docker Desktop 또는 Docker Engine과 Docker Compose v2가 필요합니다. 최초 실행에는 컨테이너 이미지와 의존성을 받기 위한 인터넷 연결이 필요합니다.
 
 ```sh
+git clone https://github.com/ywjung/artex-ko-plus.git
+cd artex-ko-plus
 ./scripts/local-start.sh
 ```
 
-1. [http://localhost:8787/setup/](http://localhost:8787/setup/)에서 관리자 계정을 만듭니다.
+1. [http://localhost:8787/setup/](http://localhost:8787/setup/)에서 관리자 계정(`ARTEX`)의 비밀번호를 정합니다. 8자 이상이어야 합니다.
 2. AI 기능을 사용할 경우 **시스템 → LLM**에 본인의 모델 연결을 설정합니다.
-3. 본인이 소유하거나 점검을 허가받은 자산을 등록합니다. 로그를 Splunk에서 읽으려면 **Defensive → 로그 연결**을 별도로 설정합니다.
-4. 자율헌팅을 사용할 경우 [실행 가이드](docs/AUTONOMOUS_HUNTING_KO.md)에 따라 Splunk 연결과 조사 범위를 확인한 뒤 **Defensive → 자율헌팅**에서 시작합니다.
+3. 본인이 소유하거나 점검을 허가받은 자산을 등록합니다. 로그를 Splunk나 OpenSearch에서 읽으려면 **Defensive → 로그 연결**을 별도로 설정합니다.
+4. 자율헌팅을 사용할 경우 [실행 가이드](docs/AUTONOMOUS_HUNTING_KO.md)에 따라 로그 연결과 조사 범위를 확인한 뒤 **Defensive → 자율헌팅**에서 시작합니다.
 
-깨끗한 설치의 기본 구성은 **AegisLoop 앱과 PostgreSQL**입니다. VulnBank, Juice Shop, Splunk와 같은 실습 대상·로그 시스템은 별도로 준비합니다. 앱과 기록 프록시의 기본 포트는 각각 `127.0.0.1:8787`, `127.0.0.1:8788`입니다. 로컬 DB 비밀번호와 로그인 서명 키는 실행 스크립트가 생성하며 배포 소스에 포함되지 않습니다.
+깨끗한 설치의 기본 구성은 **AegisLoop 앱과 PostgreSQL**입니다. 로컬 DB 비밀번호와 로그인 서명 키는 실행 스크립트가 만들어 `.env.local`과 `.local-runtime/`에 두며 배포 소스에 포함되지 않습니다.
 
-기본 주소는 앱이 실행되는 기기에서만 열립니다. 서버에 설치해 두고 다른 PC에서 접속하려면 `./scripts/remote-access-start.sh`로 원격 접속 포워더를 켜고(앱과 같은 `artex-local` 스택의 컨테이너로 뜹니다) **시스템 → 접속 허용 IP**에 접속할 기기의 주소를 등록합니다. 등록한 주소만 `https://<서버 IP>:8790/`으로 접속할 수 있습니다. 인증서는 이 기기에서 직접 만든 것이라 브라우저가 처음 한 번 경고하며, 포워더가 출력한 지문과 같은지 확인하고 계속합니다. 로그인을 연속으로 틀리면 그 주소의 로그인을 잠시 막습니다. PC별 허용은 Linux 서버의 Docker Engine에서 동작합니다. Docker Desktop은 컨테이너에 실제 접속 주소를 넘기지 않으므로, 그런 기기에서 PC별로 막으려면 `ARTEX_REMOTE_MODE=host`로 포워더를 호스트에서 실행합니다. 자세한 내용은 [화면 안내의 접속 허용 IP](docs/SCREEN_GUIDE_KO.md#접속-허용-ip)를 보세요.
+| 포트 | 열리는 범위 | 용도 |
+|---|---|---|
+| `8787` | 앱이 실행되는 기기(`127.0.0.1`) | 화면과 API |
+| `8788` | 앱이 실행되는 기기(`127.0.0.1`) | 요청을 기록하는 프록시 |
+| `8790` | 다른 기기(포워더를 켰을 때만) | 원격 접속(HTTPS). 허용 목록에 등록한 주소만 통과 |
 
 ```sh
 # 변경된 소스를 빌드해 다시 실행
 ./scripts/local-start.sh
 
-# 앱을 중지하고 저장된 데이터는 유지
-docker compose --env-file .env.local -f docker-compose.local.yml stop
+# 앱을 중지하고 저장된 데이터는 유지 (원격 접속 포워더도 함께 멈춘다)
+docker compose --env-file .env.local -f docker-compose.local.yml --profile remote-access stop
 
 # 별도 임시 DB와 모의 모델·Splunk를 이용한 통합 테스트
 ./scripts/local-test.sh
@@ -220,17 +223,57 @@ docker compose --env-file .env.local -f docker-compose.local.yml stop
 
 루트의 `docker-compose.yml`과 `install.sh`는 기반 프로젝트의 설치 경로입니다. 이 확장의 로컬 실행 명령은 `./scripts/local-start.sh`입니다.
 
+### 서버에 설치해 팀이 함께 쓰기
+
+기본 주소(`http://127.0.0.1:8787/`)는 앱이 실행되는 기기에서만 열립니다. 서버에 설치해 두고 다른 PC에서 접속하려면 원격 접속 포워더를 켜고, 접속할 PC의 주소를 허용 목록에 등록합니다. 서버에는 Docker 외에 `openssl`이 있어야 합니다(인증서를 만드는 데 씁니다).
+
+1. 서버에서 포워더를 켭니다. 앱과 같은 `artex-local` 스택의 컨테이너로 뜨고, 한 번 켜 두면 서버를 다시 켜거나 `local-start.sh`로 스택을 다시 띄울 때 함께 올라옵니다.
+
+   ```sh
+   ./scripts/remote-access-start.sh
+   ```
+
+2. 서버의 기본 주소로 들어가 **시스템 → 접속 허용 IP**에서 접속할 PC의 주소를 등록합니다. 목록에 없는 주소에는 화면도 API도 내주지 않습니다. 화면이 없는 서버라면 내 PC에서 `ssh -L 8787:127.0.0.1:8787 <계정>@<서버 주소>`로 연결해 둔 채 내 PC의 브라우저에서 `http://127.0.0.1:8787/`을 엽니다. 처음 설치한 뒤의 계정 설정(`/setup/`)도 같은 방법으로 합니다.
+3. 등록한 PC에서 `https://<서버 주소>:8790/`으로 접속합니다. 인증서는 서버에서 직접 만든 것이라 브라우저가 처음 한 번 경고합니다. 포워더가 출력한 지문과 같은지 확인하고 계속합니다.
+
+| 하려는 일 | 방법 |
+|---|---|
+| 서버 이름이나 고정 주소를 인증서에 넣기 | `ARTEX_REMOTE_HOSTNAMES=aegis.corp.example ./scripts/remote-access-start.sh`. 인증서가 이미 있으면 `ARTEX_REMOTE_RENEW_CERT=1`을 함께 줍니다 |
+| 사내 인증 기관에서 받은 인증서 쓰기 | `.local-runtime/remote-access-tls/`에 `cert.pem`과 `key.pem`으로 둡니다 |
+| 접속 포트 바꾸기 | `ARTEX_REMOTE_PORT=9443 ./scripts/remote-access-start.sh` |
+| 포워더 끄기 | `./scripts/remote-access-stop.sh`. 허용 목록과 인증서는 남습니다 |
+
+- **PC별 허용은 Linux 서버의 Docker Engine에서 동작합니다.** Docker Desktop(macOS·Windows)과 rootless Docker는 컨테이너에 실제 접속 주소를 넘기지 않아 모든 원격 접속이 내부 주소 하나로 보입니다. 그런 기기에서 PC별로 막으려면 `ARTEX_REMOTE_MODE=host ./scripts/remote-access-start.sh`로 포워더를 호스트에서 실행합니다.
+- 서버의 방화벽에서는 접속 포트(기본 `8790`)만 엽니다.
+- 계정은 하나(`ARTEX`)를 함께 씁니다. 로그인을 연속으로 틀리면 그 주소의 로그인을 잠시 막습니다. 비밀번호를 바꾸면 다른 기기의 로그인이 모두 끊기며, 사용자 메뉴의 **모든 기기에서 로그아웃**으로도 끊을 수 있습니다.
+
+자세한 내용은 [화면 안내의 접속 허용 IP](docs/SCREEN_GUIDE_KO.md#접속-허용-ip)를 보세요.
+
+### 실습 환경(선택)
+
+VulnBank, Juice Shop, Splunk, OpenSearch 같은 실습 대상과 로그 시스템은 기본 구성에 들어 있지 않습니다. 필요하면 앱이 실행 중인 상태에서 아래 스크립트로 띄웁니다. 모두 여러 번 실행해도 안전합니다.
+
+| 스크립트 | 띄우는 것 |
+|---|---|
+| `./scripts/practice-start.sh` | 실습 대상 OWASP Juice Shop. 앱에서는 `http://juice-shop:3000`, 브라우저에서는 `http://localhost:3000/` |
+| `./scripts/practice-logs-start.sh` | 실습 대상 앞의 감사 프록시(`http://localhost:8791/`). 요청을 기록해 방어 검증의 로그 근거로 씁니다 |
+| `./scripts/practice-opensearch-start.sh` | OpenSearch와 OpenSearch Dashboards(`http://127.0.0.1:5602`), 샘플 로그와 탐지 규칙. 처음 한 번 받는 이미지가 합쳐 약 4.6 GB입니다 |
+
+구성 값과 연결 등록 방법은 [OpenSearch 로그 연결 실습](docs/OPENSEARCH_PRACTICE_KO.md)에 있습니다.
+
 ## 시스템 아키텍처
 
-Next.js 화면은 Go 서버에서 제공하며, 작업·취약점·방어 계획·조사 이력은 PostgreSQL에 저장합니다. ARTEX Planner·Worker는 허가된 작업 범위에서 진단을 수행합니다. Defensive는 저장된 취약점 근거와 실행 로그를 연결하고, 파일 또는 읽기 전용 Splunk 조회로 조사 근거를 준비합니다.
+Next.js 화면은 Go 서버에서 제공하며, 작업·취약점·방어 계획·조사 이력은 PostgreSQL에 저장합니다. ARTEX Planner·Worker는 허가된 작업 범위에서 진단을 수행합니다. Defensive는 저장된 취약점 근거와 실행 로그를 연결하고, 파일 또는 읽기 전용 Splunk·OpenSearch 조회로 조사 근거를 준비합니다. 다른 PC의 접속은 원격 접속 포워더가 HTTPS로 받아 접속 주소와 함께 서버에 넘기고, 서버가 허용 목록으로 걸러 냅니다.
 
 ```mermaid
 flowchart LR
     UI["Next.js 웹 화면"] --> API["Go 서버"]
+    PC["다른 PC의 브라우저"] --> FWD["원격 접속 포워더<br/>HTTPS · 8790"]
+    FWD -- "허용 목록 확인" --> API
     API --> DB[(PostgreSQL)]
     API --> AG["ARTEX Planner · Worker"]
     AG --> TARGET["허가된 진단 대상"]
-    API --> LOG["로그 파일 · Splunk 조회"]
+    API --> LOG["로그 파일 · Splunk·OpenSearch 조회"]
     API --> LLM["사용자가 설정한 LLM"]
 ```
 
@@ -241,14 +284,17 @@ flowchart LR
 진단과 재검증은 본인이 소유하거나 명시적으로 허가받은 대상에만 실행하세요. 대상, 기간, 경로와 실행 자원 한도를 점검한 후 시작하고, 로그에 포함된 개인정보와 자격 증명을 신중히 취급하세요. 운영 환경의 탐지 규칙이나 차단 정책은 이 앱이 자동 배포하지 않습니다.
 
 - [화면별 사용 안내](docs/SCREEN_GUIDE_KO.md): 모든 화면의 구성과 사용 순서를 사이드바 순서대로 설명.
-- [자율헌팅 실행 가이드](docs/AUTONOMOUS_HUNTING_KO.md): 취약점 입력부터 Splunk 조회·근거 판정까지의 절차.
-- [취약점 → 방어 검증 → 침해 조사 사용 설명서](docs/FINDING_DEFENSE_INVESTIGATION_KO.md): 화면 순서, Splunk 근거 준비, 결과 판독과 캡처.
+- [Offensive 진단 가이드](docs/OFFENSIVE_DIAGNOSIS_KO.md): 작업 입력 예시, 실행 중 확인할 항목, 결과 판독 기준.
+- [취약점 → 방어 검증 → 침해 조사 사용 설명서](docs/FINDING_DEFENSE_INVESTIGATION_KO.md): 화면 순서, 로그 근거 준비, 결과 판독과 캡처.
+- [자율헌팅 실행 가이드](docs/AUTONOMOUS_HUNTING_KO.md): 취약점 입력부터 로그 조회·근거 판정까지의 절차.
 - [OpenSearch SIEM 사용 가이드](docs/OPENSEARCH_SIEM_GUIDE_KO.md): 연결 등록부터 대시보드 모니터링, 탐지 결과 확인, 침해 조사, 방어 검증, 규칙 개선까지 업무 흐름도와 화면 그림으로 설명.
 - [OpenSearch 로그 연결 실습](docs/OPENSEARCH_PRACTICE_KO.md): 로컬 OpenSearch 컨테이너로 로그 연결·조사 검색, 탐지 규칙·탐지 결과·진단 실행 검증(SIEM), SIEM 대시보드 시험.
+- [OrcaRouter 프로필 안내](docs/ORCAROUTER_PROVIDER_KO.md): OrcaRouter Cyber Inference 연결과 모델 선택.
 - [자율 AI 공격 방어·탐지 가이드](docs/defense-ko.md): 방어자 관점의 관측 지점과 탐지 자료.
 - [Defense & Detection Guide](docs/defense-en.md): 영문 방어·탐지 자료.
+- [배포 검증 증적](docs/RELEASE_EVIDENCE_KO.md): 공개 소스의 빌드·테스트·비밀값 제외 확인 범위.
 
-위 한국어 가이드는 앱에서도 읽을 수 있습니다. 사이드바 **공통 도구 → 도움말**에서 문서를 고르거나, 로그 연결·방어 검증·침해 조사·자율헌팅 화면의 **도움말** 버튼으로 해당 단계를 바로 엽니다. 상단 막대의 도움말 아이콘은 지금 보고 있는 화면의 설명을 엽니다. 앱에 싣는 문서 목록은 `web/src/data/help-docs.json`이며, 빌드할 때 `docs/`의 원문과 그림을 복사합니다.
+배포 검증 증적을 뺀 한국어 가이드는 앱에서도 읽을 수 있습니다. 사이드바 **공통 도구 → 도움말**에서 문서를 고르거나, 로그 연결·방어 검증·침해 조사·자율헌팅 화면의 **도움말** 버튼으로 해당 단계를 바로 엽니다. 상단 막대의 도움말 아이콘은 지금 보고 있는 화면의 설명을 엽니다. 앱에 싣는 문서 목록은 `web/src/data/help-docs.json`이며, 빌드할 때 `docs/`의 원문과 그림을 복사합니다.
 
 ## 라이선스와 면책
 

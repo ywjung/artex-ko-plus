@@ -3,7 +3,7 @@ import type { HuntingRun } from "@/lib/hunting-api";
 export const HUNTING_PHASES = [
   { id: "research", label: "리서치", description: "공개 자료와 출처 조사" },
   { id: "design", label: "시나리오", description: "공격 가설·탐지 질문 설계" },
-  { id: "investigation", label: "Splunk 헌팅", description: "허용 로그의 자율 조사" },
+  { id: "investigation", label: "로그 헌팅", description: "허용 로그의 자율 조사" },
   { id: "verification", label: "근거 판정", description: "원문 검증과 남은 확인" },
 ] as const;
 

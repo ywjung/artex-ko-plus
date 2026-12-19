@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import { ArrowUpIcon, PlayIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { useTranslations } from "next-intl";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +15,7 @@ import type { HuntingTrendCollection, HuntingTrendInventory, HuntingTrendReport 
 
 type PriorityFilter = "all" | HuntingTrendReport["priority"];
 
-const PRIORITY_LABELS = { high: "KEV", medium: "CVE 보도", review: "보안 동향" } as const;
+const PRIORITY_LABEL_KEYS = { high: "priority.high", medium: "priority.medium", review: "priority.review" } as const;
 
 interface HuntingTrendExplorerProps {
   reports: HuntingTrendReport[];
@@ -37,6 +38,7 @@ export function HuntingTrendExplorer({
   onCollect,
   onHunt,
 }: HuntingTrendExplorerProps) {
+  const t = useTranslations("hunting.trend");
   const [query, setQuery] = React.useState("");
   const [priority, setPriority] = React.useState<PriorityFilter>("all");
   const [selectedKey, setSelectedKey] = React.useState("");
@@ -77,35 +79,39 @@ export function HuntingTrendExplorer({
     <Card className="gap-0 py-0">
       <CardHeader className="flex flex-row items-start justify-between gap-3 py-4">
         <div className="space-y-1">
-          <CardTitle className="text-base">자동 위협 동향 리포트</CardTitle>
-          <CardDescription>
-            공개 피드와 CISA KEV를 15분마다 수집합니다. 리포트를 검토하고 헌팅 범위를 선택하세요.
-          </CardDescription>
+          <CardTitle className="text-base">{t("title")}</CardTitle>
+          <CardDescription>{t("description")}</CardDescription>
         </div>
         <Button variant="outline" size="sm" onClick={onCollect} disabled={starting || collection?.busy}>
-          {starting || collection?.busy ? <Spinner /> : <RefreshCwIcon />}지금 수집
+          {starting || collection?.busy ? <Spinner /> : <RefreshCwIcon />}
+          {t("collectNow")}
         </Button>
       </CardHeader>
       <CardContent className="space-y-3 pb-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground text-xs">
           <span>
-            리포트 <strong className="text-foreground">{reports.length}건</strong>
+            {t.rich("reportCount", {
+              count: reports.length,
+              b: (chunks) => <strong className="text-foreground">{chunks}</strong>,
+            })}
           </span>
           {collection?.last_success ? (
-            <span>최근 수집 {new Date(collection.last_success).toLocaleString()}</span>
+            <span>{t("lastCollected", { time: new Date(collection.last_success).toLocaleString() })}</span>
           ) : null}
           {inventory?.available ? (
             <span>
-              등록 자산 제품 지문 {inventory.scanned_assets}건 대조{inventory.truncated ? " (최근 5,000건)" : ""}
+              {inventory.truncated
+                ? t("inventoryComparedTruncated", { count: inventory.scanned_assets })
+                : t("inventoryCompared", { count: inventory.scanned_assets })}
             </span>
           ) : null}
-          {collection?.busy ? <span>수집 중…</span> : null}
+          {collection?.busy ? <span>{t("collecting")}</span> : null}
         </div>
         {collection?.last_error ? (
-          <p className="text-amber-700 text-xs">일부 출처 수집 오류: {collection.last_error}</p>
+          <p className="text-amber-700 text-xs">{t("collectionError", { error: collection.last_error })}</p>
         ) : null}
         {inventory && !inventory.available ? (
-          <p className="text-amber-700 text-xs">자산 제품 지문 대조를 완료하지 못했습니다.</p>
+          <p className="text-amber-700 text-xs">{t("inventoryUnavailable")}</p>
         ) : null}
         {error ? (
           <Alert variant="destructive">
@@ -116,16 +122,16 @@ export function HuntingTrendExplorer({
           <div className="relative min-w-0 flex-1">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              aria-label="위협 동향 검색"
+              aria-label={t("searchLabel")}
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="CVE, 제품명, 제목 검색"
+              placeholder={t("searchPlaceholder")}
               className="pl-9"
             />
           </div>
           <fieldset className="flex max-w-full gap-1 overflow-x-auto">
-            <legend className="sr-only">리포트 유형 필터</legend>
+            <legend className="sr-only">{t("filterLegend")}</legend>
             {(["all", "high", "medium", "review"] as const).map((value) => (
               <Button
                 key={value}
@@ -136,7 +142,7 @@ export function HuntingTrendExplorer({
                 className="shrink-0"
                 onClick={() => setPriority(value)}
               >
-                {value === "all" ? "전체" : PRIORITY_LABELS[value]} {counts[value]}
+                {value === "all" ? t("priority.all") : t(PRIORITY_LABEL_KEYS[value])} {counts[value]}
               </Button>
             ))}
           </fieldset>
@@ -145,11 +151,11 @@ export function HuntingTrendExplorer({
           <section
             ref={listRef}
             className="flex flex-col overflow-hidden rounded-lg border lg:h-[calc(100vh-390px)] lg:max-h-[540px] lg:min-h-[320px]"
-            aria-label="위협 동향 목록"
+            aria-label={t("listLabel")}
           >
             <div className="flex items-center justify-between border-b px-3 py-2 text-muted-foreground text-xs">
-              <span>리포트 목록</span>
-              <span>{filtered.length}건</span>
+              <span>{t("listHeading")}</span>
+              <span>{t("itemCount", { count: filtered.length })}</span>
             </div>
             <div className="h-64 overflow-y-auto lg:h-auto lg:min-h-0 lg:flex-1">
               {filtered.length ? (
@@ -170,20 +176,20 @@ export function HuntingTrendExplorer({
                         variant={report.priority === "high" ? "destructive" : "outline"}
                         className="px-1.5 py-0 text-[10px]"
                       >
-                        {PRIORITY_LABELS[report.priority]}
+                        {t(PRIORITY_LABEL_KEYS[report.priority])}
                       </Badge>
                       <span>{new Date(report.published_at).toLocaleDateString()}</span>
                       {(report.asset_match_count ?? 0) > 0 ? (
-                        <span className="ml-auto text-amber-700">자산 단서 {report.asset_match_count}</span>
+                        <span className="ml-auto text-amber-700">
+                          {t("assetClue", { count: report.asset_match_count ?? 0 })}
+                        </span>
                       ) : null}
                     </span>
                     <span className="mt-1 line-clamp-2 block font-medium text-sm leading-snug">{report.title}</span>
                   </button>
                 ))
               ) : (
-                <p className="p-4 text-muted-foreground text-sm">
-                  일치하는 리포트가 없습니다. 검색어나 필터를 바꿔 보세요.
-                </p>
+                <p className="p-4 text-muted-foreground text-sm">{t("noMatch")}</p>
               )}
             </div>
           </section>
@@ -191,7 +197,7 @@ export function HuntingTrendExplorer({
             ref={detailRef}
             key={selected?.topic_key ?? "empty"}
             className="flex h-[440px] min-h-64 flex-col overflow-hidden rounded-lg border lg:h-[calc(100vh-390px)] lg:max-h-[540px] lg:min-h-[320px]"
-            aria-label="선택한 위협 동향 리포트"
+            aria-label={t("detailLabel")}
           >
             {selected ? (
               <>
@@ -199,7 +205,7 @@ export function HuntingTrendExplorer({
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge variant={selected.priority === "high" ? "destructive" : "outline"}>
-                        {PRIORITY_LABELS[selected.priority]}
+                        {t(PRIORITY_LABEL_KEYS[selected.priority])}
                       </Badge>
                       <span className="text-muted-foreground text-xs">
                         {new Date(selected.published_at).toLocaleDateString()}
@@ -212,31 +218,31 @@ export function HuntingTrendExplorer({
                         onClick={() => listRef.current?.scrollIntoView({ block: "start" })}
                       >
                         <ArrowUpIcon />
-                        목록으로
+                        {t("backToList")}
                       </Button>
                     </div>
                     <h3 className="font-semibold text-base leading-snug">{selected.title}</h3>
                   </div>
                   <div className="space-y-1.5">
-                    <p className="font-medium text-xs">요약</p>
+                    <p className="font-medium text-xs">{t("summary")}</p>
                     <p className="whitespace-pre-wrap text-muted-foreground text-sm leading-relaxed">
-                      {selected.summary || "원문을 확인해 주세요."}
+                      {selected.summary || t("summaryFallback")}
                     </p>
                   </div>
                   {selected.product ? (
                     <div className="space-y-1.5">
-                      <p className="font-medium text-xs">공개 데이터의 제품명</p>
+                      <p className="font-medium text-xs">{t("productHeading")}</p>
                       <p className="text-sm">{[selected.vendor, selected.product].filter(Boolean).join(" ")}</p>
                     </div>
                   ) : null}
                   <div className="space-y-1.5">
-                    <p className="font-medium text-xs">헌팅 검토 이유</p>
+                    <p className="font-medium text-xs">{t("reasonHeading")}</p>
                     <p className="text-muted-foreground text-sm leading-relaxed">{selected.reason}</p>
                   </div>
                   {(selected.asset_match_count ?? 0) > 0 ? (
                     <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-xs">
                       <p className="font-medium">
-                        등록 자산 제품명 단서 {selected.asset_match_count}건 · 영향 버전·설정 미확인
+                        {t("assetMatchHeading", { count: selected.asset_match_count ?? 0 })}
                       </p>
                       {selected.asset_matches?.map((match) => (
                         <div
@@ -244,9 +250,12 @@ export function HuntingTrendExplorer({
                           className="flex flex-wrap items-center justify-between gap-2 border-amber-500/20 border-t pt-2"
                         >
                           <span>
-                            {match.label} · {match.observed} ·{" "}
-                            {match.basis === "kev_product" ? "KEV 제품명" : "기사 제목"} 일치 · 자산 최종 관측{" "}
-                            {new Date(match.last_seen).toLocaleDateString()}
+                            {t("assetMatchLine", {
+                              label: match.label,
+                              observed: match.observed,
+                              basis: match.basis === "kev_product" ? t("basis.kevProduct") : t("basis.articleTitle"),
+                              date: new Date(match.last_seen).toLocaleDateString(),
+                            })}
                           </span>
                           {match.target ? (
                             <Button
@@ -255,18 +264,18 @@ export function HuntingTrendExplorer({
                               disabled={huntBusy}
                               onClick={() => onHunt(selected, match.target)}
                             >
-                              이 자산으로 설정
+                              {t("setAsset")}
                             </Button>
                           ) : null}
                         </div>
                       ))}
                       {(selected.asset_match_count ?? 0) > (selected.asset_matches?.length ?? 0) ? (
-                        <p>상위 {selected.asset_matches?.length ?? 0}건을 표시합니다.</p>
+                        <p>{t("topShown", { count: selected.asset_matches?.length ?? 0 })}</p>
                       ) : null}
                     </div>
                   ) : null}
                   <div className="space-y-1.5">
-                    <p className="font-medium text-xs">원문 출처</p>
+                    <p className="font-medium text-xs">{t("sourcesHeading")}</p>
                     <div className="flex flex-wrap gap-x-3 gap-y-1">
                       {selected.references.map((reference) => (
                         <a
@@ -282,22 +291,17 @@ export function HuntingTrendExplorer({
                       ))}
                     </div>
                   </div>
-                  <p className="text-muted-foreground text-xs">
-                    제품명 일치는 헌팅 단서입니다. 실제 영향 버전이나 설정은 별도로 확인해야 합니다.
-                  </p>
+                  <p className="text-muted-foreground text-xs">{t("productNote")}</p>
                 </div>
                 <div className="border-t bg-background p-3">
                   <Button size="sm" onClick={() => onHunt(selected)} disabled={huntBusy}>
-                    <PlayIcon />이 리포트로 헌팅 설정
+                    <PlayIcon />
+                    {t("huntWithReport")}
                   </Button>
                 </div>
               </>
             ) : (
-              <p className="p-4 text-muted-foreground text-sm">
-                {reports.length
-                  ? "검색 결과에서 리포트를 선택하세요."
-                  : "아직 리포트가 없습니다. 지금 수집을 눌러 첫 동향을 가져올 수 있습니다."}
-              </p>
+              <p className="p-4 text-muted-foreground text-sm">{reports.length ? t("selectPrompt") : t("empty")}</p>
             )}
           </article>
         </div>

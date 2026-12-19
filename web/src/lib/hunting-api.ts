@@ -202,7 +202,7 @@ const STATUS_LABELS: Record<string, string> = {
   running: "실행 중",
   researching: "자료 조사 중",
   designing: "공격 가설·탐지 질문 설계 중",
-  investigating: "Splunk 근거 조사 중",
+  investigating: "연결 로그 근거 조사 중",
   verifying: "근거 검증 중",
   completed: "조사 실행 완료",
   insufficient_data: "자료 부족",

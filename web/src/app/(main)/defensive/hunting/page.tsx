@@ -5,6 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 
 import { ChevronDownIcon, DownloadIcon, PlayIcon, PlusIcon, RefreshCwIcon, SquareIcon } from "lucide-react";
+import { useTranslations } from "next-intl";
 
 import { HelpLink } from "@/components/help-link";
 import { HuntingProgress } from "@/components/hunting-progress";
@@ -36,25 +37,16 @@ import {
 import type { HuntingPhaseId } from "@/lib/hunting-progress";
 import { DEFAULT_INVESTIGATION_MAPPING, type InvestigationMapping } from "@/lib/investigation-api";
 import { investigationMappingForSource } from "@/lib/investigation-mapping";
-import { downloadSecurityJSON, type SecuritySource, securityApi, securitySourceSourcetypes } from "@/lib/security-api";
+import {
+  downloadSecurityJSON,
+  type SecuritySource,
+  securityApi,
+  securitySourceDefaultScope,
+  securitySourceSourcetypes,
+  securitySourceType,
+} from "@/lib/security-api";
 
 const SELECT_CLASS = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50";
-const FIELD_LABELS: Record<keyof InvestigationMapping, string> = {
-  timestamp: "이벤트 시각",
-  event_id: "원본 이벤트 ID",
-  target: "실제 요청 대상 자산",
-  path: "요청 경로",
-  source_ip: "출발지 IP",
-  user: "사용자·계정",
-  session: "세션",
-  action: "처리 조치",
-  status: "응답·처리 상태",
-  bytes: "전송 바이트",
-  verification_id: "ARTEX 검증 ID",
-  event_kind: "이벤트 종류",
-  response_complete: "응답 완료 여부",
-};
-
 function localTime(time: number) {
   const date = new Date(time);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
@@ -92,6 +84,7 @@ function updateRunQuery(id: string) {
 }
 
 export default function HuntingPage() {
+  const t = useTranslations("hunting.page");
   const fieldId = React.useId();
   const [sources, setSources] = React.useState<SecuritySource[]>([]);
   const [runs, setRuns] = React.useState<HuntingRunSummary[]>([]);
@@ -326,17 +319,29 @@ export default function HuntingPage() {
     });
   };
 
+  // A connection can hold streams saved without a log type (an OpenSearch stream
+  // that reads detector findings). Only an empty selection reaches those: the
+  // server reads it as "every saved stream".
+  const sourceKinds = securitySourceSourcetypes(selectedSource);
+  const untypedIndexes = [
+    ...new Set(
+      (selectedSource?.config.streams ?? []).filter((stream) => !stream.sourcetype).map((stream) => stream.index),
+    ),
+  ].filter(Boolean);
+  const allStreamsAllowed = !!selectedSource && (untypedIndexes.length > 0 || sourceKinds.length === 0);
+  const kindsMissing = !sourcetypes.length && !allStreamsAllowed;
+
   const create = async () => {
     if (busy) return;
     setError("");
     const from = new Date(start);
     const until = new Date(end);
     if (!term.trim() || !target.trim()) {
-      setError("조사할 취약점·공격 기법과 대상 자산을 입력해 주세요.");
+      setError(t("error.required"));
       return;
     }
     if (Array.from(term.trim()).length > 200) {
-      setError("조사 주제는 200자 이내로 입력해 주세요.");
+      setError(t("error.termTooLong"));
       return;
     }
     if (
@@ -347,15 +352,15 @@ export default function HuntingPage() {
       until.getTime() > Date.now() ||
       until.getTime() - from.getTime() > 31 * 86400000
     ) {
-      setError("조사 구간은 과거의 시작·종료 시각으로 최대 31일입니다.");
+      setError(t("error.range"));
       return;
     }
-    if (!selectedSource?.enabled || !selectedSource.credential_set || !sourcetypes.length || !scopeConfirmed) {
-      setError("사용 가능한 Splunk 연결과 로그 유형을 선택하고 조회 범위를 확인해 주세요.");
+    if (!selectedSource?.enabled || !selectedSource.credential_set || kindsMissing || !scopeConfirmed) {
+      setError(t("error.source"));
       return;
     }
     if (sourcetypes.length > 8) {
-      setError("한 실행에서 로그 유형은 최대 8개까지 선택할 수 있습니다. 필요한 유형을 직접 골라 주세요.");
+      setError(t("error.tooManyKinds"));
       return;
     }
     const urls = [
@@ -379,7 +384,7 @@ export default function HuntingPage() {
         }
       })
     ) {
-      setError("공개 참고 URL은 인증정보 없는 HTTP(S) 주소로 최대 8개, 한 줄에 하나씩 입력해 주세요.");
+      setError(t("error.urls"));
       return;
     }
     const input: HuntingRequest & { scope_confirmed: true } = {
@@ -464,17 +469,15 @@ export default function HuntingPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-2">
           <Badge variant="outline">Defensive · Autonomous Hunting</Badge>
-          <h1 className="font-semibold text-2xl tracking-tight">자율 위협 헌팅</h1>
-          <p className="max-w-3xl text-muted-foreground text-sm leading-relaxed">
-            취약점·공격 기법을 조사하고 공격 가설과 탐지 질문을 설계한 뒤, 허용한 Splunk 로그에서 근거를 찾습니다.
-          </p>
+          <h1 className="font-semibold text-2xl tracking-tight">{t("title")}</h1>
+          <p className="max-w-3xl text-muted-foreground text-sm leading-relaxed">{t("description")}</p>
         </div>
         <HelpLink doc="autonomous-hunting" />
       </div>
       <Tabs value={view} onValueChange={(next) => setView(next as "trends" | "hunt")} className="space-y-4">
-        <TabsList aria-label="자율 위협 헌팅 화면">
-          <TabsTrigger value="trends">위협 동향 · {trendReports.length}</TabsTrigger>
-          <TabsTrigger value="hunt">헌팅 작업</TabsTrigger>
+        <TabsList aria-label={t("tabsLabel")}>
+          <TabsTrigger value="trends">{t("tabTrends", { count: trendReports.length })}</TabsTrigger>
+          <TabsTrigger value="hunt">{t("tabHunt")}</TabsTrigger>
         </TabsList>
         <TabsContent value="trends" className="mt-0">
           <HuntingTrendExplorer
@@ -499,7 +502,7 @@ export default function HuntingPage() {
           <div className="space-y-3 rounded-lg border p-3">
             <div className="flex flex-wrap items-end gap-2">
               <div className="w-full min-w-0 space-y-1.5 lg:w-auto lg:flex-1">
-                <Label htmlFor={`${fieldId}-run`}>헌팅 이력</Label>
+                <Label htmlFor={`${fieldId}-run`}>{t("history")}</Label>
                 <select
                   id={`${fieldId}-run`}
                   className={SELECT_CLASS}
@@ -511,17 +514,18 @@ export default function HuntingPage() {
                     else openNewHunt();
                   }}
                 >
-                  <option value="">새 헌팅</option>
+                  <option value="">{t("newHunt")}</option>
                   {runs.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.term || item.request?.term || `헌팅 #${item.id}`} · {huntingStatusLabel(item.status)} ·{" "}
-                      {new Date(item.created_at).toLocaleString()}
+                      {item.term || item.request?.term || t("runFallback", { id: item.id })} ·{" "}
+                      {huntingStatusLabel(item.status)} · {new Date(item.created_at).toLocaleString()}
                     </option>
                   ))}
                 </select>
               </div>
               <Button variant="outline" size="sm" onClick={openNewHunt} disabled={!!busy}>
-                <PlusIcon />새 헌팅
+                <PlusIcon />
+                {t("newHunt")}
               </Button>
               <Button
                 variant="outline"
@@ -536,17 +540,19 @@ export default function HuntingPage() {
                 disabled={loading || detailLoading || !!busy}
               >
                 <RefreshCwIcon className={loading ? "animate-spin" : undefined} />
-                새로고침
+                {t("refresh")}
               </Button>
               {selectedId ? (
                 <>
                   {run && huntingRunActive(run.status) ? (
                     <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void cancel()}>
-                      {busy === "cancel" ? <Spinner /> : <SquareIcon />}중지
+                      {busy === "cancel" ? <Spinner /> : <SquareIcon />}
+                      {t("stop")}
                     </Button>
                   ) : null}
                   <Button variant="outline" size="sm" disabled={!run || !!busy} onClick={() => void exportRun()}>
-                    {busy === "export" ? <Spinner /> : <DownloadIcon />}JSON 내보내기
+                    {busy === "export" ? <Spinner /> : <DownloadIcon />}
+                    {t("exportJson")}
                   </Button>
                 </>
               ) : null}
@@ -556,9 +562,9 @@ export default function HuntingPage() {
                 <AlertDescription>{historyError}</AlertDescription>
               </Alert>
             ) : null}
-            {historyTruncated ? <p className="text-muted-foreground text-xs">최근 이력 일부를 표시합니다.</p> : null}
+            {historyTruncated ? <p className="text-muted-foreground text-xs">{t("historyTruncated")}</p> : null}
             {!loading && !historyError && !runs.length ? (
-              <p className="text-muted-foreground text-xs">저장된 헌팅 실행이 없습니다.</p>
+              <p className="text-muted-foreground text-xs">{t("historyEmpty")}</p>
             ) : null}
           </div>
           {formOpen ? (
@@ -566,14 +572,16 @@ export default function HuntingPage() {
               <Card className="gap-0 py-0">
                 <CardHeader className="flex flex-row items-center justify-between gap-3 py-3">
                   <div className="space-y-1">
-                    <CardTitle className="text-sm">새 헌팅 설정</CardTitle>
-                    {formOpen ? (
-                      <CardDescription>조사 주제와 허용할 자산·기간·로그를 지정하세요.</CardDescription>
-                    ) : null}
+                    <CardTitle className="text-sm">{t("form.title")}</CardTitle>
+                    {formOpen ? <CardDescription>{t("form.description")}</CardDescription> : null}
                   </div>
                   <CollapsibleTrigger asChild>
-                    <Button variant="ghost" size="sm" aria-label={formOpen ? "헌팅 설정 접기" : "헌팅 설정 펼치기"}>
-                      {formOpen ? "접기" : "펼치기"}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={formOpen ? t("form.collapseLabel") : t("form.expandLabel")}
+                    >
+                      {formOpen ? t("form.collapse") : t("form.expand")}
                       <ChevronDownIcon className={formOpen ? "rotate-180" : undefined} />
                     </Button>
                   </CollapsibleTrigger>
@@ -593,7 +601,7 @@ export default function HuntingPage() {
                     >
                       <fieldset disabled={!!busy || loading} className="space-y-5 disabled:opacity-70">
                         <div className="space-y-2">
-                          <Label htmlFor={`${fieldId}-term`}>취약점·공격 기법 또는 조사 질문</Label>
+                          <Label htmlFor={`${fieldId}-term`}>{t("form.term")}</Label>
                           <Textarea
                             id={`${fieldId}-term`}
                             value={term}
@@ -601,32 +609,29 @@ export default function HuntingPage() {
                             required
                             maxLength={200}
                             rows={2}
-                            placeholder="예: 공개된 디렉터리의 민감 파일 접근 흔적 조사"
+                            placeholder={t("form.termPlaceholder")}
                           />
                         </div>
                         <details className="rounded-lg border p-4">
-                          <summary className="cursor-pointer font-medium text-sm">공개 참고 URL 추가 (선택)</summary>
+                          <summary className="cursor-pointer font-medium text-sm">{t("form.urlsSummary")}</summary>
                           <div className="mt-3 space-y-2">
-                            <Label htmlFor={`${fieldId}-urls`}>공식 권고문·기술 자료 URL</Label>
+                            <Label htmlFor={`${fieldId}-urls`}>{t("form.urls")}</Label>
                             <Textarea
                               id={`${fieldId}-urls`}
                               value={researchURLs}
                               onChange={(event) => setResearchURLs(event.target.value)}
                               rows={3}
                               maxLength={16000}
-                              placeholder="https://… (한 줄에 하나, 최대 8개)"
+                              placeholder={t("form.urlsPlaceholder")}
                             />
-                            <p className="text-muted-foreground text-xs">
-                              인증정보나 내부 시스템 주소를 넣지 마세요. 실제로 가져온 자료의 출처와 발췌문을 결과에서
-                              확인할 수 있습니다.
-                            </p>
+                            <p className="text-muted-foreground text-xs">{t("form.urlsHint")}</p>
                           </div>
                         </details>
                         <div className="space-y-3 rounded-lg border p-4">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <Label htmlFor={`${fieldId}-source`}>Splunk 연결</Label>
+                            <Label htmlFor={`${fieldId}-source`}>{t("form.source")}</Label>
                             <Link href="/function/purple/sources" className="text-xs underline underline-offset-2">
-                              로그 연결 관리
+                              {t("form.manageSources")}
                             </Link>
                           </div>
                           {sourceError ? (
@@ -641,31 +646,31 @@ export default function HuntingPage() {
                             onChange={(event) => {
                               const id = event.target.value;
                               setSourceId(id);
-                              setSourcetypes(securitySourceSourcetypes(sources.find((source) => source.id === id)));
+                              setSourcetypes(securitySourceDefaultScope(sources.find((source) => source.id === id)));
                             }}
                             required
                           >
-                            <option value="">연결을 선택하세요</option>
+                            <option value="">{t("form.chooseSource")}</option>
                             {sources.map((source) => (
                               <option
                                 key={source.id}
                                 value={source.id}
                                 disabled={!source.enabled || !source.credential_set}
                               >
-                                {source.name} · v{source.revision}
-                                {!source.enabled || !source.credential_set ? " · 사용 불가" : ""}
+                                {source.name} ·{" "}
+                                {securitySourceType(source.config) === "opensearch" ? "OpenSearch" : "Splunk"} · v
+                                {source.revision}
+                                {!source.enabled || !source.credential_set ? t("form.sourceUnavailable") : ""}
                               </option>
                             ))}
                           </select>
                           {!loading && !sources.some((source) => source.enabled && source.credential_set) ? (
-                            <p className="text-muted-foreground text-sm">
-                              활성화와 인증 설정을 마친 Splunk 연결이 필요합니다.
-                            </p>
+                            <p className="text-muted-foreground text-sm">{t("form.sourceRequired")}</p>
                           ) : null}
                           {selectedSource ? (
                             <div className="space-y-2">
-                              <p className="font-medium text-sm">조회할 로그 유형</p>
-                              {securitySourceSourcetypes(selectedSource).map((kind) => (
+                              <p className="font-medium text-sm">{t("form.kinds")}</p>
+                              {sourceKinds.map((kind) => (
                                 <label key={kind} className="flex items-start gap-2 text-sm">
                                   <input
                                     type="checkbox"
@@ -693,15 +698,19 @@ export default function HuntingPage() {
                                   </span>
                                 </label>
                               ))}
-                              <p className="text-muted-foreground text-xs">
-                                연결을 선택하면 등록된 모든 로그 유형이 기본 선택됩니다. 필요하면 해제하세요. 저장된
-                                연결의 허용 인덱스와 선택한 로그 유형 안에서 조회합니다.
-                              </p>
+                              {allStreamsAllowed ? (
+                                <p className="rounded-md border border-dashed p-2 text-muted-foreground text-xs">
+                                  {untypedIndexes.length
+                                    ? t("form.kindsAllStreams", { indexes: untypedIndexes.join(", ") })
+                                    : t("form.kindsNone")}
+                                </p>
+                              ) : (
+                                <p className="text-muted-foreground text-xs">{t("form.kindsHint")}</p>
+                              )}
                               {sourcetypes.length > 8 ? (
                                 <Alert variant="destructive">
                                   <AlertDescription>
-                                    로그 유형 {sourcetypes.length}개가 선택되어 있습니다. 한 실행의 한도는 8개이므로
-                                    조사에 필요한 유형을 직접 선택해 주세요.
+                                    {t("form.tooManyKinds", { count: sourcetypes.length })}
                                   </AlertDescription>
                                 </Alert>
                               ) : null}
@@ -710,21 +719,19 @@ export default function HuntingPage() {
                         </div>
                         <div className="grid gap-4 md:grid-cols-2">
                           <div className="space-y-2">
-                            <Label htmlFor={`${fieldId}-target`}>대상 자산</Label>
+                            <Label htmlFor={`${fieldId}-target`}>{t("form.target")}</Label>
                             <Input
                               id={`${fieldId}-target`}
                               value={target}
                               onChange={(event) => setTarget(event.target.value)}
                               required
                               maxLength={1024}
-                              placeholder="portal.lab 또는 portal.lab:8080"
+                              placeholder={t("form.targetPlaceholder")}
                             />
-                            <p className="text-muted-foreground text-xs">
-                              URL 경로를 제외한 실제 요청 대상 호스트·포트입니다.
-                            </p>
+                            <p className="text-muted-foreground text-xs">{t("form.targetHint")}</p>
                           </div>
                           <div className="space-y-2">
-                            <Label htmlFor={`${fieldId}-path`}>허용 경로 접두어 (선택)</Label>
+                            <Label htmlFor={`${fieldId}-path`}>{t("form.path")}</Label>
                             <Input
                               id={`${fieldId}-path`}
                               value={pathPrefix}
@@ -732,13 +739,10 @@ export default function HuntingPage() {
                               maxLength={2048}
                               placeholder="/exports"
                             />
-                            <p className="text-muted-foreground text-xs">
-                              비워 두면 지정한 자산의 전체 경로를 조회합니다. 웹·호스트 로그를 함께 조사할 때는 경로를
-                              비워 두세요.
-                            </p>
+                            <p className="text-muted-foreground text-xs">{t("form.pathHint")}</p>
                           </div>
                           <div className="space-y-2">
-                            <Label htmlFor={`${fieldId}-start`}>조사 시작 (현지 시각)</Label>
+                            <Label htmlFor={`${fieldId}-start`}>{t("form.start")}</Label>
                             <Input
                               id={`${fieldId}-start`}
                               type="datetime-local"
@@ -749,7 +753,7 @@ export default function HuntingPage() {
                             />
                           </div>
                           <div className="space-y-2">
-                            <Label htmlFor={`${fieldId}-end`}>조사 종료 (현지 시각)</Label>
+                            <Label htmlFor={`${fieldId}-end`}>{t("form.end")}</Label>
                             <Input
                               id={`${fieldId}-end`}
                               type="datetime-local"
@@ -760,20 +764,14 @@ export default function HuntingPage() {
                             />
                           </div>
                         </div>
-                        <p className="text-muted-foreground text-xs">
-                          과거 구간을 최대 31일까지 지정할 수 있습니다. 조회 결과의 부재와 수집·보존 자료의 부재는
-                          구분해 표시합니다.
-                        </p>
+                        <p className="text-muted-foreground text-xs">{t("form.rangeHint")}</p>
                         <details className="rounded-lg border p-4">
-                          <summary className="cursor-pointer font-medium text-sm">원본 로그 필드 매핑</summary>
-                          <p className="mt-3 text-muted-foreground text-xs leading-relaxed">
-                            Splunk의 host는 수집기일 수 있습니다. 대상 필드는 실제 요청 자산이 기록된 필드로 지정하세요.
-                            시각은 Splunk의 _time을 기준으로 조회합니다.
-                          </p>
+                          <summary className="cursor-pointer font-medium text-sm">{t("form.mapping")}</summary>
+                          <p className="mt-3 text-muted-foreground text-xs leading-relaxed">{t("form.mappingHint")}</p>
                           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                             {(Object.keys(mapping) as (keyof InvestigationMapping)[]).map((key) => (
                               <div key={key} className="space-y-1.5">
-                                <Label htmlFor={`${fieldId}-map-${key}`}>{FIELD_LABELS[key]}</Label>
+                                <Label htmlFor={`${fieldId}-map-${key}`}>{t(`field.${key}`)}</Label>
                                 <Input
                                   id={`${fieldId}-map-${key}`}
                                   value={mapping[key]}
@@ -800,15 +798,9 @@ export default function HuntingPage() {
                             onChange={(event) => setConfirmedScope(event.target.checked ? scopeKey : null)}
                             required
                           />
-                          <span>
-                            지정한 자산·기간·로그 유형의 읽기 전용 조회를 허용합니다. 조회 범위를 바꾸면 다시
-                            확인합니다.
-                          </span>
+                          <span>{t("form.confirm")}</span>
                         </label>
-                        <p className="text-muted-foreground text-xs leading-relaxed">
-                          실행에는 LLM·공개 자료 조회·Splunk 조회가 포함됩니다. 조사 주제와 선택 범위의 로그 발췌가
-                          설정한 모델로 전달되며, 모델·조회·시간 한도와 중지 기능을 적용합니다.
-                        </p>
+                        <p className="text-muted-foreground text-xs leading-relaxed">{t("form.costNote")}</p>
                         <div className="flex flex-wrap gap-2">
                           <Button
                             type="submit"
@@ -817,12 +809,13 @@ export default function HuntingPage() {
                               !target.trim() ||
                               !selectedSource?.enabled ||
                               !selectedSource.credential_set ||
-                              !sourcetypes.length ||
+                              kindsMissing ||
                               sourcetypes.length > 8 ||
                               !scopeConfirmed
                             }
                           >
-                            {busy === "start" ? <Spinner /> : <PlayIcon />}자율 헌팅 시작
+                            {busy === "start" ? <Spinner /> : <PlayIcon />}
+                            {t("form.submit")}
                           </Button>
                           <Button
                             type="button"
@@ -831,7 +824,7 @@ export default function HuntingPage() {
                             disabled={loading || !!busy}
                           >
                             <RefreshCwIcon className={loading ? "animate-spin" : undefined} />
-                            연결·이력 새로고침
+                            {t("form.reload")}
                           </Button>
                         </div>
                       </fieldset>
@@ -845,7 +838,7 @@ export default function HuntingPage() {
             <div className="space-y-4">
               {detailError ? (
                 <Alert variant="destructive">
-                  <AlertDescription>{detailError} 기존에 표시한 결과는 보존합니다.</AlertDescription>
+                  <AlertDescription>{t("detailErrorKept", { error: detailError })}</AlertDescription>
                 </Alert>
               ) : null}
               {actionError ? (

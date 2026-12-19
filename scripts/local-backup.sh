@@ -1,8 +1,12 @@
 #!/bin/sh
 # AegisLoop 의 데이터를 한 폴더에 백업한다. 앱을 띄운 채로 실행한다.
 #
-#   ./scripts/local-backup.sh            backups/aegisloop-<날짜-시각>/ 에 만든다
-#   ./scripts/local-backup.sh /mnt/nas   다른 폴더 아래에 만든다
+#   ./scripts/local-backup.sh               backups/aegisloop-<날짜-시각>/ 에 만든다
+#   ./scripts/local-backup.sh /mnt/nas      다른 폴더 아래에 만든다
+#   ./scripts/local-backup.sh --keep 14     만든 뒤, 최근 14개만 남기고 오래된 백업을 지운다
+#
+# 날마다 받으려면 cron 에 건다(새벽 3시, 최근 14개 보관):
+#   0 3 * * * cd /opt/artex-ko-plus && ./scripts/local-backup.sh --keep 14 >>backups/backup.log 2>&1
 #
 # 한 번의 백업에 들어가는 것:
 #   db.dump          DB 전체 (작업·취약점·설정·허용 목록 등)
@@ -15,7 +19,9 @@
 # 백업 폴더에는 비밀값이 들어 있다. 접근 권한을 제한하고, 서버 밖으로 옮길 때는 암호화한다.
 #
 # 진행 중인 작업이 있으면 그 작업의 파일과 DB 가 조금 어긋날 수 있다. 조용한 시간에 받는다.
-# 오래된 백업은 지우지 않는다. 복원은 ./scripts/local-restore.sh 로 한다.
+# --keep(또는 환경 변수 ARTEX_BACKUP_KEEP)을 주지 않으면 오래된 백업을 지우지 않는다. 지울 때도 이
+# 스크립트가 끝까지 만든 백업(aegisloop-<날짜-시각>/ 에 manifest.txt 가 있는 것)만 세고 지운다.
+# 복원은 ./scripts/local-restore.sh 로 한다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 umask 077
@@ -40,7 +46,31 @@ if [ -z "$postgres" ] || ! running "$postgres"; then
   exit 1
 fi
 
-root=${1:-backups}
+root=backups
+keep=${ARTEX_BACKUP_KEEP:-0}
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --keep)
+      [ "$#" -ge 2 ] || { printf '%s\n' '--keep 뒤에 남길 개수를 적어 주세요.' >&2; exit 2; }
+      keep=$2
+      shift 2
+      ;;
+    -*)
+      printf '알 수 없는 옵션입니다: %s\n' "$1" >&2
+      exit 2
+      ;;
+    *)
+      root=$1
+      shift
+      ;;
+  esac
+done
+case "$keep" in
+  '' | *[!0-9]*)
+    printf '남길 개수는 0 이상의 숫자여야 합니다: %s\n' "$keep" >&2
+    exit 2
+    ;;
+esac
 out="$root/aegisloop-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$out"
 fail() {
@@ -82,3 +112,15 @@ printf '백업을 만들었습니다: %s\n' "$out"
 du -h "$out"/db.dump "$out"/data.tar.gz "$out"/secrets.tar.gz | awk '{ n = split($2, p, "/"); printf "  %-16s %s\n", p[n], $1 }'
 printf '이 폴더에는 비밀값이 들어 있습니다. 접근 권한을 제한하고, 서버 밖으로 옮길 때는 암호화하세요.\n'
 printf '복원: ./scripts/local-restore.sh %s --yes\n' "$out"
+
+# 오래된 백업 정리. 이름이 같은 꼴이어도 manifest.txt 가 없는 폴더(만들다 만 것)는 세지도 지우지도 않는다.
+if [ "$keep" -gt 0 ]; then
+  count=0
+  for old in $(ls -1d "$root"/aegisloop-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9] 2>/dev/null | sort -r); do
+    [ -f "$old/manifest.txt" ] || continue
+    count=$((count + 1))
+    [ "$count" -gt "$keep" ] || continue
+    rm -rf -- "$old"
+    printf '오래된 백업을 지웠습니다: %s\n' "$old"
+  done
+fi

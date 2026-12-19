@@ -35,9 +35,7 @@ flowchart TB
 
 **시스템 → LLM → 새 프로필**에서 모델 연결을 직접 선택할 수 있습니다. 화면에서 제공하는 형식은 **Anthropic**, **OpenAI (Chat Completions)**, **OpenAI (Responses API)**, **Ollama (로컬)**, **Ollama (원격 서버)**, **Amazon Bedrock (Converse · 범용)**, **OrcaRouter Cyber Inference**입니다. 프로필마다 모델 ID와 연결 주소를 지정할 수 있으며, 여러 프로필을 저장해 작업의 **LLM 설정 체인**에서 선택할 수도 있습니다.
 
-![새 프로필의 LLM 제공자 선택 목록](docs/guide-images/llm-model-selection-20261026.jpg)
-
-위 그림은 **Ollama (원격 서버)**와 **OrcaRouter Cyber Inference**가 추가되기 전에 찍은 것이라 목록에 두 형식이 보이지 않습니다.
+![새 프로필의 LLM 제공자 선택 목록](docs/guide-images/llm-model-selection-20261220.jpg)
 
 아래는 로컬 환경에 **이미 저장된** Ollama와 Amazon Bedrock 프로필의 화면입니다. 두 프로필 모두 캡처 시점에 `정상`으로 표시됐으며, 인증 정보는 이미지에 포함하지 않았습니다.
 
@@ -217,6 +215,12 @@ cd artex-ko-plus
 # 앱, DB, 원격 접속 포워더를 멈추고 저장된 데이터는 유지
 ./scripts/local-stop.sh
 
+# 버전, 컨테이너, 원격 접속, 마지막 백업, 디스크를 한 번에 확인
+./scripts/local-status.sh
+
+# 백업한 뒤 새 소스를 받아 다시 빌드
+./scripts/local-update.sh
+
 # 별도 임시 DB와 모의 모델·Splunk를 이용한 통합 테스트
 ./scripts/local-test.sh
 ```
@@ -235,7 +239,7 @@ cd artex-ko-plus
    ./scripts/remote-access-start.sh
    ```
 
-2. 서버의 기본 주소로 들어가 **시스템 → 접속 허용 IP**에서 접속할 PC의 주소를 등록합니다. 목록에 없는 주소에는 화면도 API도 내주지 않습니다. 화면이 없는 서버라면 내 PC에서 `ssh -L 8787:127.0.0.1:8787 <계정>@<서버 주소>`로 연결해 둔 채 내 PC의 브라우저에서 `http://127.0.0.1:8787/`을 엽니다. 처음 설치한 뒤의 계정 설정(`/setup/`)도 같은 방법으로 합니다.
+2. 서버의 기본 주소로 들어가 **시스템 → 접속 허용 IP**에서 접속할 PC의 주소를 등록합니다. 목록에 없는 주소에는 화면도 API도 내주지 않습니다. 서버의 셸에서 `./scripts/remote-access-allow.sh <PC 주소>`로 등록해도 됩니다. 화면이 없는 서버라면 내 PC에서 `ssh -L 8787:127.0.0.1:8787 <계정>@<서버 주소>`로 연결해 둔 채 내 PC의 브라우저에서 `http://127.0.0.1:8787/`을 엽니다. 처음 설치한 뒤의 계정 설정(`/setup/`)도 같은 방법으로 합니다.
 3. 등록한 PC에서 `https://<서버 주소>:8790/`으로 접속합니다. 인증서는 서버에서 직접 만든 것이라 브라우저가 처음 한 번 경고합니다. 포워더가 출력한 지문과 같은지 확인하고 계속합니다.
 
 | 하려는 일 | 방법 |
@@ -244,12 +248,16 @@ cd artex-ko-plus
 | 사내 인증 기관에서 받은 인증서 쓰기 | `.local-runtime/remote-access-tls/`에 `cert.pem`과 `key.pem`으로 둡니다 |
 | 접속 포트 바꾸기 | `ARTEX_REMOTE_PORT=9443 ./scripts/remote-access-start.sh` |
 | 포워더 끄기 | `./scripts/remote-access-stop.sh`. 허용 목록과 인증서는 남습니다 |
+| 서버의 셸에서 허용 목록 고치기 | `./scripts/remote-access-allow.sh 10.20.30.15 --note '보안팀 분석 PC'`. `--hours 8`은 기한, `--remove <주소>`는 삭제, `--list`는 조회입니다 |
+| 잊은 비밀번호 다시 정하기 | `./scripts/local-reset-password.sh`. 모든 기기의 로그인이 끊기고 로그인 잠금도 풀립니다 |
 
 - **PC별 허용은 Linux 서버의 Docker Engine에서 동작합니다.** Docker Desktop(macOS·Windows)과 rootless Docker는 컨테이너에 실제 접속 주소를 넘기지 않아 모든 원격 접속이 내부 주소 하나로 보입니다. 그런 기기에서 PC별로 막으려면 `ARTEX_REMOTE_MODE=host ./scripts/remote-access-start.sh`로 포워더를 호스트에서 실행합니다.
 - 서버의 방화벽에서는 접속 포트(기본 `8790`)만 엽니다.
-- 화면의 **거부·로그인 잠금 알림**을 켜 두면 목록에 없는 주소의 접속 시도와 로그인 잠금을 **시스템 → 알림 발송**의 채널로 알립니다.
+- 화면의 **거부·로그인 잠금 알림**을 켜 두면 목록에 없는 주소의 접속 시도와 로그인 잠금을 **시스템 → 알림 발송**의 채널로 알립니다. **시험 알림 보내기**로 실제로 도착하는지 확인할 수 있습니다.
+- 허용할 때 **기한**(1시간~30일)을 고르면 그 시간이 지난 뒤 목록에서 저절로 지워집니다. 외부 인력이나 임시 PC를 잠깐 열어 줄 때 씁니다.
 - 허용 목록에서 **모든 기기 통과**로 표시된 항목은 Docker 내부 주소를 허용한 것입니다. 접속 주소가 가려지는 환경에서는 그 항목 하나로 모든 기기가 통과하므로, PC별로 막아야 하면 지우세요.
 - 계정은 하나(`ARTEX`)를 함께 씁니다. 로그인을 연속으로 틀리면 그 주소의 로그인을 잠시 막습니다. 비밀번호를 바꾸면 다른 기기의 로그인이 모두 끊기며, 사용자 메뉴의 **모든 기기에서 로그아웃**으로도 끊을 수 있습니다.
+- 로그인과 설정·데이터를 바꾼 요청은 접속 주소와 함께 **시스템 → 접속 기록**에 남습니다. 계정을 함께 쓰므로 누가 한 일인지는 접속 주소로 가려냅니다.
 
 자세한 내용은 [화면 안내의 접속 허용 IP](docs/SCREEN_GUIDE_KO.md#접속-허용-ip)를 보세요.
 
@@ -264,6 +272,9 @@ cd artex-ko-plus
 # 다른 폴더 아래에 백업 (예: NAS)
 ./scripts/local-backup.sh /mnt/nas/aegisloop
 
+# 백업한 뒤 최근 14개만 남기고 오래된 것을 지움
+./scripts/local-backup.sh --keep 14
+
 # 무엇을 할지 확인한 뒤 되돌리기
 ./scripts/local-restore.sh backups/aegisloop-20261220-103000
 ./scripts/local-restore.sh backups/aegisloop-20261220-103000 --yes
@@ -272,7 +283,8 @@ cd artex-ko-plus
 - 백업 폴더에는 DB 비밀번호와 로그인 서명 키가 들어 있습니다. 접근 권한을 제한하고, 서버 밖으로 옮길 때는 암호화하세요. 로그인 서명 키는 저장해 둔 로그 연결의 인증 정보를 푸는 데도 쓰므로 DB와 함께 보관해야 합니다.
 - 되돌리기 전에 지금 상태를 `backups/before-restore/`에 먼저 백업하고, 지금의 `data/`는 지우지 않고 `data.before-restore-<시각>/`으로 옮겨 둡니다. 되돌리는 동안 앱이 멈춥니다.
 - **새 서버로 옮길 때**는 소스를 받은 뒤 `local-start.sh`를 실행하기 전에 `local-restore.sh <백업 폴더> --yes`를 실행합니다. 백업의 비밀값과 원격 접속 설정까지 그대로 옮깁니다.
-- 오래된 백업은 스크립트가 지우지 않습니다. 정기 백업은 서버의 cron에 `local-backup.sh`를 걸고, 보관 기간은 따로 정리하세요.
+- `--keep`을 주지 않으면 오래된 백업을 지우지 않습니다. 날마다 받으려면 서버의 cron에 겁니다(새벽 3시, 최근 14개 보관): `0 3 * * * cd /opt/artex-ko-plus && ./scripts/local-backup.sh --keep 14 >>backups/backup.log 2>&1`
+- `./scripts/local-update.sh`는 새 소스를 받기 전에 백업부터 합니다. 올린 뒤 문제가 생기면 스크립트가 알려 주는 명령으로 예전 커밋에 돌아가 다시 빌드합니다.
 - 진행 중인 작업이 있으면 그 작업의 파일과 DB가 조금 어긋날 수 있습니다. 조용한 시간에 받으세요.
 
 ### 실습 환경(선택)

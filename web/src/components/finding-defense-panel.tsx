@@ -163,7 +163,7 @@ export function FindingDefensePanel({
   };
 
   const applyScenarioStage = (stage: DefenseScenario["stages"][number]) => {
-    if (!scenario || scenario.state !== "current" || busy || readOnly || dirty) return;
+    if (scenario?.state !== "current" || busy || readOnly || dirty) return;
     const attackStep = scenario.attack_steps.find((step) => step.id === stage.attack_step_id);
     const hypothesis = [
       stage.title,

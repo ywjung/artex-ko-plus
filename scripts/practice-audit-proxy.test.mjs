@@ -142,6 +142,24 @@ test('incomplete upstream response cannot be recorded as allowed', async (t) => 
   assert.equal(audit[0].status, 200);
 });
 
+test('a short upstream body on a connection the upstream keeps open is passed on at once', async (t) => {
+  let asked;
+  const f = await fixture(t, (req, res) => {
+    asked = req.headers.connection;
+    res.writeHead(200, { 'content-length': '100' });
+    res.end('short');
+  });
+  const started = Date.now();
+  await assert.rejects(request(f.port, '/ftp'));
+  assert.ok(Date.now() - started < 2000, 'the client must not wait for the upstream idle timeout');
+  assert.equal(asked, 'close');
+  const audit = rows(f.dir, 'audit.jsonl');
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].status, 200);
+  assert.equal(audit[0].action, 'unknown');
+  assert.equal(rows(f.dir, 'alerts.jsonl').length, 1);
+});
+
 test('upstream timeout produces unknown audit and preserves real rule detection', async (t) => {
   const f = await fixture(t, () => {}, { upstreamTimeoutMs: 15 });
   assert.equal((await request(f.port, '/ftp')).status, 502);

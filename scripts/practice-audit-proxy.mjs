@@ -145,6 +145,12 @@ export function createPracticeProxy({
     };
   }
 
+  // One upstream connection per request. A kept-alive connection hides an
+  // upstream that announces more bytes than it sends (Juice Shop's /ftp listing
+  // does): nothing closes, so the client waits out the upstream's idle timeout.
+  // With "Connection: close" the upstream ends the connection after its body
+  // and the short response is seen, and passed on, at once.
+  const upstreamAgent = new http.Agent({ keepAlive: false });
   const server = http.createServer({ maxHeaderSize: 16 * 1024 }, (req, res) => {
     if (req.url?.split('?')[0] === HEALTH_PATH) {
       res.writeHead(healthy && !closing ? 200 : 503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -217,7 +223,7 @@ export function createPracticeProxy({
     // Explicit origin fields keep all traffic on the configured local upstream.
     outgoing = http.request({
       hostname: target.hostname, port: target.port || 80, method: req.method,
-      path: req.url, headers,
+      path: req.url, headers, agent: upstreamAgent,
     }, (response) => {
       upstreamStatus = response.statusCode;
       response.once('end', () => { upstreamComplete = response.complete; });

@@ -1,0 +1,103 @@
+# 컨테이너 이미지의 알려진 취약점을 주마다 조회한다(Trivy).
+#   built   이 저장소가 직접 만드는 이미지(앱, 원격 접속 포워더). 고칠 수 있는 HIGH·CRITICAL 이 있으면 실패한다.
+#   pulled  받아 쓰는 이미지(PostgreSQL, OpenSearch 등). 버전을 올려야만 고칠 수 있으므로 실패시키지 않고
+#           실행 기록의 요약에 결과만 남긴다. 새 버전은 Dependabot 이 PR 로 올린다(.github/dependabot.yml).
+# 코드가 그대로여도 새 권고가 나오면 결과가 달라지므로 CI 와 따로 둔다.
+# 포크 저장소에서는 Actions 탭에서 예약 실행을 켜야 주마다 돈다. 손으로 돌리려면 Run workflow 를 누른다.
+name: 이미지 취약점 점검
+
+on:
+  schedule:
+    - cron: "30 21 * * 0" # 월요일 06:30 (KST)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile.local
+      - Dockerfile.remote-access
+      - docker-compose.local.yml
+      - .github/workflows/image-scan.yml
+  pull_request:
+    paths:
+      - Dockerfile.local
+      - Dockerfile.remote-access
+      - docker-compose.local.yml
+      - .github/workflows/image-scan.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  built:
+    name: 직접 만드는 이미지 (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: app, dockerfile: Dockerfile.local }
+          - { name: remote-access, dockerfile: Dockerfile.remote-access }
+    steps:
+      - uses: actions/checkout@v7
+      - name: 이미지 빌드
+        run: docker build -f "${{ matrix.dockerfile }}" -t "scan/${{ matrix.name }}:ci" .
+      - name: 취약점 조회
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: scan/${{ matrix.name }}:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+  images:
+    name: 받아 쓰는 이미지 목록
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        name: compose 파일에서 이미지 이름 뽑기
+        run: |
+          printf 'POSTGRES_PASSWORD=ci-only\n' > .env.local
+          # 직접 만드는 이미지와, 일부러 취약하게 만든 실습 대상은 뺀다.
+          list=$(docker compose --env-file .env.local -f docker-compose.local.yml \
+            --profile remote-access --profile opensearch config --images |
+            grep -v -E '^(artex-ko-local|artex-remote-access):|juice-shop' | sort -u |
+            python3 -c 'import json, sys; print(json.dumps([line.strip() for line in sys.stdin if line.strip()]))')
+          printf 'list=%s\n' "$list" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$list"
+
+  pulled:
+    name: 받아 쓰는 이미지
+    needs: images
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.list) }}
+    steps:
+      - name: 취약점 조회
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ matrix.image }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table
+          output: trivy.txt
+      - name: 요약에 남기기
+        if: ${{ !cancelled() }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          {
+            printf '### %s\n\n```\n' "$IMAGE"
+            if [ -s trivy.txt ]; then cat trivy.txt; else printf '고칠 수 있는 HIGH·CRITICAL 취약점이 없습니다.\n'; fi
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"

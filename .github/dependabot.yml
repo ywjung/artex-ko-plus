@@ -1,0 +1,51 @@
+# 의존성과 이미지의 새 버전을 주마다 확인해 PR 로 올린다. PR 은 CI 를 거친다.
+# 포크 저장소에서는 저장소 Settings → Advanced Security 에서 Dependabot version updates 를 켜야 동작한다.
+# 보안 패치가 아닌 갱신은 생태계별로 한 PR 에 묶어 PR 수를 줄인다.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Seoul }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: "chore(deps)" }
+    groups:
+      go: { update-types: [minor, patch] }
+
+  - package-ecosystem: npm
+    directories: [/web, /skills/api-recon/scripts]
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Seoul }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: "chore(deps)" }
+    groups:
+      npm: { update-types: [minor, patch] }
+
+  - package-ecosystem: pip
+    directory: /lab/attack-range
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Seoul }
+    commit-message: { prefix: "chore(deps)" }
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Seoul }
+    commit-message: { prefix: "chore(ci)" }
+    groups:
+      actions: { patterns: ["*"] }
+
+  # Dockerfile 의 기반 이미지
+  - package-ecosystem: docker
+    directories: [/, /lab/purple/collector, /lab/purple/splunk]
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Seoul }
+    commit-message: { prefix: "chore(deps)" }
+    groups:
+      base-images: { update-types: [minor, patch] }
+
+  # compose 파일이 받아 쓰는 이미지(PostgreSQL, OpenSearch, Fluent Bit 등). 태그와 다이제스트를 함께 올린다.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Seoul }
+    commit-message: { prefix: "chore(deps)" }
+    ignore:
+      # 일부러 취약하게 만든 실습 대상. 버전이 바뀌면 실습 문서와 탐지 규칙의 전제가 달라지므로 손으로 올린다.
+      - dependency-name: bkimminich/juice-shop
+    groups:
+      compose-images: { update-types: [minor, patch] }

@@ -263,7 +263,11 @@ def siem(node):
     existing = {hit["_source"]["title"]: (hit["_id"], hit["_source"].get("rule", "")) for hit in found["hits"]["hits"]}
     rules = {}
     for path in sorted(RULES_DIR.glob("*.yml")):
-        text = path.read_text()
+        if path.name.startswith("."):
+            # macOS leaves "._name.yml" metadata files behind when the folder is copied
+            # to another kind of disk or unpacked on Linux. They are not rules.
+            continue
+        text = path.read_text(encoding="utf-8")
         rules[next(line.split(":", 1)[1].strip() for line in text.splitlines() if line.startswith("title:"))] = text
     if not rules:
         sys.exit(f"탐지 규칙 파일이 없습니다: {RULES_DIR}")

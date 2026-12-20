@@ -186,6 +186,16 @@ phase_backup_restore() {
     *'"ok":true'*) pass '복원 뒤 앱 상태 응답' ;;
     *) fail '복원 뒤 앱이 정상 상태를 알리지 않습니다' ;;
   esac
+  # 컨테이너(uid 1000)가 읽는 파일은 복원 뒤에도 누구나 읽을 수 있어야 한다. Linux 에서는 이게 어긋나면
+  # OpenSearch 가 뜨지 못하지만 macOS 에서는 드러나지 않으므로 권한을 직접 본다.
+  for file in "$secrets/tls/root-ca.pem" "$secrets/tls/node.pem" "$secrets/tls/node-key.pem" "$secrets/internal_users.yml"; do
+    mode=$(ls -l "$file" | cut -c1-10)
+    case "$mode" in
+      -??????r??) ;;
+      *) fail "복원 뒤 $file 을 컨테이너가 읽을 수 없습니다(권한 $mode)" ;;
+    esac
+  done
+  pass '복원 뒤 인증서 파일을 컨테이너가 읽을 수 있음'
   wait_green '복원 뒤'
   expect '복원 뒤 샘플 로그' "$samples" "$(os_query count 'practice-sample-*')"
   expect '복원 뒤 실제 로그' "$live" "$(os_query count 'practice-juice-shop-*')"

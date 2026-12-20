@@ -23,6 +23,7 @@ practice_logs=evidence-local/juice-shop-defense/logs
 practice_prepare() {
   mkdir -p "$practice_logs"
   chmod 700 evidence-local/juice-shop-defense "$practice_logs"
+  practice_opensearch_modes
   PRACTICE_UID=$(id -u)
   PRACTICE_GID=$(id -g)
   PRACTICE_PROXY_SUM=$(practice_sum scripts/practice-audit-proxy.mjs)
@@ -30,6 +31,25 @@ practice_prepare() {
   PRACTICE_SHIPPER_SUM=$(practice_sum lab/practice-opensearch/fluent-bit.conf lab/practice-opensearch/parsers.conf "$practice_tls/root-ca.pem")
   PRACTICE_DASHBOARDS_SUM=$(practice_sum lab/practice-opensearch/dashboards.yml "$practice_tls/root-ca.pem")
   export PRACTICE_UID PRACTICE_GID PRACTICE_PROXY_SUM PRACTICE_OS_SUM PRACTICE_SHIPPER_SUM PRACTICE_DASHBOARDS_SUM
+}
+
+# OpenSearch·로그 수집기·Dashboards 컨테이너(uid 1000)가 읽는 파일은 누구나 읽을 수 있어야 한다.
+# 바깥 폴더(700)가 이 기기의 다른 사용자를 막는다. 백업에서 풀어 놓은 파일은 복원 스크립트의 umask(077)
+# 때문에 600 이 되는데, Linux 에서는 그러면 컨테이너가 인증서를 읽지 못해 OpenSearch 가 뜨자마자 죽는다
+# (macOS 의 Docker Desktop 은 파일 권한을 가려 줘서 드러나지 않는다). 띄우기 전에 늘 맞춰 둔다.
+practice_opensearch_modes() {
+  for practice_file in "$practice_tls/root-ca.pem" "$practice_tls/node.pem" "$practice_tls/node-key.pem" \
+    "$practice_secrets/internal_users.yml"; do
+    if [ -f "$practice_file" ]; then
+      chmod 644 "$practice_file"
+    fi
+  done
+  for practice_file in "$practice_secrets" "$practice_tls"; do
+    if [ -d "$practice_file" ]; then
+      chmod 700 "$practice_file"
+    fi
+  done
+  unset practice_file
 }
 
 practice_sum() {

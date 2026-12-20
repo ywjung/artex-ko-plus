@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Local practice detector: records real forwarded requests, not a production WAF.
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, statSync } from 'node:fs';
+import { appendFileSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,24 +88,43 @@ export function createPracticeProxy({
   let closing = false;
   let closePromise;
 
+  // A full log is rotated, not treated as a failure: the current file becomes
+  // <name>.1 (replacing the previous .1) and a new file starts. Each kind keeps at
+  // most two files, so disk use stays bounded while the proxy keeps running.
+  // A rotated journal starts with a `continued` record carrying the triggering
+  // record's timestamp, so every journal file names its instance by itself and
+  // scripts/practice-export-evidence.py can follow coverage across the rotation.
+  function rotate(kind, path, at) {
+    renameSync(path, `${path}.1`);
+    const head = kind === 'metadata' ? `${JSON.stringify(journal('continued', at))}\n` : '';
+    writeFileSync(path, head, { mode: 0o600, flag: 'wx' });
+  }
+
   function append(kind, record) {
     const path = resolve(directory, files[kind]);
     const line = `${JSON.stringify(record)}\n`;
     const limit = kind === 'metadata' ? Math.min(maxLogBytes, 8 * 1024 * 1024) : maxLogBytes;
-    if (statSync(path).size + Buffer.byteLength(line) > limit) {
-      const error = new Error('evidence log size limit reached');
+    const bytes = Buffer.byteLength(line);
+    if (bytes > limit) {
+      const error = new Error('evidence record exceeds the log size limit');
       error.code = 'LOG_SIZE_LIMIT';
       throw error;
     }
+    if (statSync(path).size + bytes > limit) rotate(kind, path, record.timestamp);
     appendFileSync(path, line, { mode: 0o600 });
   }
 
-  function metadata(event) {
-    append('metadata', {
-      timestamp: new Date().toISOString(), event, instance_id: instanceId,
+  function journal(event, at) {
+    return {
+      timestamp: at, event, instance_id: instanceId,
       scope: 'local-practice-detector', rule_id: RULE_ID, healthy,
+      ...(event === 'continued' ? { process_started_at: startedAt } : {}),
       ...(failureCode ? { failure_code: failureCode } : {}),
-    });
+    };
+  }
+
+  function metadata(event, at = new Date().toISOString()) {
+    append('metadata', journal(event, at));
   }
 
   function failEvidence(error) {
@@ -235,7 +254,7 @@ export function createPracticeProxy({
         server.listen(port, host, () => { server.off('error', reject); accept(); });
       });
       startedAt = new Date().toISOString();
-      try { metadata('started'); } catch (error) { failEvidence(error); }
+      try { metadata('started', startedAt); } catch (error) { failEvidence(error); }
       if (healthy) {
         heartbeat = setInterval(() => {
           try { metadata('heartbeat'); } catch (error) { failEvidence(error); }
@@ -261,7 +280,12 @@ export function createPracticeProxy({
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const proxy = createPracticeProxy({ logDir: process.env.LOG_DIR || '/logs' });
+  // MAX_LOG_BYTES overrides the per-file size at which a log is rotated (default 32 MiB).
+  const maxLogBytes = Number(process.env.MAX_LOG_BYTES || 0);
+  const proxy = createPracticeProxy({
+    logDir: process.env.LOG_DIR || '/logs',
+    ...(maxLogBytes > 0 ? { maxLogBytes } : {}),
+  });
   await proxy.listen();
   process.stdout.write(`Local practice detector listening on 3000; rule ${RULE_ID}.\n`);
   for (const signal of ['SIGTERM', 'SIGINT']) {

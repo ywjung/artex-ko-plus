@@ -86,6 +86,63 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(result["counts"], {"audit": 0, "alert": 0})
         self.assertEqual((self.out / "audit.jsonl").read_bytes(), b"")
 
+    def journal_rows(self, timestamps, first="started", instance="process-1", started=-5):
+        rows = []
+        for index, seconds in enumerate(timestamps):
+            record = {
+                "timestamp": exporter.iso(START + timedelta(seconds=seconds)),
+                "event": first if index == 0 else "heartbeat",
+                "instance_id": instance, "healthy": True,
+                "scope": exporter.SCOPE, "rule_id": exporter.RULE_ID,
+            }
+            if record["event"] == "continued":
+                record["process_started_at"] = exporter.iso(START + timedelta(seconds=started))
+            rows.append(json.dumps(record) + "\n")
+        return "".join(rows)
+
+    def test_coverage_and_events_follow_a_rotation_inside_the_window(self):
+        (self.logs / "metadata.jsonl.1").write_text(self.journal_rows([-5, 0, 5, 10]))
+        (self.logs / "metadata.jsonl").write_text(self.journal_rows([15, 15, 20, 25], first="continued"))
+        early = self.row(seconds=5, id="event-early")
+        late = self.row(seconds=18, id="event-late")
+        (self.logs / "audit.jsonl.1").write_bytes(early)
+        (self.logs / "audit.jsonl").write_bytes(late)
+        manifest = self.export()
+        self.assertEqual((self.out / "audit.jsonl").read_bytes(), early + late)
+        self.assertEqual(manifest["counts"], {"audit": 2, "alert": 0})
+        self.assertEqual(manifest["coverage"]["instance_id"], "process-1")
+        self.assertEqual(manifest["coverage"]["process_started_at"], exporter.iso(START - timedelta(seconds=5)))
+
+    def test_journal_whose_start_was_rotated_away_still_proves_coverage(self):
+        (self.logs / "metadata.jsonl.1").write_text(self.journal_rows([-10, -10, -5, 0, 5], first="continued", started=-900))
+        (self.logs / "metadata.jsonl").write_text(self.journal_rows([10, 10, 15, 20, 25], first="continued", started=-900))
+        manifest = self.export()
+        self.assertTrue(manifest["coverage"]["complete"])
+        self.assertEqual(manifest["coverage"]["process_started_at"], exporter.iso(START - timedelta(seconds=900)))
+
+    def test_continued_record_of_another_instance_does_not_extend_coverage(self):
+        (self.logs / "metadata.jsonl.1").write_text(self.journal_rows([-5, 0, 5, 10]))
+        (self.logs / "metadata.jsonl").write_text(
+            self.journal_rows([15, 15, 20, 25], first="continued", instance="process-2"))
+        with self.assertRaisesRegex(exporter.ExportError, "continuous healthy"):
+            self.export()
+
+    def test_continued_record_without_a_valid_start_time_is_refused(self):
+        rows = self.journal_rows([-5, 0, 5, 10, 15, 20, 25], first="continued")
+        record = json.loads(rows.splitlines()[0])
+        del record["process_started_at"]
+        (self.logs / "metadata.jsonl").write_text(json.dumps(record) + "\n" + "".join(rows.splitlines(keepends=True)[1:]))
+        with self.assertRaisesRegex(exporter.ExportError, "unexpected service journal"):
+            self.export()
+
+    def test_same_file_seen_as_current_and_rotated_asks_for_retry(self):
+        # What a rotation between the two reads looks like: <name>.1 is the file just read as current.
+        import os
+        os.link(self.logs / "audit.jsonl", self.logs / "audit.jsonl.1")
+        with self.assertRaisesRegex(exporter.ExportError, "rotated while reading"):
+            self.export()
+        self.assertFalse(self.out.exists())
+
     def test_heartbeat_gap_rejects_full_coverage(self):
         self.journal([-5, 0, 20, 25])
         with self.assertRaisesRegex(exporter.ExportError, "continuous healthy"):

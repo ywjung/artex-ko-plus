@@ -67,6 +67,11 @@ def reject_constant(_value):
 
 def read_snapshot(path):
     """Read one bounded append-only snapshot; never silently trim a partial row."""
+    return read_identified(path)[0]
+
+
+def read_identified(path):
+    """read_snapshot plus the (device, inode) the bytes were read from."""
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError as exc:
@@ -86,7 +91,29 @@ def read_snapshot(path):
             raise ExportError(f"{path.name} rotated or shrank while reading; retry export.")
     if data and not data.endswith(b"\n"):
         raise ExportError(f"{path.name} ends in an incomplete row; retry after the next heartbeat.")
-    return data
+    return data, (before.st_dev, before.st_ino)
+
+
+def read_log(log_dir, name):
+    """Read a log together with its rotated predecessor (<name>.1), oldest first.
+
+    The proxy rotates a full log by renaming it to <name>.1. Reading the current
+    file first and checking afterwards that it is still the current file, and that
+    the predecessor is a different file, means a rotation during the read is always
+    reported for a retry instead of yielding duplicated or missing rows.
+    """
+    current, identity = read_identified(log_dir / name)
+    rotated = log_dir / f"{name}.1"
+    older, older_identity = b"", None
+    if os.path.lexists(rotated):
+        older, older_identity = read_identified(rotated)
+    try:
+        now = (log_dir / name).stat()
+    except OSError as exc:
+        raise ExportError(f"{name} changed while reading; retry export.") from exc
+    if (now.st_dev, now.st_ino) != identity or older_identity == identity:
+        raise ExportError(f"{name} rotated while reading; retry export.")
+    return older + current
 
 
 def records(data, name):
@@ -113,7 +140,7 @@ def continuous_coverage(data, start, end):
     active_instance = None
     process_started = None
     previous_time = None
-    allowed_events = {"started", "heartbeat", "stopped", "evidence_write_failed"}
+    allowed_events = {"started", "heartbeat", "continued", "stopped", "evidence_write_failed"}
     for event, observed, _raw in records(data, "metadata.jsonl"):
         if (event.get("scope") != SCOPE or event.get("rule_id") != RULE_ID
                 or event.get("event") not in allowed_events
@@ -130,12 +157,25 @@ def continuous_coverage(data, start, end):
             active_instance = event["instance_id"]
             process_started = observed
             chain = [observed]
-        elif (event["event"] == "heartbeat" and event["healthy"]
+        elif (event["event"] in ("heartbeat", "continued") and event["healthy"]
               and event["instance_id"] == active_instance):
             if chain and observed - chain[-1] > MAX_HEARTBEAT_GAP:
                 segments.append((active_instance, process_started, chain))
                 chain = []
             chain.append(observed)
+        elif event["event"] == "continued" and event["healthy"]:
+            # First record of a rotated journal whose earlier part is gone: the same
+            # running proxy, observed healthy now, started at the time it reports.
+            if chain:
+                segments.append((active_instance, process_started, chain))
+            try:
+                process_started = timestamp(event.get("process_started_at"))
+            except ExportError as exc:
+                raise ExportError("metadata.jsonl has an unexpected service journal record.") from exc
+            if process_started > observed:
+                raise ExportError("metadata.jsonl has an unexpected service journal record.")
+            active_instance = event["instance_id"]
+            chain = [observed]
         else:
             if chain:
                 segments.append((active_instance, process_started, chain))
@@ -194,13 +234,13 @@ def export_evidence(log_dir, verification_id, start, end, output_dir, now=None):
 
     # Read the journal first. A closing healthy heartbeat guarantees prior
     # synchronous audit/alert appends completed before their snapshots below.
-    journal = read_snapshot(log_dir / "metadata.jsonl")
+    journal = read_log(log_dir, "metadata.jsonl")
     coverage = continuous_coverage(journal, start, end)
     snapshots = {"metadata.jsonl": journal}
     outputs = {}
     counts = {}
     for kind, name in (("audit", "audit.jsonl"), ("alert", "alerts.jsonl")):
-        snapshots[name] = read_snapshot(log_dir / name)
+        snapshots[name] = read_log(log_dir, name)
         outputs[name], counts[kind] = select_events(
             snapshots[name], name, kind, verification_id, start, end, coverage["instance_id"])
     if sum(map(len, outputs.values())) > MAX_UPLOAD_BYTES or sum(counts.values()) > MAX_UPLOAD_ROWS:

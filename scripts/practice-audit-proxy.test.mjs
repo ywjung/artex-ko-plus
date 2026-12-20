@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -179,9 +179,53 @@ test('malformed path is rejected and absolute request targets cannot change the 
   for (const row of rows(f.dir, 'audit.jsonl')) assert.equal(row.action, 'unknown');
 });
 
-test('evidence write failure stops healthy coverage and refuses further forwarding', async (t) => {
+test('a full log is rotated and the proxy keeps forwarding and recording', async (t) => {
   let calls = 0;
   const f = await fixture(t, (_req, res) => { calls++; res.end(); }, { maxLogBytes: 1200, heartbeatMs: 10000 });
+  const ids = [];
+  for (let i = 0; i < 6; i++) {
+    const id = `11111111-2222-4333-8444-55555555555${i}`;
+    ids.push(id);
+    assert.equal((await request(f.port, `/ftp/${'a'.repeat(300)}`, { headers: { 'X-ARTEX-Verification-ID': id } })).status, 200);
+  }
+  assert.equal(calls, 6);
+  assert.equal(f.proxy.health().healthy, true);
+  assert.equal((await request(f.port, '/__artex_health')).status, 200);
+  for (const name of ['audit.jsonl', 'alerts.jsonl']) {
+    assert.equal(existsSync(join(f.dir, `${name}.1`)), true);
+    for (const file of [name, `${name}.1`]) assert.ok(statSync(join(f.dir, file)).size <= 1200);
+    // Only the two newest files are kept, and the newest records are in them, in order.
+    const kept = [...rows(f.dir, `${name}.1`), ...rows(f.dir, name)].map((row) => row.artex_verification_id);
+    assert.deepEqual(kept, ids.slice(-kept.length));
+    assert.equal(kept.at(-1), ids.at(-1));
+  }
+});
+
+test('a rotated journal starts with a continued record that names the running instance', async (t) => {
+  const f = await fixture(t, undefined, { maxLogBytes: 700, heartbeatMs: 5 });
+  // Wait for the second rotation, when the older file no longer begins with `started`.
+  const rotatedTwice = () => existsSync(join(f.dir, 'metadata.jsonl.1')) && rows(f.dir, 'metadata.jsonl.1')[0]?.event === 'continued';
+  for (let i = 0; i < 400 && !rotatedTwice(); i++) await delay(5);
+  assert.equal(rotatedTwice(), true);
+  await f.proxy.close();
+  assert.equal(f.proxy.health().failure_code, undefined);
+  const journal = rows(f.dir, 'metadata.jsonl');
+  const older = rows(f.dir, 'metadata.jsonl.1');
+  for (const part of [journal, older]) {
+    assert.equal(part[0].event, 'continued');
+    assert.equal(part[0].healthy, true);
+    assert.equal(part[0].instance_id, f.proxy.health().instance_id);
+    assert.equal(part[0].process_started_at, f.proxy.health().started_at);
+    assert.equal(part[0].timestamp, part[1].timestamp);
+  }
+  const stamps = [...older, ...journal].map((row) => row.timestamp);
+  assert.deepEqual(stamps, [...stamps].sort());
+});
+
+test('evidence write failure stops healthy coverage and refuses further forwarding', async (t) => {
+  let calls = 0;
+  // One record larger than the whole limit cannot be kept by rotating, so it is a failure.
+  const f = await fixture(t, (_req, res) => { calls++; res.end(); }, { maxLogBytes: 450, heartbeatMs: 10000 });
   for (let i = 0; i < 5 && f.proxy.health().healthy; i++) await request(f.port, `/ftp/${'a'.repeat(400)}`);
   assert.equal(f.proxy.health().healthy, false);
   assert.equal(f.proxy.health().failure_code, 'LOG_SIZE_LIMIT');

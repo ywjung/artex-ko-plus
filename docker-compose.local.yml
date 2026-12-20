@@ -171,6 +171,8 @@ services:
     command: []
     environment:
       LOG_DIR: /logs
+      # 로그 파일 하나의 크기 한도(바이트). 넘으면 <이름>.1 로 넘기고 새 파일을 쓴다. 비우면 32 MiB.
+      MAX_LOG_BYTES: ${ARTEX_PRACTICE_LOG_MAX_BYTES:-}
     depends_on:
       test-juice-shop:
         condition: service_healthy

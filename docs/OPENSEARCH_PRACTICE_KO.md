@@ -8,9 +8,9 @@
 
 | 구성 요소 | 주소 | 역할 |
 | --- | --- | --- |
-| `practice-opensearch` | ARTEX 앱: `https://practice-opensearch:9200`<br>호스트: `https://127.0.0.1:9201` | OpenSearch 2.19.7 단일 노드. 보안 플러그인(TLS·인증)을 켠 상태 |
+| `practice-opensearch` | ARTEX 앱: `https://practice-opensearch:9200`<br>호스트: `https://127.0.0.1:9201` | OpenSearch 2.19.9 단일 노드. 보안 플러그인(TLS·인증)을 켠 상태 |
 | `practice-log-shipper` | (내부) | Fluent Bit. 감사 프록시의 Juice Shop 요청 로그를 `practice-juice-shop-YYYY.MM.dd`로 보냄 |
-| `practice-dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.7. SIEM 개요 대시보드와 Discover, Security Analytics 화면 |
+| `practice-dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.9. SIEM 개요 대시보드와 Discover, Security Analytics 화면 |
 | 탐지기 `artex-practice-juice-shop` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 5개로 실제 요청 로그를 1분마다 검사 |
 | `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 25건. 모두 `sample: true` |
 
@@ -36,7 +36,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - 예전 방식(스택과 따로 된 `artex-practice-opensearch` 프로젝트)으로 쓰던 데이터가 있으면 처음 한 번 이 스택의 볼륨으로 복사해 그대로 이어 씁니다. 예전 볼륨은 지우지 않고, 지우는 명령을 마지막에 알려 줍니다.
 - 마지막에 ARTEX에 입력할 연결 정보를 출력하고 `.local-runtime/practice-opensearch/connection.txt`에도 저장합니다.
 
-이미지가 없으면 처음 한 번 `opensearchproject/opensearch:2.19.7`(약 2 GB), `opensearchproject/opensearch-dashboards:2.19.7`(약 2.4 GB), `fluent/fluent-bit:4.2.3`(약 170 MB)을 받습니다.
+이미지가 없으면 처음 한 번 `opensearchproject/opensearch:2.19.9`(약 2 GB), `opensearchproject/opensearch-dashboards:2.19.9`(약 2.4 GB), `fluent/fluent-bit:5.2.2`(약 170 MB)을 받습니다.
 
 ## ARTEX에 연결 등록
 

@@ -152,12 +152,15 @@ services:
   # 감사 프록시. 실습 대상으로 가는 요청을 evidence-local/juice-shop-defense/logs 에 기록한다.
   # 방어 검증이 이 기록을 로그 근거로 쓰고, OpenSearch 를 켜 두면 로그 수집기가 이 기록을 보낸다.
   # 기록 폴더에 쓸 수 있게 지금 사용자로 실행한다(scripts/practice-env.sh 가 값을 넘긴다).
+  # Node 만 있으면 되므로 앱 이미지를 그대로 쓴다. 따로 받을 이미지가 없고, 앱 이미지와 함께 패치된다.
   practice-observer:
-    image: node@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1
+    image: ${ARTEX_LOCAL_IMAGE:-artex-ko-local:dev}
+    pull_policy: never
     scale: ${ARTEX_PRACTICE:-1}
     init: true
     user: "${PRACTICE_UID:-65534}:${PRACTICE_GID:-65534}"
-    command: ["node", "/app/proxy.mjs"]
+    entrypoint: ["node", "/opt/practice/proxy.mjs"]
+    command: []
     environment:
       LOG_DIR: /logs
     depends_on:
@@ -168,7 +171,7 @@ services:
         aliases: [juice-shop]
     ports: ["127.0.0.1:${ARTEX_PRACTICE_AUDIT_PORT:-8791}:3000"]
     volumes:
-      - ./scripts/practice-audit-proxy.mjs:/app/proxy.mjs:ro
+      - ./scripts/practice-audit-proxy.mjs:/opt/practice/proxy.mjs:ro
       - ./evidence-local/juice-shop-defense/logs:/logs
     read_only: true
     tmpfs: [/tmp]
@@ -192,7 +195,7 @@ services:
   # 앱에서는 https://practice-opensearch:9200, 호스트에서는 https://127.0.0.1:9201 이다.
   practice-opensearch:
     profiles: ["opensearch"]
-    image: opensearchproject/opensearch:2.19.7@sha256:d89333b6bd4a13b9a95aef7f373c0a6e73440f59bc0d8d1460f9b347289ed0ef
+    image: opensearchproject/opensearch:2.19.9@sha256:a18d1ba5245830372a50c159074e35caefbd9bf8300a3183815a5b6bae181b43
     environment:
       discovery.type: single-node
       OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
@@ -219,7 +222,7 @@ services:
   # 감사 프록시가 남긴 요청 기록을 OpenSearch 로 보낸다. 기록 폴더는 읽기 전용으로 붙인다.
   practice-log-shipper:
     profiles: ["opensearch"]
-    image: fluent/fluent-bit:4.2.3@sha256:a5761fa961cb22dd0875883a4d446b1acd99d4935d77358aa9f50ee177e44fe2
+    image: fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
     command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/practice/fluent-bit.conf"]
     environment:
       PRACTICE_OS_WRITER_PASSWORD: ${PRACTICE_OS_WRITER_PASSWORD:-}
@@ -241,7 +244,7 @@ services:
   # 노드 인증서는 데모 루트 CA 로 검증한다. CA 파일은 시작 스크립트가 꺼내 둔다.
   practice-dashboards:
     profiles: ["opensearch"]
-    image: opensearchproject/opensearch-dashboards:2.19.7@sha256:d43c49f52add7f687e4b079c5caa8d9e95cc52682a089f9ea875bab2d8fd3a12
+    image: opensearchproject/opensearch-dashboards:2.19.9@sha256:3af0368d7d8738056d2538a0deaf681fbeec063600c9fb353abc9b0d7239825f
     environment:
       # Dashboards 서버 계정(kibanaserver)의 비밀번호. 시작 스크립트가 데모 기본값에서 바꾼다.
       OPENSEARCH_PASSWORD: ${PRACTICE_OS_DASHBOARDS_PASSWORD:-}

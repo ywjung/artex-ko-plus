@@ -328,6 +328,39 @@ flowchart LR
     API --> LLM["사용자가 설정한 LLM"]
 ```
 
+### 컨테이너 구성
+
+`./scripts/local-start.sh`로 띄우면 모든 컨테이너가 compose 프로젝트 `artex-local` 하나로 뜹니다. 컨테이너 이름은 `artex-local-<서비스>-1`입니다. 이름이 `test-`로 시작하는 것은 시험 대상이고, 나머지는 실제로 쓰는 구성 요소입니다.
+
+```mermaid
+flowchart LR
+    PC["다른 PC"] --> RA["remote-access<br/>:8790"]
+    RA --> APP["artex<br/>:8787"]
+    APP --> PG[("postgres")]
+    APP -- "진단 요청" --> OBS["test-observer<br/>:8791"]
+    OBS --> JS["test-juice-shop<br/>:3000"]
+    OBS -- "요청 기록 파일" --> SHIP["log-shipper"]
+    SHIP --> OS[("opensearch<br/>:9201")]
+    APP -- "로그·경보 조회" --> OS
+    DASH["dashboards<br/>:5602"] --> OS
+```
+
+| 서비스 | 용도 | 뜨는 조건 | 호스트에 여는 주소 | 데이터가 남는 곳 |
+|---|---|---|---|---|
+| `artex` | 앱 본체입니다. 웹 화면과 API를 제공하고, 에이전트가 진단·방어 검증·조사를 실행합니다 | 항상 | `127.0.0.1:8787`(화면·API), `8788`(요청을 기록하는 프록시), `8789`(원격 접속 리스너) | `data/`, `skills/` 폴더 |
+| `postgres` | 앱의 DB입니다. 작업, 취약점, 방어 계획, 조사 이력, 설정, 접속 기록을 저장합니다 | 항상 | 열지 않음(스택 안에서만) | 볼륨 `pgdata` |
+| `remote-access` | 원격 접속 포워더입니다. 다른 기기의 접속을 HTTPS로 받아 `artex`의 원격 접속 리스너로 넘깁니다. 허용 목록 확인은 `artex`가 합니다 | `remote-access-start.sh`로 켠 뒤 | `0.0.0.0:8790` | 인증서(`.local-runtime/remote-access-tls/`) |
+| `opensearch` | 로그를 저장하고 검색하며, Security Analytics로 탐지 규칙을 돌립니다. 앱의 「로그 연결 → OpenSearch」가 조회하는 곳입니다 | `practice-opensearch-start.sh`로 켠 뒤 | `127.0.0.1:9201` | 볼륨 `practice-os-data` |
+| `log-shipper` | 로그 수집기(Fluent Bit)입니다. 감사 프록시가 남긴 요청 기록 파일을 읽어 `opensearch`로 보냅니다 | `opensearch`와 함께 | 열지 않음 | 볼륨 `practice-os-shipper-state`(어디까지 보냈는지) |
+| `dashboards` | OpenSearch Dashboards입니다. 로그와 탐지 결과를 화면으로 봅니다 | `opensearch`와 함께 | `127.0.0.1:5602` | 없음(설정은 `opensearch`에 저장) |
+| `test-juice-shop` | 시험 대상인 OWASP Juice Shop입니다. 일부러 취약하게 만든 앱이며 운영 서비스가 아닙니다 | 항상(`ARTEX_PRACTICE=0`이면 뜨지 않음) | `127.0.0.1:3000` | 없음(다시 뜨면 초기 상태) |
+| `test-observer` | 시험 대상 앞의 감사 프록시입니다. 앱이 부르는 `http://juice-shop:3000`을 받아 요청을 기록한 뒤 `test-juice-shop`으로 넘깁니다. 이 기록이 방어 검증의 로그 근거입니다 | `test-juice-shop`과 함께 | `127.0.0.1:8791` | `evidence-local/juice-shop-defense/logs/` |
+
+- `remote-access`만 다른 기기에서 닿습니다. 나머지는 서버가 있는 기기(`127.0.0.1`)에만 열리거나 아예 열리지 않습니다.
+- 컨테이너끼리는 서비스 이름으로 부릅니다. 예외가 둘 있습니다. `juice-shop`은 `test-observer`를, `juice-shop-origin`은 `test-juice-shop`을 가리킵니다. 그리고 `opensearch`는 예전 이름인 `practice-opensearch`로도 닿습니다(저장해 둔 로그 연결이 이 이름을 씁니다).
+- `test-observer`는 앱과 같은 이미지를 씁니다. 앱 이미지에 든 Node로 프록시 스크립트만 실행합니다.
+- 지금 무엇이 떠 있는지는 `./scripts/local-status.sh`로 봅니다.
+
 ## 사용 범위와 문서
 
 ### ⚠️ 먼저 읽어 주세요 — 사용 범위와 국내법 고지

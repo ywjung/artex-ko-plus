@@ -275,13 +275,17 @@ cd artex-ko-plus
 # 백업한 뒤 최근 14개만 남기고 오래된 것을 지움
 ./scripts/local-backup.sh --keep 14
 
+# OpenSearch 데이터도 함께 백업 (그동안 OpenSearch 가 1분쯤 멈춤)
+./scripts/local-backup.sh --with-opensearch
+
 # 무엇을 할지 확인한 뒤 되돌리기
 ./scripts/local-restore.sh backups/aegisloop-20261220-103000
 ./scripts/local-restore.sh backups/aegisloop-20261220-103000 --yes
 ```
 
+- 백업에는 DB, `data/`, 비밀값, 그리고 감사 로그(`evidence-local/`)가 들어갑니다. OpenSearch에 쌓인 로그·탐지 규칙·대시보드는 `--with-opensearch`를 줄 때만 들어갑니다. cron에서는 `ARTEX_BACKUP_OPENSEARCH=1`로도 켤 수 있습니다. 되돌릴 때는 백업에 들어 있는 것을 모두 되돌립니다.
 - 백업 폴더에는 DB 비밀번호와 로그인 서명 키가 들어 있습니다. 접근 권한을 제한하고, 서버 밖으로 옮길 때는 암호화하세요. 로그인 서명 키는 저장해 둔 로그 연결의 인증 정보를 푸는 데도 쓰므로 DB와 함께 보관해야 합니다.
-- 되돌리기 전에 지금 상태를 `backups/before-restore/`에 먼저 백업하고, 지금의 `data/`는 지우지 않고 `data.before-restore-<시각>/`으로 옮겨 둡니다. 되돌리는 동안 앱이 멈춥니다.
+- 되돌리기 전에 지금 상태를 `backups/before-restore/`에 먼저 백업하고(백업에 OpenSearch 데이터가 있으면 지금의 OpenSearch 데이터도 함께), 지금의 `data/`는 지우지 않고 `data.before-restore-<시각>/`으로 옮겨 둡니다. 되돌리는 동안 앱이 멈춥니다.
 - **새 서버로 옮길 때**는 소스를 받은 뒤 `local-start.sh`를 실행하기 전에 `local-restore.sh <백업 폴더> --yes`를 실행합니다. 백업의 비밀값과 원격 접속 설정까지 그대로 옮깁니다.
 - `--keep`을 주지 않으면 오래된 백업을 지우지 않습니다. 날마다 받으려면 서버의 cron에 겁니다(새벽 3시, 최근 14개 보관): `0 3 * * * cd /opt/artex-ko-plus && ./scripts/local-backup.sh --keep 14 >>backups/backup.log 2>&1`
 - `./scripts/local-update.sh`는 새 소스를 받기 전에 백업부터 합니다. 올린 뒤 문제가 생기면 스크립트가 알려 주는 명령으로 예전 커밋에 돌아가 다시 빌드합니다.
@@ -293,7 +297,7 @@ cd artex-ko-plus
 
 | 서비스 | 하는 일 | 주소 |
 |---|---|---|
-| `test-juice-shop` | 실습 대상 OWASP Juice Shop(일부러 취약하게 만든 앱) | 브라우저에서 `http://localhost:3000/` |
+| `test-juice-shop` | 실습 대상 OWASP Juice Shop(일부러 취약하게 만든 앱) | 브라우저에서 `http://localhost:3000/`(감사 프록시를 거쳐 열립니다) |
 | `test-observer` | 실습 대상 앞의 감사 프록시. 요청을 `evidence-local/juice-shop-defense/logs`에 기록해 방어 검증의 로그 근거로 씁니다 | 앱에서 `http://juice-shop:3000`, 브라우저에서 `http://localhost:8791/` |
 
 - 앱에서 대상 주소로 `http://juice-shop:3000`을 넣으면 요청이 감사 프록시를 거쳐 Juice Shop으로 갑니다.
@@ -337,8 +341,8 @@ flowchart LR
     PC["다른 PC"] --> RA["remote-access<br/>:8790"]
     RA --> APP["artex<br/>:8787"]
     APP --> PG[("postgres")]
-    APP -- "진단 요청" --> OBS["test-observer<br/>:8791"]
-    OBS --> JS["test-juice-shop<br/>:3000"]
+    APP -- "진단 요청" --> OBS["test-observer<br/>:3000 · :8791"]
+    OBS --> JS["test-juice-shop<br/>(격리된 네트워크)"]
     OBS -- "요청 기록 파일" --> SHIP["log-shipper"]
     SHIP --> OS[("opensearch<br/>:9201")]
     APP -- "로그·경보 조회" --> OS
@@ -353,13 +357,16 @@ flowchart LR
 | `opensearch` | 로그를 저장하고 검색하며, Security Analytics로 탐지 규칙을 돌립니다. 앱의 「로그 연결 → OpenSearch」가 조회하는 곳입니다 | `practice-opensearch-start.sh`로 켠 뒤 | `127.0.0.1:9201` | 볼륨 `practice-os-data` |
 | `log-shipper` | 로그 수집기(Fluent Bit)입니다. 감사 프록시가 남긴 요청 기록 파일을 읽어 `opensearch`로 보냅니다 | `opensearch`와 함께 | 열지 않음 | 볼륨 `practice-os-shipper-state`(어디까지 보냈는지) |
 | `dashboards` | OpenSearch Dashboards입니다. 로그와 탐지 결과를 화면으로 봅니다 | `opensearch`와 함께 | `127.0.0.1:5602` | 없음(설정은 `opensearch`에 저장) |
-| `test-juice-shop` | 시험 대상인 OWASP Juice Shop입니다. 일부러 취약하게 만든 앱이며 운영 서비스가 아닙니다 | 항상(`ARTEX_PRACTICE=0`이면 뜨지 않음) | `127.0.0.1:3000` | 없음(다시 뜨면 초기 상태) |
-| `test-observer` | 시험 대상 앞의 감사 프록시입니다. 앱이 부르는 `http://juice-shop:3000`을 받아 요청을 기록한 뒤 `test-juice-shop`으로 넘깁니다. 이 기록이 방어 검증의 로그 근거입니다 | `test-juice-shop`과 함께 | `127.0.0.1:8791` | `evidence-local/juice-shop-defense/logs/` |
+| `test-juice-shop` | 시험 대상인 OWASP Juice Shop입니다. 일부러 취약하게 만든 앱이며 운영 서비스가 아닙니다. 다른 컨테이너에 닿지 못하게 별도 네트워크에 둡니다 | 항상(`ARTEX_PRACTICE=0`이면 뜨지 않음) | 열지 않음(감사 프록시를 거쳐서만) | 없음(다시 뜨면 초기 상태) |
+| `test-observer` | 시험 대상 앞의 감사 프록시입니다. 앱이 부르는 `http://juice-shop:3000`을 받아 요청을 기록한 뒤 `test-juice-shop`으로 넘깁니다. 이 기록이 방어 검증의 로그 근거입니다 | `test-juice-shop`과 함께 | `127.0.0.1:3000`, `8791`(둘 다 같은 곳) | `evidence-local/juice-shop-defense/logs/` |
 
 - `remote-access`만 다른 기기에서 닿습니다. 나머지는 서버가 있는 기기(`127.0.0.1`)에만 열리거나 아예 열리지 않습니다.
+- 네트워크는 둘입니다. 시험 대상 `test-juice-shop`은 밖으로 나가는 길이 없는 `test-target` 네트워크에만 있어서 앱·DB·OpenSearch에도, 인터넷에도 닿지 못합니다. 감사 프록시 `test-observer`만 두 네트워크에 걸쳐 있고, 호스트에서 시험 대상을 여는 두 포트도 이 프록시가 받습니다.
+- `artex`는 메모리를 4 GB, `postgres`는 1 GB까지 씁니다. 동시에 돌리는 작업이 많아 작업이 메모리 부족으로 끊기면 `.env.local`에 `ARTEX_MEM_LIMIT=8g`처럼 적고 `local-start.sh`를 다시 실행합니다(DB는 `ARTEX_DB_MEM_LIMIT`).
 - 컨테이너끼리는 서비스 이름으로 부릅니다. 예외가 둘 있습니다. `juice-shop`은 `test-observer`를, `juice-shop-origin`은 `test-juice-shop`을 가리킵니다. 그리고 `opensearch`는 예전 이름인 `practice-opensearch`로도 닿습니다(저장해 둔 로그 연결이 이 이름을 씁니다).
 - `test-observer`는 앱과 같은 이미지를 씁니다. 앱 이미지에 든 Node로 프록시 스크립트만 실행합니다.
 - 지금 무엇이 떠 있는지는 `./scripts/local-status.sh`로 봅니다.
+- 저장소 루트의 다른 `docker-compose*.yml` 파일은 선택 실습 환경과 테스트용입니다. 파일별 용도는 [compose 파일 안내](docs/COMPOSE_FILES_KO.md)에 있습니다.
 
 ## 사용 범위와 문서
 

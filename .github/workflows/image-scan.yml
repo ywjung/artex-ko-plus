@@ -1,5 +1,6 @@
 # 컨테이너 이미지의 알려진 취약점을 주마다 조회한다(Trivy).
 #   built   이 저장소가 직접 만드는 이미지(앱, 원격 접속 포워더). 고칠 수 있는 HIGH·CRITICAL 이 있으면 실패한다.
+#           아직 고칠 방법이 없는 항목은 .trivyignore.yaml 에 이유와 기한을 적어 넘긴다.
 #   pulled  받아 쓰는 이미지(PostgreSQL, OpenSearch 등). 버전을 올려야만 고칠 수 있으므로 실패시키지 않고
 #           실행 기록의 요약에 결과만 남긴다. 새 버전은 Dependabot 이 PR 로 올린다(.github/dependabot.yml).
 # 코드가 그대로여도 새 권고가 나오면 결과가 달라지므로 CI 와 따로 둔다.
@@ -16,12 +17,14 @@ on:
       - Dockerfile.local
       - Dockerfile.remote-access
       - docker-compose.local.yml
+      - .trivyignore.yaml
       - .github/workflows/image-scan.yml
   pull_request:
     paths:
       - Dockerfile.local
       - Dockerfile.remote-access
       - docker-compose.local.yml
+      - .trivyignore.yaml
       - .github/workflows/image-scan.yml
 
 permissions:
@@ -47,6 +50,9 @@ jobs:
         run: docker build -f "${{ matrix.dockerfile }}" -t "scan/${{ matrix.name }}:ci" .
       - name: 취약점 조회
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # 기한을 두고 넘기는 항목과 그 이유. 기한이 지나면 다시 실패한다.
+          TRIVY_IGNOREFILE: .trivyignore.yaml
         with:
           image-ref: scan/${{ matrix.name }}:ci
           severity: HIGH,CRITICAL

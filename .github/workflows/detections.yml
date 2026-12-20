@@ -1,0 +1,83 @@
+# 탐지 규칙(detections/)과 그 규칙이 근거로 삼는 소스가 바뀔 때 도는 검사.
+# detections/tests/run-all.sh 가 로컬에서 돌리는 것과 같은 묶음을 같은 순서로 돌린다.
+# 묶음을 더하거나 빼면 run-all.sh 의 SUITES 와 아래 단계를 함께 고친다(check-harness-sync 가 확인한다).
+# paths 목록은 detections/tests/indicators 가 확인한다. 규칙이 새 소스를 근거로 삼으면 여기와
+# .pre-commit-config.yaml 에 함께 넣는다.
+name: Detections
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'detections/**'
+      - '.github/workflows/detections.yml'
+      - '.pre-commit-config.yaml'
+      # 탐지 규칙이 근거로 삼는 소스. 여기가 바뀌면 규칙이 어긋났는지 다시 확인한다.
+      - 'cmd/artex/main.go'
+      - 'db/db.go'
+      - 'db/schema.sql'
+      - 'enrich/enrich.go'
+      - 'guard/guard.go'
+      - 'selfupdate/github.go'
+      - 'selfupdate/stage.go'
+      - 'traffic/traffic.go'
+  pull_request:
+    paths:
+      - 'detections/**'
+      - '.github/workflows/detections.yml'
+      - '.pre-commit-config.yaml'
+      # 탐지 규칙이 근거로 삼는 소스. 여기가 바뀌면 규칙이 어긋났는지 다시 확인한다.
+      - 'cmd/artex/main.go'
+      - 'db/db.go'
+      - 'db/schema.sql'
+      - 'enrich/enrich.go'
+      - 'guard/guard.go'
+      - 'selfupdate/github.go'
+      - 'selfupdate/stage.go'
+      - 'traffic/traffic.go'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: detections-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detections:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: harness sync
+        run: detections/tests/check-harness-sync.sh
+      - name: triage self-test
+        if: ${{ !cancelled() }}
+        run: detections/tests/triage-selftest.sh
+      - name: defense template
+        if: ${{ !cancelled() }}
+        run: detections/tests/check-defense-template.sh
+      - name: sigma
+        if: ${{ !cancelled() }}
+        run: detections/tests/sigma/run.sh
+      - name: sigma_match
+        if: ${{ !cancelled() }}
+        run: detections/tests/sigma_match/run.sh
+      - name: sigma_lint
+        if: ${{ !cancelled() }}
+        run: detections/tests/sigma_lint/run.sh
+      - name: sigma_backends
+        if: ${{ !cancelled() }}
+        run: detections/tests/sigma_backends/run.sh
+      - name: suricata
+        if: ${{ !cancelled() }}
+        run: detections/tests/suricata/run.sh
+      - name: attack
+        if: ${{ !cancelled() }}
+        run: detections/tests/attack/run.sh
+      - name: indicators
+        if: ${{ !cancelled() }}
+        run: detections/tests/indicators/run.sh
+      - name: misp
+        if: ${{ !cancelled() }}
+        run: detections/tests/misp/run.sh

@@ -1,0 +1,11 @@
+# 커밋하기 전에 탐지 규칙 검사를 돌리는 훅(선택). 쓰려면: pip install pre-commit && pre-commit install
+# files 는 .github/workflows/detections.yml 의 paths 와 같은 범위여야 한다(detections/tests/indicators 가 확인한다).
+repos:
+  - repo: local
+    hooks:
+      - id: detections-tests
+        name: detection rule tests
+        entry: detections/tests/run-all.sh
+        language: script
+        pass_filenames: false
+        files: ^(detections/|\.github/workflows/detections\.yml$|\.pre-commit-config\.yaml$|cmd/artex/main\.go|db/db\.go|db/schema\.sql|enrich/enrich\.go|guard/guard\.go|selfupdate/github\.go|selfupdate/stage\.go|traffic/traffic\.go)

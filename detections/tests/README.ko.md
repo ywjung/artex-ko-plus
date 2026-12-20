@@ -7,9 +7,9 @@
 주장에 지나지 않습니다. 이 테스트들은 규칙 파일과 방어 가이드에 적힌 주장을 검토자가 소스에서
 다시 돌려 볼 수 있는 것으로 바꿉니다.
 
-> 이 배포판에는 CI 워크플로(`.github/workflows/detections.yml`)와 pre-commit 설정
-> (`.pre-commit-config.yaml`)이 들어 있지 않습니다. 아래에서 CI 와 pre-commit 을 말하는 부분은 원본
-> 저장소 기준이며, 여기서는 [`run-all.sh`](run-all.sh) 로 같은 스위트를 직접 돌립니다.
+> CI 워크플로(`.github/workflows/detections.yml`)와 pre-commit 설정(`.pre-commit-config.yaml`)은 이
+> 저장소에 맞게 다시 만든 것입니다. CI 는 `detections/` 나 규칙이 근거로 삼는 소스가 바뀔 때 돌고,
+> 로컬에서는 [`run-all.sh`](run-all.sh) 로 같은 스위트를 직접 돌립니다.
 
 이진 패킷 캡처는 저장소에 넣지 않습니다. 캡처는 **매 실행마다 결정론적으로 생성**했다가 끝난 뒤
 지우므로, 테스트는 불투명한 고정 파일이 아니라 읽을 수 있는 소스로 배포되며 저장소를 불리지

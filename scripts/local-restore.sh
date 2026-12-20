@@ -7,6 +7,9 @@
 # 이미 설치된 곳에서:
 #   - 먼저 지금 상태를 backups/before-restore/ 에 백업한다.
 #   - 지금의 data/ 는 지우지 않고 data.before-restore-<시각>/ 으로 옮겨 둔다.
+#   - 백업에 감사 로그(evidence.tar.gz)가 있으면 evidence-local/ 도 같은 식으로 옮겨 두고 되돌린다.
+#   - 백업에 OpenSearch 데이터가 있으면(--with-opensearch 로 만든 백업) OpenSearch 의 데이터와 비밀번호도
+#     백업의 것으로 바꾼다. 지금의 OpenSearch 데이터는 위의 backups/before-restore/ 에 담긴다.
 #   - 비밀값은 그대로 둔다. 로그인 서명 키만 백업의 것과 다르면 백업의 것으로 바꾼다. 저장해 둔 로그
 #     연결의 인증 정보를 그 키로 풀기 때문이다. 바꾸면 모든 기기의 로그인이 끊긴다.
 #
@@ -16,6 +19,8 @@
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 umask 077
+. scripts/practice-env.sh
+project=${ARTEX_PROJECT_NAME:-artex-local}
 
 src=
 yes=false
@@ -76,8 +81,41 @@ if ! entries_inside "$src/data.tar.gz" data || ! entries_inside "$src/secrets.ta
   exit 1
 fi
 
+# 있을 수도 없을 수도 있는 묶음. manifest.txt 에 적혀 있으면 파일이 있어야 하고 만들 때와 같아야 한다.
+listed() { grep -q "^sha256 [0-9a-f]\{64\} $1\$" "$src/manifest.txt"; }
+for name in evidence.tar.gz opensearch-data.tar.gz opensearch-shipper.tar.gz; do
+  listed "$name" || continue
+  want=$(sed -n "s/^sha256 \([0-9a-f]\{64\}\) $name\$/\1/p" "$src/manifest.txt")
+  if [ ! -s "$src/$name" ] || [ "$want" != "$(checksum "$src/$name")" ]; then
+    printf '%s 가 없거나 만들 때와 다릅니다. 손상됐거나 바뀐 백업입니다.\n' "$name" >&2
+    exit 1
+  fi
+done
+has_evidence=false
+has_opensearch=false
+listed evidence.tar.gz && has_evidence=true
+listed opensearch-data.tar.gz && listed opensearch-shipper.tar.gz && has_opensearch=true
+if [ "$has_evidence" = true ] && ! entries_inside "$src/evidence.tar.gz" evidence-local; then
+  printf '감사 로그 묶음에 예상하지 못한 경로가 들어 있습니다. 되돌리지 않습니다.\n' >&2
+  exit 1
+fi
+if [ "$has_opensearch" = true ]; then
+  for name in opensearch-data.tar.gz opensearch-shipper.tar.gz; do
+    if tar -tzf "$src/$name" | grep -q -E '^/|(^|/)\.\.(/|$)'; then
+      printf '%s 에 예상하지 못한 경로가 들어 있습니다. 되돌리지 않습니다.\n' "$name" >&2
+      exit 1
+    fi
+  done
+  # OpenSearch 계정의 비밀번호는 데이터 안에 있다. 그 비밀번호를 아는 설정 파일이 백업에 함께 있어야 한다.
+  if ! tar -tzf "$src/secrets.tar.gz" | grep -q -x "$practice_secrets/compose.env"; then
+    printf '백업에 OpenSearch 데이터는 있는데 그 비밀번호(%s)가 없습니다. 되돌리지 않습니다.\n' "$practice_secrets/compose.env" >&2
+    exit 1
+  fi
+fi
+
 fresh=false
 [ -e .env.local ] || fresh=true
+opensearch_off=false
 if [ "$fresh" = true ] && [ -e .local-runtime/jwt.key ]; then
   printf '.env.local 은 없는데 .local-runtime/jwt.key 가 있습니다. 설치 상태가 어중간해 되돌리지 않습니다.\n' >&2
   exit 1
@@ -91,6 +129,12 @@ else
   printf '  - 먼저 지금 상태를 backups/before-restore/ 에 백업합니다.\n'
   printf '  - 지금의 data/ 는 data.before-restore-<시각>/ 으로 옮겨 둡니다.\n'
   printf '  - 로그인 서명 키가 백업과 다르면 백업의 것으로 바꿉니다(모든 기기의 로그인이 끊깁니다).\n'
+  if [ "$has_evidence" = true ]; then
+    printf '  - 지금의 evidence-local/ 은 evidence-local.before-restore-<시각>/ 으로 옮겨 두고 백업의 것으로 바꿉니다.\n'
+  fi
+  if [ "$has_opensearch" = true ]; then
+    printf '  - OpenSearch 의 데이터와 비밀번호가 백업의 것으로 바뀝니다. 지금 것은 backups/before-restore/ 에 담깁니다.\n'
+  fi
 fi
 printf '되돌리는 동안 앱이 멈춥니다.\n'
 if [ "$yes" != true ]; then
@@ -101,14 +145,64 @@ fi
 stamp=$(date +%Y%m%d-%H%M%S)
 compose() { docker compose --env-file .env.local -f docker-compose.local.yml "$@"; }
 
+restore_evidence() {
+  [ "$has_evidence" = true ] || return 0
+  printf '감사 로그를 되돌리는 중...\n'
+  if [ -d evidence-local ]; then
+    mv evidence-local "evidence-local.before-restore-$stamp"
+  fi
+  tar -xzf "$src/evidence.tar.gz"
+}
+
+restore_opensearch() {
+  [ "$has_opensearch" = true ] || return 0
+  printf 'OpenSearch 를 되돌리는 중...\n'
+  if [ "$fresh" != true ]; then
+    if [ -d "$practice_secrets" ]; then
+      mv "$practice_secrets" "$practice_secrets.before-restore-$stamp"
+    fi
+    tar -xzf "$src/secrets.tar.gz" "$practice_secrets"
+  fi
+  os_compose() {
+    docker compose --env-file .env.local --env-file "$practice_secrets/compose.env" -f docker-compose.local.yml \
+      --profile opensearch "$@"
+  }
+  os_compose rm -sf dashboards log-shipper opensearch >/dev/null 2>&1 || true
+  for pair in practice-os-data:opensearch-data.tar.gz practice-os-shipper-state:opensearch-shipper.tar.gz; do
+    docker volume rm -f "${project}_${pair%%:*}" >/dev/null
+  done
+  # 빈 볼륨을 compose 가 만들게 한 뒤(이름표가 맞아야 한다) 그 안에 푼다.
+  practice_prepare
+  os_compose create opensearch log-shipper >/dev/null 2>&1
+  os_image=$(docker inspect --format '{{.Config.Image}}' "$(os_compose ps -aq opensearch)")
+  for pair in practice-os-data:opensearch-data.tar.gz practice-os-shipper-state:opensearch-shipper.tar.gz; do
+    docker run --rm -i --user 0 --network none --entrypoint tar -v "${project}_${pair%%:*}:/v" "$os_image" \
+      -C /v -xzf - <"$src/${pair#*:}"
+  done
+}
+
 if [ "$fresh" = true ]; then
   tar -xzf "$src/secrets.tar.gz"
+  # 스택을 처음 띄우기 전에 감사 로그와 OpenSearch 데이터를 먼저 넣는다. 그래야 OpenSearch 가 빈 상태로
+  # 뜨지 않고 백업의 계정과 데이터로 뜬다.
+  restore_evidence
+  if [ "$has_opensearch" = true ]; then
+    restore_opensearch
+  elif [ -e "$practice_secrets/enabled" ]; then
+    # 백업을 만든 곳은 OpenSearch 를 쓰고 있었지만 그 데이터는 백업에 없다. 빈 채로 뜨지 않게 꺼 둔다.
+    rm -f "$practice_secrets/enabled"
+    opensearch_off=true
+  fi
   ./scripts/local-start.sh
 else
   if [ -z "$(compose ps -q postgres 2>/dev/null || true)" ]; then
     ./scripts/local-start.sh
   fi
-  ./scripts/local-backup.sh backups/before-restore
+  if [ "$has_opensearch" = true ]; then
+    ./scripts/local-backup.sh backups/before-restore --with-opensearch
+  else
+    ./scripts/local-backup.sh backups/before-restore
+  fi
   # 로그 연결의 인증 정보는 로그인 서명 키로 푼다. 백업과 키가 다르면 백업의 키로 맞춘다.
   scratch=$(mktemp -d)
   tar -xzf "$src/secrets.tar.gz" -C "$scratch" .local-runtime/jwt.key 2>/dev/null || true
@@ -123,6 +217,10 @@ fi
 
 printf '앱을 멈추는 중...\n'
 compose --profile remote-access stop artex remote-access >/dev/null 2>&1 || compose stop artex >/dev/null
+# 감사 로그 폴더를 바꾸는 동안 그 폴더를 쓰는 컨테이너도 멈춘다. 없으면 넘어간다.
+if [ "$has_evidence" = true ]; then
+  compose --profile opensearch stop test-observer log-shipper >/dev/null 2>&1 || true
+fi
 
 printf 'DB 를 되돌리는 중...\n'
 compose exec -T postgres dropdb -U artex --maintenance-db=postgres --force --if-exists artex
@@ -135,8 +233,22 @@ if [ -d data ]; then
 fi
 tar -xzf "$src/data.tar.gz"
 
+if [ "$fresh" != true ]; then
+  restore_evidence
+  restore_opensearch
+fi
+
 ./scripts/local-start.sh
 printf '되돌렸습니다.\n'
+if [ "$opensearch_off" = true ]; then
+  printf '이 백업에는 OpenSearch 데이터가 없어 OpenSearch 는 꺼 두었습니다. 다시 쓰려면 ./scripts/practice-opensearch-start.sh 를 실행하세요.\n'
+fi
 if [ "$fresh" != true ]; then
   printf '문제가 없으면 data.before-restore-%s/ 와 backups/before-restore/ 는 지워도 됩니다.\n' "$stamp"
+  if [ "$has_evidence" = true ]; then
+    printf 'evidence-local.before-restore-%s/ 도 마찬가지입니다.\n' "$stamp"
+  fi
+  if [ "$has_opensearch" = true ]; then
+    printf '예전 OpenSearch 비밀번호는 %s.before-restore-%s/ 에 있습니다.\n' "$practice_secrets" "$stamp"
+  fi
 fi

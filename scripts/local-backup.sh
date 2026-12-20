@@ -6,8 +6,7 @@
 #   ./scripts/local-backup.sh --keep 14     만든 뒤, 최근 14개만 남기고 오래된 백업을 지운다
 #   ./scripts/local-backup.sh --with-opensearch   OpenSearch 데이터도 담는다(그동안 OpenSearch 가 1분쯤 멈춘다)
 #
-# 날마다 받으려면 cron 에 건다(새벽 3시, 최근 14개 보관):
-#   0 3 * * * cd /opt/artex-ko-plus && ./scripts/local-backup.sh --keep 14 >>backups/backup.log 2>&1
+# 날마다 받으려면 ./scripts/local-backup-schedule.sh 로 예약을 건다(macOS 는 launchd, Linux 는 crontab).
 #
 # 한 번의 백업에 들어가는 것:
 #   db.dump          DB 전체 (작업·취약점·설정·허용 목록 등)

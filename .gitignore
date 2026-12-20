@@ -14,3 +14,6 @@
 /data.before-restore-*/
 # 릴리스 패키징 스크립트(scripts/package-release.py)가 패키지 안에 새로 만드는 체크섬 목록
 /SOURCE_MANIFEST.sha256
+
+# macOS Finder 가 폴더마다 만드는 보기 설정 파일. 어느 폴더에 있든 커밋하지 않는다.
+.DS_Store

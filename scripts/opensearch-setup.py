@@ -701,19 +701,22 @@ def main():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", default=9201, type=int)
     p.add_argument("--dashboards-port", default=5602, type=int)
-    p.add_argument("--step", choices=("cluster", "dashboards", "health", "shipping"), default="cluster")
+    p.add_argument("--step", choices=("cluster", "dashboards", "health", "ready", "shipping"), default="cluster")
     p.add_argument("--logs", type=Path, help="감사 프록시의 로그 폴더 (--step shipping)")
     a = p.parse_args()
     env = env_file(a.secrets / "compose.env")
     admin = Node(a.host, a.port, a.secrets / "tls", "admin", env["PRACTICE_OS_ADMIN_PASSWORD"])
     pin = admin.pin
-    if a.step in ("health", "shipping"):
+    if a.step in ("health", "ready", "shipping"):
         # For local-status.sh: one line, and a failing exit when there is something to fix.
         admin.timeout = 10
-        if a.step == "health":
+        if a.step in ("health", "ready"):
+            # "ready" is for local-restore.sh: the container reports healthy as soon as it
+            # answers, while the data is still being read back in. Yellow means every
+            # primary shard is in place, so the data can be searched.
             status, unassigned = health(admin)
             print(f"{status} (배정되지 않은 샤드 {unassigned}개)")
-            sys.exit(0 if status == "green" else 1)
+            sys.exit(0 if status in (("green",) if a.step == "health" else ("green", "yellow")) else 1)
         if a.logs is None:
             p.error("--step shipping 에는 --logs 가 필요합니다.")
         fine, line = shipping(admin, a.logs)

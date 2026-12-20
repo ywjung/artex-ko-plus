@@ -246,6 +246,21 @@ if [ "$fresh" != true ]; then
 fi
 
 ./scripts/local-start.sh
+# OpenSearch 컨테이너는 응답하기 시작하면 정상으로 표시되지만, 그때는 아직 데이터를 읽어 들이는 중일 수 있다.
+# 검색할 수 있게 될 때까지 기다린 뒤에 끝났다고 알린다.
+if [ "$has_opensearch" = true ] && command -v python3 >/dev/null 2>&1; then
+  printf 'OpenSearch 가 데이터를 읽어 들이기를 기다리는 중...\n'
+  os_wait=0
+  until python3 -I scripts/opensearch-setup.py --secrets "$practice_secrets" \
+    --port "${ARTEX_PRACTICE_OS_PORT:-9201}" --step ready >/dev/null 2>&1; do
+    os_wait=$((os_wait + 1))
+    if [ "$os_wait" -gt 90 ]; then
+      printf 'OpenSearch 가 아직 준비되지 않았습니다. 잠시 뒤 ./scripts/local-status.sh 로 확인하세요.\n' >&2
+      break
+    fi
+    sleep 2
+  done
+fi
 opensearch_cleaned=true
 if [ "$opensearch_new_cert" = true ]; then
   # 데모 구성의 기본 계정을 지우고, 연결 정보(connection.txt)를 새 인증서로 다시 쓴다.

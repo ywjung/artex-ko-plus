@@ -46,7 +46,20 @@ say() { printf '\n== %s\n' "$1"; }
 pass() { printf '  ok    %s\n' "$1"; }
 fail() {
   printf '  FAIL  %s\n' "$1" >&2
+  # GitHub 의 실행 기록은 로그인해야 읽을 수 있다. 실패한 까닭을 누구나 볼 수 있는 주석으로도 남긴다.
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    printf '::error title=통합 시험::%s\n' "$1"
+  fi
   exit 1
+}
+# quiet <설명> <명령...>: 출력은 감추고, 실패하면 마지막 줄들을 보여 준다.
+quiet() {
+  what=$1
+  shift
+  if ! "$@" >.smoke 2>&1; then
+    tail -n 40 .smoke >&2
+    fail "$what 실패: $(tail -n 6 .smoke | tr '\n' ' ' | cut -c1-700)"
+  fi
 }
 expect() { # expect <설명> <기대값> <실제값>
   [ "$2" = "$3" ] && pass "$1 ($3)" || fail "$1: 기대 $2, 실제 $3"
@@ -148,21 +161,32 @@ phase_opensearch() {
   pass '요청이 OpenSearch 에 쌓임'
 }
 
+# 데이터를 다시 읽어 들이는 동안 클러스터는 green 이 아니다. green 이 될 때까지 기다린다.
+wait_green() {
+  tries=0
+  until [ "$(os_query health 2>/dev/null)" = green ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 60 ] || fail "$1: 2분 안에 클러스터가 green 이 되지 않았습니다(지금: $(os_query health 2>/dev/null || true))"
+    sleep 2
+  done
+}
+
 phase_backup_restore() {
   say '백업과 복원'
   samples=$(os_query count 'practice-sample-*')
   live=$(os_query count 'practice-juice-shop-*')
-  ./scripts/local-backup.sh --with-opensearch >/dev/null
+  quiet '백업' ./scripts/local-backup.sh --with-opensearch
   backup=$(ls -d backups/aegisloop-* | tail -n 1)
   [ -s "$backup/manifest.txt" ] && pass "백업을 만듦 ($backup)" || fail '백업에 manifest.txt 가 없습니다'
   # 백업 뒤에 생긴 로그는 복원하면 사라져야 한다.
   http "http://127.0.0.1:$audit_port/ftp/legal.md" >/dev/null
   sleep 8
-  ./scripts/local-restore.sh "$backup" --yes >/dev/null
+  quiet '복원' ./scripts/local-restore.sh "$backup" --yes
   case "$(curl --noproxy '*' -s --max-time 10 "http://127.0.0.1:$app_port/api/health")" in
     *'"ok":true'*) pass '복원 뒤 앱 상태 응답' ;;
     *) fail '복원 뒤 앱이 정상 상태를 알리지 않습니다' ;;
   esac
+  wait_green '복원 뒤'
   expect '복원 뒤 샘플 로그' "$samples" "$(os_query count 'practice-sample-*')"
   expect '복원 뒤 실제 로그' "$live" "$(os_query count 'practice-juice-shop-*')"
   expect '복원 뒤 클러스터 상태' green "$(os_query health)"

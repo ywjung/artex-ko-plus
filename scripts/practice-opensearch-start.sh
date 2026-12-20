@@ -4,6 +4,11 @@
 # 한 번 켜면 그 뒤로는 ./scripts/local-start.sh 가 스택과 함께 띄운다. 끄기는 ./scripts/practice-opensearch-stop.sh.
 # 여러 번 실행해도 안전하다: 비밀번호와 데이터는 유지하고, 샘플 로그만 현재 시각 기준으로 다시 만든다.
 #
+# 인증서는 이 기기에서 직접 만든다(.local-runtime/practice-opensearch/tls). OpenSearch 이미지의 데모 인증서는
+# 개인 키가 공개되어 있어 쓰지 않는다. 데모 인증서로 쓰던 설치는 이 스크립트를 실행할 때 자체 인증서로 바뀌고,
+# 데모 구성의 기본 계정도 지워진다. 인증서가 바뀌면 ARTEX 에 저장한 로그 연결의 인증서 지문을 새 값으로 고쳐야 한다.
+# 인증서를 다시 만들려면 ARTEX_PRACTICE_OS_RENEW_CERT=1 을 준다.
+#
 # 예전 방식(스택과 따로 된 compose 프로젝트 artex-practice-opensearch)으로 쓰던 데이터가 있으면 처음 실행할 때
 # 이 스택의 볼륨으로 복사해 그대로 이어 쓴다. 예전 볼륨은 지우지 않는다.
 set -eu
@@ -52,6 +57,22 @@ grep -q '^PRACTICE_OS_DASHBOARDS_PASSWORD=' "$env_file" ||
 [ -s "$secrets/reader.password" ] || secret > "$secrets/reader.password"
 chmod 600 "$env_file" "$secrets/reader.password"
 
+# 인증서와 첫 기동용 계정 파일을 준비한다. 데모 인증서로 쓰던 설치(esnode.pem 이 남아 있다)나
+# 인증서를 다시 만들라고 한 경우에는 인증서가 바뀐다.
+had_data=false
+if [ "$migrate" = true ] || volume_exists "${project}_practice-os-data"; then
+  had_data=true
+fi
+if [ "${ARTEX_PRACTICE_OS_RENEW_CERT:-0}" = 1 ]; then
+  rm -rf "$practice_tls"
+fi
+practice_opensearch_identity
+cert_changed=false
+if [ "$practice_tls_created" = true ] && [ "$had_data" = true ]; then
+  cert_changed=true # 쓰던 설치의 인증서가 바뀌었다. 처음 설치라면 바뀐 것이 아니라 처음 만든 것이다.
+fi
+practice_prepare # 방금 만든 인증서의 내용 표시를 다시 계산한다.
+
 app=$(compose ps -q artex 2>/dev/null || true)
 if [ -z "$app" ] || ! running "$app"; then
   printf 'AegisLoop 앱이 실행 중이 아닙니다. ./scripts/local-start.sh 후 이 스크립트를 다시 실행하세요.\n' >&2
@@ -95,21 +116,10 @@ fi
 
 compose config --quiet
 compose up -d --wait --wait-timeout 240 opensearch
-compose exec -T opensearch cat /usr/share/opensearch/config/esnode.pem > "$secrets/esnode.pem"
-compose exec -T opensearch cat /usr/share/opensearch/config/root-ca.pem > "$secrets/root-ca.pem"
-chmod 644 "$secrets/root-ca.pem" # 공개 데모 CA. Dashboards 컨테이너(uid 1000)가 읽는다.
+# 데모 계정을 지우고, 계정·규칙·샘플을 준비한다. Dashboards 서버 계정의 비밀번호도 여기서 맞춘다.
 python3 -I scripts/practice-opensearch-setup.py --secrets "$secrets" --port "$os_port"
+rm -f "$secrets/esnode.pem" "$secrets/root-ca.pem" # 데모 인증서 시절에 꺼내 두던 사본
 compose up -d log-shipper
-
-# Dashboards 서버 계정 kibanaserver 는 데모 기본 비밀번호를 가진 예약 계정이라 관리자 API 로는
-# 바꿀 수 없다. 노드 안에서 데모 슈퍼 관리자 인증서로 바꾼다(비밀번호는 표준 입력으로만 넘긴다).
-dash_password=$(sed -n 's/^PRACTICE_OS_DASHBOARDS_PASSWORD=//p' "$env_file")
-printf '{"password":"%s","description":"실습 Dashboards 서버 계정"}' "$dash_password" |
-  compose exec -T opensearch curl -sS --fail -o /dev/null -X PUT \
-    --cacert config/root-ca.pem --cert config/kirk.pem --key config/kirk-key.pem \
-    -H 'Content-Type: application/json' --data-binary @- \
-    https://localhost:9200/_plugins/_security/api/internalusers/kibanaserver
-unset dash_password
 compose up -d --wait --wait-timeout 300 dashboards
 python3 -I scripts/practice-opensearch-setup.py --secrets "$secrets" --port "$os_port" --dashboards-port "$dash_port" --step dashboards
 # 여기까지 왔으면 켜 둔 것으로 표시한다. 이 표시가 있으면 local-start.sh 가 스택과 함께 띄운다.
@@ -132,6 +142,11 @@ printf '\nARTEX 앱 → https://practice-opensearch:9200 연결 확인 완료\n'
 printf '호스트에서 직접 확인: https://127.0.0.1:%s (연결 정보: %s/connection.txt)\n' "$os_port" "$secrets"
 printf 'Dashboards: http://127.0.0.1:%s  계정 admin, 비밀번호: sed -n %s %s\n' "$dash_port" "'s/^PRACTICE_OS_ADMIN_PASSWORD=//p'" "$env_file"
 printf '실습 대상(http://juice-shop:3000)으로 간 요청은 감사 프록시가 기록하고 로그 수집기가 OpenSearch 로 보냅니다.\n'
+if [ "$cert_changed" = true ]; then
+  printf '\n! OpenSearch 인증서가 바뀌었습니다. ARTEX 에 저장해 둔 로그 연결은 예전 인증서의 지문을 기억하고 있어,\n'
+  printf '  고치기 전에는 연결되지 않습니다. Defensive → 로그 연결에서 연결을 열어 「인증서 SHA-256」을\n'
+  printf '  위에 출력된 새 값으로 바꿔 저장하세요(같은 값이 %s/connection.txt 에 있습니다).\n' "$secrets"
+fi
 if [ "$migrate" = true ]; then
   printf '\n예전 데이터를 옮겼습니다. 예전 볼륨은 남겨 두었습니다. 확인한 뒤 지우려면:\n'
   printf '  docker volume rm %s_practice-os-data %s_practice-os-shipper-state\n' "$legacy" "$legacy"

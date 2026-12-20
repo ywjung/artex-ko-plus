@@ -116,6 +116,7 @@ fi
 fresh=false
 [ -e .env.local ] || fresh=true
 opensearch_off=false
+opensearch_new_cert=false
 if [ "$fresh" = true ] && [ -e .local-runtime/jwt.key ]; then
   printf '.env.local 은 없는데 .local-runtime/jwt.key 가 있습니다. 설치 상태가 어중간해 되돌리지 않습니다.\n' >&2
   exit 1
@@ -167,6 +168,12 @@ restore_opensearch() {
     docker compose --env-file .env.local --env-file "$practice_secrets/compose.env" -f docker-compose.local.yml \
       --profile opensearch "$@"
   }
+  # 데모 인증서를 쓰던 때의 백업에는 이 기기에서 만든 인증서가 없다. 새로 만들어야 OpenSearch 가 뜬다.
+  practice_opensearch_identity || { printf 'OpenSearch 인증서를 준비하지 못해 되돌리지 못했습니다.\n' >&2; exit 1; }
+  practice_prepare
+  if [ "$practice_tls_created" = true ]; then
+    opensearch_new_cert=true
+  fi
   os_compose rm -sf dashboards log-shipper opensearch >/dev/null 2>&1 || true
   for pair in practice-os-data:opensearch-data.tar.gz practice-os-shipper-state:opensearch-shipper.tar.gz; do
     docker volume rm -f "${project}_${pair%%:*}" >/dev/null
@@ -239,9 +246,23 @@ if [ "$fresh" != true ]; then
 fi
 
 ./scripts/local-start.sh
+opensearch_cleaned=true
+if [ "$opensearch_new_cert" = true ]; then
+  # 데모 구성의 기본 계정을 지우고, 연결 정보(connection.txt)를 새 인증서로 다시 쓴다.
+  printf 'OpenSearch 의 기본 계정을 정리하는 중...\n'
+  ./scripts/practice-opensearch-start.sh >/dev/null 2>&1 || opensearch_cleaned=false
+fi
 printf '되돌렸습니다.\n'
 if [ "$opensearch_off" = true ]; then
   printf '이 백업에는 OpenSearch 데이터가 없어 OpenSearch 는 꺼 두었습니다. 다시 쓰려면 ./scripts/practice-opensearch-start.sh 를 실행하세요.\n'
+fi
+if [ "$opensearch_new_cert" = true ]; then
+  printf '이 백업은 OpenSearch 가 데모 인증서를 쓰던 때의 것이라 인증서를 이 기기에서 새로 만들었습니다.\n'
+  if [ "$opensearch_cleaned" = true ]; then
+    printf '데모 구성의 기본 계정은 지웠습니다. Defensive → 로그 연결에서 「인증서 SHA-256」을 새 값으로 고치세요(%s/connection.txt).\n' "$practice_secrets"
+  else
+    printf './scripts/practice-opensearch-start.sh 를 실행해 기본 계정을 지우고, 출력되는 새 인증서 지문으로 로그 연결을 고치세요.\n'
+  fi
 fi
 if [ "$fresh" != true ]; then
   printf '문제가 없으면 data.before-restore-%s/ 와 backups/before-restore/ 는 지워도 됩니다.\n' "$stamp"

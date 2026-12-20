@@ -121,7 +121,7 @@ ARTEX 왼쪽 메뉴에서 **Defensive → 로그 연결**을 엽니다.
 | ⑤ | 탐지 로그 유형 | 경보 스트림에만 있습니다. `artex_web`을 넣으면 이 스트림은 인덱스를 검색하지 않고 **탐지기의 탐지 결과**를 경보로 읽습니다 |
 | ⑥ | 시각 필드 · 데이터셋 필드 | 기본값 `@timestamp` · `event.dataset` 그대로 |
 | ⑦ | 검증 ID 필드 · 차단·허용 결과 필드 | 기본값 `artex_verification_id` · `action` 그대로. 7단계 방어 검증에서 씁니다 |
-| ⑧ | 인증서 SHA-256 지문 | `connection.txt`에 적힌 값. 실습은 데모 인증서를 쓰므로 반드시 넣습니다 |
+| ⑧ | 인증서 SHA-256 지문 | `connection.txt`에 적힌 값. 실습은 이 기기에서 만든 사설 인증서를 쓰므로 반드시 넣습니다 |
 | ⑨ | 인증 방식 | **사용자 이름 · 비밀번호**를 고르고 `artex_reader`와 `.local-runtime/practice-opensearch/reader.password`의 값을 넣습니다 |
 | ⑩ | 연결 저장 | 저장하면 아래 **저장된 연결**에 나타납니다 |
 

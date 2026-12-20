@@ -168,6 +168,8 @@ services:
     init: true
     user: "${PRACTICE_UID:-65534}:${PRACTICE_GID:-65534}"
     entrypoint: ["node", "/opt/practice/proxy.mjs"]
+    # 프록시 스크립트의 내용 표시. 스크립트가 바뀌면 컨테이너를 새로 만들게 한다(scripts/practice-env.sh).
+    labels: { artex.practice.files: "${PRACTICE_PROXY_SUM:-}" }
     command: []
     environment:
       LOG_DIR: /logs
@@ -216,12 +218,21 @@ services:
     environment:
       discovery.type: single-node
       OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
-      # 첫 기동 때 보안 인덱스를 만들며 한 번만 쓰인다. 값은 시작 스크립트가 만들어
-      # .local-runtime/practice-opensearch/compose.env 에 둔다. 값 없이 띄우면 OpenSearch 가 뜨지 않는다.
-      OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${PRACTICE_OS_ADMIN_PASSWORD:-}
+      # 이미지의 데모 구성(개인 키가 공개된 인증서, 기본 비밀번호 계정)을 쓰지 않는다. 설정은
+      # lab/practice-opensearch/opensearch.yml 이고, 인증서와 첫 기동용 계정 파일은 시작 스크립트가
+      # 이 기기에서 만들어 .local-runtime/practice-opensearch 에 둔다. 그 파일들이 없으면 뜨지 않는다.
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+    # 설정 파일과 인증서의 내용 표시. 바뀌면 컨테이너를 새로 만들게 한다(scripts/practice-env.sh).
+    labels: { artex.practice.files: "${PRACTICE_OS_SUM:-}" }
     ports: ["127.0.0.1:${ARTEX_PRACTICE_OS_PORT:-9201}:9200"]
     volumes:
       - practice-os-data:/usr/share/opensearch/data
+      - ./lab/practice-opensearch/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro
+      - { type: bind, source: ./.local-runtime/practice-opensearch/tls/root-ca.pem, target: /usr/share/opensearch/config/tls/root-ca.pem, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: ./.local-runtime/practice-opensearch/tls/node.pem, target: /usr/share/opensearch/config/tls/node.pem, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: ./.local-runtime/practice-opensearch/tls/node-key.pem, target: /usr/share/opensearch/config/tls/node-key.pem, read_only: true, bind: { create_host_path: false } }
+      # 데이터가 없는 첫 기동 때만 읽는다: 관리자와 Dashboards 서버 계정(비밀번호는 해시).
+      - { type: bind, source: ./.local-runtime/practice-opensearch/internal_users.yml, target: /usr/share/opensearch/config/opensearch-security/internal_users.yml, read_only: true, bind: { create_host_path: false } }
     ulimits:
       nofile: { soft: 65536, hard: 65536 }
     mem_limit: 1536m
@@ -241,11 +252,13 @@ services:
     profiles: ["opensearch"]
     image: fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
     command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/practice/fluent-bit.conf"]
+    labels: { artex.practice.files: "${PRACTICE_SHIPPER_SUM:-}" }
     environment:
       PRACTICE_OS_WRITER_PASSWORD: ${PRACTICE_OS_WRITER_PASSWORD:-}
     volumes:
       - ./lab/practice-opensearch/fluent-bit.conf:/fluent-bit/etc/practice/fluent-bit.conf:ro
       - ./lab/practice-opensearch/parsers.conf:/fluent-bit/etc/practice/parsers.conf:ro
+      - { type: bind, source: ./.local-runtime/practice-opensearch/tls/root-ca.pem, target: /fluent-bit/etc/practice/root-ca.pem, read_only: true, bind: { create_host_path: false } }
       - ./evidence-local/juice-shop-defense/logs:/logs:ro
       - practice-os-shipper-state:/state
     depends_on:
@@ -258,18 +271,19 @@ services:
     logging: *logging
 
   # 실습 로그를 눈으로 보는 OpenSearch Dashboards. http://127.0.0.1:5602 에서 admin 으로 로그인한다.
-  # 노드 인증서는 데모 루트 CA 로 검증한다. CA 파일은 시작 스크립트가 꺼내 둔다.
+  # 노드 인증서는 이 기기에서 만든 루트 CA 로 검증한다.
   dashboards:
     profiles: ["opensearch"]
     image: opensearchproject/opensearch-dashboards:2.19.9@sha256:3af0368d7d8738056d2538a0deaf681fbeec063600c9fb353abc9b0d7239825f
     environment:
-      # Dashboards 서버 계정(kibanaserver)의 비밀번호. 시작 스크립트가 데모 기본값에서 바꾼다.
+      # Dashboards 서버 계정(kibanaserver)의 비밀번호. 시작 스크립트가 정한다.
       OPENSEARCH_PASSWORD: ${PRACTICE_OS_DASHBOARDS_PASSWORD:-}
+    labels: { artex.practice.files: "${PRACTICE_DASHBOARDS_SUM:-}" }
     ports: ["127.0.0.1:${ARTEX_PRACTICE_DASHBOARDS_PORT:-5602}:5601"]
     volumes:
       - ./lab/practice-opensearch/dashboards.yml:/usr/share/opensearch-dashboards/config/opensearch_dashboards.yml:ro
       - type: bind
-        source: ./.local-runtime/practice-opensearch/root-ca.pem
+        source: ./.local-runtime/practice-opensearch/tls/root-ca.pem
         target: /usr/share/opensearch-dashboards/config/practice-root-ca.pem
         read_only: true
         bind:

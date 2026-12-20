@@ -38,8 +38,13 @@ fi
 practice_prepare
 practice_retire_legacy
 practice_retire_renamed
+opensearch_outdated=false
 if practice_opensearch_enabled; then
   set -- "$@" --env-file "$practice_secrets/compose.env" --profile opensearch
+elif practice_opensearch_outdated; then
+  # 데모 인증서로 쓰던 설치. 인증서를 바꾸면 저장해 둔 로그 연결의 지문도 고쳐야 하므로 여기서 바꾸지 않는다.
+  # 떠 있는 OpenSearch 컨테이너는 건드리지 않고 그대로 둔다.
+  opensearch_outdated=true
 fi
 # 화면 상단에 보이는 버전: 커밋 날짜와 커밋 ID. 커밋하지 않은 변경이 있으면 -dirty 가 붙는다.
 # git 저장소가 아니면(압축 파일로 받은 소스) local-dev 로 둔다.
@@ -54,6 +59,11 @@ docker compose "$@" config --quiet
 docker compose "$@" up -d --build --wait --wait-timeout 300
 
 app=$(docker compose "$@" ps -q artex)
+if [ "$opensearch_outdated" = true ]; then
+  printf '\n! OpenSearch 가 예전 구성(개인 키가 공개된 데모 인증서와 기본 계정)으로 되어 있어 이번에는 건드리지 않았습니다.\n'
+  printf '  ./scripts/practice-opensearch-start.sh 를 실행하면 이 기기에서 만든 인증서로 바꾸고 기본 계정을 지웁니다.\n'
+  printf '  데이터는 그대로입니다. 바꾼 뒤에는 로그 연결의 인증서 지문을 새 값으로 고쳐야 합니다.\n\n'
+fi
 # 예전 방식(스택과 따로 된 프로젝트)의 OpenSearch 가 아직 떠 있으면, 옮기기 전까지 앱이 닿도록 네트워크를 붙여 둔다.
 legacy=$(practice_opensearch_legacy_project)
 if [ -n "$legacy" ] && ! practice_opensearch_enabled && [ -n "$(practice_project_containers "$legacy")" ]; then

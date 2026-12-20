@@ -4,7 +4,7 @@
 Run by scripts/practice-opensearch-start.sh. Idempotent: accounts, roles, the
 ingest pipeline and the index template are (re)applied; the clearly labelled
 sample index is rebuilt relative to the current time. Every request is pinned to
-the node's own certificate (read from the container), never to an unverified peer.
+the node's own certificate and verified against the CA made on this machine.
 """
 
 import argparse
@@ -45,26 +45,40 @@ RETENTION_POLICY = "artex-log-retention"
 RETENTION_PATTERNS = ["practice-juice-shop-2*", "security-auditlog-*"]
 RETENTION_DEFAULT_DAYS = 90
 TARGET = "juice-shop:3000"
+DEMO_USERS = ("anomalyadmin", "kibanaro", "logstash", "readall", "snapshotrestore")
 
 
 class Node:
-    def __init__(self, host, port, pin, user, password):
-        self.host, self.port, self.pin = host, port, pin
-        self.auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+    def __init__(self, host, port, tls, user=None, password=None, client_cert=False):
+        self.host, self.port, self.tls, self.client_cert = host, port, tls, client_cert
+        self.pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert((tls / "node.pem").read_text())).hexdigest()
+        self.auth = None
+        if user is not None:
+            self.auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 
     def as_user(self, user, password):
-        return Node(self.host, self.port, self.pin, user, password)
+        return Node(self.host, self.port, self.tls, user, password)
+
+    def as_super_admin(self):
+        # The client certificate named in plugins.security.authcz.admin_dn: the only
+        # identity that may change reserved accounts. Its key never leaves the host.
+        return Node(self.host, self.port, self.tls, client_cert=True)
 
     def call(self, method, path, body=None, ndjson=False, ok=(200, 201)):
+        # The CA is made on this machine and the node certificate names localhost and
+        # 127.0.0.1; the leaf pin on top rejects any other certificate that CA signed.
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE  # Replaced by the exact leaf-certificate pin below.
+        ctx.load_verify_locations(cafile=str(self.tls / "root-ca.pem"))
+        if self.client_cert:
+            ctx.load_cert_chain(str(self.tls / "admin.pem"), str(self.tls / "admin-key.pem"))
         conn = http.client.HTTPSConnection(self.host, self.port, context=ctx, timeout=60)
         try:
             conn.connect()
             if hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest() != self.pin:
-                sys.exit("OpenSearch 인증서가 컨테이너의 인증서와 다릅니다. 중단합니다.")
-            headers = {"Authorization": self.auth, "Accept": "application/json"}
+                sys.exit("OpenSearch 인증서가 이 기기에서 만든 인증서와 다릅니다. 중단합니다.")
+            headers = {"Accept": "application/json"}
+            if self.auth:
+                headers["Authorization"] = self.auth
             data = None
             if body is not None:
                 data = (body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)).encode("utf-8")
@@ -87,6 +101,20 @@ def env_file(path):
             key, value = line.split("=", 1)
             values[key.strip()] = value.strip()
     return values
+
+
+def accounts(node, dashboards_password):
+    # The image's demo configuration creates these with the user name as password.
+    # Installs made before this stack stopped using it still carry them.
+    for user in DEMO_USERS:
+        node.call("DELETE", f"/_plugins/_security/api/internalusers/{user}", ok=(200, 404))
+    # kibanaserver is a reserved account: only the super-admin certificate may set it.
+    node.as_super_admin().call("PUT", "/_plugins/_security/api/internalusers/kibanaserver",
+                               {"password": dashboards_password, "description": "실습 Dashboards 서버 계정"})
+    _, users = node.call("GET", "/_plugins/_security/api/internalusers")
+    left = sorted(set(users) & set(DEMO_USERS))
+    if left:
+        sys.exit(f"데모 계정이 남아 있습니다: {', '.join(left)}")
 
 
 def security(node, reader_password, writer_password):
@@ -610,13 +638,13 @@ def main():
     p.add_argument("--step", choices=("cluster", "dashboards"), default="cluster")
     a = p.parse_args()
     env = env_file(a.secrets / "compose.env")
-    pem = (a.secrets / "esnode.pem").read_text()
-    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
-    admin = Node(a.host, a.port, pin, "admin", env["PRACTICE_OS_ADMIN_PASSWORD"])
+    admin = Node(a.host, a.port, a.secrets / "tls", "admin", env["PRACTICE_OS_ADMIN_PASSWORD"])
+    pin = admin.pin
     if a.step == "dashboards":
         dashboards(a.host, a.dashboards_port, env["PRACTICE_OS_ADMIN_PASSWORD"], detection_queries(admin))
         return
     reader_password = (a.secrets / "reader.password").read_text().strip()
+    accounts(admin, env["PRACTICE_OS_DASHBOARDS_PASSWORD"])
     security(admin, reader_password, env["PRACTICE_OS_WRITER_PASSWORD"])
     templates(admin)
     days = retention_days()

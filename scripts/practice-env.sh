@@ -4,20 +4,154 @@
 # 실습 환경은 docker-compose.local.yml 의 서비스다. Juice Shop 과 감사 프록시는 기본으로 뜨고,
 # OpenSearch 는 프로필로 묶여 있어 켜 둔 표시(enabled 파일)가 있을 때만 스택과 함께 뜬다.
 practice_secrets=.local-runtime/practice-opensearch
+practice_tls=$practice_secrets/tls
 practice_logs=evidence-local/juice-shop-defense/logs
 
 # 감사 프록시가 기록 폴더에 쓸 수 있게 폴더를 만들고, 컨테이너를 지금 사용자로 실행하게 한다.
+# 컨테이너에 파일 하나씩 붙여 쓰는 스크립트·설정·인증서의 내용 표시도 함께 내보낸다. compose 는 이 값을
+# 컨테이너의 label 로 두므로, 파일 내용이 바뀌면 다음에 띄울 때 그 컨테이너만 새로 만든다. (이 값이 없으면
+# 파일을 고치거나 새로 받아도 컨테이너는 예전 내용을 쥔 채로 계속 돈다.)
+# compose 로 컨테이너를 띄우는 스크립트는 모두 이 함수를 먼저 부른다. 그래야 같은 값으로 띄운다.
 practice_prepare() {
   mkdir -p "$practice_logs"
   chmod 700 evidence-local/juice-shop-defense "$practice_logs"
   PRACTICE_UID=$(id -u)
   PRACTICE_GID=$(id -g)
-  export PRACTICE_UID PRACTICE_GID
+  PRACTICE_PROXY_SUM=$(practice_sum scripts/practice-audit-proxy.mjs)
+  PRACTICE_OS_SUM=$(practice_sum lab/practice-opensearch/opensearch.yml "$practice_tls/node.pem")
+  PRACTICE_SHIPPER_SUM=$(practice_sum lab/practice-opensearch/fluent-bit.conf lab/practice-opensearch/parsers.conf "$practice_tls/root-ca.pem")
+  PRACTICE_DASHBOARDS_SUM=$(practice_sum lab/practice-opensearch/dashboards.yml "$practice_tls/root-ca.pem")
+  export PRACTICE_UID PRACTICE_GID PRACTICE_PROXY_SUM PRACTICE_OS_SUM PRACTICE_SHIPPER_SUM PRACTICE_DASHBOARDS_SUM
 }
 
-# OpenSearch 를 켜 둔 상태인지. 비밀값 파일과 CA 파일이 없으면 compose 가 띄울 수 없으므로 함께 본다.
+practice_sum() {
+  cat "$@" 2>/dev/null | cksum | tr -s ' \t' '-'
+}
+
+# OpenSearch 를 띄우는 데 필요한 파일(이 기기에서 만든 인증서와 첫 기동용 계정 파일)이 다 있는지.
+practice_opensearch_identity_ready() {
+  [ -s "$practice_tls/root-ca.pem" ] && [ -s "$practice_tls/node.pem" ] && [ -s "$practice_tls/node-key.pem" ] &&
+    [ -s "$practice_tls/admin.pem" ] && [ -s "$practice_tls/admin-key.pem" ] && [ -s "$practice_secrets/internal_users.yml" ]
+}
+
+# OpenSearch 를 켜 둔 상태인지. 비밀값과 인증서 파일이 없으면 compose 가 띄울 수 없으므로 함께 본다.
 practice_opensearch_enabled() {
-  [ -f "$practice_secrets/enabled" ] && [ -s "$practice_secrets/compose.env" ] && [ -s "$practice_secrets/root-ca.pem" ]
+  [ -f "$practice_secrets/enabled" ] && [ -s "$practice_secrets/compose.env" ] && practice_opensearch_identity_ready
+}
+
+# 켜 두었지만 예전 구성(누구나 개인 키를 아는 OpenSearch 데모 인증서)으로 떠 있는 상태인지.
+# 이때 스택은 OpenSearch 를 건드리지 않는다. practice-opensearch-start.sh 를 실행하면 자체 인증서로 바꾼다.
+practice_opensearch_outdated() {
+  [ -f "$practice_secrets/enabled" ] && [ -s "$practice_secrets/compose.env" ] && ! practice_opensearch_identity_ready
+}
+
+practice_opensearch_image() {
+  docker compose --env-file .env.local -f docker-compose.local.yml --profile opensearch config --images |
+    grep -E '(^|/)opensearchproject/opensearch[:@]' | head -n 1
+}
+
+# OpenSearch 가 쓸 인증서를 이 기기에서 만든다: 루트 CA, 노드 인증서, 관리용 클라이언트 인증서.
+# 데모 인증서는 개인 키가 공개되어 있어, 포트에 닿기만 하면 누구나 최고 관리자가 될 수 있다.
+# CA 의 개인 키는 서명을 마친 뒤 지운다. 인증서를 다시 만들려면 tls 폴더를 지우고 다시 실행한다.
+practice_opensearch_tls() {
+  command -v openssl >/dev/null 2>&1 || {
+    printf 'openssl 이 없어 OpenSearch 인증서를 만들 수 없습니다. 설치한 뒤 다시 실행하세요.\n' >&2
+    return 1
+  }
+  practice_tls_new=$practice_tls.new
+  rm -rf "$practice_tls_new"
+  mkdir -p "$practice_tls_new"
+  chmod 700 "$practice_tls_new"
+  practice_tls_abs=$(cd "$practice_tls_new" && pwd)
+  # 이름(CN)은 설정 파일로 준다. LibreSSL(macOS)은 prompt = no 일 때 -subj 를 따르지 않는다.
+  practice_tls_config() {
+    cat > "$practice_tls_abs/openssl.cnf" <<EOF
+[req]
+distinguished_name = dn
+prompt = no
+[dn]
+CN = $1
+[v3_ca]
+basicConstraints = critical, CA:TRUE, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+[v3_node]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth, clientAuth
+subjectAltName = DNS:practice-opensearch, DNS:opensearch, DNS:localhost, IP:127.0.0.1
+[v3_admin]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = clientAuth
+EOF
+  }
+  (
+    days=${ARTEX_PRACTICE_OS_CERT_DAYS:-3650}
+    practice_tls_config artex-practice-ca
+    cd "$practice_tls_new" || exit 1
+    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days "$days" -config openssl.cnf -extensions v3_ca \
+      -keyout ca-key.pem -out root-ca.pem 2>/dev/null || exit 1
+    for pair in node:practice-opensearch admin:artex-practice-admin; do
+      name=${pair%%:*}
+      practice_tls_config "${pair#*:}"
+      openssl req -new -newkey rsa:2048 -nodes -sha256 -config openssl.cnf \
+        -keyout "$name-key.raw" -out "$name.csr" 2>/dev/null || exit 1
+      openssl x509 -req -in "$name.csr" -CA root-ca.pem -CAkey ca-key.pem -CAcreateserial -sha256 -days "$days" \
+        -extfile openssl.cnf -extensions "v3_$name" -out "$name.pem" 2>/dev/null || exit 1
+      # OpenSearch 는 PKCS#8 형식의 키만 읽는다.
+      openssl pkcs8 -topk8 -nocrypt -in "$name-key.raw" -out "$name-key.pem" || exit 1
+      [ "$(openssl x509 -in "$name.pem" -noout -subject | sed 's/.*CN *= *//')" = "${pair#*:}" ] || exit 1
+    done
+    rm -f ca-key.pem root-ca.srl ./*.raw ./*.csr openssl.cnf
+    # 컨테이너(uid 1000)가 읽는 세 파일은 누구나 읽게 둔다. 바깥 폴더(700)가 이 기기의 다른 사용자를 막는다.
+    chmod 644 root-ca.pem node.pem node-key.pem
+    chmod 600 admin.pem admin-key.pem
+  ) || {
+    rm -rf "$practice_tls_new"
+    printf 'OpenSearch 인증서를 만들지 못했습니다.\n' >&2
+    return 1
+  }
+  rm -rf "$practice_tls"
+  mv "$practice_tls_new" "$practice_tls"
+}
+
+# 데이터가 없는 OpenSearch 가 처음 뜰 때 만들 계정 파일. 관리자(admin)와 Dashboards 서버 계정(kibanaserver)만
+# 넣는다. 데모 구성의 기본 계정(kibanaro, logstash, readall 등)은 만들지 않는다. 비밀번호는 해시로만 들어간다.
+# 이미 데이터가 있는 OpenSearch 는 이 파일을 읽지 않는다(계정은 데이터 안에 있다).
+practice_opensearch_users_file() {
+  practice_image=$(practice_opensearch_image)
+  [ -n "$practice_image" ] || { printf 'OpenSearch 이미지 이름을 찾지 못했습니다.\n' >&2; return 1; }
+  practice_hash() {
+    PRACTICE_HASH_INPUT=$(sed -n "s/^$1=//p" "$practice_secrets/compose.env") \
+      docker run --rm --network none -e PRACTICE_HASH_INPUT \
+      --entrypoint /usr/share/opensearch/plugins/opensearch-security/tools/hash.sh "$practice_image" \
+      -env PRACTICE_HASH_INPUT 2>/dev/null | grep '^\$2' | tail -n 1
+  }
+  practice_admin_hash=$(practice_hash PRACTICE_OS_ADMIN_PASSWORD)
+  practice_dash_hash=$(practice_hash PRACTICE_OS_DASHBOARDS_PASSWORD)
+  if [ -z "$practice_admin_hash" ] || [ -z "$practice_dash_hash" ]; then
+    printf 'OpenSearch 계정의 비밀번호 해시를 만들지 못했습니다.\n' >&2
+    return 1
+  fi
+  {
+    printf '_meta:\n  type: "internalusers"\n  config_version: 2\n'
+    printf 'admin:\n  hash: "%s"\n  reserved: true\n  backend_roles: ["admin"]\n  description: "practice admin"\n' "$practice_admin_hash"
+    printf 'kibanaserver:\n  hash: "%s"\n  reserved: true\n  description: "practice Dashboards server account"\n' "$practice_dash_hash"
+  } > "$practice_secrets/internal_users.yml"
+  chmod 644 "$practice_secrets/internal_users.yml" # 해시만 있다. 컨테이너(uid 1000)가 읽는다.
+  unset practice_admin_hash practice_dash_hash
+}
+
+# 위 두 가지를 없을 때만 만든다. 인증서를 새로 만들었으면 practice_tls_created=true 로 알린다.
+practice_opensearch_identity() {
+  practice_tls_created=false
+  if ! [ -s "$practice_tls/node.pem" ] || ! [ -s "$practice_tls/node-key.pem" ] || ! [ -s "$practice_tls/root-ca.pem" ] ||
+    ! [ -s "$practice_tls/admin.pem" ] || ! [ -s "$practice_tls/admin-key.pem" ]; then
+    practice_opensearch_tls || return 1
+    practice_tls_created=true
+  fi
+  [ -s "$practice_secrets/internal_users.yml" ] || practice_opensearch_users_file || return 1
 }
 
 # 예전에는 실습 환경이 스택과 따로 된 compose 프로젝트였다. 그때 OpenSearch 프로젝트의 이름.

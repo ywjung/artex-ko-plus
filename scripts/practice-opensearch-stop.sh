@@ -28,9 +28,10 @@ if [ "$delete" = true ]; then
   for name in practice-os-data practice-os-shipper-state; do
     docker volume rm "${project}_$name" >/dev/null 2>&1 || true
   done
-  for file in compose.env reader.password esnode.pem root-ca.pem connection.txt; do
+  for file in compose.env reader.password esnode.pem root-ca.pem connection.txt internal_users.yml; do
     rm -f "$practice_secrets/$file"
   done
+  rm -rf "$practice_secrets/tls"
   printf '실습용 OpenSearch 를 끄고 데이터와 비밀번호를 지웠습니다.\n'
 else
   printf '실습용 OpenSearch 를 껐습니다. 데이터와 비밀번호는 남아 있습니다.\n'

@@ -343,6 +343,7 @@ cd artex-ko-plus
 - 둘 다 서버가 있는 기기(`127.0.0.1`)에만 열립니다. 다른 기기에서는 접속할 수 없습니다.
 - 쓰지 않으려면 `.env.local`에 `ARTEX_PRACTICE=0`을 넣고 `./scripts/local-start.sh`를 다시 실행합니다.
 - 처음 시작할 때 실습 대상 이미지를 약 0.5 GB 받습니다. 감사 프록시는 앱 이미지를 그대로 씁니다.
+- `/ftp` 목록 화면은 Juice Shop이 응답 길이를 실제보다 크게 알려 주는 탓에 끝이 잘린 응답으로 옵니다(브라우저에는 그대로 보입니다). 감사 기록에는 `action: unknown`으로 남으므로, 방어 검증에는 `/ftp/legal.md` 같은 파일 경로를 쓰세요.
 - 감사 프록시의 기록 파일은 32 MiB(상태 기록은 8 MiB)가 차면 `<이름>.1`로 넘기고 새 파일을 씁니다. 종류마다 최근 두 개만 남으므로 디스크를 끝없이 쓰지 않습니다.
 
 로그 시스템은 필요할 때 켭니다. 한 번 켜 두면 그 뒤로는 `./scripts/local-start.sh`가 스택과 함께 띄웁니다.
@@ -350,7 +351,9 @@ cd artex-ko-plus
 | 스크립트 | 하는 일 |
 |---|---|
 | `./scripts/practice-opensearch-start.sh` | OpenSearch, 로그 수집기, OpenSearch Dashboards(`http://127.0.0.1:5602`)를 같은 스택에 띄우고 샘플 로그와 탐지 규칙, 보존 정책(90일 뒤 삭제)을 준비합니다. 처음 한 번 받는 이미지가 합쳐 약 4.6 GB입니다 |
-| `./scripts/practice-opensearch-stop.sh` | 위 세 가지를 끕니다. 데이터는 남습니다. `--delete-data`를 주면 데이터와 비밀번호까지 지웁니다 |
+| `./scripts/practice-opensearch-stop.sh` | 위 세 가지를 끕니다. 데이터는 남습니다. `--delete-data`를 주면 데이터와 비밀번호, 인증서까지 지웁니다 |
+
+OpenSearch의 인증서와 계정 비밀번호는 처음 켤 때 이 기기에서 만듭니다. 이미지에 든 데모 인증서와 데모 계정은 쓰지 않습니다. 예전 버전에서 데모 인증서로 쓰던 설치는 `./scripts/practice-opensearch-start.sh`를 한 번 실행하면 바뀌며, 그 뒤 로그 연결의 인증서 지문을 새 값으로 고쳐야 합니다([자세히](docs/OPENSEARCH_PRACTICE_KO.md#주의)).
 
 VulnBank와 Splunk 같은 다른 실습 대상은 기본 구성에 들어 있지 않습니다.
 

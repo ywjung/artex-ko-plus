@@ -27,11 +27,12 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 스크립트가 하는 일은 다음과 같습니다. 여러 번 실행해도 안전합니다.
 
 - 관리자·조회·수집기 비밀번호를 만들어 `.local-runtime/practice-opensearch/`에 보관합니다. 이미 있으면 그대로 씁니다.
+- OpenSearch가 쓸 인증서(루트 CA, 노드 인증서, 관리용 클라이언트 인증서)를 이 기기에서 만들어 `.local-runtime/practice-opensearch/tls/`에 둡니다. 이미 있으면 그대로 씁니다. OpenSearch 이미지에 든 데모 인증서와 데모 계정은 쓰지 않습니다.
 - OpenSearch를 띄우고 조회 전용 계정 `artex_reader`, 수집기 계정 `practice_writer`, 인덱스 템플릿과 인제스트 파이프라인을 적용합니다.
 - 샘플 인덱스를 현재 시각 기준으로 다시 만듭니다.
 - 보존 정책 `artex-log-retention`을 넣습니다. 날짜별 로그 인덱스(`practice-juice-shop-<날짜>`)와 OpenSearch 감사 로그가 90일 뒤에 지워집니다. 기간을 바꾸려면 `ARTEX_PRACTICE_OS_RETENTION_DAYS=30 ./scripts/practice-opensearch-start.sh`처럼 실행합니다.
 - Security Analytics에 로그 유형 `artex_web`, `lab/practice-opensearch/siem-rules/`의 Sigma 규칙, 탐지기 `artex-practice-juice-shop`을 만듭니다. 규칙 파일이 바뀌지 않았으면 그대로 둡니다.
-- Dashboards 서버 계정(`kibanaserver`)의 비밀번호를 데모 기본값에서 생성한 값으로 바꾸고 Dashboards를 띄웁니다. 인덱스 패턴 `practice-juice-shop-*`(기본)과 `practice-sample-web`, 대시보드 **ARTEX 실습 SIEM 개요**를 만듭니다.
+- Dashboards 서버 계정(`kibanaserver`)의 비밀번호를 생성한 값으로 맞추고 Dashboards를 띄웁니다. 인덱스 패턴 `practice-juice-shop-*`(기본)과 `practice-sample-web`, 대시보드 **ARTEX 실습 SIEM 개요**를 만듭니다.
 - 앱 안에서 `https://practice-opensearch:9200`에 접속되는지 확인합니다. OpenSearch는 앱과 같은 compose 스택(`artex-local`)의 서비스로 뜨므로 네트워크를 따로 연결하지 않습니다.
 - 켜 둔 것으로 표시해, 그 뒤로는 `./scripts/local-start.sh`가 스택과 함께 띄우게 합니다.
 - 예전 방식(스택과 따로 된 `artex-practice-opensearch` 프로젝트)으로 쓰던 데이터가 있으면 처음 한 번 이 스택의 볼륨으로 복사해 그대로 이어 씁니다. 예전 볼륨은 지우지 않고, 지우는 명령을 마지막에 알려 줍니다.
@@ -160,8 +161,11 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 
 ## 주의
 
-- 데모 인증서를 쓰므로 ARTEX 연결에는 인증서 SHA-256 고정이 필요합니다. Dashboards는 데모 루트 CA로 노드 인증서를 검증합니다(호스트 이름은 검증하지 않음). 수집기는 같은 Docker 네트워크 안에서만 통신하며 인증서 검증을 끕니다.
-- 데모 보안 설정의 다른 기본 계정(`kibanaro`, `logstash`, `readall`, `snapshotrestore`, `anomalyadmin`)은 데모 기본 비밀번호 그대로입니다. 노드는 `127.0.0.1`에만 열려 있으며, 이 구성을 다른 곳에 열거나 운영에 쓰지 마세요.
+- 인증서는 이 기기에서 만든 사설 인증서입니다. 공인 인증 기관이 서명한 것이 아니므로 ARTEX 연결에는 인증서 SHA-256 고정이 필요합니다. Dashboards와 수집기는 이 기기의 루트 CA로 노드 인증서의 서명과 이름을 검증합니다.
+- 계정은 `admin`, `kibanaserver`, `artex_reader`, `practice_writer` 네 개뿐이고 비밀번호는 모두 이 기기에서 만든 값입니다. 계정 설정을 제한 없이 바꾸는 관리용 클라이언트 인증서의 키는 호스트의 `.local-runtime/practice-opensearch/tls/`에만 있고 컨테이너에는 넣지 않습니다.
+- 노드는 `127.0.0.1`에만 열려 있습니다. 실습용 구성이므로 다른 곳에 열거나 운영에 쓰지 마세요.
+- 인증서를 다시 만들려면 `ARTEX_PRACTICE_OS_RENEW_CERT=1 ./scripts/practice-opensearch-start.sh`를 실행합니다. 인증서가 바뀌면 지문도 바뀌므로, **Defensive → 로그 연결**에서 연결을 열어 **인증서 SHA-256**을 새 값(`connection.txt`)으로 고쳐 저장해야 다시 연결됩니다. 인증서는 10년 동안 유효하고, 끝나기 30일 전부터 `./scripts/local-status.sh`가 알립니다.
+- **데모 인증서로 쓰던 설치에서 올라온 경우**: 예전에는 OpenSearch 이미지의 데모 인증서와 데모 계정(`kibanaro`, `logstash`, `readall`, `snapshotrestore`, `anomalyadmin`, 비밀번호는 계정 이름과 같음)을 그대로 썼습니다. 데모 인증서는 개인 키가 공개되어 있어, 포트에 닿기만 하면 누구나 최고 관리자가 될 수 있습니다. 새 버전의 `./scripts/local-start.sh`는 이런 설치의 OpenSearch를 건드리지 않고 알리기만 합니다. `./scripts/practice-opensearch-start.sh`를 한 번 실행하면 데이터는 그대로 두고 인증서를 바꾸며 데모 계정을 지웁니다. 그다음 위와 같이 로그 연결의 지문을 고칩니다.
 - `artex_reader`는 `practice-*` 인덱스와 Security Analytics 탐지 결과만 읽을 수 있습니다. **인덱스 찾기**를 위해 모든 인덱스의 이름 조회만 허용했으므로 목록에 `security-auditlog-*` 같은 이름이 보일 수 있지만 내용은 읽을 수 없습니다.
 - 탐지 규칙은 실습용 예시입니다. 탐지기 경보에는 알림 채널을 연결하지 않았습니다.
 - 샘플 이벤트는 기능 확인용이며 실제 공격 기록이 아닙니다. 조사 결과에서도 `sample: true`와 `practice.sample.*` 데이터셋으로 구분됩니다.

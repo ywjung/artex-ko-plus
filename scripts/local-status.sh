@@ -50,6 +50,12 @@ if practice_opensearch_enabled; then
       problem "$service 컨테이너가 떠 있지 않습니다. ./scripts/practice-opensearch-start.sh 로 띄우세요."
     fi
   done
+  if command -v openssl >/dev/null 2>&1 &&
+    ! openssl x509 -in "$practice_tls/node.pem" -noout -checkend 2592000 >/dev/null 2>&1; then
+    problem 'OpenSearch 인증서가 30일 안에 끝납니다. ARTEX_PRACTICE_OS_RENEW_CERT=1 ./scripts/practice-opensearch-start.sh 로 새로 만드세요.'
+  fi
+elif practice_opensearch_outdated; then
+  problem 'OpenSearch 가 개인 키가 공개된 데모 인증서와 기본 계정으로 되어 있습니다. ./scripts/practice-opensearch-start.sh 로 바꾸세요(바꾼 뒤 로그 연결의 인증서 지문을 고쳐야 합니다).'
 fi
 
 title '원격 접속'

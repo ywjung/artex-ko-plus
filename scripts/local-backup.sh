@@ -145,7 +145,14 @@ if [ "$with_opensearch" = 1 ]; then
     running "$os_container" && os_was_running=true
     os_resume() {
       [ "$os_was_running" = true ] || return 0
-      os_compose up -d --wait --wait-timeout 300 opensearch log-shipper dashboards >/dev/null 2>&1
+      # 멈췄던 컨테이너를 그대로 다시 켠다. 새로 만들지 않으므로 예전 구성(데모 인증서)의 설치에서도 된다.
+      os_compose start opensearch log-shipper dashboards >/dev/null 2>&1 || return 1
+      os_wait=0
+      until [ "$(docker inspect --format '{{.State.Health.Status}}' "$os_container" 2>/dev/null)" = healthy ]; do
+        os_wait=$((os_wait + 1))
+        [ "$os_wait" -le 150 ] || return 1
+        sleep 2
+      done
     }
     printf 'OpenSearch 를 잠깐 멈추고 데이터를 묶는 중...\n'
     # 중간에 실패해도 OpenSearch 는 다시 띄운다.

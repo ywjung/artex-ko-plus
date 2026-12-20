@@ -21,6 +21,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 30
+    # 한 컨테이너가 메모리를 다 써서 다른 컨테이너가 죽는 일을 막는다. 값은 .env.local 에서 바꿀 수 있다.
+    mem_limit: ${ARTEX_DB_MEM_LIMIT:-1g}
     restart: unless-stopped
     logging: *logging
 
@@ -33,6 +35,9 @@ services:
         ARTEX_VERSION: ${ARTEX_VERSION:-local-dev}
     init: true
     logging: *logging
+    # 진단 중에 뜨는 브라우저와 도구가 메모리를 끝없이 쓰지 못하게 한다. 동시에 돌리는 작업이 많아
+    # 메모리 부족으로 작업이 끊기면 .env.local 에 ARTEX_MEM_LIMIT 을 더 크게 적는다(예: 8g).
+    mem_limit: ${ARTEX_MEM_LIMIT:-4g}
     # Allows the container to reach Ollama running on the host, including on
     # Linux engines that do not provide host.docker.internal automatically.
     extra_hosts:
@@ -125,7 +130,10 @@ services:
   # ── 실습 환경 ────────────────────────────────────────────────────────────────────────────
   # 설치하자마자 진단과 방어 검증을 해 볼 수 있게 실습 대상을 스택과 함께 띄운다.
   # 앱은 대상을 http://juice-shop:3000 으로 부른다. 이 이름은 감사 프록시가 받아 요청을 기록한 뒤
-  # 실제 Juice Shop(juice-shop-origin)으로 넘긴다. 둘 다 호스트에는 127.0.0.1 로만 연다.
+  # 실제 Juice Shop(juice-shop-origin)으로 넘긴다.
+  # 실습 대상은 뚫리라고 만든 앱이므로 바깥으로 나가는 길이 없는 네트워크(test-target)에만 둔다. 앱·DB·
+  # OpenSearch 가 있는 기본 네트워크에도, 인터넷에도 닿지 못한다. 감사 프록시만 두 네트워크에 걸쳐 있다.
+  # 그래서 호스트에서 실습 대상을 여는 두 포트(3000, 8791)는 모두 감사 프록시가 받는다. 127.0.0.1 로만 연다.
   # 쓰지 않으려면 .env.local 에 ARTEX_PRACTICE=0 을 넣고 ./scripts/local-start.sh 를 다시 실행한다.
   # 이름: 시험 대상 쪽 서비스는 test- 로 시작한다. 실제로 쓰는 로그 시스템(opensearch, log-shipper, dashboards)은 그대로 부른다.
 
@@ -134,9 +142,8 @@ services:
     image: bkimminich/juice-shop:v20.2.0@sha256:8739101ade29358abb5469ee66ae78e582c97ed0a5543a4ad102e5fa5193526b
     scale: ${ARTEX_PRACTICE:-1}
     networks:
-      default:
+      test-target:
         aliases: [juice-shop-origin]
-    ports: ["127.0.0.1:${ARTEX_PRACTICE_PORT:-3000}:3000"]
     mem_limit: 768m
     cpus: 1
     security_opt: [no-new-privileges:true]
@@ -170,7 +177,10 @@ services:
     networks:
       default:
         aliases: [juice-shop]
-    ports: ["127.0.0.1:${ARTEX_PRACTICE_AUDIT_PORT:-8791}:3000"]
+      test-target: {}
+    ports:
+      - "127.0.0.1:${ARTEX_PRACTICE_PORT:-3000}:3000"
+      - "127.0.0.1:${ARTEX_PRACTICE_AUDIT_PORT:-8791}:3000"
     volumes:
       - ./scripts/practice-audit-proxy.mjs:/opt/practice/proxy.mjs:ro
       - ./evidence-local/juice-shop-defense/logs:/logs
@@ -277,6 +287,12 @@ services:
       timeout: 5s
       retries: 60
       start_period: 30s
+
+networks:
+  # 실습 대상(test-juice-shop)만 두는 네트워크. internal 이라 이 네트워크 밖으로는 나가지 못한다.
+  # (internal 이 아니면, 포트를 게시한 다른 네트워크의 컨테이너에 주소로 직접 닿을 수 있다.)
+  test-target:
+    internal: true
 
 volumes:
   pgdata:

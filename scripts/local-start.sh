@@ -33,7 +33,7 @@ if remote_access_container_enabled; then
   set -- "$@" --profile remote-access
 fi
 # 실습 환경: Juice Shop 과 감사 프록시는 기본으로 함께 뜬다. OpenSearch 는 켜 뒀을 때만 함께 띄운다
-# (scripts/practice-opensearch-start.sh). 비밀값 파일을 함께 줘야 컨테이너가 같은 설정으로 유지된다.
+# (scripts/opensearch-start.sh). 비밀값 파일을 함께 줘야 컨테이너가 같은 설정으로 유지된다.
 . scripts/practice-env.sh
 practice_prepare
 practice_retire_legacy
@@ -61,14 +61,14 @@ docker compose "$@" up -d --build --wait --wait-timeout 300
 app=$(docker compose "$@" ps -q artex)
 if [ "$opensearch_outdated" = true ]; then
   printf '\n! OpenSearch 가 예전 구성(개인 키가 공개된 데모 인증서와 기본 계정)으로 되어 있어 이번에는 건드리지 않았습니다.\n'
-  printf '  ./scripts/practice-opensearch-start.sh 를 실행하면 이 기기에서 만든 인증서로 바꾸고 기본 계정을 지웁니다.\n'
+  printf '  ./scripts/opensearch-start.sh 를 실행하면 이 기기에서 만든 인증서로 바꾸고 기본 계정을 지웁니다.\n'
   printf '  데이터는 그대로입니다. 바꾼 뒤에는 로그 연결의 인증서 지문을 새 값으로 고쳐야 합니다.\n\n'
 fi
 # 예전 방식(스택과 따로 된 프로젝트)의 OpenSearch 가 아직 떠 있으면, 옮기기 전까지 앱이 닿도록 네트워크를 붙여 둔다.
 legacy=$(practice_opensearch_legacy_project)
 if [ -n "$legacy" ] && ! practice_opensearch_enabled && [ -n "$(practice_project_containers "$legacy")" ]; then
   docker network connect "${legacy}_default" "$app" >/dev/null 2>&1 || true
-  printf '예전 방식의 실습 OpenSearch 가 떠 있습니다. ./scripts/practice-opensearch-start.sh 를 실행하면 데이터를 그대로 이 스택으로 옮깁니다.\n'
+  printf '예전 방식의 OpenSearch 가 떠 있습니다. ./scripts/opensearch-start.sh 를 실행하면 데이터를 그대로 이 스택으로 옮깁니다.\n'
 fi
 # Docker Desktop 은 컨테이너의 네트워크가 바뀐 뒤 게시 포트 전달을 잃을 때가 있다. 그때는 컨테이너만 다시 시작한다.
 port=$(docker compose "$@" port artex 8787 | sed 's/.*://')

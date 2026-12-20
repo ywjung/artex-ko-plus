@@ -42,20 +42,75 @@ for service in postgres artex; do
   fi
 done
 
+# 시험 대상(일부러 취약하게 만든 앱)은 밖으로 나가지 못하는 네트워크 하나에만 붙어 있어야 한다.
+# 다른 네트워크에 붙거나 그 네트워크가 internal 이 아니면, 대상이 뚫렸을 때 DB 와 앱에 닿을 수 있다.
+target_id=$(compose ps -q test-juice-shop 2>/dev/null || true)
+if [ -n "$target_id" ] && running "$target_id"; then
+  target_nets=$(docker inspect --format '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{end}}' "$target_id" 2>/dev/null || true)
+  target_open=false
+  for net in $target_nets; do
+    [ "$(docker network inspect --format '{{.Internal}}' "$net" 2>/dev/null || true)" = true ] || target_open=true
+  done
+  if [ "$target_open" = true ] || [ "$(printf '%s' "$target_nets" | wc -w | tr -d ' ')" != 1 ]; then
+    problem "시험 대상(test-juice-shop)이 격리되어 있지 않습니다(붙은 네트워크: $target_nets). ./scripts/local-start.sh 로 다시 띄우세요."
+  fi
+fi
+
 . scripts/practice-env.sh
+
+# OpenSearch 가 떠 있을 때 더 보는 것: 클러스터 상태, 로그 수집기, 저장해 둔 로그 연결의 인증서 지문.
+opensearch_checks() {
+  os_id=$(compose ps -q opensearch 2>/dev/null || true)
+  [ -n "$os_id" ] && running "$os_id" || return 0
+  if command -v python3 >/dev/null 2>&1; then
+    if os_health=$(python3 -I scripts/opensearch-setup.py --secrets "$practice_secrets" \
+      --port "${ARTEX_PRACTICE_OS_PORT:-9201}" --step health 2>/dev/null); then
+      printf '  OpenSearch  %s\n' "$os_health"
+    else
+      problem "OpenSearch 클러스터가 green 이 아닙니다: ${os_health:-응답 없음}. ./scripts/opensearch-start.sh 를 실행해 보세요."
+    fi
+  fi
+  # 로그 수집기는 죽지 않고도, 스스로는 정상이라고 하면서도 보내기에 실패할 수 있다.
+  # 그래서 양 끝을 견준다: 감사 기록 파일의 마지막 요청이 OpenSearch 에 들어와 있는지.
+  shipper_id=$(compose ps -q log-shipper 2>/dev/null || true)
+  if [ -n "$shipper_id" ] && running "$shipper_id" && command -v python3 >/dev/null 2>&1 && [ "${os_health+set}" = set ] && [ "${os_health#green}" != "$os_health" ]; then
+    if shipped=$(python3 -I scripts/opensearch-setup.py --secrets "$practice_secrets" \
+      --port "${ARTEX_PRACTICE_OS_PORT:-9201}" --step shipping --logs "$practice_logs" 2>/dev/null); then
+      printf '  로그 수집  %s\n' "$shipped"
+    else
+      problem "로그가 OpenSearch 에 쌓이지 않고 있습니다: ${shipped:-확인하지 못함}. docker logs 로 log-shipper 를 확인하세요."
+    fi
+  fi
+  # 로그 연결은 인증서의 지문을 기억한다. 인증서를 새로 만들면 화면에서 지문을 고치기 전까지 연결되지 않는다.
+  if command -v openssl >/dev/null 2>&1; then
+    os_pin=$(openssl x509 -in "$practice_tls/node.pem" -outform DER 2>/dev/null | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)
+    stale=$(compose exec -T postgres psql -U artex -d artex -At -v "pin=$os_pin" 2>/dev/null <<'SQL' || true
+select name from security_sources
+ where enabled
+   and config::jsonb->>'base_url' ~ '^https://(practice-)?opensearch:9200'
+   and lower(replace(coalesce(config::jsonb->>'tls_fingerprint', ''), ':', '')) <> :'pin';
+SQL
+    )
+    if [ -n "$stale" ]; then
+      problem "로그 연결 '$(printf '%s' "$stale" | head -n 1)' 의 인증서 지문이 지금 인증서와 다릅니다. Defensive → 로그 연결에서 $practice_secrets/connection.txt 의 값으로 고치세요."
+    fi
+  fi
+}
+
 if practice_opensearch_enabled; then
   for service in opensearch log-shipper dashboards; do
     id=$(compose ps -q "$service" 2>/dev/null || true)
     if [ -z "$id" ] || ! running "$id"; then
-      problem "$service 컨테이너가 떠 있지 않습니다. ./scripts/practice-opensearch-start.sh 로 띄우세요."
+      problem "$service 컨테이너가 떠 있지 않습니다. ./scripts/opensearch-start.sh 로 띄우세요."
     fi
   done
   if command -v openssl >/dev/null 2>&1 &&
     ! openssl x509 -in "$practice_tls/node.pem" -noout -checkend 2592000 >/dev/null 2>&1; then
-    problem 'OpenSearch 인증서가 30일 안에 끝납니다. ARTEX_PRACTICE_OS_RENEW_CERT=1 ./scripts/practice-opensearch-start.sh 로 새로 만드세요.'
+    problem 'OpenSearch 인증서가 30일 안에 끝납니다. ARTEX_PRACTICE_OS_RENEW_CERT=1 ./scripts/opensearch-start.sh 로 새로 만드세요.'
   fi
+  opensearch_checks
 elif practice_opensearch_outdated; then
-  problem 'OpenSearch 가 개인 키가 공개된 데모 인증서와 기본 계정으로 되어 있습니다. ./scripts/practice-opensearch-start.sh 로 바꾸세요(바꾼 뒤 로그 연결의 인증서 지문을 고쳐야 합니다).'
+  problem 'OpenSearch 가 개인 키가 공개된 데모 인증서와 기본 계정으로 되어 있습니다. ./scripts/opensearch-start.sh 로 바꾸세요(바꾼 뒤 로그 연결의 인증서 지문을 고쳐야 합니다).'
 fi
 
 title '원격 접속'

@@ -1,5 +1,13 @@
 # 실습 환경(Juice Shop, 감사 프록시, OpenSearch)을 compose 로 띄울 때 쓰는 값과 함수.
-# local-start.sh 와 practice-opensearch-*.sh 가 불러 쓴다(실행하지 않는다).
+# local-start.sh, opensearch-*.sh, 백업·복원·상태 스크립트가 불러 쓴다(실행하지 않는다).
+#
+# 이름에 대해: 처음에는 전부 "실습(practice)" 환경이었다. 지금은 OpenSearch·로그 수집기·Dashboards 를
+# 실제로 쓰는 구성 요소로 보고 서비스와 스크립트의 이름에서 practice 를 뗐다. 아래 이름들은 데이터나
+# 저장된 설정이 그 이름을 가리키고 있어 그대로 둔다. 바꾸면 쓰던 설치와 예전 백업이 맞지 않게 된다.
+#   .local-runtime/practice-opensearch/        비밀값과 인증서 (백업 안의 경로)
+#   볼륨 practice-os-data, practice-os-shipper-state
+#   네트워크 이름 practice-opensearch            저장해 둔 로그 연결의 주소
+#   인덱스 practice-*, 환경 변수 ARTEX_PRACTICE_*·PRACTICE_OS_*
 #
 # 실습 환경은 docker-compose.local.yml 의 서비스다. Juice Shop 과 감사 프록시는 기본으로 뜨고,
 # OpenSearch 는 프로필로 묶여 있어 켜 둔 표시(enabled 파일)가 있을 때만 스택과 함께 뜬다.
@@ -40,7 +48,7 @@ practice_opensearch_enabled() {
 }
 
 # 켜 두었지만 예전 구성(누구나 개인 키를 아는 OpenSearch 데모 인증서)으로 떠 있는 상태인지.
-# 이때 스택은 OpenSearch 를 건드리지 않는다. practice-opensearch-start.sh 를 실행하면 자체 인증서로 바꾼다.
+# 이때 스택은 OpenSearch 를 건드리지 않는다. opensearch-start.sh 를 실행하면 자체 인증서로 바꾼다.
 practice_opensearch_outdated() {
   [ -f "$practice_secrets/enabled" ] && [ -s "$practice_secrets/compose.env" ] && ! practice_opensearch_identity_ready
 }
@@ -170,7 +178,7 @@ practice_project_containers() {
 
 # 예전 방식의 Juice Shop 과 감사 프록시를 치운다. 같은 포트와 이름을 쓰므로 남아 있으면 새 서비스가 뜨지 못한다.
 # 컨테이너에 남는 데이터는 없다(Juice Shop 은 뜰 때마다 초기 상태다). 요청 기록(evidence-local)은 그대로다.
-# OpenSearch 는 데이터가 있으므로 여기서 건드리지 않고 practice-opensearch-start.sh 가 옮긴다.
+# OpenSearch 는 데이터가 있으므로 여기서 건드리지 않고 opensearch-start.sh 가 옮긴다.
 practice_retire_legacy() {
   [ "${ARTEX_PROJECT_NAME:-artex-local}" = artex-local ] || return 0
   practice_retired=false

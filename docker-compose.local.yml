@@ -87,7 +87,7 @@ services:
   # 바꾸므로 기기별로 막을 수 없다. 그때는 ARTEX_REMOTE_MODE=host 로 포워더를 호스트에서 실행한다.
   remote-access:
     profiles: ["remote-access"]
-    image: artex-remote-access:local
+    image: ${ARTEX_REMOTE_IMAGE:-artex-remote-access:local}
     build:
       context: .
       dockerfile: Dockerfile.remote-access
@@ -204,8 +204,8 @@ services:
       retries: 12
 
   # 실습용 OpenSearch. 「로그 연결 → OpenSearch」를 실제 엔진으로 시험한다. 프로필로 묶여 있어 기본으로는
-  # 뜨지 않는다. ./scripts/practice-opensearch-start.sh 로 켜면(비밀번호·계정·인덱스 템플릿·탐지 규칙·
-  # 샘플 로그 준비) 그 뒤로는 local-start.sh 가 스택과 함께 띄운다. 끄기는 practice-opensearch-stop.sh.
+  # 뜨지 않는다. ./scripts/opensearch-start.sh 로 켜면(비밀번호·계정·인덱스 템플릿·탐지 규칙·
+  # 샘플 로그 준비) 그 뒤로는 local-start.sh 가 스택과 함께 띄운다. 끄기는 opensearch-stop.sh.
   # 보안 플러그인(TLS·인증)을 켠 단일 노드이며 데모 인증서를 쓴다. 운영용 구성이 아니다.
   # 앱에서는 https://practice-opensearch:9200, 호스트에서는 https://127.0.0.1:9201 이다.
   opensearch:

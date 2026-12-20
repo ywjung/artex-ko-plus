@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare the local practice OpenSearch node for ARTEX's OpenSearch log connection.
 
-Run by scripts/practice-opensearch-start.sh. Idempotent: accounts, roles, the
+Run by scripts/opensearch-start.sh. Idempotent: accounts, roles, the
 ingest pipeline and the index template are (re)applied; the clearly labelled
 sample index is rebuilt relative to the current time. Every request is pinned to
 the node's own certificate and verified against the CA made on this machine.
@@ -51,6 +51,7 @@ DEMO_USERS = ("anomalyadmin", "kibanaro", "logstash", "readall", "snapshotrestor
 class Node:
     def __init__(self, host, port, tls, user=None, password=None, client_cert=False):
         self.host, self.port, self.tls, self.client_cert = host, port, tls, client_cert
+        self.timeout = 60
         self.pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert((tls / "node.pem").read_text())).hexdigest()
         self.auth = None
         if user is not None:
@@ -71,7 +72,7 @@ class Node:
         ctx.load_verify_locations(cafile=str(self.tls / "root-ca.pem"))
         if self.client_cert:
             ctx.load_cert_chain(str(self.tls / "admin.pem"), str(self.tls / "admin-key.pem"))
-        conn = http.client.HTTPSConnection(self.host, self.port, context=ctx, timeout=60)
+        conn = http.client.HTTPSConnection(self.host, self.port, context=ctx, timeout=self.timeout)
         try:
             conn.connect()
             if hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest() != self.pin:
@@ -115,6 +116,71 @@ def accounts(node, dashboards_password):
     left = sorted(set(users) & set(DEMO_USERS))
     if left:
         sys.exit(f"데모 계정이 남아 있습니다: {', '.join(left)}")
+
+
+def single_node(node):
+    # One node cannot hold a replica, so every index that asks for one keeps the
+    # cluster yellow for good and a real problem would look no different. New
+    # indexes get none by default; the ones that already exist are changed here.
+    # Most of them are protected system indexes, hence the super-admin certificate.
+    node.call("PUT", "/_cluster/settings", {"persistent": {
+        "cluster.default_number_of_replicas": 0,
+        "plugins.index_state_management.history.number_of_replicas": 0,
+    }})
+    root = node.as_super_admin()
+    _, indexes = root.call("GET", "/_cat/indices?format=json&h=index,rep&expand_wildcards=all")
+    for index in indexes:
+        if index.get("rep") not in ("0", None):
+            root.call("PUT", f"/{index['index']}/_settings", {"index": {"number_of_replicas": 0}})
+
+
+def health(node):
+    _, state = node.call("GET", "/_cluster/health")
+    return state.get("status"), state.get("unassigned_shards")
+
+
+def newest_logged(logs):
+    # The time of the last record the audit proxy wrote, read from the tail of each file.
+    newest = None
+    for name in ("audit.jsonl", "alerts.jsonl"):
+        try:
+            with open(logs / name, "rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                handle.seek(max(0, handle.tell() - 65536))
+                lines = handle.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            try:
+                at = datetime.fromisoformat(json.loads(line)["timestamp"].replace("Z", "+00:00"))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            newest = at if newest is None or at > newest else newest
+            break
+    return newest
+
+
+def shipping(node, logs, settle=60, horizon_days=30):
+    # Is what the proxy wrote actually reaching OpenSearch? The shipper keeps running
+    # and keeps answering "ok" while every delivery times out, so compare the two ends:
+    # the last record in the log files against the newest document in the index.
+    # Records younger than `settle` seconds may simply not have been flushed yet, and
+    # ones older than `horizon_days` may have been removed by the retention policy.
+    logged = newest_logged(logs)
+    if logged is None:
+        return True, "기록 없음"
+    age = (datetime.now(timezone.utc) - logged).total_seconds()
+    if age < settle or age > horizon_days * 86400:
+        return True, "정상"
+    _, found = node.call("POST", f"/{LIVE_ALIAS}-*/_search?ignore_unavailable=true", {
+        "size": 0, "aggs": {"newest": {"max": {"field": "@timestamp"}}}})
+    millis = found.get("aggregations", {}).get("newest", {}).get("value")
+    indexed = None if millis is None else datetime.fromtimestamp(millis / 1000, timezone.utc)
+    if indexed is not None and (logged - indexed).total_seconds() <= 2:
+        return True, "정상"
+    stamp = "%Y-%m-%d %H:%M:%S UTC"
+    return False, (f"기록 파일의 마지막 요청({logged.strftime(stamp)})이 OpenSearch 에 없습니다"
+                   f"(OpenSearch 의 마지막: {indexed.strftime(stamp) if indexed else '없음'})")
 
 
 def security(node, reader_password, writer_password):
@@ -635,11 +701,24 @@ def main():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", default=9201, type=int)
     p.add_argument("--dashboards-port", default=5602, type=int)
-    p.add_argument("--step", choices=("cluster", "dashboards"), default="cluster")
+    p.add_argument("--step", choices=("cluster", "dashboards", "health", "shipping"), default="cluster")
+    p.add_argument("--logs", type=Path, help="감사 프록시의 로그 폴더 (--step shipping)")
     a = p.parse_args()
     env = env_file(a.secrets / "compose.env")
     admin = Node(a.host, a.port, a.secrets / "tls", "admin", env["PRACTICE_OS_ADMIN_PASSWORD"])
     pin = admin.pin
+    if a.step in ("health", "shipping"):
+        # For local-status.sh: one line, and a failing exit when there is something to fix.
+        admin.timeout = 10
+        if a.step == "health":
+            status, unassigned = health(admin)
+            print(f"{status} (배정되지 않은 샤드 {unassigned}개)")
+            sys.exit(0 if status == "green" else 1)
+        if a.logs is None:
+            p.error("--step shipping 에는 --logs 가 필요합니다.")
+        fine, line = shipping(admin, a.logs)
+        print(line)
+        sys.exit(0 if fine else 1)
     if a.step == "dashboards":
         dashboards(a.host, a.dashboards_port, env["PRACTICE_OS_ADMIN_PASSWORD"], detection_queries(admin))
         return
@@ -651,6 +730,7 @@ def main():
     retention(admin, days)
     samples = reseed(admin)
     rules = siem(admin)
+    single_node(admin)
 
     reader = admin.as_user(READER_USER, reader_password)
     _, who = reader.call("GET", "/_plugins/_security/authinfo")

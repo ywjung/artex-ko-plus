@@ -85,7 +85,7 @@ ARTEX 앱을 시작합니다. 진단 대상인 Juice Shop과 그 앞의 감사 �
 OpenSearch, 수집기, Dashboards, 탐지기, 대시보드를 만듭니다. 마지막에 ARTEX에 입력할 연결 정보가 출력되고 `.local-runtime/practice-opensearch/connection.txt`에도 저장됩니다.
 
 ```bash
-./scripts/practice-opensearch-start.sh
+./scripts/opensearch-start.sh
 ```
 
 이때부터 감사 프록시를 지난 요청 로그가 OpenSearch에 쌓입니다. 한 번 켜 두면 그 뒤로는 `./scripts/local-start.sh`가 OpenSearch까지 함께 띄웁니다.
@@ -415,7 +415,7 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 2. 시작 스크립트를 다시 실행합니다. 규칙이 바뀌면 탐지기를 새로 만들고, 대시보드의 규칙 패널도 함께 갱신합니다.
 
    ```bash
-   ./scripts/practice-opensearch-start.sh
+   ./scripts/opensearch-start.sh
    ```
 
 3. 3단계처럼 요청을 다시 보내고, 1~2분 뒤 대시보드와 **Findings**에서 새 규칙이 걸리는지 확인합니다.
@@ -435,7 +435,7 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 | 요청은 보이는데 탐지 결과가 없다 | 탐지기가 아직 실행되지 않았거나, 규칙에 걸리는 요청이 아닙니다 | 1~2분 기다립니다. 3단계의 예시 요청을 보내 봅니다 |
 | 대시보드에는 탐지 결과가 있는데 ARTEX에는 없다 | 규칙을 바꿔 탐지기를 새로 만들었습니다. 또는 조사의 sourcetype 범위에 값을 넣었습니다 | 새 요청을 보내고 기다립니다. 6단계 ⑥을 비웁니다 |
 | 스트림 확인이 "일치하는 인덱스가 없습니다" | 아직 로그가 한 건도 없습니다 | 3단계처럼 프록시(`:8791`)로 요청을 보냅니다. 감사 프록시(`test-observer`)가 떠 있는지는 `./scripts/local-status.sh`로 봅니다 |
-| 연결 테스트가 실패한다 | 실습 OpenSearch가 꺼져 있습니다 | `./scripts/practice-opensearch-start.sh`를 다시 실행합니다 |
+| 연결 테스트가 실패한다 | 실습 OpenSearch가 꺼져 있습니다 | `./scripts/opensearch-start.sh`를 다시 실행합니다 |
 | 방어 검증에서 경보가 없다고 나온다 | 탐지기 주기(1분)보다 빨리 조회했습니다 | 1~2분 뒤 **연결 로그·경보 조회**를 다시 누릅니다 |
 | 탐지 결과 추이에 막대가 하나뿐이다 | 탐지 결과가 한 시간대에만 있습니다. 이 차트는 데이터가 있는 시간대만 축에 그립니다 | 정상입니다 |
 | 대시보드를 고쳤는데 사라졌다 | 시작 스크립트가 대시보드를 덮어씁니다 | **Clone**으로 사본을 만들어 고칩니다 |

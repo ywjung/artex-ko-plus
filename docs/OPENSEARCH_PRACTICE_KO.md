@@ -21,7 +21,7 @@
 ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 실행합니다.
 
 ```bash
-./scripts/practice-opensearch-start.sh
+./scripts/opensearch-start.sh
 ```
 
 스크립트가 하는 일은 다음과 같습니다. 여러 번 실행해도 안전합니다.
@@ -30,7 +30,8 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - OpenSearch가 쓸 인증서(루트 CA, 노드 인증서, 관리용 클라이언트 인증서)를 이 기기에서 만들어 `.local-runtime/practice-opensearch/tls/`에 둡니다. 이미 있으면 그대로 씁니다. OpenSearch 이미지에 든 데모 인증서와 데모 계정은 쓰지 않습니다.
 - OpenSearch를 띄우고 조회 전용 계정 `artex_reader`, 수집기 계정 `practice_writer`, 인덱스 템플릿과 인제스트 파이프라인을 적용합니다.
 - 샘플 인덱스를 현재 시각 기준으로 다시 만듭니다.
-- 보존 정책 `artex-log-retention`을 넣습니다. 날짜별 로그 인덱스(`practice-juice-shop-<날짜>`)와 OpenSearch 감사 로그가 90일 뒤에 지워집니다. 기간을 바꾸려면 `ARTEX_PRACTICE_OS_RETENTION_DAYS=30 ./scripts/practice-opensearch-start.sh`처럼 실행합니다.
+- 노드가 하나이므로 인덱스의 복제본 수를 0으로 맞춥니다. 복제본을 둘 곳이 없으면 클러스터가 계속 yellow로 남아 실제 문제와 구분되지 않기 때문입니다.
+- 보존 정책 `artex-log-retention`을 넣습니다. 날짜별 로그 인덱스(`practice-juice-shop-<날짜>`)와 OpenSearch 감사 로그가 90일 뒤에 지워집니다. 기간을 바꾸려면 `ARTEX_PRACTICE_OS_RETENTION_DAYS=30 ./scripts/opensearch-start.sh`처럼 실행합니다.
 - Security Analytics에 로그 유형 `artex_web`, `lab/practice-opensearch/siem-rules/`의 Sigma 규칙, 탐지기 `artex-practice-juice-shop`을 만듭니다. 규칙 파일이 바뀌지 않았으면 그대로 둡니다.
 - Dashboards 서버 계정(`kibanaserver`)의 비밀번호를 생성한 값으로 맞추고 Dashboards를 띄웁니다. 인덱스 패턴 `practice-juice-shop-*`(기본)과 `practice-sample-web`, 대시보드 **ARTEX 실습 SIEM 개요**를 만듭니다.
 - 앱 안에서 `https://practice-opensearch:9200`에 접속되는지 확인합니다. OpenSearch는 앱과 같은 compose 스택(`artex-local`)의 서비스로 뜨므로 네트워크를 따로 연결하지 않습니다.
@@ -73,7 +74,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - **로그 연결 조회 조건 미리보기**에서 실제로 실행될 OpenSearch 검색식(JSON)을 확인한 뒤 **연결 로그 근거 조회·저장**을 누릅니다.
 - **sourcetype 범위**는 비워 둡니다. 비어 있으면 연결의 모든 스트림을 조회하고, 값을 넣으면 그 데이터셋의 스트림만 조회하므로 데이터셋이 없는 탐지 결과 스트림은 빠집니다. 탐지 결과가 포함되면 미리보기에 `findings` 항목이 나옵니다.
 - 샘플만 있다면 `/ftp` 요청 6건과 경보 6건이 근거로 저장됩니다. `/ftp` 밖의 요청은 경로 범위로 제외됩니다.
-- 샘플 시각은 스크립트를 실행한 때를 기준으로 최근 2시간 안에 흩어져 있습니다. 시간이 꽤 지났다면 `./scripts/practice-opensearch-start.sh`를 다시 실행해 샘플을 새로 만들거나 조사 기간을 넓히세요.
+- 샘플 시각은 스크립트를 실행한 때를 기준으로 최근 2시간 안에 흩어져 있습니다. 시간이 꽤 지났다면 `./scripts/opensearch-start.sh`를 다시 실행해 샘플을 새로 만들거나 조사 기간을 넓히세요.
 
 필드 매핑은 기본값(`id`, `target`, `path`, `source_ip`, `user`, `session`, `action`, `status`, `event_kind`, `artex_verification_id`)과 실습 로그 필드가 같아 바꿀 필요가 없습니다.
 
@@ -95,7 +96,7 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 | FTP directory access (`ftp_directory_access.yml`) | low | `/ftp` 경로 |
 | Login failure (`login_failure.yml`) | low | `/rest/user/login` 응답 401 |
 
-규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/practice-opensearch-start.sh`를 다시 실행하면 적용됩니다. 규칙이 바뀌면 탐지기를 새로 만들기 때문에 이전 탐지기의 탐지 결과는 더 이상 조회되지 않고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다.
+규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/opensearch-start.sh`를 다시 실행하면 적용됩니다. 규칙이 바뀌면 탐지기를 새로 만들기 때문에 이전 탐지기의 탐지 결과는 더 이상 조회되지 않고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다.
 
 횟수·임계치를 세는 집계 규칙(`count() by ... > N`)은 실습 규칙에 넣지 않았습니다. 이 실습 구성(Security Analytics 2.19.7)에서는 규칙의 `timeframe`이 탐지기의 검색에 시간 범위로 들어가지 않아, 조건이 한 번 충족되면 탐지기가 1분마다 같은 탐지 결과를 계속 만드는 것을 확인했기 때문입니다. 반복 로그인 실패는 SIEM 대시보드의 **인증** 구역에서 출발지별로 확인합니다.
 
@@ -148,24 +149,26 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 - OpenSearch만 끄기(데이터 유지):
 
   ```bash
-  ./scripts/practice-opensearch-stop.sh
+  ./scripts/opensearch-stop.sh
   ```
 
-  끈 뒤로는 `local-start.sh`가 OpenSearch를 띄우지 않습니다. 다시 켜려면 `./scripts/practice-opensearch-start.sh`를 실행합니다.
+  끈 뒤로는 `local-start.sh`가 OpenSearch를 띄우지 않습니다. 다시 켜려면 `./scripts/opensearch-start.sh`를 실행합니다.
 
 - 초기화: OpenSearch 데이터, 수집 위치 기록, `.local-runtime/practice-opensearch/`의 비밀번호 파일을 지웁니다. 되돌릴 수 없습니다.
 
   ```bash
-  ./scripts/practice-opensearch-stop.sh --delete-data
+  ./scripts/opensearch-stop.sh --delete-data
   ```
 
 ## 주의
 
+- 스크립트 이름이 `practice-opensearch-start.sh`·`practice-opensearch-stop.sh`에서 `opensearch-start.sh`·`opensearch-stop.sh`로 바뀌었습니다. 예전 이름으로 실행해도 새 스크립트로 넘어갑니다. 비밀값 폴더(`.local-runtime/practice-opensearch/`), 볼륨, 주소(`practice-opensearch`), 인덱스 이름은 쓰던 데이터와 저장된 연결이 가리키고 있어 그대로입니다.
+
 - 인증서는 이 기기에서 만든 사설 인증서입니다. 공인 인증 기관이 서명한 것이 아니므로 ARTEX 연결에는 인증서 SHA-256 고정이 필요합니다. Dashboards와 수집기는 이 기기의 루트 CA로 노드 인증서의 서명과 이름을 검증합니다.
 - 계정은 `admin`, `kibanaserver`, `artex_reader`, `practice_writer` 네 개뿐이고 비밀번호는 모두 이 기기에서 만든 값입니다. 계정 설정을 제한 없이 바꾸는 관리용 클라이언트 인증서의 키는 호스트의 `.local-runtime/practice-opensearch/tls/`에만 있고 컨테이너에는 넣지 않습니다.
 - 노드는 `127.0.0.1`에만 열려 있습니다. 실습용 구성이므로 다른 곳에 열거나 운영에 쓰지 마세요.
-- 인증서를 다시 만들려면 `ARTEX_PRACTICE_OS_RENEW_CERT=1 ./scripts/practice-opensearch-start.sh`를 실행합니다. 인증서가 바뀌면 지문도 바뀌므로, **Defensive → 로그 연결**에서 연결을 열어 **인증서 SHA-256**을 새 값(`connection.txt`)으로 고쳐 저장해야 다시 연결됩니다. 인증서는 10년 동안 유효하고, 끝나기 30일 전부터 `./scripts/local-status.sh`가 알립니다.
-- **데모 인증서로 쓰던 설치에서 올라온 경우**: 예전에는 OpenSearch 이미지의 데모 인증서와 데모 계정(`kibanaro`, `logstash`, `readall`, `snapshotrestore`, `anomalyadmin`, 비밀번호는 계정 이름과 같음)을 그대로 썼습니다. 데모 인증서는 개인 키가 공개되어 있어, 포트에 닿기만 하면 누구나 최고 관리자가 될 수 있습니다. 새 버전의 `./scripts/local-start.sh`는 이런 설치의 OpenSearch를 건드리지 않고 알리기만 합니다. `./scripts/practice-opensearch-start.sh`를 한 번 실행하면 데이터는 그대로 두고 인증서를 바꾸며 데모 계정을 지웁니다. 그다음 위와 같이 로그 연결의 지문을 고칩니다.
+- 인증서를 다시 만들려면 `ARTEX_PRACTICE_OS_RENEW_CERT=1 ./scripts/opensearch-start.sh`를 실행합니다. 인증서가 바뀌면 지문도 바뀌므로, **Defensive → 로그 연결**에서 연결을 열어 **인증서 SHA-256**을 새 값(`connection.txt`)으로 고쳐 저장해야 다시 연결됩니다. 인증서는 10년 동안 유효하고, 끝나기 30일 전부터 `./scripts/local-status.sh`가 알립니다.
+- **데모 인증서로 쓰던 설치에서 올라온 경우**: 예전에는 OpenSearch 이미지의 데모 인증서와 데모 계정(`kibanaro`, `logstash`, `readall`, `snapshotrestore`, `anomalyadmin`, 비밀번호는 계정 이름과 같음)을 그대로 썼습니다. 데모 인증서는 개인 키가 공개되어 있어, 포트에 닿기만 하면 누구나 최고 관리자가 될 수 있습니다. 새 버전의 `./scripts/local-start.sh`는 이런 설치의 OpenSearch를 건드리지 않고 알리기만 합니다. `./scripts/opensearch-start.sh`를 한 번 실행하면 데이터는 그대로 두고 인증서를 바꾸며 데모 계정을 지웁니다. 그다음 위와 같이 로그 연결의 지문을 고칩니다.
 - `artex_reader`는 `practice-*` 인덱스와 Security Analytics 탐지 결과만 읽을 수 있습니다. **인덱스 찾기**를 위해 모든 인덱스의 이름 조회만 허용했으므로 목록에 `security-auditlog-*` 같은 이름이 보일 수 있지만 내용은 읽을 수 없습니다.
 - 탐지 규칙은 실습용 예시입니다. 탐지기 경보에는 알림 채널을 연결하지 않았습니다.
 - 샘플 이벤트는 기능 확인용이며 실제 공격 기록이 아닙니다. 조사 결과에서도 `sample: true`와 `practice.sample.*` 데이터셋으로 구분됩니다.

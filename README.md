@@ -249,7 +249,7 @@ git clone https://github.com/ywjung/artex-ko-plus.git
 cd artex-ko-plus
 ./scripts/local-start.sh                  # 앱, DB, 실습 대상
 ./scripts/remote-access-start.sh          # 다른 PC에서 접속하게 하려면
-./scripts/practice-opensearch-start.sh    # OpenSearch, 로그 수집기, Dashboards를 쓰려면
+./scripts/opensearch-start.sh    # OpenSearch, 로그 수집기, Dashboards를 쓰려면
 ```
 
 그다음 화면에서 다시 정해야 하는 것: 관리자 비밀번호(`/setup/`), **시스템 → LLM**, **시스템 → 접속 허용 IP**, 그리고 OpenSearch를 켰다면 **Defensive → 로그 연결**([등록 방법](docs/OPENSEARCH_PRACTICE_KO.md)).
@@ -326,7 +326,8 @@ cd artex-ko-plus
 - 백업 폴더에는 DB 비밀번호와 로그인 서명 키가 들어 있습니다. 접근 권한을 제한하고, 서버 밖으로 옮길 때는 암호화하세요. 로그인 서명 키는 저장해 둔 로그 연결의 인증 정보를 푸는 데도 쓰므로 DB와 함께 보관해야 합니다.
 - 되돌리기 전에 지금 상태를 `backups/before-restore/`에 먼저 백업하고(백업에 OpenSearch 데이터가 있으면 지금의 OpenSearch 데이터도 함께), 지금의 `data/`는 지우지 않고 `data.before-restore-<시각>/`으로 옮겨 둡니다. 되돌리는 동안 앱이 멈춥니다.
 - **새 서버로 옮길 때**는 소스를 받은 뒤 `local-start.sh`를 실행하기 전에 `local-restore.sh <백업 폴더> --yes`를 실행합니다. 백업의 비밀값과 원격 접속 설정까지 그대로 옮깁니다.
-- `--keep`을 주지 않으면 오래된 백업을 지우지 않습니다. 날마다 받으려면 서버의 cron에 겁니다(새벽 3시, 최근 14개 보관): `0 3 * * * cd /opt/artex-ko-plus && ./scripts/local-backup.sh --keep 14 >>backups/backup.log 2>&1`
+- `--keep`을 주지 않으면 오래된 백업을 지우지 않습니다.
+- **날마다 자동으로 받으려면** `./scripts/local-backup-schedule.sh`를 한 번 실행합니다. 날마다 03:30에 받고 최근 14개만 남깁니다(macOS는 launchd, Linux는 crontab에 등록). `--time 01:00 --keep 30`으로 바꾸고, `--with-opensearch`로 OpenSearch 데이터도 담고, `--status`로 확인하고, `--remove`로 지웁니다. 기록은 `backups/backup.log`에 쌓입니다. 백업을 다른 디스크나 서버로 옮기는 일은 하지 않으므로 따로 챙기세요.
 - `./scripts/local-update.sh`는 새 소스를 받기 전에 백업부터 합니다. 올린 뒤 문제가 생기면 스크립트가 알려 주는 명령으로 예전 커밋에 돌아가 다시 빌드합니다.
 - 진행 중인 작업이 있으면 그 작업의 파일과 DB가 조금 어긋날 수 있습니다. 조용한 시간에 받으세요.
 
@@ -343,17 +344,17 @@ cd artex-ko-plus
 - 둘 다 서버가 있는 기기(`127.0.0.1`)에만 열립니다. 다른 기기에서는 접속할 수 없습니다.
 - 쓰지 않으려면 `.env.local`에 `ARTEX_PRACTICE=0`을 넣고 `./scripts/local-start.sh`를 다시 실행합니다.
 - 처음 시작할 때 실습 대상 이미지를 약 0.5 GB 받습니다. 감사 프록시는 앱 이미지를 그대로 씁니다.
-- `/ftp` 목록 화면은 Juice Shop이 응답 길이를 실제보다 크게 알려 주는 탓에 끝이 잘린 응답으로 옵니다(브라우저에는 그대로 보입니다). 감사 기록에는 `action: unknown`으로 남으므로, 방어 검증에는 `/ftp/legal.md` 같은 파일 경로를 쓰세요.
+- `/ftp` 목록 화면은 Juice Shop이 응답 길이를 실제보다 크게 알려 주는 탓에 끝이 잘린 응답으로 옵니다(브라우저에는 그대로 보입니다). 감사 기록에는 `action: unknown`과 함께 사유 `transport_error: upstream_short_body`, 알린 길이와 실제로 온 길이가 남습니다. 방어 검증에는 `/ftp/legal.md` 같은 파일 경로를 쓰세요.
 - 감사 프록시의 기록 파일은 32 MiB(상태 기록은 8 MiB)가 차면 `<이름>.1`로 넘기고 새 파일을 씁니다. 종류마다 최근 두 개만 남으므로 디스크를 끝없이 쓰지 않습니다.
 
 로그 시스템은 필요할 때 켭니다. 한 번 켜 두면 그 뒤로는 `./scripts/local-start.sh`가 스택과 함께 띄웁니다.
 
 | 스크립트 | 하는 일 |
 |---|---|
-| `./scripts/practice-opensearch-start.sh` | OpenSearch, 로그 수집기, OpenSearch Dashboards(`http://127.0.0.1:5602`)를 같은 스택에 띄우고 샘플 로그와 탐지 규칙, 보존 정책(90일 뒤 삭제)을 준비합니다. 처음 한 번 받는 이미지가 합쳐 약 4.6 GB입니다 |
-| `./scripts/practice-opensearch-stop.sh` | 위 세 가지를 끕니다. 데이터는 남습니다. `--delete-data`를 주면 데이터와 비밀번호, 인증서까지 지웁니다 |
+| `./scripts/opensearch-start.sh` | OpenSearch, 로그 수집기, OpenSearch Dashboards(`http://127.0.0.1:5602`)를 같은 스택에 띄우고 샘플 로그와 탐지 규칙, 보존 정책(90일 뒤 삭제)을 준비합니다. 처음 한 번 받는 이미지가 합쳐 약 4.6 GB입니다 |
+| `./scripts/opensearch-stop.sh` | 위 세 가지를 끕니다. 데이터는 남습니다. `--delete-data`를 주면 데이터와 비밀번호, 인증서까지 지웁니다 |
 
-OpenSearch의 인증서와 계정 비밀번호는 처음 켤 때 이 기기에서 만듭니다. 이미지에 든 데모 인증서와 데모 계정은 쓰지 않습니다. 예전 버전에서 데모 인증서로 쓰던 설치는 `./scripts/practice-opensearch-start.sh`를 한 번 실행하면 바뀌며, 그 뒤 로그 연결의 인증서 지문을 새 값으로 고쳐야 합니다([자세히](docs/OPENSEARCH_PRACTICE_KO.md#주의)).
+OpenSearch의 인증서와 계정 비밀번호는 처음 켤 때 이 기기에서 만듭니다. 이미지에 든 데모 인증서와 데모 계정은 쓰지 않습니다. 예전 버전에서 데모 인증서로 쓰던 설치는 `./scripts/opensearch-start.sh`를 한 번 실행하면 바뀌며, 그 뒤 로그 연결의 인증서 지문을 새 값으로 고쳐야 합니다([자세히](docs/OPENSEARCH_PRACTICE_KO.md#주의)).
 
 VulnBank와 Splunk 같은 다른 실습 대상은 기본 구성에 들어 있지 않습니다.
 
@@ -397,7 +398,7 @@ flowchart LR
 | `artex` | 앱 본체입니다. 웹 화면과 API를 제공하고, 에이전트가 진단·방어 검증·조사를 실행합니다 | 항상 | `127.0.0.1:8787`(화면·API), `8788`(요청을 기록하는 프록시), `8789`(원격 접속 리스너) | `data/`, `skills/` 폴더 |
 | `postgres` | 앱의 DB입니다. 작업, 취약점, 방어 계획, 조사 이력, 설정, 접속 기록을 저장합니다 | 항상 | 열지 않음(스택 안에서만) | 볼륨 `pgdata` |
 | `remote-access` | 원격 접속 포워더입니다. 다른 기기의 접속을 HTTPS로 받아 `artex`의 원격 접속 리스너로 넘깁니다. 허용 목록 확인은 `artex`가 합니다 | `remote-access-start.sh`로 켠 뒤 | `0.0.0.0:8790` | 인증서(`.local-runtime/remote-access-tls/`) |
-| `opensearch` | 로그를 저장하고 검색하며, Security Analytics로 탐지 규칙을 돌립니다. 앱의 「로그 연결 → OpenSearch」가 조회하는 곳입니다 | `practice-opensearch-start.sh`로 켠 뒤 | `127.0.0.1:9201` | 볼륨 `practice-os-data` |
+| `opensearch` | 로그를 저장하고 검색하며, Security Analytics로 탐지 규칙을 돌립니다. 앱의 「로그 연결 → OpenSearch」가 조회하는 곳입니다 | `opensearch-start.sh`로 켠 뒤 | `127.0.0.1:9201` | 볼륨 `practice-os-data` |
 | `log-shipper` | 로그 수집기(Fluent Bit)입니다. 감사 프록시가 남긴 요청 기록 파일을 읽어 `opensearch`로 보냅니다 | `opensearch`와 함께 | 열지 않음 | 볼륨 `practice-os-shipper-state`(어디까지 보냈는지) |
 | `dashboards` | OpenSearch Dashboards입니다. 로그와 탐지 결과를 화면으로 봅니다 | `opensearch`와 함께 | `127.0.0.1:5602` | 없음(설정은 `opensearch`에 저장) |
 | `test-juice-shop` | 시험 대상인 OWASP Juice Shop입니다. 일부러 취약하게 만든 앱이며 운영 서비스가 아닙니다. 다른 컨테이너에 닿지 못하게 별도 네트워크에 둡니다 | 항상(`ARTEX_PRACTICE=0`이면 뜨지 않음) | 열지 않음(감사 프록시를 거쳐서만) | 없음(다시 뜨면 초기 상태) |
@@ -408,7 +409,7 @@ flowchart LR
 - `artex`는 메모리를 4 GB, `postgres`는 1 GB까지 씁니다. 동시에 돌리는 작업이 많아 작업이 메모리 부족으로 끊기면 `.env.local`에 `ARTEX_MEM_LIMIT=8g`처럼 적고 `local-start.sh`를 다시 실행합니다(DB는 `ARTEX_DB_MEM_LIMIT`).
 - 컨테이너끼리는 서비스 이름으로 부릅니다. 예외가 둘 있습니다. `juice-shop`은 `test-observer`를, `juice-shop-origin`은 `test-juice-shop`을 가리킵니다. 그리고 `opensearch`는 예전 이름인 `practice-opensearch`로도 닿습니다(저장해 둔 로그 연결이 이 이름을 씁니다).
 - `test-observer`는 앱과 같은 이미지를 씁니다. 앱 이미지에 든 Node로 프록시 스크립트만 실행합니다.
-- 지금 무엇이 떠 있는지는 `./scripts/local-status.sh`로 봅니다.
+- 지금 무엇이 떠 있는지는 `./scripts/local-status.sh`로 봅니다. 컨테이너가 떠 있는지 외에도 시험 대상이 격리되어 있는지, OpenSearch 클러스터가 정상(green)인지, 감사 기록의 마지막 요청이 OpenSearch에 들어와 있는지, 저장해 둔 로그 연결의 인증서 지문이 지금 인증서와 같은지, 인증서와 백업이 오래되지 않았는지를 확인해 `!`로 알립니다.
 - 저장소 루트의 다른 `docker-compose*.yml` 파일은 선택 실습 환경과 테스트용입니다. 파일별 용도는 [compose 파일 안내](docs/COMPOSE_FILES_KO.md)에 있습니다.
 
 ## 사용 범위와 문서

@@ -37,6 +37,7 @@ fi
 . scripts/practice-env.sh
 practice_prepare
 practice_retire_legacy
+practice_retire_renamed
 if practice_opensearch_enabled; then
   set -- "$@" --env-file "$practice_secrets/compose.env" --profile opensearch
 fi

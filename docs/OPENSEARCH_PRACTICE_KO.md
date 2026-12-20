@@ -8,9 +8,9 @@
 
 | 구성 요소 | 주소 | 역할 |
 | --- | --- | --- |
-| `practice-opensearch` | ARTEX 앱: `https://practice-opensearch:9200`<br>호스트: `https://127.0.0.1:9201` | OpenSearch 2.19.9 단일 노드. 보안 플러그인(TLS·인증)을 켠 상태 |
-| `practice-log-shipper` | (내부) | Fluent Bit. 감사 프록시의 Juice Shop 요청 로그를 `practice-juice-shop-YYYY.MM.dd`로 보냄 |
-| `practice-dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.9. SIEM 개요 대시보드와 Discover, Security Analytics 화면 |
+| `opensearch` | ARTEX 앱: `https://practice-opensearch:9200`(`https://opensearch:9200`도 같은 곳입니다)<br>호스트: `https://127.0.0.1:9201` | OpenSearch 2.19.9 단일 노드. 보안 플러그인(TLS·인증)을 켠 상태 |
+| `log-shipper` | (내부) | Fluent Bit. 감사 프록시의 Juice Shop 요청 로그를 `practice-juice-shop-YYYY.MM.dd`로 보냄 |
+| `dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.9. SIEM 개요 대시보드와 Discover, Security Analytics 화면 |
 | 탐지기 `artex-practice-juice-shop` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 5개로 실제 요청 로그를 1분마다 검사 |
 | `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 25건. 모두 `sample: true` |
 

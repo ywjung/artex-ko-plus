@@ -127,9 +127,10 @@ services:
   # 앱은 대상을 http://juice-shop:3000 으로 부른다. 이 이름은 감사 프록시가 받아 요청을 기록한 뒤
   # 실제 Juice Shop(juice-shop-origin)으로 넘긴다. 둘 다 호스트에는 127.0.0.1 로만 연다.
   # 쓰지 않으려면 .env.local 에 ARTEX_PRACTICE=0 을 넣고 ./scripts/local-start.sh 를 다시 실행한다.
+  # 이름: 시험 대상 쪽 서비스는 test- 로 시작한다. 실제로 쓰는 로그 시스템(opensearch, log-shipper, dashboards)은 그대로 부른다.
 
   # 실습 대상: OWASP Juice Shop(일부러 취약하게 만든 앱). 운영 서비스가 아니다.
-  practice-juice-shop:
+  test-juice-shop:
     image: bkimminich/juice-shop:v20.2.0@sha256:8739101ade29358abb5469ee66ae78e582c97ed0a5543a4ad102e5fa5193526b
     scale: ${ARTEX_PRACTICE:-1}
     networks:
@@ -153,7 +154,7 @@ services:
   # 방어 검증이 이 기록을 로그 근거로 쓰고, OpenSearch 를 켜 두면 로그 수집기가 이 기록을 보낸다.
   # 기록 폴더에 쓸 수 있게 지금 사용자로 실행한다(scripts/practice-env.sh 가 값을 넘긴다).
   # Node 만 있으면 되므로 앱 이미지를 그대로 쓴다. 따로 받을 이미지가 없고, 앱 이미지와 함께 패치된다.
-  practice-observer:
+  test-observer:
     image: ${ARTEX_LOCAL_IMAGE:-artex-ko-local:dev}
     pull_policy: never
     scale: ${ARTEX_PRACTICE:-1}
@@ -164,7 +165,7 @@ services:
     environment:
       LOG_DIR: /logs
     depends_on:
-      practice-juice-shop:
+      test-juice-shop:
         condition: service_healthy
     networks:
       default:
@@ -193,8 +194,12 @@ services:
   # 샘플 로그 준비) 그 뒤로는 local-start.sh 가 스택과 함께 띄운다. 끄기는 practice-opensearch-stop.sh.
   # 보안 플러그인(TLS·인증)을 켠 단일 노드이며 데모 인증서를 쓴다. 운영용 구성이 아니다.
   # 앱에서는 https://practice-opensearch:9200, 호스트에서는 https://127.0.0.1:9201 이다.
-  practice-opensearch:
+  opensearch:
     profiles: ["opensearch"]
+    networks:
+      default:
+        # 예전 서비스 이름. 저장해 둔 로그 연결과 수집기·Dashboards 설정이 이 이름으로 부른다.
+        aliases: [practice-opensearch]
     image: opensearchproject/opensearch:2.19.9@sha256:a18d1ba5245830372a50c159074e35caefbd9bf8300a3183815a5b6bae181b43
     environment:
       discovery.type: single-node
@@ -220,7 +225,7 @@ services:
       start_period: 20s
 
   # 감사 프록시가 남긴 요청 기록을 OpenSearch 로 보낸다. 기록 폴더는 읽기 전용으로 붙인다.
-  practice-log-shipper:
+  log-shipper:
     profiles: ["opensearch"]
     image: fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
     command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/practice/fluent-bit.conf"]
@@ -232,7 +237,7 @@ services:
       - ./evidence-local/juice-shop-defense/logs:/logs:ro
       - practice-os-shipper-state:/state
     depends_on:
-      practice-opensearch:
+      opensearch:
         condition: service_healthy
     mem_limit: 128m
     cpus: 0.5
@@ -242,7 +247,7 @@ services:
 
   # 실습 로그를 눈으로 보는 OpenSearch Dashboards. http://127.0.0.1:5602 에서 admin 으로 로그인한다.
   # 노드 인증서는 데모 루트 CA 로 검증한다. CA 파일은 시작 스크립트가 꺼내 둔다.
-  practice-dashboards:
+  dashboards:
     profiles: ["opensearch"]
     image: opensearchproject/opensearch-dashboards:2.19.9@sha256:3af0368d7d8738056d2538a0deaf681fbeec063600c9fb353abc9b0d7239825f
     environment:
@@ -258,7 +263,7 @@ services:
         bind:
           create_host_path: false
     depends_on:
-      practice-opensearch:
+      opensearch:
         condition: service_healthy
     mem_limit: 1g
     cpus: 1

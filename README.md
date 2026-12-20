@@ -293,8 +293,8 @@ cd artex-ko-plus
 
 | 서비스 | 하는 일 | 주소 |
 |---|---|---|
-| `practice-juice-shop` | 실습 대상 OWASP Juice Shop(일부러 취약하게 만든 앱) | 브라우저에서 `http://localhost:3000/` |
-| `practice-observer` | 실습 대상 앞의 감사 프록시. 요청을 `evidence-local/juice-shop-defense/logs`에 기록해 방어 검증의 로그 근거로 씁니다 | 앱에서 `http://juice-shop:3000`, 브라우저에서 `http://localhost:8791/` |
+| `test-juice-shop` | 실습 대상 OWASP Juice Shop(일부러 취약하게 만든 앱) | 브라우저에서 `http://localhost:3000/` |
+| `test-observer` | 실습 대상 앞의 감사 프록시. 요청을 `evidence-local/juice-shop-defense/logs`에 기록해 방어 검증의 로그 근거로 씁니다 | 앱에서 `http://juice-shop:3000`, 브라우저에서 `http://localhost:8791/` |
 
 - 앱에서 대상 주소로 `http://juice-shop:3000`을 넣으면 요청이 감사 프록시를 거쳐 Juice Shop으로 갑니다.
 - 둘 다 서버가 있는 기기(`127.0.0.1`)에만 열립니다. 다른 기기에서는 접속할 수 없습니다.

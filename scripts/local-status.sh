@@ -44,7 +44,7 @@ done
 
 . scripts/practice-env.sh
 if practice_opensearch_enabled; then
-  for service in practice-opensearch practice-log-shipper practice-dashboards; do
+  for service in opensearch log-shipper dashboards; do
     id=$(compose ps -q "$service" 2>/dev/null || true)
     if [ -z "$id" ] || ! running "$id"; then
       problem "$service 컨테이너가 떠 있지 않습니다. ./scripts/practice-opensearch-start.sh 로 띄우세요."

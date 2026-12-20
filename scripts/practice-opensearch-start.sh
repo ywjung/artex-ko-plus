@@ -58,6 +58,12 @@ if [ -z "$app" ] || ! running "$app"; then
   exit 1
 fi
 
+# 서비스 이름을 바꾸기 전의 컨테이너(practice-opensearch)가 남아 있으면 같은 포트를 쓰고 있어 새 이름으로 띄울 수 없다.
+if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter 'label=com.docker.compose.service=practice-opensearch')" ]; then
+  printf '예전 이름(practice-*)의 컨테이너가 남아 있습니다. ./scripts/local-start.sh 를 먼저 실행하세요.\n' >&2
+  exit 1
+fi
+
 if [ "$migrate" = true ]; then
   printf '예전 방식(%s)의 OpenSearch 데이터를 이 스택으로 옮깁니다.\n' "$legacy"
   # 같은 포트와 같은 이름(practice-opensearch)을 쓰므로 예전 컨테이너를 먼저 내린다. 볼륨은 남는다.
@@ -69,10 +75,10 @@ if [ "$migrate" = true ]; then
   fi
   docker network rm "${legacy}_default" >/dev/null 2>&1 || true
   # compose 가 이 스택의 볼륨을 만들게 한 뒤(컨테이너는 띄우지 않는다) 내용을 복사한다.
-  compose create practice-opensearch practice-log-shipper >/dev/null 2>&1
-  image=$(docker inspect --format '{{.Config.Image}}' "$(compose ps -aq practice-opensearch)")
+  compose create opensearch log-shipper >/dev/null 2>&1
+  image=$(docker inspect --format '{{.Config.Image}}' "$(compose ps -aq opensearch)")
   undo_migration() {
-    compose rm -sf practice-log-shipper practice-opensearch >/dev/null 2>&1 || true
+    compose rm -sf log-shipper opensearch >/dev/null 2>&1 || true
     for name in $data_volumes; do
       docker volume rm "${project}_$name" >/dev/null 2>&1 || true
     done
@@ -88,23 +94,23 @@ if [ "$migrate" = true ]; then
 fi
 
 compose config --quiet
-compose up -d --wait --wait-timeout 240 practice-opensearch
-compose exec -T practice-opensearch cat /usr/share/opensearch/config/esnode.pem > "$secrets/esnode.pem"
-compose exec -T practice-opensearch cat /usr/share/opensearch/config/root-ca.pem > "$secrets/root-ca.pem"
+compose up -d --wait --wait-timeout 240 opensearch
+compose exec -T opensearch cat /usr/share/opensearch/config/esnode.pem > "$secrets/esnode.pem"
+compose exec -T opensearch cat /usr/share/opensearch/config/root-ca.pem > "$secrets/root-ca.pem"
 chmod 644 "$secrets/root-ca.pem" # 공개 데모 CA. Dashboards 컨테이너(uid 1000)가 읽는다.
 python3 -I scripts/practice-opensearch-setup.py --secrets "$secrets" --port "$os_port"
-compose up -d practice-log-shipper
+compose up -d log-shipper
 
 # Dashboards 서버 계정 kibanaserver 는 데모 기본 비밀번호를 가진 예약 계정이라 관리자 API 로는
 # 바꿀 수 없다. 노드 안에서 데모 슈퍼 관리자 인증서로 바꾼다(비밀번호는 표준 입력으로만 넘긴다).
 dash_password=$(sed -n 's/^PRACTICE_OS_DASHBOARDS_PASSWORD=//p' "$env_file")
 printf '{"password":"%s","description":"실습 Dashboards 서버 계정"}' "$dash_password" |
-  compose exec -T practice-opensearch curl -sS --fail -o /dev/null -X PUT \
+  compose exec -T opensearch curl -sS --fail -o /dev/null -X PUT \
     --cacert config/root-ca.pem --cert config/kirk.pem --key config/kirk-key.pem \
     -H 'Content-Type: application/json' --data-binary @- \
     https://localhost:9200/_plugins/_security/api/internalusers/kibanaserver
 unset dash_password
-compose up -d --wait --wait-timeout 300 practice-dashboards
+compose up -d --wait --wait-timeout 300 dashboards
 python3 -I scripts/practice-opensearch-setup.py --secrets "$secrets" --port "$os_port" --dashboards-port "$dash_port" --step dashboards
 # 여기까지 왔으면 켜 둔 것으로 표시한다. 이 표시가 있으면 local-start.sh 가 스택과 함께 띄운다.
 : > "$secrets/enabled"

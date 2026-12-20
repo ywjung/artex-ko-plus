@@ -57,3 +57,20 @@ practice_retire_legacy() {
     printf '예전 방식으로 떠 있던 실습 대상(Juice Shop, 감사 프록시)을 정리했습니다. 이제 스택과 함께 뜹니다.\n'
   fi
 }
+
+# 서비스 이름을 바꾸기 전의 이름(practice-*)으로 떠 있는 컨테이너를 치운다. 같은 포트를 쓰므로 남아 있으면
+# 새 이름의 서비스가 뜨지 못한다. 데이터는 볼륨에 있어 그대로 이어진다.
+practice_retire_renamed() {
+  practice_renamed=false
+  for practice_old in practice-juice-shop practice-observer practice-dashboards practice-log-shipper practice-opensearch; do
+    practice_ids=$(docker ps -aq --filter "label=com.docker.compose.project=${ARTEX_PROJECT_NAME:-artex-local}" \
+      --filter "label=com.docker.compose.service=$practice_old")
+    [ -n "$practice_ids" ] || continue
+    # shellcheck disable=SC2086 # 컨테이너 ID 여러 개를 낱말로 나눠 넘긴다.
+    docker rm -f $practice_ids >/dev/null
+    practice_renamed=true
+  done
+  if [ "$practice_renamed" = true ]; then
+    printf '예전 이름(practice-*)의 컨테이너를 정리했습니다. 새 이름으로 다시 뜹니다.\n'
+  fi
+}

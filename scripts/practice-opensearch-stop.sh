@@ -23,7 +23,7 @@ fi
 compose() { docker compose --env-file .env.local -f docker-compose.local.yml --profile opensearch "$@"; }
 
 rm -f "$practice_secrets/enabled"
-compose rm -sf practice-dashboards practice-log-shipper practice-opensearch >/dev/null 2>&1 || true
+compose rm -sf dashboards log-shipper opensearch >/dev/null 2>&1 || true
 if [ "$delete" = true ]; then
   for name in practice-os-data practice-os-shipper-state; do
     docker volume rm "${project}_$name" >/dev/null 2>&1 || true

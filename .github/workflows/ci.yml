@@ -94,6 +94,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: npm audit
+      # 개발용 패키지와 낮은 등급까지 모두 본다.
+      - name: npm audit (web)
+        if: ${{ !cancelled() }}
         working-directory: web
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit
+      - name: npm audit (api-recon 스킬)
+        if: ${{ !cancelled() }}
+        working-directory: skills/api-recon/scripts
+        run: npm audit --package-lock-only

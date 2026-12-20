@@ -187,7 +187,12 @@ flowchart LR
 
 ## 빠른 시작
 
-Docker Desktop 또는 Docker Engine과 Docker Compose v2가 필요합니다. 최초 실행에는 컨테이너 이미지와 의존성을 받기 위한 인터넷 연결이 필요합니다.
+준비물:
+
+- **Docker Desktop 또는 Docker Engine과 Docker Compose v2.** Docker에 메모리를 6 GB 이상 주는 것을 권합니다(OpenSearch까지 켜면 8 GB 이상).
+- **git.** 소스를 받고, 화면에 표시할 버전을 정하는 데 씁니다.
+- **python3와 openssl.** 원격 접속과 OpenSearch를 켜는 스크립트가 씁니다. macOS에서는 `xcode-select --install`로 git과 함께 설치됩니다.
+- **인터넷 연결.** 처음 실행할 때 이미지와 의존성을 받습니다. 기본 구성은 약 3 GB이고 빌드에 몇 분이 걸립니다. OpenSearch를 켜면 약 4.5 GB를 더 받습니다.
 
 ```sh
 git clone https://github.com/ywjung/artex-ko-plus.git
@@ -200,19 +205,23 @@ cd artex-ko-plus
 3. 본인이 소유하거나 점검을 허가받은 자산을 등록합니다. 로그를 Splunk나 OpenSearch에서 읽으려면 **Defensive → 로그 연결**을 별도로 설정합니다.
 4. 자율헌팅을 사용할 경우 [실행 가이드](docs/AUTONOMOUS_HUNTING_KO.md)에 따라 로그 연결과 조사 범위를 확인한 뒤 **Defensive → 자율헌팅**에서 시작합니다.
 
-깨끗한 설치의 기본 구성은 **AegisLoop 앱과 PostgreSQL**입니다. 로컬 DB 비밀번호와 로그인 서명 키는 실행 스크립트가 만들어 `.env.local`과 `.local-runtime/`에 두며 배포 소스에 포함되지 않습니다.
+깨끗한 설치의 기본 구성은 **AegisLoop 앱, PostgreSQL, 그리고 바로 시험해 볼 실습 대상(Juice Shop과 감사 프록시)**입니다. 원격 접속과 OpenSearch는 필요할 때 켭니다([다른 기기에 같은 구성 만들기](#다른-기기에-같은-구성-만들기)). 로컬 DB 비밀번호와 로그인 서명 키는 실행 스크립트가 만들어 `.env.local`과 `.local-runtime/`에 두며 배포 소스에 포함되지 않습니다.
 
 | 포트 | 열리는 범위 | 용도 |
 |---|---|---|
 | `8787` | 앱이 실행되는 기기(`127.0.0.1`) | 화면과 API |
 | `8788` | 앱이 실행되는 기기(`127.0.0.1`) | 요청을 기록하는 프록시 |
 | `8790` | 다른 기기(포워더를 켰을 때만) | 원격 접속(HTTPS). 허용 목록에 등록한 주소만 통과 |
+| `3000`, `8791` | 앱이 실행되는 기기(`127.0.0.1`) | 실습 대상 Juice Shop(감사 프록시를 거쳐 열림) |
+| `9201`, `5602` | 앱이 실행되는 기기(OpenSearch를 켰을 때만) | OpenSearch API, OpenSearch Dashboards |
+
+이 포트를 이미 다른 프로그램이 쓰고 있으면 시작이 실패합니다. 그때는 환경 변수로 바꿉니다(예: `ARTEX_PRACTICE_PORT=3001 ./scripts/local-start.sh`). 변수 이름은 `docker-compose.local.yml`에 있습니다.
 
 ```sh
 # 변경된 소스를 빌드해 다시 실행
 ./scripts/local-start.sh
 
-# 앱, DB, 원격 접속 포워더를 멈추고 저장된 데이터는 유지
+# 스택의 컨테이너를 모두 멈추고 저장된 데이터는 유지
 ./scripts/local-stop.sh
 
 # 버전, 컨테이너, 원격 접속, 마지막 백업, 디스크를 한 번에 확인
@@ -228,6 +237,36 @@ cd artex-ko-plus
 화면 상단의 **버전**은 빌드한 소스의 커밋 날짜와 커밋 ID입니다(예: `20261220-381644b`). 커밋하지 않은 변경이 있으면 끝에 `-dirty`가 붙습니다. 서버에 어느 소스가 올라가 있는지 확인할 때 씁니다.
 
 루트의 `docker-compose.yml`과 `install.sh`는 기반 프로젝트의 설치 경로입니다. 이 확장의 로컬 실행 명령은 `./scripts/local-start.sh`입니다.
+
+### 다른 기기에 같은 구성 만들기
+
+저장소에는 소스와 스크립트만 있습니다. 비밀값, 설정, 쌓인 데이터는 기기마다 따로 만들어지며 저장소에 올라가지 않습니다. 그래서 두 가지 경우로 나뉩니다.
+
+**구성만 같게(데이터는 새로)** — 컨테이너 8개가 같은 구성으로 뜹니다.
+
+```sh
+git clone https://github.com/ywjung/artex-ko-plus.git
+cd artex-ko-plus
+./scripts/local-start.sh                  # 앱, DB, 실습 대상
+./scripts/remote-access-start.sh          # 다른 PC에서 접속하게 하려면
+./scripts/practice-opensearch-start.sh    # OpenSearch, 로그 수집기, Dashboards를 쓰려면
+```
+
+그다음 화면에서 다시 정해야 하는 것: 관리자 비밀번호(`/setup/`), **시스템 → LLM**, **시스템 → 접속 허용 IP**, 그리고 OpenSearch를 켰다면 **Defensive → 로그 연결**([등록 방법](docs/OPENSEARCH_PRACTICE_KO.md)).
+
+**지금 쓰던 설정과 데이터까지 그대로** — 백업을 옮겨 되돌립니다. 새 기기에서는 `local-start.sh`를 실행하기 전에 되돌립니다.
+
+```sh
+# 쓰던 기기에서
+./scripts/local-backup.sh --with-opensearch     # backups/aegisloop-<날짜-시각>/ 이 생깁니다
+
+# 그 폴더를 새 기기로 옮긴 뒤(비밀값이 들어 있으니 안전한 경로로), 새 기기에서
+git clone https://github.com/ywjung/artex-ko-plus.git
+cd artex-ko-plus
+./scripts/local-restore.sh <옮겨 온 백업 폴더> --yes
+```
+
+관리자 계정, LLM 설정, 허용 목록, 로그 연결, 작업 기록, 원격 접속 인증서, OpenSearch 데이터가 그대로 옵니다. 원격 접속 포워더도 켜 두었던 설정대로 함께 뜹니다. 기기의 이름이나 주소가 바뀌었으면 `ARTEX_REMOTE_RENEW_CERT=1 ./scripts/remote-access-start.sh`로 인증서를 새로 만듭니다. 구성이 맞는지는 `./scripts/local-status.sh`로 확인합니다.
 
 ### 서버에 설치해 팀이 함께 쓰기
 
@@ -304,12 +343,13 @@ cd artex-ko-plus
 - 둘 다 서버가 있는 기기(`127.0.0.1`)에만 열립니다. 다른 기기에서는 접속할 수 없습니다.
 - 쓰지 않으려면 `.env.local`에 `ARTEX_PRACTICE=0`을 넣고 `./scripts/local-start.sh`를 다시 실행합니다.
 - 처음 시작할 때 실습 대상 이미지를 약 0.5 GB 받습니다. 감사 프록시는 앱 이미지를 그대로 씁니다.
+- 감사 프록시의 기록 파일은 32 MiB(상태 기록은 8 MiB)가 차면 `<이름>.1`로 넘기고 새 파일을 씁니다. 종류마다 최근 두 개만 남으므로 디스크를 끝없이 쓰지 않습니다.
 
 로그 시스템은 필요할 때 켭니다. 한 번 켜 두면 그 뒤로는 `./scripts/local-start.sh`가 스택과 함께 띄웁니다.
 
 | 스크립트 | 하는 일 |
 |---|---|
-| `./scripts/practice-opensearch-start.sh` | OpenSearch, 로그 수집기, OpenSearch Dashboards(`http://127.0.0.1:5602`)를 같은 스택에 띄우고 샘플 로그와 탐지 규칙을 준비합니다. 처음 한 번 받는 이미지가 합쳐 약 4.6 GB입니다 |
+| `./scripts/practice-opensearch-start.sh` | OpenSearch, 로그 수집기, OpenSearch Dashboards(`http://127.0.0.1:5602`)를 같은 스택에 띄우고 샘플 로그와 탐지 규칙, 보존 정책(90일 뒤 삭제)을 준비합니다. 처음 한 번 받는 이미지가 합쳐 약 4.6 GB입니다 |
 | `./scripts/practice-opensearch-stop.sh` | 위 세 가지를 끕니다. 데이터는 남습니다. `--delete-data`를 주면 데이터와 비밀번호까지 지웁니다 |
 
 VulnBank와 Splunk 같은 다른 실습 대상은 기본 구성에 들어 있지 않습니다.

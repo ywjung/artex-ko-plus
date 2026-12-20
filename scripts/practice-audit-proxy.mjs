@@ -172,6 +172,7 @@ export function createPracticeProxy({
     let upstreamComplete = false;
     let upstreamStatus = null;
     let transportError = null;
+    let shortBody = null;
     let outgoing;
 
     function record() {
@@ -184,6 +185,7 @@ export function createPracticeProxy({
         observed_from: forwarded ? 'proxy_response' : 'proxy_error',
         ...fields, status: upstreamStatus, action: forwarded ? 'allowed' : 'unknown',
         ...(transportError ? { transport_error: transportError } : {}),
+        ...(shortBody ?? {}),
       };
       try {
         append('audit', audit);
@@ -226,9 +228,20 @@ export function createPracticeProxy({
       path: req.url, headers, agent: upstreamAgent,
     }, (response) => {
       upstreamStatus = response.statusCode;
+      const declared = Number(response.headers['content-length']);
+      let received = 0;
+      response.on('data', (chunk) => { received += chunk.length; });
       response.once('end', () => { upstreamComplete = response.complete; });
       response.once('error', () => {
-        transportError = 'upstream_response_error';
+        // The upstream closed after sending fewer bytes than it announced. That is
+        // the upstream's own doing (Juice Shop's /ftp listing does it every time),
+        // not a failure on the way: say so, with both numbers, instead of a bare error.
+        if (Number.isSafeInteger(declared) && received < declared) {
+          transportError = 'upstream_short_body';
+          shortBody = { upstream_declared_bytes: declared, upstream_received_bytes: received };
+        } else {
+          transportError = 'upstream_response_error';
+        }
         res.destroy();
         record();
       });

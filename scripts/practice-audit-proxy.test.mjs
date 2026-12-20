@@ -140,6 +140,22 @@ test('incomplete upstream response cannot be recorded as allowed', async (t) => 
   assert.equal(audit.length, 1);
   assert.equal(audit[0].action, 'unknown');
   assert.equal(audit[0].status, 200);
+  assert.equal(audit[0].transport_error, 'upstream_short_body');
+});
+
+test('an upstream that resets without announcing a length is a plain response error', async (t) => {
+  const f = await fixture(t, (_req, res) => {
+    res.writeHead(200, { 'transfer-encoding': 'chunked' });
+    res.write('partial');
+    setTimeout(() => res.destroy(), 10);
+  });
+  await assert.rejects(request(f.port, '/ftp'));
+  await delay(10);
+  const audit = rows(f.dir, 'audit.jsonl');
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].action, 'unknown');
+  assert.equal(audit[0].transport_error, 'upstream_response_error');
+  assert.equal('upstream_declared_bytes' in audit[0], false);
 });
 
 test('a short upstream body on a connection the upstream keeps open is passed on at once', async (t) => {
@@ -157,6 +173,9 @@ test('a short upstream body on a connection the upstream keeps open is passed on
   assert.equal(audit.length, 1);
   assert.equal(audit[0].status, 200);
   assert.equal(audit[0].action, 'unknown');
+  assert.equal(audit[0].transport_error, 'upstream_short_body');
+  assert.equal(audit[0].upstream_declared_bytes, 100);
+  assert.equal(audit[0].upstream_received_bytes, 5);
   assert.equal(rows(f.dir, 'alerts.jsonl').length, 1);
 });
 

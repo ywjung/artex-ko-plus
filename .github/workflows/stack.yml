@@ -1,0 +1,70 @@
+# 스택을 처음부터 띄워 주요 동작을 확인하는 통합 시험(scripts/stack-smoke.sh).
+# 새 설치, 시험 대상 격리, 원격 접속 거부, OpenSearch 계정과 로그 수집, 백업·복원, 상태 점검을 본다.
+# 이미지를 받고 빌드하느라 15분쯤 걸리므로, 스택을 띄우는 파일이 바뀌었을 때만 돈다.
+name: 스택 통합 시험
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - docker-compose.local.yml
+      - Dockerfile.local
+      - Dockerfile.remote-access
+      - start.sh
+      - lab/practice-opensearch/**
+      - scripts/local-*.sh
+      - scripts/opensearch-*
+      - scripts/practice-*
+      - scripts/remote-access-*
+      - scripts/stack-smoke.sh
+      - .github/workflows/stack.yml
+  pull_request:
+    paths:
+      - docker-compose.local.yml
+      - Dockerfile.local
+      - Dockerfile.remote-access
+      - start.sh
+      - lab/practice-opensearch/**
+      - scripts/local-*.sh
+      - scripts/opensearch-*
+      - scripts/practice-*
+      - scripts/remote-access-*
+      - scripts/stack-smoke.sh
+      - .github/workflows/stack.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stack-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: 처음부터 띄워 보기
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: OpenSearch 가 요구하는 커널 값
+        run: sudo sysctl -w vm.max_map_count=262144
+      # 단계를 나눠 둔다. 어느 단계에서 실패했는지가 실행 기록의 목록에 바로 보인다.
+      - name: 스택 시작
+        run: scripts/stack-smoke.sh start
+      - name: 시험 대상과 감사 프록시
+        run: scripts/stack-smoke.sh target
+      - name: 원격 접속 포워더
+        run: scripts/stack-smoke.sh remote
+      - name: OpenSearch
+        run: scripts/stack-smoke.sh opensearch
+      - name: 백업과 복원
+        run: scripts/stack-smoke.sh backup-restore
+      - name: 상태 점검
+        run: scripts/stack-smoke.sh status
+      - name: 실패했을 때 컨테이너 기록
+        if: ${{ failure() }}
+        run: |
+          docker ps -a
+          printf 'POSTGRES_PASSWORD=x\n' > /tmp/ci.env
+          docker compose --env-file /tmp/ci.env -f docker-compose.local.yml --profile remote-access --profile opensearch logs --tail 60 2>&1 | tail -n 400

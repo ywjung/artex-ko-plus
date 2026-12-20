@@ -18,3 +18,4 @@
 
 # macOS Finder 가 폴더마다 만드는 보기 설정 파일. 어느 폴더에 있든 커밋하지 않는다.
 .DS_Store
+/.smoke

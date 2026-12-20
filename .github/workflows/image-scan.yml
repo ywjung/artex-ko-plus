@@ -1,6 +1,7 @@
 # 컨테이너 이미지의 알려진 취약점을 주마다 조회한다(Trivy).
 #   built   이 저장소가 직접 만드는 이미지(앱, 원격 접속 포워더). 고칠 수 있는 HIGH·CRITICAL 이 있으면 실패한다.
 #           아직 고칠 방법이 없는 항목은 .trivyignore.yaml 에 이유와 기한을 적어 넘긴다.
+#   npm     Dockerfile.local 에 고정한 npm 보다 새 버전이 나왔는지. 나왔으면 실패한다.
 #   pulled  받아 쓰는 이미지(PostgreSQL, OpenSearch 등). 버전을 올려야만 고칠 수 있으므로 실패시키지 않고
 #           실행 기록의 요약에 결과만 남긴다. 새 버전은 Dependabot 이 PR 로 올린다(.github/dependabot.yml).
 # 코드가 그대로여도 새 권고가 나오면 결과가 달라지므로 CI 와 따로 둔다.
@@ -59,6 +60,24 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           format: table
+
+  # Dockerfile.local 은 npm 을 버전으로 고정해 올린다. Dependabot 이 그 줄을 보지 못하므로 여기서 본다.
+  # 새 npm 이 나오면 실패한다. 그때 버전을 올리고, .trivyignore.yaml 의 항목이 아직 필요한지 다시 본다.
+  npm:
+    name: npm 새 버전
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: 고정한 버전과 최신 버전 비교
+        run: |
+          pinned=$(sed -n 's/.*npm install -g npm@\([0-9][0-9.]*\).*/\1/p' Dockerfile.local | head -n 1)
+          latest=$(npm view npm version)
+          printf '고정: %s, 최신: %s\n' "$pinned" "$latest"
+          [ -n "$pinned" ] && [ -n "$latest" ] || { echo "::error::버전을 읽지 못했습니다."; exit 1; }
+          if [ "$pinned" != "$latest" ]; then
+            echo "::error file=Dockerfile.local::npm $latest 이 나왔습니다(지금 $pinned). Dockerfile.local 을 올리고 .trivyignore.yaml 의 항목이 아직 필요한지 확인하세요."
+            exit 1
+          fi
 
   images:
     name: 받아 쓰는 이미지 목록

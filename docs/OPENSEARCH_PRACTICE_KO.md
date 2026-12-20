@@ -29,6 +29,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - 관리자·조회·수집기 비밀번호를 만들어 `.local-runtime/practice-opensearch/`에 보관합니다. 이미 있으면 그대로 씁니다.
 - OpenSearch를 띄우고 조회 전용 계정 `artex_reader`, 수집기 계정 `practice_writer`, 인덱스 템플릿과 인제스트 파이프라인을 적용합니다.
 - 샘플 인덱스를 현재 시각 기준으로 다시 만듭니다.
+- 보존 정책 `artex-log-retention`을 넣습니다. 날짜별 로그 인덱스(`practice-juice-shop-<날짜>`)와 OpenSearch 감사 로그가 90일 뒤에 지워집니다. 기간을 바꾸려면 `ARTEX_PRACTICE_OS_RETENTION_DAYS=30 ./scripts/practice-opensearch-start.sh`처럼 실행합니다.
 - Security Analytics에 로그 유형 `artex_web`, `lab/practice-opensearch/siem-rules/`의 Sigma 규칙, 탐지기 `artex-practice-juice-shop`을 만듭니다. 규칙 파일이 바뀌지 않았으면 그대로 둡니다.
 - Dashboards 서버 계정(`kibanaserver`)의 비밀번호를 데모 기본값에서 생성한 값으로 바꾸고 Dashboards를 띄웁니다. 인덱스 패턴 `practice-juice-shop-*`(기본)과 `practice-sample-web`, 대시보드 **ARTEX 실습 SIEM 개요**를 만듭니다.
 - 앱 안에서 `https://practice-opensearch:9200`에 접속되는지 확인합니다. OpenSearch는 앱과 같은 compose 스택(`artex-local`)의 서비스로 뜨므로 네트워크를 따로 연결하지 않습니다.

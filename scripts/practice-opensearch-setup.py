@@ -12,6 +12,7 @@ import base64
 import hashlib
 import http.client
 import json
+import os
 import re
 import ssl
 import sys
@@ -36,6 +37,13 @@ RULES_DIR = Path(__file__).resolve().parent.parent / "lab" / "practice-opensearc
 FINDINGS_READ = ["cluster:admin/opensearch/securityanalytics/findings/get",
                  "cluster:admin/opensearch/securityanalytics/detector/search"]
 SAMPLE_INDEX = "practice-sample-web"
+# Daily indexes are deleted after this many days so the node's disk does not fill up.
+# The empty bootstrap index (…-000000) is left out on purpose: it has to stay the oldest
+# index of the alias (see templates()). OpenSearch's own security audit log grows by a
+# daily index as well.
+RETENTION_POLICY = "artex-log-retention"
+RETENTION_PATTERNS = ["practice-juice-shop-2*", "security-auditlog-*"]
+RETENTION_DEFAULT_DAYS = 90
 TARGET = "juice-shop:3000"
 
 
@@ -558,6 +566,41 @@ def dashboards(host, port, password, rules):
     print(f"Dashboards SIEM 대시보드 (패널 {len(objects) - 1}개): http://127.0.0.1:{port}/app/dashboards#/view/{SIEM_DASHBOARD}")
 
 
+def retention_days():
+    raw = os.environ.get("ARTEX_PRACTICE_OS_RETENTION_DAYS", "").strip() or str(RETENTION_DEFAULT_DAYS)
+    if not raw.isdigit() or not 1 <= int(raw) <= 3650:
+        sys.exit("ARTEX_PRACTICE_OS_RETENTION_DAYS 는 1 에서 3650 사이의 숫자여야 합니다.")
+    return int(raw)
+
+
+def retention(node, days):
+    """Index State Management policy that deletes log indexes older than `days`."""
+    policy = {"policy": {
+        "description": f"ARTEX 실습 로그와 OpenSearch 감사 로그를 {days}일 뒤에 지운다",
+        "default_state": "keep",
+        "states": [
+            {"name": "keep", "actions": [],
+             "transitions": [{"state_name": "delete", "conditions": {"min_index_age": f"{days}d"}}]},
+            {"name": "delete", "actions": [{"delete": {}}], "transitions": []},
+        ],
+        # New indexes pick the policy up from here when they are created.
+        "ism_template": [{"index_patterns": RETENTION_PATTERNS, "priority": 100}],
+    }}
+    path = f"/_plugins/_ism/policies/{RETENTION_POLICY}"
+    status, current = node.call("GET", path, ok=(200, 404))
+    if status == 200:
+        path += f"?if_seq_no={current['_seq_no']}&if_primary_term={current['_primary_term']}"
+    node.call("PUT", path, policy)
+    # Indexes that already exist: attach the policy, and move ones that carry an
+    # earlier version of it to this one. Both calls reject a pattern that matches nothing.
+    for pattern in RETENTION_PATTERNS:
+        _, found = node.call("GET", f"/_resolve/index/{pattern}")
+        if not found.get("indices"):
+            continue
+        node.call("POST", f"/_plugins/_ism/add/{pattern}", {"policy_id": RETENTION_POLICY})
+        node.call("POST", f"/_plugins/_ism/change_policy/{pattern}", {"policy_id": RETENTION_POLICY})
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--secrets", required=True, type=Path)
@@ -576,6 +619,8 @@ def main():
     reader_password = (a.secrets / "reader.password").read_text().strip()
     security(admin, reader_password, env["PRACTICE_OS_WRITER_PASSWORD"])
     templates(admin)
+    days = retention_days()
+    retention(admin, days)
     samples = reseed(admin)
     rules = siem(admin)
 
@@ -603,6 +648,7 @@ def main():
   탐지 (Security Analytics)
     로그 유형 {LOG_TYPE} · 탐지기 {DETECTOR} · 규칙 {rules}개 · 탐지 결과 {findings.get('total_findings', 0)}건
     ARTEX 경보 스트림: 인덱스 practice-juice-shop-* · 종류 경보 · 탐지 로그 유형 {LOG_TYPE}
+  보존            practice-juice-shop-<날짜> 인덱스와 OpenSearch 감사 로그는 {days}일 뒤에 지워집니다
   조사 예시      대상 {TARGET}, 경로 /ftp, 최근 3시간
 """
     (a.secrets / "connection.txt").write_text(info)

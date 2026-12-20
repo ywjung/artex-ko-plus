@@ -79,7 +79,7 @@ jobs:
       - name: compose 파일
         run: |
           printf 'POSTGRES_PASSWORD=ci-only\n' > .env.local
-          docker compose --env-file .env.local -f docker-compose.local.yml --profile remote-access config --quiet
+          docker compose --env-file .env.local -f docker-compose.local.yml --profile remote-access --profile opensearch config --quiet
 
   advisory:
     runs-on: ubuntu-latest

@@ -9,7 +9,7 @@ if [ ! -s .env.local ]; then
   printf '설치된 적이 없습니다(.env.local 없음). ./scripts/local-start.sh 로 시작하세요.\n' >&2
   exit 1
 fi
-compose() { docker compose --env-file .env.local -f docker-compose.local.yml --profile remote-access "$@"; }
+compose() { docker compose --env-file .env.local -f docker-compose.local.yml --profile remote-access --profile opensearch "$@"; }
 running() { [ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || true)" = true ]; }
 title() { printf '\n[%s]\n' "$1"; }
 problems=0
@@ -34,13 +34,23 @@ else
 fi
 
 title '컨테이너'
-compose ps -a --format '{{.Service}}|{{.Status}}' 2>/dev/null | awk -F '|' '{ printf "  %-14s %s\n", $1, $2 }'
+compose ps -a --format '{{.Service}}|{{.Status}}' 2>/dev/null | awk -F '|' '{ printf "  %-21s %s\n", $1, $2 }'
 for service in postgres artex; do
   id=$(compose ps -q "$service" 2>/dev/null || true)
   if [ -z "$id" ] || ! running "$id"; then
     problem "$service 컨테이너가 떠 있지 않습니다."
   fi
 done
+
+. scripts/practice-env.sh
+if practice_opensearch_enabled; then
+  for service in practice-opensearch practice-log-shipper practice-dashboards; do
+    id=$(compose ps -q "$service" 2>/dev/null || true)
+    if [ -z "$id" ] || ! running "$id"; then
+      problem "$service 컨테이너가 떠 있지 않습니다. ./scripts/practice-opensearch-start.sh 로 띄우세요."
+    fi
+  done
+fi
 
 title '원격 접속'
 . scripts/remote-access-env.sh

@@ -287,15 +287,28 @@ cd artex-ko-plus
 - `./scripts/local-update.sh`는 새 소스를 받기 전에 백업부터 합니다. 올린 뒤 문제가 생기면 스크립트가 알려 주는 명령으로 예전 커밋에 돌아가 다시 빌드합니다.
 - 진행 중인 작업이 있으면 그 작업의 파일과 DB가 조금 어긋날 수 있습니다. 조용한 시간에 받으세요.
 
-### 실습 환경(선택)
+### 실습 환경
 
-VulnBank, Juice Shop, Splunk, OpenSearch 같은 실습 대상과 로그 시스템은 기본 구성에 들어 있지 않습니다. 필요하면 앱이 실행 중인 상태에서 아래 스크립트로 띄웁니다. 모두 여러 번 실행해도 안전합니다.
+설치하자마자 진단과 방어 검증을 해 볼 수 있도록, 실습 대상이 앱과 같은 스택(`artex-local`)으로 함께 뜹니다. 따로 실행할 것이 없습니다.
 
-| 스크립트 | 띄우는 것 |
+| 서비스 | 하는 일 | 주소 |
+|---|---|---|
+| `practice-juice-shop` | 실습 대상 OWASP Juice Shop(일부러 취약하게 만든 앱) | 브라우저에서 `http://localhost:3000/` |
+| `practice-observer` | 실습 대상 앞의 감사 프록시. 요청을 `evidence-local/juice-shop-defense/logs`에 기록해 방어 검증의 로그 근거로 씁니다 | 앱에서 `http://juice-shop:3000`, 브라우저에서 `http://localhost:8791/` |
+
+- 앱에서 대상 주소로 `http://juice-shop:3000`을 넣으면 요청이 감사 프록시를 거쳐 Juice Shop으로 갑니다.
+- 둘 다 서버가 있는 기기(`127.0.0.1`)에만 열립니다. 다른 기기에서는 접속할 수 없습니다.
+- 쓰지 않으려면 `.env.local`에 `ARTEX_PRACTICE=0`을 넣고 `./scripts/local-start.sh`를 다시 실행합니다.
+- 처음 시작할 때 실습 대상 이미지를 약 0.8 GB 받습니다.
+
+로그 시스템은 필요할 때 켭니다. 한 번 켜 두면 그 뒤로는 `./scripts/local-start.sh`가 스택과 함께 띄웁니다.
+
+| 스크립트 | 하는 일 |
 |---|---|
-| `./scripts/practice-start.sh` | 실습 대상 OWASP Juice Shop. 앱에서는 `http://juice-shop:3000`, 브라우저에서는 `http://localhost:3000/` |
-| `./scripts/practice-logs-start.sh` | 실습 대상 앞의 감사 프록시(`http://localhost:8791/`). 요청을 기록해 방어 검증의 로그 근거로 씁니다 |
-| `./scripts/practice-opensearch-start.sh` | OpenSearch와 OpenSearch Dashboards(`http://127.0.0.1:5602`), 샘플 로그와 탐지 규칙. 처음 한 번 받는 이미지가 합쳐 약 4.6 GB입니다 |
+| `./scripts/practice-opensearch-start.sh` | OpenSearch, 로그 수집기, OpenSearch Dashboards(`http://127.0.0.1:5602`)를 같은 스택에 띄우고 샘플 로그와 탐지 규칙을 준비합니다. 처음 한 번 받는 이미지가 합쳐 약 4.6 GB입니다 |
+| `./scripts/practice-opensearch-stop.sh` | 위 세 가지를 끕니다. 데이터는 남습니다. `--delete-data`를 주면 데이터와 비밀번호까지 지웁니다 |
+
+VulnBank와 Splunk 같은 다른 실습 대상은 기본 구성에 들어 있지 않습니다.
 
 구성 값과 연결 등록 방법은 [OpenSearch 로그 연결 실습](docs/OPENSEARCH_PRACTICE_KO.md)에 있습니다.
 

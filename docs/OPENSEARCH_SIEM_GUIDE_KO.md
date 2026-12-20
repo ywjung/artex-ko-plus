@@ -74,18 +74,12 @@ flowchart TD
 
 ## 1단계. 실습 환경 시작
 
-저장소 폴더에서 순서대로 실행합니다. 이미 실행 중인 것은 건너뛰어도 됩니다.
+저장소 폴더에서 순서대로 실행합니다.
 
-ARTEX 앱을 시작합니다.
+ARTEX 앱을 시작합니다. 진단 대상인 Juice Shop과 그 앞의 감사 프록시도 같은 스택으로 함께 뜹니다.
 
 ```bash
 ./scripts/local-start.sh
-```
-
-진단 대상인 Juice Shop을 시작합니다.
-
-```bash
-./scripts/practice-start.sh
 ```
 
 OpenSearch, 수집기, Dashboards, 탐지기, 대시보드를 만듭니다. 마지막에 ARTEX에 입력할 연결 정보가 출력되고 `.local-runtime/practice-opensearch/connection.txt`에도 저장됩니다.
@@ -94,11 +88,7 @@ OpenSearch, 수집기, Dashboards, 탐지기, 대시보드를 만듭니다. 마�
 ./scripts/practice-opensearch-start.sh
 ```
 
-감사 프록시를 켭니다. 이때부터 요청 로그가 OpenSearch에 쌓입니다.
-
-```bash
-./scripts/practice-logs-start.sh
-```
+이때부터 감사 프록시를 지난 요청 로그가 OpenSearch에 쌓입니다. 한 번 켜 두면 그 뒤로는 `./scripts/local-start.sh`가 OpenSearch까지 함께 띄웁니다.
 
 | 주소 | 용도 |
 | --- | --- |
@@ -106,7 +96,7 @@ OpenSearch, 수집기, Dashboards, 탐지기, 대시보드를 만듭니다. 마�
 | `http://127.0.0.1:5602` | OpenSearch Dashboards |
 | `http://127.0.0.1:8791` | 감사 프록시 (Juice Shop으로 가는 입구) |
 
-ARTEX 앱 컨테이너를 다시 만들어도(`./scripts/local-start.sh`) 실습 환경이 떠 있으면 실습 네트워크는 자동으로 다시 연결됩니다.
+실습 환경은 모두 ARTEX 앱과 같은 compose 스택(`artex-local`)의 서비스입니다. 앱 컨테이너를 다시 만들어도 연결이 끊기지 않습니다.
 
 ## 2단계. ARTEX에 OpenSearch 연결 등록
 
@@ -172,7 +162,7 @@ ARTEX 왼쪽 메뉴에서 **Defensive → 로그 연결**을 엽니다.
 
 감사 프록시(`http://127.0.0.1:8791`)를 지나는 요청만 기록됩니다. Juice Shop에 직접(`127.0.0.1:3000`) 보낸 요청은 기록되지 않습니다.
 
-- **ARTEX로 쌓기**: **Offensive**에서 Juice Shop 진단을 실행하거나 취약점 상세에서 재검증을 실행합니다. 프록시를 켠 뒤에는 ARTEX의 요청이 자동으로 프록시를 지납니다.
+- **ARTEX로 쌓기**: **Offensive**에서 Juice Shop 진단을 실행하거나 취약점 상세에서 재검증을 실행합니다. ARTEX가 `http://juice-shop:3000`으로 보내는 요청은 항상 프록시를 지납니다.
 - **직접 쌓기**: 터미널에서 프록시로 요청을 보냅니다. 아래는 실습 규칙이 반응하는 예시입니다. 본인이 띄운 실습 대상에만 사용하세요.
 
 `/ftp` 디렉터리 접근(규칙 *FTP directory access*, low):
@@ -444,8 +434,8 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 | 대시보드가 비어 있다 | 로그가 없거나 기간이 좁습니다 | 3단계처럼 프록시(`:8791`)로 요청을 보내고, 기간을 넓힙니다 |
 | 요청은 보이는데 탐지 결과가 없다 | 탐지기가 아직 실행되지 않았거나, 규칙에 걸리는 요청이 아닙니다 | 1~2분 기다립니다. 3단계의 예시 요청을 보내 봅니다 |
 | 대시보드에는 탐지 결과가 있는데 ARTEX에는 없다 | 규칙을 바꿔 탐지기를 새로 만들었습니다. 또는 조사의 sourcetype 범위에 값을 넣었습니다 | 새 요청을 보내고 기다립니다. 6단계 ⑥을 비웁니다 |
-| 스트림 확인이 "일치하는 인덱스가 없습니다" | 아직 로그가 한 건도 없습니다 | `./scripts/practice-logs-start.sh`를 실행하고 요청을 보냅니다 |
-| 연결 테스트가 실패한다 | 실습 OpenSearch가 꺼져 있거나 앱과 네트워크가 연결되지 않았습니다 | `./scripts/practice-opensearch-start.sh`를 다시 실행합니다 |
+| 스트림 확인이 "일치하는 인덱스가 없습니다" | 아직 로그가 한 건도 없습니다 | 3단계처럼 프록시(`:8791`)로 요청을 보냅니다. 감사 프록시(`practice-observer`)가 떠 있는지는 `./scripts/local-status.sh`로 봅니다 |
+| 연결 테스트가 실패한다 | 실습 OpenSearch가 꺼져 있습니다 | `./scripts/practice-opensearch-start.sh`를 다시 실행합니다 |
 | 방어 검증에서 경보가 없다고 나온다 | 탐지기 주기(1분)보다 빨리 조회했습니다 | 1~2분 뒤 **연결 로그·경보 조회**를 다시 누릅니다 |
 | 탐지 결과 추이에 막대가 하나뿐이다 | 탐지 결과가 한 시간대에만 있습니다. 이 차트는 데이터가 있는 시간대만 축에 그립니다 | 정상입니다 |
 | 대시보드를 고쳤는데 사라졌다 | 시작 스크립트가 대시보드를 덮어씁니다 | **Clone**으로 사본을 만들어 고칩니다 |

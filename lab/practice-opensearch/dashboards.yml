@@ -1,4 +1,4 @@
-# 실습용 OpenSearch Dashboards 설정 (docker-compose.practice-opensearch.yml 의 practice-dashboards).
+# 실습용 OpenSearch Dashboards 설정 (docker-compose.local.yml 의 practice-dashboards).
 # 서버 계정 비밀번호는 환경 변수 OPENSEARCH_PASSWORD 로 받는다(이 파일에 두지 않는다).
 server.host: "0.0.0.0"
 server.name: practice-opensearch-dashboards

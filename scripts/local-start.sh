@@ -32,6 +32,14 @@ if remote_access_container_enabled; then
   mkdir -p .local-runtime/remote-access-tls
   set -- "$@" --profile remote-access
 fi
+# 실습 환경: Juice Shop 과 감사 프록시는 기본으로 함께 뜬다. OpenSearch 는 켜 뒀을 때만 함께 띄운다
+# (scripts/practice-opensearch-start.sh). 비밀값 파일을 함께 줘야 컨테이너가 같은 설정으로 유지된다.
+. scripts/practice-env.sh
+practice_prepare
+practice_retire_legacy
+if practice_opensearch_enabled; then
+  set -- "$@" --env-file "$practice_secrets/compose.env" --profile opensearch
+fi
 # 화면 상단에 보이는 버전: 커밋 날짜와 커밋 ID. 커밋하지 않은 변경이 있으면 -dirty 가 붙는다.
 # git 저장소가 아니면(압축 파일로 받은 소스) local-dev 로 둔다.
 if [ -z "${ARTEX_VERSION:-}" ] && commit=$(git describe --always --dirty --abbrev=7 2>/dev/null); then
@@ -42,47 +50,28 @@ case "${ARTEX_VERSION:-}" in
 esac
 export ARTEX_VERSION
 docker compose "$@" config --quiet
-docker compose "$@" up -d --build --wait --wait-timeout 180
+docker compose "$@" up -d --build --wait --wait-timeout 300
 
-# 앱 컨테이너가 다시 만들어지면 compose 밖에서 붙인 실습 네트워크가 풀린다. 실습 환경이 떠 있으면
-# 여기서 다시 붙여, 재빌드 뒤에 실습 스크립트를 따로 돌리지 않아도 되게 한다.
-# 감사 프록시 경로와 직접 경로는 둘 다 juice-shop 이름을 내주므로 하나만 붙인다(감사 프록시 우선).
 app=$(docker compose "$@" ps -q artex)
-running() { [ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || true)" = true ]; }
-member() {
-  docker inspect --format '{{json .NetworkSettings.Networks}}' "$app" |
-    python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(sys.stdin) else 1)' "$1"
-}
-attach() {
-  member "$1" && return 0
-  docker network connect "$1" "$app"
-  printf '실습 네트워크 다시 연결: %s\n' "$1"
-  reattached=true
-}
-reattached=false
-if running artex-practice-observer-observer-1; then
-  attach artex-practice-observe
-elif running artex-practice-juice-shop-1; then
-  attach artex-practice_default
+# 예전 방식(스택과 따로 된 프로젝트)의 OpenSearch 가 아직 떠 있으면, 옮기기 전까지 앱이 닿도록 네트워크를 붙여 둔다.
+legacy=$(practice_opensearch_legacy_project)
+if [ -n "$legacy" ] && ! practice_opensearch_enabled && [ -n "$(practice_project_containers "$legacy")" ]; then
+  docker network connect "${legacy}_default" "$app" >/dev/null 2>&1 || true
+  printf '예전 방식의 실습 OpenSearch 가 떠 있습니다. ./scripts/practice-opensearch-start.sh 를 실행하면 데이터를 그대로 이 스택으로 옮깁니다.\n'
 fi
-if running artex-practice-opensearch-practice-opensearch-1; then
-  attach artex-practice-opensearch_default
-fi
-# Docker Desktop 은 네트워크가 바뀐 뒤 게시 포트 전달을 잃을 때가 있다. 그때는 컨테이너만 다시 시작한다.
-if [ "$reattached" = true ]; then
-  port=$(docker compose "$@" port artex 8787 | sed 's/.*://')
-  if ! curl --noproxy '*' --fail --silent --max-time 5 "http://127.0.0.1:$port/api/health" >/dev/null; then
-    docker restart "$app" >/dev/null
-    attempt=0
-    until curl --noproxy '*' --fail --silent --max-time 3 "http://127.0.0.1:$port/api/health" >/dev/null; do
-      attempt=$((attempt + 1))
-      if [ "$attempt" -ge 20 ]; then
-        printf '게시 포트가 돌아오지 않았습니다. 컨테이너 상태를 확인하세요.\n' >&2
-        exit 1
-      fi
-      sleep 1
-    done
-  fi
+# Docker Desktop 은 컨테이너의 네트워크가 바뀐 뒤 게시 포트 전달을 잃을 때가 있다. 그때는 컨테이너만 다시 시작한다.
+port=$(docker compose "$@" port artex 8787 | sed 's/.*://')
+if ! curl --noproxy '*' --fail --silent --max-time 5 "http://127.0.0.1:$port/api/health" >/dev/null; then
+  docker restart "$app" >/dev/null
+  attempt=0
+  until curl --noproxy '*' --fail --silent --max-time 3 "http://127.0.0.1:$port/api/health" >/dev/null; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge 20 ]; then
+      printf '게시 포트가 돌아오지 않았습니다. 컨테이너 상태를 확인하세요.\n' >&2
+      exit 1
+    fi
+    sleep 1
+  done
 fi
 # 원격 접속 포워더를 호스트 방식으로 켜 둔 적이 있으면 같은 설정으로 다시 띄운다. 이미 떠 있으면 건드리지 않는다.
 # 컨테이너 방식은 위에서 스택과 함께 떴다.

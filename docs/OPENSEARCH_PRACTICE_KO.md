@@ -31,7 +31,9 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - 샘플 인덱스를 현재 시각 기준으로 다시 만듭니다.
 - Security Analytics에 로그 유형 `artex_web`, `lab/practice-opensearch/siem-rules/`의 Sigma 규칙, 탐지기 `artex-practice-juice-shop`을 만듭니다. 규칙 파일이 바뀌지 않았으면 그대로 둡니다.
 - Dashboards 서버 계정(`kibanaserver`)의 비밀번호를 데모 기본값에서 생성한 값으로 바꾸고 Dashboards를 띄웁니다. 인덱스 패턴 `practice-juice-shop-*`(기본)과 `practice-sample-web`, 대시보드 **ARTEX 실습 SIEM 개요**를 만듭니다.
-- ARTEX 앱 컨테이너를 OpenSearch 네트워크에 연결하고, 앱 안에서 접속되는지 확인합니다.
+- 앱 안에서 `https://practice-opensearch:9200`에 접속되는지 확인합니다. OpenSearch는 앱과 같은 compose 스택(`artex-local`)의 서비스로 뜨므로 네트워크를 따로 연결하지 않습니다.
+- 켜 둔 것으로 표시해, 그 뒤로는 `./scripts/local-start.sh`가 스택과 함께 띄우게 합니다.
+- 예전 방식(스택과 따로 된 `artex-practice-opensearch` 프로젝트)으로 쓰던 데이터가 있으면 처음 한 번 이 스택의 볼륨으로 복사해 그대로 이어 씁니다. 예전 볼륨은 지우지 않고, 지우는 명령을 마지막에 알려 줍니다.
 - 마지막에 ARTEX에 입력할 연결 정보를 출력하고 `.local-runtime/practice-opensearch/connection.txt`에도 저장합니다.
 
 이미지가 없으면 처음 한 번 `opensearchproject/opensearch:2.19.7`(약 2 GB), `opensearchproject/opensearch-dashboards:2.19.7`(약 2.4 GB), `fluent/fluent-bit:4.2.3`(약 170 MB)을 받습니다.
@@ -75,11 +77,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 ## 실제 Juice Shop 로그 쌓기
 
-```bash
-./scripts/practice-logs-start.sh
-```
-
-ARTEX → 감사 프록시 → Juice Shop 경로로 바뀝니다. 호스트에서 직접 요청을 보내 보려면 `http://127.0.0.1:8791`(감사 프록시)을 사용합니다. 이후 ARTEX의 진단·방어 검증 요청이 `evidence-local/juice-shop-defense/logs`에 기록되고, 수집기가 몇 초 안에 `practice-juice-shop-YYYY.MM.dd`로 보냅니다. 인제스트 파이프라인이 `@timestamp`, `target`(`juice-shop:3000`), `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
+실습 대상 Juice Shop과 그 앞의 감사 프록시는 스택과 함께 기본으로 뜹니다. 따로 켤 것이 없습니다. ARTEX가 `http://juice-shop:3000`으로 보내는 요청은 항상 감사 프록시 → Juice Shop 경로로 갑니다. 호스트에서 직접 요청을 보내 보려면 `http://127.0.0.1:8791`(감사 프록시)을 사용합니다. 이후 ARTEX의 진단·방어 검증 요청이 `evidence-local/juice-shop-defense/logs`에 기록되고, 수집기가 몇 초 안에 `practice-juice-shop-YYYY.MM.dd`로 보냅니다. 인제스트 파이프라인이 `@timestamp`, `target`(`juice-shop:3000`), `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
 
 프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(프록시가 본 TCP 상대 주소), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 쿼리 문자열과 `X-Forwarded-For` 같은 전달 헤더는 기록하지 않습니다.
 
@@ -142,16 +140,22 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 
 **Discover**에서 인덱스 패턴 `practice-juice-shop-*`(감사 프록시 실제 로그) 또는 `practice-sample-web`(샘플)을 고릅니다. 예를 들어 `event.dataset:juice_shop.alert`로 경보만, `path:/ftp*`로 `/ftp` 요청만 볼 수 있습니다. 실습에서는 테넌트 선택 없이 바로 쓰도록 멀티 테넌시를 껐습니다.
 
-## 다시 연결·정지·초기화
+## 정지·초기화
 
-- `./scripts/local-start.sh`는 앱 컨테이너를 다시 만든 뒤, 떠 있는 실습 환경(Juice Shop, 감사 프록시, OpenSearch)의 네트워크를 스스로 다시 붙입니다. 실습 환경을 나중에 띄웠다면 해당 시작 스크립트가 연결합니다.
-- 정지(데이터 유지):
+- 실습 환경은 앱과 같은 compose 스택의 서비스입니다. `./scripts/local-start.sh`와 `./scripts/local-stop.sh`가 함께 띄우고 멈추며, `./scripts/local-status.sh`의 컨테이너 목록에 함께 보입니다.
+- OpenSearch만 끄기(데이터 유지):
 
   ```bash
-  docker compose --env-file .local-runtime/practice-opensearch/compose.env -f docker-compose.practice-opensearch.yml down
+  ./scripts/practice-opensearch-stop.sh
   ```
 
-- 초기화: 위 명령 끝에 `-v`를 붙이면 OpenSearch 데이터와 수집 위치 기록이 지워집니다. 이때 `.local-runtime/practice-opensearch/`의 비밀번호 파일은 남아 다음 시작에 그대로 쓰입니다.
+  끈 뒤로는 `local-start.sh`가 OpenSearch를 띄우지 않습니다. 다시 켜려면 `./scripts/practice-opensearch-start.sh`를 실행합니다.
+
+- 초기화: OpenSearch 데이터, 수집 위치 기록, `.local-runtime/practice-opensearch/`의 비밀번호 파일을 지웁니다. 되돌릴 수 없습니다.
+
+  ```bash
+  ./scripts/practice-opensearch-stop.sh --delete-data
+  ```
 
 ## 주의
 

@@ -122,5 +122,155 @@ services:
       retries: 3
       start_period: 5s
 
+  # ── 실습 환경 ────────────────────────────────────────────────────────────────────────────
+  # 설치하자마자 진단과 방어 검증을 해 볼 수 있게 실습 대상을 스택과 함께 띄운다.
+  # 앱은 대상을 http://juice-shop:3000 으로 부른다. 이 이름은 감사 프록시가 받아 요청을 기록한 뒤
+  # 실제 Juice Shop(juice-shop-origin)으로 넘긴다. 둘 다 호스트에는 127.0.0.1 로만 연다.
+  # 쓰지 않으려면 .env.local 에 ARTEX_PRACTICE=0 을 넣고 ./scripts/local-start.sh 를 다시 실행한다.
+
+  # 실습 대상: OWASP Juice Shop(일부러 취약하게 만든 앱). 운영 서비스가 아니다.
+  practice-juice-shop:
+    image: bkimminich/juice-shop:v20.2.0@sha256:8739101ade29358abb5469ee66ae78e582c97ed0a5543a4ad102e5fa5193526b
+    scale: ${ARTEX_PRACTICE:-1}
+    networks:
+      default:
+        aliases: [juice-shop-origin]
+    ports: ["127.0.0.1:${ARTEX_PRACTICE_PORT:-3000}:3000"]
+    mem_limit: 768m
+    cpus: 1
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "/nodejs/bin/node", "-e", "require('http').get('http://127.0.0.1:3000/rest/admin/application-version',r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  # 감사 프록시. 실습 대상으로 가는 요청을 evidence-local/juice-shop-defense/logs 에 기록한다.
+  # 방어 검증이 이 기록을 로그 근거로 쓰고, OpenSearch 를 켜 두면 로그 수집기가 이 기록을 보낸다.
+  # 기록 폴더에 쓸 수 있게 지금 사용자로 실행한다(scripts/practice-env.sh 가 값을 넘긴다).
+  practice-observer:
+    image: node@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1
+    scale: ${ARTEX_PRACTICE:-1}
+    init: true
+    user: "${PRACTICE_UID:-65534}:${PRACTICE_GID:-65534}"
+    command: ["node", "/app/proxy.mjs"]
+    environment:
+      LOG_DIR: /logs
+    depends_on:
+      practice-juice-shop:
+        condition: service_healthy
+    networks:
+      default:
+        aliases: [juice-shop]
+    ports: ["127.0.0.1:${ARTEX_PRACTICE_AUDIT_PORT:-8791}:3000"]
+    volumes:
+      - ./scripts/practice-audit-proxy.mjs:/app/proxy.mjs:ro
+      - ./evidence-local/juice-shop-defense/logs:/logs
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/__artex_health',r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # 실습용 OpenSearch. 「로그 연결 → OpenSearch」를 실제 엔진으로 시험한다. 프로필로 묶여 있어 기본으로는
+  # 뜨지 않는다. ./scripts/practice-opensearch-start.sh 로 켜면(비밀번호·계정·인덱스 템플릿·탐지 규칙·
+  # 샘플 로그 준비) 그 뒤로는 local-start.sh 가 스택과 함께 띄운다. 끄기는 practice-opensearch-stop.sh.
+  # 보안 플러그인(TLS·인증)을 켠 단일 노드이며 데모 인증서를 쓴다. 운영용 구성이 아니다.
+  # 앱에서는 https://practice-opensearch:9200, 호스트에서는 https://127.0.0.1:9201 이다.
+  practice-opensearch:
+    profiles: ["opensearch"]
+    image: opensearchproject/opensearch:2.19.7@sha256:d89333b6bd4a13b9a95aef7f373c0a6e73440f59bc0d8d1460f9b347289ed0ef
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+      # 첫 기동 때 보안 인덱스를 만들며 한 번만 쓰인다. 값은 시작 스크립트가 만들어
+      # .local-runtime/practice-opensearch/compose.env 에 둔다. 값 없이 띄우면 OpenSearch 가 뜨지 않는다.
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${PRACTICE_OS_ADMIN_PASSWORD:-}
+    ports: ["127.0.0.1:${ARTEX_PRACTICE_OS_PORT:-9201}:9200"]
+    volumes:
+      - practice-os-data:/usr/share/opensearch/data
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    mem_limit: 1536m
+    cpus: 2
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      # 401 = 보안 플러그인이 초기화되어 인증을 요구하는 정상 상태.
+      test: ["CMD-SHELL", "curl -ks -o /dev/null -w '%{http_code}' https://127.0.0.1:9200/ | grep -qx 401"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  # 감사 프록시가 남긴 요청 기록을 OpenSearch 로 보낸다. 기록 폴더는 읽기 전용으로 붙인다.
+  practice-log-shipper:
+    profiles: ["opensearch"]
+    image: fluent/fluent-bit:4.2.3@sha256:a5761fa961cb22dd0875883a4d446b1acd99d4935d77358aa9f50ee177e44fe2
+    command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/practice/fluent-bit.conf"]
+    environment:
+      PRACTICE_OS_WRITER_PASSWORD: ${PRACTICE_OS_WRITER_PASSWORD:-}
+    volumes:
+      - ./lab/practice-opensearch/fluent-bit.conf:/fluent-bit/etc/practice/fluent-bit.conf:ro
+      - ./lab/practice-opensearch/parsers.conf:/fluent-bit/etc/practice/parsers.conf:ro
+      - ./evidence-local/juice-shop-defense/logs:/logs:ro
+      - practice-os-shipper-state:/state
+    depends_on:
+      practice-opensearch:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.5
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logging
+
+  # 실습 로그를 눈으로 보는 OpenSearch Dashboards. http://127.0.0.1:5602 에서 admin 으로 로그인한다.
+  # 노드 인증서는 데모 루트 CA 로 검증한다. CA 파일은 시작 스크립트가 꺼내 둔다.
+  practice-dashboards:
+    profiles: ["opensearch"]
+    image: opensearchproject/opensearch-dashboards:2.19.7@sha256:d43c49f52add7f687e4b079c5caa8d9e95cc52682a089f9ea875bab2d8fd3a12
+    environment:
+      # Dashboards 서버 계정(kibanaserver)의 비밀번호. 시작 스크립트가 데모 기본값에서 바꾼다.
+      OPENSEARCH_PASSWORD: ${PRACTICE_OS_DASHBOARDS_PASSWORD:-}
+    ports: ["127.0.0.1:${ARTEX_PRACTICE_DASHBOARDS_PORT:-5602}:5601"]
+    volumes:
+      - ./lab/practice-opensearch/dashboards.yml:/usr/share/opensearch-dashboards/config/opensearch_dashboards.yml:ro
+      - type: bind
+        source: ./.local-runtime/practice-opensearch/root-ca.pem
+        target: /usr/share/opensearch-dashboards/config/practice-root-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      practice-opensearch:
+        condition: service_healthy
+    mem_limit: 1g
+    cpus: 1
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      # 503 = 아직 기동 중. 200·401·302 면 로그인 화면을 줄 수 있는 상태.
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5601/api/status | grep -qE '^(200|302|401)$'"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
 volumes:
   pgdata:
+  practice-os-data:
+  practice-os-shipper-state:

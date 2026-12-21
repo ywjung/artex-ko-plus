@@ -91,6 +91,11 @@ elif what == "count":
     print(call(f"/{sys.argv[4]}/_count")[1].get("count", "?"))
 elif what == "health":
     print(call("/_cluster/health")[1].get("status", "?"))
+elif what == "findings":
+    print(call("/_plugins/_security_analytics/findings/_search?detectorType=artex_web&size=1")[1].get("total_findings", "?"))
+elif what == "write-index":
+    found = call("/_alias/practice-juice-shop")[1]
+    print(",".join(name for name, info in found.items() if info["aliases"]["practice-juice-shop"].get("is_write_index")) or "없음")
 elif what in ("rules", "quiet-rules"):
     # 대시보드가 쓰는 규칙 쿼리(SA 가 컴파일한 것)를 setup 의 코드로 그대로 받아 샘플 인덱스에 묻는다.
     import importlib.util
@@ -169,8 +174,14 @@ phase_opensearch() {
   # 규칙 자체는 lab/practice-opensearch/tests 가 검사하고, 여기서는 SA 의 해석까지 확인한다.
   expect '탐지 규칙 등록' "$(find lab/practice-opensearch/siem-rules -maxdepth 1 -name '*.yml' ! -name '.*' | wc -l | tr -d ' ')" "$(os_query rules)"
   expect '샘플에서 안 걸리는 규칙' 없음 "$(os_query quiet-rules)"
-  # 프록시를 지난 요청이 로그 수집기를 거쳐 OpenSearch 에 쌓이는지.
+  # 탐지기는 별칭의 쓰기 인덱스만 따라간다. 쓰기 인덱스가 없으면 새 요청을 하나도 검사하지 않는다.
+  case "$(os_query write-index)" in
+    practice-juice-shop-20??.??.??-0?????) pass "요청 로그 별칭에 쓰기 인덱스가 있음" ;;
+    *) fail "요청 로그 별칭 practice-juice-shop 에 쓰기 인덱스가 없습니다($(os_query write-index))" ;;
+  esac
+  # 프록시를 지난 요청이 로그 수집기를 거쳐 OpenSearch 에 쌓이고, 탐지기가 그 요청을 탐지하는지.
   before=$(os_query count 'practice-juice-shop-*')
+  findings=$(os_query findings)
   http "http://127.0.0.1:$audit_port/ftp/legal.md" >/dev/null
   tries=0
   until [ "$(os_query count 'practice-juice-shop-*')" -gt "$before" ]; do
@@ -179,6 +190,14 @@ phase_opensearch() {
     sleep 2
   done
   pass '요청이 OpenSearch 에 쌓임'
+  # 탐지기는 1분마다 돈다. /ftp 요청은 규칙 "FTP directory access" 에 걸린다.
+  tries=0
+  until [ "$(os_query findings)" -gt "$findings" ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 36 ] || fail '보낸 /ftp 요청이 3분 안에 탐지 결과가 되지 않았습니다'
+    sleep 5
+  done
+  pass '요청이 탐지 결과가 됨'
 }
 
 # 데이터를 다시 읽어 들이는 동안 클러스터는 green 이 아니다. green 이 될 때까지 기다린다.

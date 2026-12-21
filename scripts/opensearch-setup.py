@@ -16,6 +16,7 @@ import os
 import re
 import ssl
 import sys
+import urllib.parse
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,10 +27,16 @@ WRITER_USER = "practice_writer"
 WRITER_ROLE = "practice_log_writer"
 PIPELINE = "practice-juice-shop"
 LIVE_TEMPLATE, SAMPLE_TEMPLATE, OLD_TEMPLATE = "practice-juice-shop", "practice-sample", "practice-logs"
-# Security Analytics detectors refuse index patterns, so every daily index joins
-# this alias (through the index template) and the detector watches the alias.
+# Security Analytics detectors refuse index patterns, so the detector watches this
+# alias. Its document-level monitor only keeps its place (the last sequence number it
+# read) in the alias's write index, and moves on to the next one at a rollover: with
+# no write index it keeps no place at all and never reads a new request. So the log
+# shipper writes through the alias, into its write index, and ISM rolls a new write
+# index over each day. The date-math name makes each rollover take that day's date.
 LIVE_ALIAS = "practice-juice-shop"
-BOOTSTRAP_INDEX = "practice-juice-shop-000000"
+LIVE_WRITE_INDEX = "<practice-juice-shop-{now/d}-000001>"
+LIVE_ROLLOVER = re.compile(r"^practice-juice-shop-\d{4}\.\d{2}\.\d{2}-\d{6}$")
+ROLLOVER_POLICY = "artex-live-rollover"
 LOG_TYPE = "artex_web"
 DETECTOR = "artex-practice-juice-shop"
 RULES_DIR = Path(__file__).resolve().parent.parent / "lab" / "practice-opensearch" / "siem-rules"
@@ -37,10 +44,10 @@ RULES_DIR = Path(__file__).resolve().parent.parent / "lab" / "practice-opensearc
 FINDINGS_READ = ["cluster:admin/opensearch/securityanalytics/findings/get",
                  "cluster:admin/opensearch/securityanalytics/detector/search"]
 SAMPLE_INDEX = "practice-sample-web"
-# Daily indexes are deleted after this many days so the node's disk does not fill up.
-# The empty bootstrap index (…-000000) is left out on purpose: it has to stay the oldest
-# index of the alias (see templates()). OpenSearch's own security audit log grows by a
-# daily index as well.
+# Log indexes are deleted after this many days so the node's disk does not fill up.
+# The rolled-over request log indexes carry their own policy (rollover, then delete);
+# this one covers OpenSearch's own security audit log and the daily request log
+# indexes made before rollover (practice-juice-shop-<date>).
 RETENTION_POLICY = "artex-log-retention"
 RETENTION_PATTERNS = ["practice-juice-shop-2*", "security-auditlog-*"]
 RETENTION_DEFAULT_DAYS = 90
@@ -197,8 +204,11 @@ def security(node, reader_password, writer_password):
     node.call("PUT", f"/_plugins/_security/api/roles/{WRITER_ROLE}", {
         "description": "실습 로그 수집기: practice-juice-shop-* 쓰기",
         "cluster_permissions": ["cluster_composite_ops", "cluster_monitor"],
-        "index_permissions": [{"index_patterns": ["practice-juice-shop-*"],
-                               "allowed_actions": ["crud", "create_index", "indices:admin/mapping/put"]}],
+        # Writes go through the alias into its write index; the writer makes no index of
+        # its own, so a write before setup has made the alias fails (and is retried)
+        # instead of creating a plain index that would take the alias's name.
+        "index_permissions": [{"index_patterns": [LIVE_ALIAS, "practice-juice-shop-*"],
+                               "allowed_actions": ["crud", "indices:admin/mapping/put"]}],
     })
     for user, password, role, note in (
         (READER_USER, reader_password, READER_ROLE, "ARTEX 로그 연결(조회 전용)"),
@@ -250,22 +260,42 @@ def templates(node):
     node.call("DELETE", f"/_index_template/{OLD_TEMPLATE}", ok=(200, 404))
     node.call("PUT", f"/_index_template/{SAMPLE_TEMPLATE}", {
         "index_patterns": ["practice-sample-*"], "priority": 200, "template": body})
+    # No alias in the template: a rollover refuses an alias that a template also adds,
+    # and it puts the alias on the new index itself.
     node.call("PUT", f"/_index_template/{LIVE_TEMPLATE}", {
         "index_patterns": ["practice-juice-shop-*"], "priority": 200,
-        "template": {**body, "aliases": {LIVE_ALIAS: {}}}})
-    # The alias (and the detector on it) must exist before the audit proxy has
-    # written anything, so an empty first index is created when there is none. It
-    # must be the oldest index: a detector on an alias follows rollover order and
-    # only watches indexes created after the first one it tracked.
-    _, live = node.call("GET", "/_resolve/index/practice-juice-shop-*")
-    if not live.get("indices"):
-        node.call("PUT", f"/{BOOTSTRAP_INDEX}")
-    node.call("POST", "/_aliases", {"actions": [{"add": {"index": "practice-juice-shop-*", "alias": LIVE_ALIAS}}]})
+        "template": {**body, "settings": {**body["settings"],
+                                          "plugins.index_state_management.rollover_alias": LIVE_ALIAS}}})
+    moved = live_alias(node)
     node.call("PUT", "/practice-juice-shop-*/_mapping", {"properties": {"user_agent": KEYWORD, "query": KEYWORD}})
+    return moved
 
 
-def siem(node):
-    """Security Analytics: custom log type, Sigma rules and one detector (idempotent)."""
+def live_alias(node):
+    """The alias the shipper writes through and the detector watches, with a write index.
+    True when the write index had to be made or moved."""
+    status, found = node.call("GET", f"/_alias/{LIVE_ALIAS}", ok=(200, 404))
+    members = found if status == 200 else {}
+    writing = [name for name, info in members.items() if info["aliases"][LIVE_ALIAS].get("is_write_index")]
+    if writing and LIVE_ROLLOVER.match(writing[0]):
+        return False
+    # Before rollover the shipper wrote one index per day itself and the alias had no
+    # write index. Make today's write index and move the flag to it in one step, so the
+    # alias never has two; the earlier indexes stay in the alias for searching.
+    path = "/" + urllib.parse.quote(LIVE_WRITE_INDEX, safe="")
+    status, made = node.call("GET", path, ok=(200, 404))
+    name = next(iter(made)) if status == 200 else node.call("PUT", path)[1]["index"]
+    actions = [{"add": {"index": name, "alias": LIVE_ALIAS, "is_write_index": True}}]
+    actions += [{"add": {"index": other, "alias": LIVE_ALIAS, "is_write_index": False}}
+                for other in members if other != name]
+    node.call("POST", "/_aliases", {"actions": actions})
+    return True
+
+
+def siem(node, renew=False):
+    """Security Analytics: custom log type, Sigma rules and one detector (idempotent).
+    `renew` replaces the detector even when its rules are the same: one made while the
+    alias had no write index never kept its place in the request log."""
     api = "/_plugins/_security_analytics"
     _, found = node.call("POST", f"{api}/logtype/_search", {"size": 1, "query": {"term": {"name": LOG_TYPE}}})
     if not found["hits"]["hits"]:
@@ -288,7 +318,7 @@ def siem(node):
     current = [hit for hit in found["hits"]["hits"] if hit["_source"].get("name") == DETECTOR]
     unchanged = set(rules) == set(existing) and all(existing[t][1].strip() == rules[t].strip() for t in rules)
     wanted = sorted(existing[t][0] for t in rules) if unchanged else None
-    if current and unchanged:
+    if current and unchanged and not renew:
         used = current[0]["_source"]["inputs"][0]["detector_input"]
         if sorted(r["id"] for r in used["custom_rules"]) == wanted and used["indices"] == [LIVE_ALIAS]:
             return len(rules)
@@ -827,8 +857,37 @@ def retention_days():
     return int(raw)
 
 
+def ism_policy(node, policy_id, policy):
+    path = f"/_plugins/_ism/policies/{policy_id}"
+    status, current = node.call("GET", path, ok=(200, 404))
+    if status == 200:
+        path += f"?if_seq_no={current['_seq_no']}&if_primary_term={current['_primary_term']}"
+    node.call("PUT", path, policy)
+
+
+def ism_attach(node, policy_id, names):
+    """Attach a policy to indexes that exist, and move ones on an earlier version of it."""
+    # A few dozen names at a time keep the request line under OpenSearch's limit.
+    for i in range(0, len(names), 40):
+        batch = ",".join(names[i:i + 40])
+        node.call("POST", f"/_plugins/_ism/add/{batch}", {"policy_id": policy_id})
+        node.call("POST", f"/_plugins/_ism/change_policy/{batch}", {"policy_id": policy_id})
+
+
 def retention(node, days):
-    """Index State Management policy that deletes log indexes older than `days`."""
+    """Index State Management: a new request log write index each day, and log indexes
+    deleted once they are older than `days`."""
+    ism_policy(node, ROLLOVER_POLICY, {"policy": {
+        "description": f"ARTEX 실습 요청 로그: 하루마다 새 쓰기 인덱스로 넘기고 {days}일 뒤에 지운다",
+        "default_state": "hot",
+        "states": [
+            {"name": "hot", "actions": [{"rollover": {"min_index_age": "1d"}}],
+             "transitions": [{"state_name": "delete", "conditions": {"min_index_age": f"{days}d"}}]},
+            {"name": "delete", "actions": [{"delete": {}}], "transitions": []},
+        ],
+        # Above the retention policy, whose pattern these names also match.
+        "ism_template": [{"index_patterns": ["practice-juice-shop-2*-0*"], "priority": 200}],
+    }})
     policy = {"policy": {
         "description": f"ARTEX 실습 로그와 OpenSearch 감사 로그를 {days}일 뒤에 지운다",
         "default_state": "keep",
@@ -840,19 +899,11 @@ def retention(node, days):
         # New indexes pick the policy up from here when they are created.
         "ism_template": [{"index_patterns": RETENTION_PATTERNS, "priority": 100}],
     }}
-    path = f"/_plugins/_ism/policies/{RETENTION_POLICY}"
-    status, current = node.call("GET", path, ok=(200, 404))
-    if status == 200:
-        path += f"?if_seq_no={current['_seq_no']}&if_primary_term={current['_primary_term']}"
-    node.call("PUT", path, policy)
-    # Indexes that already exist: attach the policy, and move ones that carry an
-    # earlier version of it to this one. Both calls reject a pattern that matches nothing.
-    for pattern in RETENTION_PATTERNS:
-        _, found = node.call("GET", f"/_resolve/index/{pattern}")
-        if not found.get("indices"):
-            continue
-        node.call("POST", f"/_plugins/_ism/add/{pattern}", {"policy_id": RETENTION_POLICY})
-        node.call("POST", f"/_plugins/_ism/change_policy/{pattern}", {"policy_id": RETENTION_POLICY})
+    ism_policy(node, RETENTION_POLICY, policy)
+    _, found = node.call("GET", "/_resolve/index/" + ",".join(RETENTION_PATTERNS))
+    names = sorted(index["name"] for index in found.get("indices", []))
+    ism_attach(node, ROLLOVER_POLICY, [name for name in names if LIVE_ROLLOVER.match(name)])
+    ism_attach(node, RETENTION_POLICY, [name for name in names if not LIVE_ROLLOVER.match(name)])
 
 
 def main():
@@ -896,11 +947,13 @@ def main():
     reader_password = (a.secrets / "reader.password").read_text().strip()
     accounts(admin, env["PRACTICE_OS_DASHBOARDS_PASSWORD"])
     security(admin, reader_password, env["PRACTICE_OS_WRITER_PASSWORD"])
-    templates(admin)
+    # The policies first: the request log write index that templates() makes picks
+    # its policy (rollover) up when it is created.
     days = retention_days()
     retention(admin, days)
+    renew = templates(admin)
     samples = reseed(admin)
-    rules = siem(admin)
+    rules = siem(admin, renew)
     single_node(admin)
 
     reader = admin.as_user(READER_USER, reader_password)
@@ -927,7 +980,8 @@ def main():
   탐지 (Security Analytics)
     로그 유형 {LOG_TYPE} · 탐지기 {DETECTOR} · 규칙 {rules}개 · 탐지 결과 {findings.get('total_findings', 0)}건
     ARTEX 경보 스트림: 인덱스 practice-juice-shop-* · 종류 경보 · 탐지 로그 유형 {LOG_TYPE}
-  보존            practice-juice-shop-<날짜> 인덱스와 OpenSearch 감사 로그는 {days}일 뒤에 지워집니다
+  보존            실제 로그는 별칭 {LIVE_ALIAS} 로 쓰고 하루마다 새 인덱스로 넘깁니다.
+                  로그 인덱스와 OpenSearch 감사 로그는 {days}일 뒤에 지워집니다
   조사 예시      대상 {TARGET}, 경로 /ftp, 최근 3시간
 """
     (a.secrets / "connection.txt").write_text(info)

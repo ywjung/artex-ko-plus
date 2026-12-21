@@ -9,7 +9,7 @@
 | 구성 요소 | 주소 | 역할 |
 | --- | --- | --- |
 | `opensearch` | ARTEX 앱: `https://practice-opensearch:9200`(`https://opensearch:9200`도 같은 곳입니다)<br>호스트: `https://127.0.0.1:9201` | OpenSearch 2.19.9 단일 노드. 보안 플러그인(TLS·인증)을 켠 상태 |
-| `log-shipper` | (내부) | Fluent Bit. 감사 프록시의 Juice Shop 요청 로그를 `practice-juice-shop-YYYY.MM.dd`로 보냄 |
+| `log-shipper` | (내부) | Fluent Bit. 감사 프록시의 Juice Shop 요청 로그를 별칭 `practice-juice-shop`의 쓰기 인덱스(`practice-juice-shop-YYYY.MM.dd-00000N`)로 보냄 |
 | `dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.9. SIEM 개요 대시보드와 Discover, Security Analytics 화면 |
 | 탐지기 `artex-practice-juice-shop` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 8개로 실제 요청 로그를 1분마다 검사 |
 | `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 50건. 모두 `sample: true`이며, 탐지 규칙 8개가 모두 한 건 이상 걸립니다 |
@@ -31,8 +31,9 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - OpenSearch를 띄우고 조회 전용 계정 `artex_reader`, 수집기 계정 `practice_writer`, 인덱스 템플릿과 인제스트 파이프라인을 적용합니다.
 - 샘플 인덱스를 현재 시각 기준으로 다시 만듭니다.
 - 노드가 하나이므로 인덱스의 복제본 수를 0으로 맞춥니다. 복제본을 둘 곳이 없으면 클러스터가 계속 yellow로 남아 실제 문제와 구분되지 않기 때문입니다.
-- 보존 정책 `artex-log-retention`을 넣습니다. 날짜별 로그 인덱스(`practice-juice-shop-<날짜>`)와 OpenSearch 감사 로그가 90일 뒤에 지워집니다. 기간을 바꾸려면 `ARTEX_PRACTICE_OS_RETENTION_DAYS=30 ./scripts/opensearch-start.sh`처럼 실행합니다.
-- Security Analytics에 로그 유형 `artex_web`, `lab/practice-opensearch/siem-rules/`의 Sigma 규칙, 탐지기 `artex-practice-juice-shop`을 만듭니다. 규칙 파일이 바뀌지 않았으면 그대로 둡니다.
+- 요청 로그 별칭 `practice-juice-shop`과 그 쓰기 인덱스(`practice-juice-shop-<날짜>-000001`)를 만듭니다. 수집기는 이 별칭으로 쓰고, 정책 `artex-live-rollover`가 하루마다 새 쓰기 인덱스(`…-000002`, `…-000003`)로 넘깁니다. 예전 버전이 날짜마다 만든 인덱스(`practice-juice-shop-<날짜>`)는 별칭에 남아 그대로 검색됩니다.
+- 보존 기간을 정합니다. 요청 로그 인덱스와 OpenSearch 감사 로그는 90일 뒤에 지워집니다. 기간을 바꾸려면 `ARTEX_PRACTICE_OS_RETENTION_DAYS=30 ./scripts/opensearch-start.sh`처럼 실행합니다.
+- Security Analytics에 로그 유형 `artex_web`, `lab/practice-opensearch/siem-rules/`의 Sigma 규칙, 탐지기 `artex-practice-juice-shop`을 만듭니다. 규칙 파일이 바뀌지 않았으면 그대로 둡니다. 별칭에 쓰기 인덱스를 처음 만든 경우에는 탐지기도 새로 만듭니다.
 - Dashboards 서버 계정(`kibanaserver`)의 비밀번호를 생성한 값으로 맞추고 Dashboards를 띄웁니다. 인덱스 패턴 `practice-juice-shop-*`(기본)과 `practice-sample-web`, 대시보드 **ARTEX 실습 SIEM 개요**를 만듭니다.
 - 앱 안에서 `https://practice-opensearch:9200`에 접속되는지 확인합니다. OpenSearch는 앱과 같은 compose 스택(`artex-local`)의 서비스로 뜨므로 네트워크를 따로 연결하지 않습니다.
 - 켜 둔 것으로 표시해, 그 뒤로는 `./scripts/local-start.sh`가 스택과 함께 띄우게 합니다.
@@ -99,7 +100,9 @@ python3 -I scripts/practice-sectest.py --no-auth-noise  # 로그인 실패 만�
 
 ## SIEM으로 쓰기: 탐지 규칙과 탐지 결과
 
-OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐지기 `artex-practice-juice-shop`은 별칭 `practice-juice-shop`(모든 `practice-juice-shop-*` 인덱스)을 1분마다 검사하고, 규칙에 맞는 문서마다 탐지 결과(finding)와 경보를 남깁니다.
+OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐지기 `artex-practice-juice-shop`은 별칭 `practice-juice-shop`에 새로 들어온 요청 로그를 1분마다 검사하고, 규칙에 맞는 문서마다 탐지 결과(finding)와 경보를 남깁니다.
+
+탐지기는 별칭의 **쓰기 인덱스**에서 어디까지 읽었는지를 기억하고, 롤오버로 쓰기 인덱스가 바뀌면 새 인덱스로 따라갑니다. 그래서 로그는 반드시 별칭으로 써야 합니다. 예전 구성은 수집기가 날짜별 인덱스에 직접 쓰고 별칭에는 쓰기 인덱스가 없었기 때문에, 탐지기가 1분마다 실행되어도 새 요청을 하나도 검사하지 않아 탐지 결과가 0건에 머물렀습니다. 이런 설치는 `./scripts/opensearch-start.sh`를 한 번 다시 실행하면 쓰기 인덱스와 탐지기가 새로 만들어집니다. 탐지기는 만들어진 뒤 들어온 로그만 검사하므로 그 전 요청은 탐지 결과가 되지 않습니다.
 
 | 규칙 (파일) | 수준 | 조건 |
 | --- | --- | --- |

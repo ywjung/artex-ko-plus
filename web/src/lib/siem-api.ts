@@ -32,6 +32,7 @@ export interface SiemEvent {
   index: string;
   method?: string;
   path?: string;
+  query?: string;
   status?: string;
   source_ip?: string;
   user_agent?: string;
@@ -45,6 +46,7 @@ export interface SiemFields {
   timestamp: string;
   dataset: string;
   path: string;
+  query?: string;
   method: string;
   status: string;
   source_ip: string;
@@ -150,10 +152,62 @@ export interface SiemOverview {
   warnings: string[];
 }
 
+// The drill-down behind an anomaly, a bar or a top-list value: exact values
+// only (see securitysource/opensearch_trace.go).
+export const SIEM_TRACE_STATUSES = ["4xx", "5xx", "auth"] as const;
+export type SiemTraceStatus = (typeof SIEM_TRACE_STATUSES)[number];
+
+export interface SiemTraceFilter {
+  source_ip?: string;
+  user_agent?: string;
+  path?: string;
+  status?: SiemTraceStatus;
+}
+
+export interface SiemTraceRequest extends SiemTraceFilter {
+  from?: string; // RFC 3339; a window inside the range
+  to?: string;
+}
+
+export interface SiemTrace {
+  range: SiemRange;
+  start: string;
+  end: string;
+  interval: string;
+  index?: string;
+  filter: SiemTraceFilter;
+  fields: SiemFields;
+  streams: string[];
+  total: number;
+  first?: string;
+  last?: string;
+  timeline: SiemBucket[];
+  status_classes: boolean; // the timeline splits 4xx and 5xx
+  status: SiemTerm[];
+  methods: SiemTerm[];
+  paths: SiemTerm[];
+  sources: SiemTerm[];
+  user_agents: SiemTerm[];
+  actions: SiemTerm[];
+  events: SiemEvent[];
+  approximate: boolean;
+  warnings: string[];
+}
+
+function siemQuery(range: SiemRange, index: string) {
+  const query = new URLSearchParams({ range, tz: String(-new Date().getTimezoneOffset()) });
+  if (index) query.set("index", index);
+  return query;
+}
+
 export const siemApi = {
-  overview: (sourceId: string, range: SiemRange, index: string) => {
-    const query = new URLSearchParams({ range, tz: String(-new Date().getTimezoneOffset()) });
-    if (index) query.set("index", index);
-    return http<SiemOverview>(`/purple/sources/${encodeURIComponent(sourceId)}/overview?${query}`);
+  overview: (sourceId: string, range: SiemRange, index: string) =>
+    http<SiemOverview>(`/purple/sources/${encodeURIComponent(sourceId)}/overview?${siemQuery(range, index)}`),
+  trace: (sourceId: string, range: SiemRange, index: string, request: SiemTraceRequest) => {
+    const query = siemQuery(range, index);
+    for (const [key, value] of Object.entries(request)) {
+      if (value) query.set(key, value);
+    }
+    return http<SiemTrace>(`/purple/sources/${encodeURIComponent(sourceId)}/trace?${query}`);
   },
 };

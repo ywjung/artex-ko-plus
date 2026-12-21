@@ -44,8 +44,9 @@ var overviewRanges = map[string]overviewSpan{
 
 // Conventional names first (what the ARTEX audit logger and the practice lab
 // write), then the Elastic Common Schema names many shippers use.
-var overviewFieldCandidates = struct{ path, method, status, sourceIP, userAgent []string }{
+var overviewFieldCandidates = struct{ path, query, method, status, sourceIP, userAgent []string }{
 	path:      []string{"path", "url.path", "url.original"},
+	query:     []string{"query", "url.query"},
 	method:    []string{"method", "http.request.method"},
 	status:    []string{"status", "http.response.status_code"},
 	sourceIP:  []string{"source_ip", "source.ip", "client.ip"},
@@ -97,6 +98,7 @@ type OverviewEvent struct {
 	Index     string    `json:"index"`
 	Method    string    `json:"method,omitempty"`
 	Path      string    `json:"path,omitempty"`
+	Query     string    `json:"query,omitempty"`
 	Status    string    `json:"status,omitempty"`
 	SourceIP  string    `json:"source_ip,omitempty"`
 	UserAgent string    `json:"user_agent,omitempty"`
@@ -110,6 +112,7 @@ type OverviewFields struct {
 	Timestamp string `json:"timestamp"`
 	Dataset   string `json:"dataset"`
 	Path      string `json:"path"`
+	Query     string `json:"query,omitempty"`
 	Method    string `json:"method"`
 	Status    string `json:"status"`
 	SourceIP  string `json:"source_ip"`
@@ -413,7 +416,7 @@ func overviewPick(caps map[string]overviewFieldCap, candidates ...string) string
 
 func overviewCandidates(c Config) []string {
 	var names []string
-	for _, list := range [][]string{overviewFieldCandidates.path, overviewFieldCandidates.method, overviewFieldCandidates.status,
+	for _, list := range [][]string{overviewFieldCandidates.path, overviewFieldCandidates.query, overviewFieldCandidates.method, overviewFieldCandidates.status,
 		overviewFieldCandidates.sourceIP, overviewFieldCandidates.userAgent, {c.ActionField, c.CorrelationField}} {
 		for _, name := range list {
 			names = append(names, name, name+".keyword")
@@ -469,7 +472,7 @@ func overviewLogBody(c Config, f OverviewFields, numericStatus bool, datasets []
 		aggs["run_count"] = map[string]any{"cardinality": map[string]any{"field": f.Run}}
 	}
 	overviewAnomalyAggs(aggs, f, numericStatus)
-	for _, name := range []string{f.Method, f.Path, f.Status, f.SourceIP, f.UserAgent, f.Action, f.Run} {
+	for _, name := range []string{f.Method, f.Path, f.Query, f.Status, f.SourceIP, f.UserAgent, f.Action, f.Run} {
 		if name = strings.TrimSuffix(name, ".keyword"); name != "" && !slices.Contains(source, name) {
 			source = append(source, name)
 		}
@@ -591,12 +594,7 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 		if err != nil {
 			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, g.index)
 		}
-		f := OverviewFields{
-			Path: overviewPick(caps, overviewFieldCandidates.path...), Method: overviewPick(caps, overviewFieldCandidates.method...),
-			Status: overviewPick(caps, overviewFieldCandidates.status...), SourceIP: overviewPick(caps, overviewFieldCandidates.sourceIP...),
-			UserAgent: overviewPick(caps, overviewFieldCandidates.userAgent...),
-			Action:    overviewPick(caps, c.ActionField), Run: overviewPick(caps, c.CorrelationField),
-		}
+		f := overviewLogFields(c, caps)
 		if _, ok := caps[c.TimestampField]; !ok {
 			missingTime = true
 		}
@@ -723,12 +721,22 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 	return logs, nil
 }
 
+// overviewLogFields picks, for one log index, the field each panel reads.
+func overviewLogFields(c Config, caps map[string]overviewFieldCap) OverviewFields {
+	return OverviewFields{
+		Path: overviewPick(caps, overviewFieldCandidates.path...), Query: overviewPick(caps, overviewFieldCandidates.query...),
+		Method: overviewPick(caps, overviewFieldCandidates.method...), Status: overviewPick(caps, overviewFieldCandidates.status...),
+		SourceIP: overviewPick(caps, overviewFieldCandidates.sourceIP...), UserAgent: overviewPick(caps, overviewFieldCandidates.userAgent...),
+		Action: overviewPick(caps, c.ActionField), Run: overviewPick(caps, c.CorrelationField),
+	}
+}
+
 // mergeOverviewFields reports the first field name found for each panel.
 func mergeOverviewFields(dst *OverviewFields, f OverviewFields) {
 	for _, p := range []struct {
 		dst *string
 		v   string
-	}{{&dst.Path, f.Path}, {&dst.Method, f.Method}, {&dst.Status, f.Status}, {&dst.SourceIP, f.SourceIP},
+	}{{&dst.Path, f.Path}, {&dst.Query, f.Query}, {&dst.Method, f.Method}, {&dst.Status, f.Status}, {&dst.SourceIP, f.SourceIP},
 		{&dst.UserAgent, f.UserAgent}, {&dst.Action, f.Action}, {&dst.Run, f.Run}} {
 		if *p.dst == "" {
 			*p.dst = p.v
@@ -764,7 +772,7 @@ func overviewEvent(c Config, f OverviewFields, hit openSearchHit) (OverviewEvent
 			return OverviewEvent{}, false
 		}
 	}
-	return OverviewEvent{Time: at, Index: hit.Index, Method: overviewText(doc, f.Method), Path: overviewText(doc, f.Path),
+	return OverviewEvent{Time: at, Index: hit.Index, Method: overviewText(doc, f.Method), Path: overviewText(doc, f.Path), Query: overviewText(doc, f.Query),
 		Status: overviewText(doc, f.Status), SourceIP: overviewText(doc, f.SourceIP), UserAgent: overviewText(doc, f.UserAgent),
 		Action: overviewText(doc, f.Action), Run: overviewText(doc, f.Run)}, true
 }

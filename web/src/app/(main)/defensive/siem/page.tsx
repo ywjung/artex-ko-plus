@@ -5,61 +5,50 @@ import * as React from "react";
 import Link from "next/link";
 
 import { format } from "date-fns";
-import { RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon, ScanSearchIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { HelpLink } from "@/components/help-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  type ChartConfig,
-  ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "@/components/ui/chart";
+import type { ChartConfig } from "@/components/ui/chart";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { HttpError } from "@/lib/api";
 import { type SecuritySource, securityApi, securitySourceType } from "@/lib/security-api";
 import {
   SIEM_ANOMALY_KINDS,
   SIEM_RANGES,
   type SiemAnomaly,
   type SiemAnomalyKind,
-  type SiemBucket,
   type SiemLogs,
   type SiemOverview,
   type SiemRange,
-  type SiemTerm,
   siemApi,
 } from "@/lib/siem-api";
 import { cn } from "@/lib/utils";
 
+import {
+  addMs,
+  count,
+  emptyText,
+  errorText,
+  intervalMs,
+  LevelBadge,
+  requestConfig,
+  requestRows,
+  SERIES,
+  stampLabel,
+  TimelineChart,
+  TopList,
+} from "./_components/parts";
+import { type TraceQuery, TraceSheet } from "./_components/trace-sheet";
+
 const SOURCE_KEY = "artex.siem.source";
 const RANGE_KEY = "artex.siem.range";
 
-// Series colors validated for color-vision deficiency on the light and dark
-// chart surfaces; values and labels stay in text colors.
-const SERIES = {
-  ok: { light: "#257de0", dark: "#338ced" },
-  client: { light: "#f2a600", dark: "#d28e05" },
-  server: { light: "#ec4647", dark: "#d93f40" },
-  detections: { light: "#f47230", dark: "#e76624" },
-};
-
-const LEVELS = ["critical", "high", "medium", "low", "informational"];
-const LEVEL_BADGE: Record<string, "destructive" | "outline" | "secondary"> = {
-  critical: "destructive",
-  high: "destructive",
-  medium: "outline",
-};
 const TACTICS = [
   "reconnaissance",
   "resource_development",
@@ -81,18 +70,6 @@ function eligible(source: SecuritySource) {
   return securitySourceType(source.config) === "opensearch" && source.enabled && source.credential_set;
 }
 
-function errorText(error: unknown) {
-  return error instanceof HttpError || error instanceof Error ? error.message : String(error);
-}
-
-function count(value: number | null | undefined) {
-  return value == null ? "—" : value.toLocaleString();
-}
-
-function timeLabel(value: string, range: SiemRange) {
-  return format(new Date(value), range === "1h" || range === "24h" ? "HH:mm" : "MM/dd HH:mm");
-}
-
 // Rule titles often share a prefix (e.g. "ARTEX practice - "); listing them
 // without it leaves room for the part that differs. The full title stays in
 // the tooltip.
@@ -106,16 +83,6 @@ function ruleNamer(names: string[]) {
   return (name: string) => name.slice(prefix.length);
 }
 
-function stampLabel(value: string) {
-  return format(new Date(value), "MM/dd HH:mm:ss");
-}
-
-// The text shown instead of a panel's content, or null when it has content.
-function emptyText(t: (key: string) => string, missing: boolean | undefined, empty: boolean, emptyMessage: string) {
-  if (missing) return t("fieldMissing");
-  return empty ? emptyMessage : null;
-}
-
 function Kpi({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <Card className="gap-1 py-4">
@@ -125,19 +92,6 @@ function Kpi({ label, value, hint }: { label: string; value: string; hint?: stri
         {hint ? <div className="mt-1 truncate text-muted-foreground text-xs">{hint}</div> : null}
       </CardContent>
     </Card>
-  );
-}
-
-function LevelBadge({ level }: { level: string }) {
-  const t = useTranslations("siem");
-  const known = LEVELS.includes(level) ? level : "unknown";
-  return (
-    <Badge
-      variant={LEVEL_BADGE[known] ?? "secondary"}
-      className={cn(known === "medium" && "border-amber-500/50 text-amber-700 dark:text-amber-300")}
-    >
-      {t(`level.${known}`)}
-    </Badge>
   );
 }
 
@@ -172,9 +126,33 @@ function anomalyDetail(t: ReturnType<typeof useTranslations<"siem">>, a: SiemAno
   }
 }
 
+// The requests behind an anomaly: its bar for a spike, its subject otherwise.
+function anomalyTrace(a: SiemAnomaly, step: number): TraceQuery {
+  switch (a.kind) {
+    case "request_spike":
+      return a.time ? { from: a.time, to: addMs(a.time, step) } : {};
+    case "error_spike":
+      return a.time ? { from: a.time, to: addMs(a.time, step), status: "5xx" } : { status: "5xx" };
+    case "auth_failures":
+      return { source_ip: a.subject, status: "auth" };
+    case "path_scan":
+      return { source_ip: a.subject };
+    default:
+      return { user_agent: a.subject };
+  }
+}
+
 // Signals found in the audit logs, strongest first. The checks line says
 // which ones ran, so "none" never hides a check that had no field to read.
-function AnomalyCard({ logs, interval }: { logs: SiemLogs; interval: string }) {
+function AnomalyCard({
+  logs,
+  interval,
+  onTrace,
+}: {
+  logs: SiemLogs;
+  interval: string;
+  onTrace: (a: SiemAnomaly, detail: string) => void;
+}) {
   const t = useTranslations("siem");
   const kinds = (list: readonly SiemAnomalyKind[]) => list.map((kind) => t(`anomaly.kind.${kind}`)).join(" · ");
   const skipped = SIEM_ANOMALY_KINDS.filter((kind) => !logs.anomaly_checks.includes(kind));
@@ -207,6 +185,16 @@ function AnomalyCard({ logs, interval }: { logs: SiemLogs; interval: string }) {
                   <div className="font-medium">{t(`anomaly.kind.${a.kind}`)}</div>
                   <div className="break-words text-muted-foreground">{anomalyDetail(t, a, interval)}</div>
                 </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="-my-1 h-7 shrink-0 text-xs"
+                  title={t("trace.openTitle")}
+                  onClick={() => onTrace(a, anomalyDetail(t, a, interval))}
+                >
+                  <ScanSearchIcon />
+                  {t("trace.open")}
+                </Button>
               </li>
             ))}
           </ul>
@@ -220,115 +208,6 @@ function AnomalyCard({ logs, interval }: { logs: SiemLogs; interval: string }) {
   );
 }
 
-// A ranked list with one bar per row: one series, so no legend; the count is
-// always printed, so the bar is never the only carrier of the value.
-function TopList({
-  title,
-  description,
-  items,
-  missing,
-  empty,
-  label,
-}: {
-  title: string;
-  description?: string;
-  items: SiemTerm[];
-  missing?: boolean;
-  empty: string;
-  label?: (key: string) => React.ReactNode;
-}) {
-  const t = useTranslations("siem");
-  const max = Math.max(1, ...items.map((item) => item.count));
-  return (
-    <Card className="gap-3">
-      <CardHeader>
-        <CardTitle className="text-sm">{title}</CardTitle>
-        {description ? <CardDescription className="text-xs">{description}</CardDescription> : null}
-      </CardHeader>
-      <CardContent>
-        {emptyText(t, missing, items.length === 0, empty) !== null ? (
-          <p className="text-muted-foreground text-xs">{emptyText(t, missing, items.length === 0, empty)}</p>
-        ) : (
-          <ul className="space-y-1.5">
-            {items.map((item) => (
-              <li key={item.key} className="relative overflow-hidden rounded-md px-2 py-1 text-xs" title={item.key}>
-                <span
-                  aria-hidden
-                  className="absolute inset-y-0 left-0 rounded-md bg-[#257de0]/15 dark:bg-[#338ced]/25"
-                  style={{ width: `${(item.count / max) * 100}%` }}
-                />
-                <span className="relative flex items-center justify-between gap-3">
-                  <span className="min-w-0 truncate font-mono">{label ? label(item.key) : item.key || "—"}</span>
-                  <span className="shrink-0 font-medium tabular-nums">{item.count.toLocaleString()}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function TimelineChart({
-  data,
-  config,
-  keys,
-  range,
-}: {
-  data: Array<Record<string, number | string>>;
-  config: ChartConfig;
-  keys: string[];
-  range: SiemRange;
-}) {
-  return (
-    <ChartContainer config={config} className="h-[220px] w-full">
-      <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} barCategoryGap={1}>
-        <CartesianGrid vertical={false} />
-        <XAxis
-          dataKey="time"
-          tickLine={false}
-          axisLine={false}
-          tick={{ fontSize: 10 }}
-          tickMargin={6}
-          minTickGap={24}
-          tickFormatter={(value) => timeLabel(String(value), range)}
-        />
-        <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} width={40} />
-        <ChartTooltip
-          cursor={{ fillOpacity: 0.15 }}
-          content={
-            <ChartTooltipContent
-              indicator="dot"
-              labelFormatter={(_, payload) => stampLabel(String(payload?.[0]?.payload?.time ?? ""))}
-            />
-          }
-        />
-        {keys.length > 1 ? <ChartLegend itemSorter={null} content={<ChartLegendContent />} /> : null}
-        {keys.map((key, i) => (
-          <Bar
-            key={key}
-            dataKey={key}
-            stackId="1"
-            fill={`var(--color-${key})`}
-            stroke="var(--card)"
-            strokeWidth={keys.length > 1 ? 1 : 0}
-            radius={i === keys.length - 1 ? [3, 3, 0, 0] : 0}
-          />
-        ))}
-      </BarChart>
-    </ChartContainer>
-  );
-}
-
-function requestRows(timeline: SiemBucket[]) {
-  return timeline.map((bucket) => {
-    const client = bucket.client_errors ?? 0;
-    const server = bucket.server_errors ?? 0;
-    return { time: bucket.time, ok: Math.max(0, bucket.total - client - server), client, server };
-  });
-}
-
 export default function SiemOverviewPage() {
   const t = useTranslations("siem");
   const [sources, setSources] = React.useState<SecuritySource[] | null>(null);
@@ -340,6 +219,8 @@ export default function SiemOverviewPage() {
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState("");
   const [loadedAt, setLoadedAt] = React.useState<Date | null>(null);
+  // Drill-down steps; empty means the trace is closed.
+  const [trace, setTrace] = React.useState<TraceQuery[]>([]);
   const request = React.useRef(0);
 
   React.useEffect(() => {
@@ -389,11 +270,9 @@ export default function SiemOverviewPage() {
   const detections = data?.detections ?? null;
   const hasStatusClasses = logs?.client_errors != null;
 
-  const requestConfig = {
-    ok: { label: t("chart.ok"), theme: SERIES.ok },
-    client: { label: t("chart.client"), theme: SERIES.client },
-    server: { label: t("chart.server"), theme: SERIES.server },
-  } satisfies ChartConfig;
+  const requestChart = requestConfig(t);
+  const step = data ? intervalMs(data.interval) : 0;
+  const startTrace = (origin: string, query: TraceQuery) => setTrace([{ ...query, origin }]);
   const detectionConfig = { total: { label: t("chart.detections"), theme: SERIES.detections } } satisfies ChartConfig;
 
   let detectionHint: string | undefined;
@@ -458,6 +337,7 @@ export default function SiemOverviewPage() {
               onChange={(e) => {
                 setSourceId(e.target.value);
                 setIndex("");
+                setTrace([]);
                 window.localStorage.setItem(SOURCE_KEY, e.target.value);
               }}
               className="min-w-56"
@@ -471,7 +351,15 @@ export default function SiemOverviewPage() {
           </label>
           <label htmlFor="siem-index" className="flex flex-col gap-1 text-muted-foreground text-xs">
             {t("index")}
-            <NativeSelect id="siem-index" value={index} onChange={(e) => setIndex(e.target.value)} className="min-w-56">
+            <NativeSelect
+              id="siem-index"
+              value={index}
+              onChange={(e) => {
+                setIndex(e.target.value);
+                setTrace([]);
+              }}
+              className="min-w-56"
+            >
               <NativeSelectOption value="">{t("allIndexes")}</NativeSelectOption>
               {(data?.indexes ?? []).map((name) => (
                 <NativeSelectOption key={name} value={name}>
@@ -490,6 +378,7 @@ export default function SiemOverviewPage() {
                   aria-pressed={range === value}
                   onClick={() => {
                     setRange(value);
+                    setTrace([]);
                     window.localStorage.setItem(RANGE_KEY, value);
                   }}
                   className={cn(
@@ -562,7 +451,13 @@ export default function SiemOverviewPage() {
             <Kpi label={t("kpi.runs")} value={count(logs?.runs)} hint={t("kpi.runsHint")} />
           </div>
 
-          {logs ? <AnomalyCard logs={logs} interval={intervalLabel} /> : null}
+          {logs ? (
+            <AnomalyCard
+              logs={logs}
+              interval={intervalLabel}
+              onTrace={(a, detail) => startTrace(`${t(`anomaly.kind.${a.kind}`)} · ${detail}`, anomalyTrace(a, step))}
+            />
+          ) : null}
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             <Card className="xl:col-span-2">
@@ -570,6 +465,7 @@ export default function SiemOverviewPage() {
                 <CardTitle className="text-sm">{t("chart.requestsTitle")}</CardTitle>
                 <CardDescription className="text-xs">
                   {t("chart.interval", { interval: intervalLabel })}
+                  {logs && logs.total > 0 ? ` · ${t("trace.chartOpenHint")}` : null}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -578,9 +474,15 @@ export default function SiemOverviewPage() {
                 ) : (
                   <TimelineChart
                     data={requestRows(logs.timeline)}
-                    config={requestConfig}
+                    config={requestChart}
                     keys={hasStatusClasses ? ["ok", "client", "server"] : ["ok"]}
                     range={data.range}
+                    onSelect={(time) =>
+                      startTrace(t("trace.fromBar", { time: stampLabel(time), interval: intervalLabel }), {
+                        from: time,
+                        to: addMs(time, step),
+                      })
+                    }
                   />
                 )}
               </CardContent>
@@ -640,7 +542,12 @@ export default function SiemOverviewPage() {
                 empty={t("detection.none")}
                 label={tacticLabel}
               />
-              <TopList title={t("detection.sources")} items={detections.sources} empty={t("detection.none")} />
+              <TopList
+                title={t("detection.sources")}
+                items={detections.sources}
+                empty={t("detection.none")}
+                onSelect={(value) => startTrace(t("detection.sources"), { source_ip: value })}
+              />
             </div>
           ) : null}
 
@@ -671,21 +578,30 @@ export default function SiemOverviewPage() {
                   items={logs.auth_sources}
                   missing={!data.fields.status || !data.fields.source_ip}
                   empty={t("empty")}
+                  onSelect={(value) => startTrace(t("list.authSources"), { source_ip: value, status: "auth" })}
                 />
               </div>
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                <TopList title={t("list.paths")} items={logs.paths} missing={!data.fields.path} empty={t("empty")} />
+                <TopList
+                  title={t("list.paths")}
+                  items={logs.paths}
+                  missing={!data.fields.path}
+                  empty={t("empty")}
+                  onSelect={(value) => startTrace(t("list.paths"), { path: value })}
+                />
                 <TopList
                   title={t("list.sources")}
                   items={logs.top_sources}
                   missing={!data.fields.source_ip}
                   empty={t("empty")}
+                  onSelect={(value) => startTrace(t("list.sources"), { source_ip: value })}
                 />
                 <TopList
                   title={t("list.userAgents")}
                   items={logs.user_agents}
                   missing={!data.fields.user_agent}
                   empty={t("empty")}
+                  onSelect={(value) => startTrace(t("list.userAgents"), { user_agent: value })}
                 />
               </div>
 
@@ -800,7 +716,20 @@ export default function SiemOverviewPage() {
                             {event.path || "—"}
                           </TableCell>
                           <TableCell className="text-xs tabular-nums">{event.status || "—"}</TableCell>
-                          <TableCell className="font-mono text-xs">{event.source_ip || "—"}</TableCell>
+                          <TableCell className="font-mono text-xs">
+                            {event.source_ip ? (
+                              <button
+                                type="button"
+                                className="underline decoration-dotted underline-offset-2 hover:text-foreground"
+                                title={t("trace.openTitle")}
+                                onClick={() => startTrace(t("recentEvents"), { source_ip: event.source_ip })}
+                              >
+                                {event.source_ip}
+                              </button>
+                            ) : (
+                              "—"
+                            )}
+                          </TableCell>
                           <TableCell className="max-w-64 truncate text-xs" title={event.user_agent}>
                             {event.user_agent || "—"}
                           </TableCell>
@@ -834,6 +763,8 @@ export default function SiemOverviewPage() {
           </Collapsible>
         </div>
       ) : null}
+
+      <TraceSheet sourceId={sourceId} range={range} index={index} stack={trace} onChange={setTrace} />
     </main>
   );
 }

@@ -5337,7 +5337,10 @@
       "1m": "1분",
       "30m": "30분",
       "3h": "3시간",
-      "12h": "12시간"
+      "12h": "12시간",
+      "5m": "5분",
+      "10m": "10분",
+      "1h": "1시간"
     },
     "refresh": "새로고침",
     "loadedAt": "{time} 기준",
@@ -5371,6 +5374,37 @@
         "attack_tool": "{subject} · {count}건 · 출발지 {sources}",
         "attack_toolNoSource": "{subject} · {count}건"
       }
+    },
+    "trace": {
+      "title": "상세 추적",
+      "description": "조건에 맞는 감사 로그 요청을 봅니다.",
+      "open": "추적",
+      "openTitle": "이 항목에 해당하는 요청을 자세히 봅니다",
+      "back": "뒤로",
+      "remove": "조건 빼기",
+      "allRange": "조회 기간 전체({range})",
+      "window": "{from} ~ {to}",
+      "source_ip": "출발지 {value}",
+      "user_agent": "User-Agent {value}",
+      "path": "경로 {value}",
+      "statusLabel": "응답 종류",
+      "status": {
+        "all": "모든 응답",
+        "4xx": "4xx 응답",
+        "5xx": "5xx 응답",
+        "auth": "인증 실패(401·403)"
+      },
+      "summary": "요청 {total}건 · 처음 {first} · 마지막 {last}",
+      "none": "조건에 맞는 요청이 없습니다",
+      "chartHint": "막대를 누르면 그 구간만 봅니다",
+      "chartOpenHint": "막대를 누르면 그 구간을 추적합니다",
+      "listHint": "누르면 이 값으로 좁혀 봅니다",
+      "approximate": "여러 인덱스를 합친 상위 목록은 근사치입니다.",
+      "events": "요청",
+      "shown": "최근 {shown}건만 보여 줍니다(전체 {total}건). 막대나 목록을 눌러 더 좁혀 보세요.",
+      "allShown": "조건에 맞는 요청 전체입니다.",
+      "fromBar": "요청 추이 · {time}부터 {interval}",
+      "scope": "조회 {start} ~ {end} · 감사 로그: {streams}"
     },
     "fieldMissing": "인덱스에 집계할 수 있는 필드가 없어 비워 두었습니다",
     "empty": "이 기간에 기록이 없습니다",

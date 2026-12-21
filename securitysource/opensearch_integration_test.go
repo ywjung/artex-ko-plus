@@ -330,6 +330,26 @@ func TestOpenSearchIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("siem trace", func(t *testing.T) {
+		// The anomaly's subject as an exact term: '#' and '/' are values, not
+		// query syntax. Five indexes are searched, so top lists are merged.
+		got, err := OpenSearchTrace(t.Context(), cfg, reader, TraceRequest{Range: "24h", OffsetMinutes: 540,
+			TraceFilter: TraceFilter{UserAgent: "sqlmap/1.8#stable"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Total != 1 || len(got.Events) != 1 || got.Events[0].Path != "/ftp/recent" || got.Events[0].UserAgent != "sqlmap/1.8#stable" ||
+			got.First == nil || !got.First.Equal(got.Events[0].Time) || !got.Approximate || len(got.Warnings) != 0 {
+			t.Fatalf("trace %+v", got)
+		}
+		// A window narrowed to the minute before the request finds nothing.
+		before, err := OpenSearchTrace(t.Context(), cfg, reader, TraceRequest{Range: "24h", Index: prefix + "web-*",
+			From: got.Events[0].Time.Add(-time.Minute), To: got.Events[0].Time, TraceFilter: TraceFilter{UserAgent: "sqlmap/1.8#stable"}})
+		if err != nil || before.Total != 0 || len(before.Events) != 0 {
+			t.Fatalf("window before the request: %v %+v", err, before)
+		}
+	})
+
 	t.Run("missing configured index", func(t *testing.T) {
 		broken := cfg
 		broken.Streams = append(slices.Clone(cfg.Streams), LogStream{Index: prefix + "missing", Kind: "audit"})

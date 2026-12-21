@@ -5337,7 +5337,10 @@
       "1m": "1分钟",
       "30m": "30分钟",
       "3h": "3小时",
-      "12h": "12小时"
+      "12h": "12小时",
+      "5m": "5分钟",
+      "10m": "10分钟",
+      "1h": "1小时"
     },
     "refresh": "刷新",
     "loadedAt": "{time} 更新",
@@ -5371,6 +5374,37 @@
         "attack_tool": "{subject} · {count} 次 · 来源 {sources}",
         "attack_toolNoSource": "{subject} · {count} 次"
       }
+    },
+    "trace": {
+      "title": "详细追踪",
+      "description": "查看符合条件的审计日志请求。",
+      "open": "追踪",
+      "openTitle": "查看与此项对应的请求详情",
+      "back": "返回",
+      "remove": "移除条件",
+      "allRange": "整个查询时间段（{range}）",
+      "window": "{from} ~ {to}",
+      "source_ip": "来源 {value}",
+      "user_agent": "User-Agent {value}",
+      "path": "路径 {value}",
+      "statusLabel": "响应类型",
+      "status": {
+        "all": "所有响应",
+        "4xx": "4xx 响应",
+        "5xx": "5xx 响应",
+        "auth": "认证失败（401·403）"
+      },
+      "summary": "请求 {total} 次 · 最早 {first} · 最晚 {last}",
+      "none": "没有符合条件的请求",
+      "chartHint": "点击柱形只看该时间段",
+      "chartOpenHint": "点击柱形追踪该时间段",
+      "listHint": "点击以此值缩小范围",
+      "approximate": "合并多个索引时，热门列表为近似值。",
+      "events": "请求",
+      "shown": "仅显示最近 {shown} 次（共 {total} 次）。点击柱形或列表进一步缩小范围。",
+      "allShown": "这是符合条件的全部请求。",
+      "fromBar": "请求趋势 · {time} 起 {interval}",
+      "scope": "查询 {start} ~ {end} · 审计日志: {streams}"
     },
     "fieldMissing": "索引中没有可聚合的字段，因此留空",
     "empty": "该时间段没有记录",

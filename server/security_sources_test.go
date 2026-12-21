@@ -277,7 +277,8 @@ func TestPurpleSecuritySourceDiscoveryAndStreamProbeAPI(t *testing.T) {
 
 func TestPurpleSecuritySourceAuthentication(t *testing.T) {
 	s := &Server{jwtKey: []byte("key")}
-	for _, r := range []struct{ method, path string }{{"GET", "/api/purple/sources"}, {"POST", "/api/purple/sources"}, {"PUT", "/api/purple/sources/1"}, {"DELETE", "/api/purple/sources/1"}, {"POST", "/api/purple/sources/1/test"}, {"GET", "/api/purple/sources/1/indexes"}, {"POST", "/api/purple/sources/1/streams/0/test"}} {
+	for _, r := range []struct{ method, path string }{{"GET", "/api/purple/sources"}, {"POST", "/api/purple/sources"}, {"PUT", "/api/purple/sources/1"}, {"DELETE", "/api/purple/sources/1"}, {"POST", "/api/purple/sources/1/test"}, {"GET", "/api/purple/sources/1/indexes"}, {"POST", "/api/purple/sources/1/streams/0/test"},
+		{"GET", "/api/purple/sources/1/overview"}, {"GET", "/api/purple/sources/1/trace"}} {
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest(r.method, r.path, strings.NewReader(`{}`)))
 		if w.Code != 401 {

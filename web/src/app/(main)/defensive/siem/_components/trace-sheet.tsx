@@ -1,0 +1,364 @@
+"use client";
+
+// The overview's drill-down: the audit log requests behind one anomaly, bar
+// or top-list value. Every click on a list, a bar or a source narrows the
+// trace by an exact value; each step is kept so Back returns to the last one.
+
+import * as React from "react";
+
+import { ArrowLeftIcon, XIcon } from "lucide-react";
+import { useTranslations } from "next-intl";
+
+import { HelpLink } from "@/components/help-link";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  SIEM_TRACE_STATUSES,
+  type SiemRange,
+  type SiemTrace,
+  type SiemTraceRequest,
+  type SiemTraceStatus,
+  siemApi,
+} from "@/lib/siem-api";
+
+import { addMs, errorText, intervalMs, requestConfig, requestRows, stampLabel, TimelineChart, TopList } from "./parts";
+
+export interface TraceQuery extends SiemTraceRequest {
+  origin?: string; // what was clicked, shown under the title
+}
+
+const VALUE_KEYS = ["source_ip", "user_agent", "path"] as const;
+
+function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
+  const t = useTranslations("siem.trace");
+  return (
+    <Badge variant="secondary" className="h-auto max-w-full gap-1 py-1 font-normal">
+      <span className="min-w-0 truncate font-mono" title={label}>
+        {label}
+      </span>
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={t("remove")}
+        title={t("remove")}
+        className="-mr-0.5 rounded-sm p-0.5 hover:bg-foreground/10"
+      >
+        <XIcon className="size-3" />
+      </button>
+    </Badge>
+  );
+}
+
+export function TraceSheet({
+  sourceId,
+  range,
+  index,
+  stack,
+  onChange,
+}: {
+  sourceId: string;
+  range: SiemRange;
+  index: string;
+  stack: TraceQuery[];
+  onChange: (stack: TraceQuery[]) => void;
+}) {
+  const t = useTranslations("siem");
+  const query = stack.at(-1);
+  const [data, setData] = React.useState<SiemTrace | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const request = React.useRef(0);
+
+  React.useEffect(() => {
+    const id = ++request.current;
+    if (!query || !sourceId) {
+      // Closed: the next trace starts from a blank panel, not the last one.
+      setData(null);
+      setError("");
+      return;
+    }
+    const { origin: _origin, ...filter } = query;
+    setLoading(true);
+    setError("");
+    siemApi
+      .trace(sourceId, range, index, filter)
+      .then((trace) => {
+        if (id === request.current) setData(trace);
+      })
+      .catch((e) => {
+        if (id !== request.current) return;
+        setData(null);
+        setError(errorText(e));
+      })
+      .finally(() => {
+        if (id === request.current) setLoading(false);
+      });
+  }, [query, sourceId, range, index]);
+
+  const pivot = (next: Partial<TraceQuery>) => {
+    if (!query) return;
+    const merged: TraceQuery = { ...query, ...next, origin: undefined };
+    if (Object.entries(next).every(([key, value]) => query[key as keyof TraceQuery] === value)) return;
+    onChange([...stack, merged]);
+  };
+  const drop = (...keys: Array<keyof TraceQuery>) => {
+    if (!query) return;
+    const next: TraceQuery = { ...query, origin: undefined };
+    for (const key of keys) delete next[key];
+    onChange([...stack, next]);
+  };
+
+  const step = data ? intervalMs(data.interval) : 0;
+  const short = data ? new Date(data.end).getTime() - new Date(data.start).getTime() <= 86_400_000 : true;
+  const origin = stack.find((q) => q.origin)?.origin;
+
+  let summary = "";
+  if (data && data.total === 0) summary = t("trace.none");
+  else if (data) {
+    summary = t("trace.summary", {
+      total: data.total.toLocaleString(),
+      first: data.first ? stampLabel(data.first) : "—",
+      last: data.last ? stampLabel(data.last) : "—",
+    });
+  }
+
+  return (
+    <Sheet open={Boolean(query)} onOpenChange={(open) => (open ? undefined : onChange([]))}>
+      <SheetContent
+        side="right"
+        className="w-full gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-5xl"
+      >
+        <SheetHeader className="border-b pr-12">
+          <SheetTitle>{t("trace.title")}</SheetTitle>
+          <SheetDescription className="text-xs">{origin ?? t("trace.description")}</SheetDescription>
+          <HelpLink doc="opensearch-siem" section="상세-추적" className="mt-1 w-fit" />
+        </SheetHeader>
+
+        {query ? (
+          <div className="flex flex-col gap-4 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {stack.length > 1 ? (
+                <Button variant="outline" size="sm" className="h-7" onClick={() => onChange(stack.slice(0, -1))}>
+                  <ArrowLeftIcon />
+                  {t("trace.back")}
+                </Button>
+              ) : null}
+              {query.from || query.to ? (
+                <Chip
+                  label={t("trace.window", {
+                    from: query.from ? stampLabel(query.from) : "…",
+                    to: query.to ? stampLabel(query.to) : "…",
+                  })}
+                  onRemove={() => drop("from", "to")}
+                />
+              ) : (
+                <Badge variant="outline" className="font-normal">
+                  {t("trace.allRange", { range: t(`ranges.${range}`) })}
+                </Badge>
+              )}
+              {VALUE_KEYS.map((key) =>
+                query[key] ? (
+                  <Chip key={key} label={t(`trace.${key}`, { value: query[key] })} onRemove={() => drop(key)} />
+                ) : null,
+              )}
+              <NativeSelect
+                aria-label={t("trace.statusLabel")}
+                value={query.status ?? ""}
+                onChange={(e) => {
+                  const value = e.target.value as SiemTraceStatus | "";
+                  if (value) pivot({ status: value });
+                  else drop("status");
+                }}
+                className="h-7 text-xs"
+              >
+                <NativeSelectOption value="">{t("trace.status.all")}</NativeSelectOption>
+                {SIEM_TRACE_STATUSES.map((status) => (
+                  <NativeSelectOption key={status} value={status}>
+                    {t(`trace.status.${status}`)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </div>
+
+            {error ? (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : null}
+
+            {loading && !data ? (
+              <div className="space-y-3">
+                <Skeleton className="h-5 w-64" />
+                <Skeleton className="h-[220px] w-full" />
+                <Skeleton className="h-40 w-full" />
+              </div>
+            ) : null}
+
+            {data ? (
+              <div className={loading ? "space-y-4 opacity-60 transition-opacity" : "space-y-4"}>
+                <p className="font-medium text-sm tabular-nums">{summary}</p>
+                {data.warnings.map((warning) => (
+                  <Alert key={warning}>
+                    <AlertDescription className="text-xs">{warning}</AlertDescription>
+                  </Alert>
+                ))}
+
+                {data.total > 0 ? (
+                  <>
+                    <Card className="gap-3">
+                      <CardHeader>
+                        <CardTitle className="text-sm">{t("chart.requestsTitle")}</CardTitle>
+                        <CardDescription className="text-xs">
+                          {t("chart.interval", {
+                            interval: t.has(`intervals.${data.interval}`)
+                              ? t(`intervals.${data.interval}`)
+                              : data.interval,
+                          })}
+                          {" · "}
+                          {t("trace.chartHint")}
+                        </CardDescription>
+                      </CardHeader>
+                      <CardContent>
+                        <TimelineChart
+                          data={requestRows(data.timeline)}
+                          config={requestConfig(t)}
+                          keys={data.status_classes ? ["ok", "client", "server"] : ["ok"]}
+                          range={short ? "24h" : data.range}
+                          onSelect={(time) => pivot({ from: time, to: addMs(time, step) })}
+                        />
+                      </CardContent>
+                    </Card>
+
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                      <TopList
+                        title={t("list.sources")}
+                        items={data.sources}
+                        missing={!data.fields.source_ip}
+                        empty={t("empty")}
+                        onSelect={(value) => pivot({ source_ip: value })}
+                      />
+                      <TopList
+                        title={t("list.paths")}
+                        items={data.paths}
+                        missing={!data.fields.path}
+                        empty={t("empty")}
+                        onSelect={(value) => pivot({ path: value })}
+                      />
+                      <TopList
+                        title={t("list.userAgents")}
+                        items={data.user_agents}
+                        missing={!data.fields.user_agent}
+                        empty={t("empty")}
+                        onSelect={(value) => pivot({ user_agent: value })}
+                      />
+                      <TopList
+                        title={t("list.status")}
+                        items={data.status}
+                        missing={!data.fields.status}
+                        empty={t("empty")}
+                      />
+                      <TopList
+                        title={t("list.methods")}
+                        items={data.methods}
+                        missing={!data.fields.method}
+                        empty={t("empty")}
+                      />
+                      <TopList
+                        title={t("list.actions")}
+                        items={data.actions}
+                        missing={!data.fields.action}
+                        empty={t("empty")}
+                      />
+                    </div>
+                    {data.approximate ? (
+                      <p className="text-muted-foreground text-xs">{t("trace.approximate")}</p>
+                    ) : null}
+
+                    <Card className="gap-3">
+                      <CardHeader>
+                        <CardTitle className="text-sm">{t("trace.events")}</CardTitle>
+                        <CardDescription className="text-xs">
+                          {data.events.length < data.total
+                            ? t("trace.shown", {
+                                shown: data.events.length.toLocaleString(),
+                                total: data.total.toLocaleString(),
+                              })
+                            : t("trace.allShown")}
+                        </CardDescription>
+                      </CardHeader>
+                      <CardContent>
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>{t("col.time")}</TableHead>
+                              <TableHead>{t("col.method")}</TableHead>
+                              <TableHead>{t("col.path")}</TableHead>
+                              <TableHead>{t("col.status")}</TableHead>
+                              <TableHead>{t("col.source")}</TableHead>
+                              <TableHead>{t("col.userAgent")}</TableHead>
+                              <TableHead>{t("col.action")}</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {data.events.map((event, i) => {
+                              const target = event.query ? `${event.path ?? ""}?${event.query}` : event.path;
+                              return (
+                                // Events have no id of their own; the position
+                                // in a fixed, time-sorted page is stable.
+                                // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                                <TableRow key={`${event.time}-${event.index}-${i}`}>
+                                  <TableCell className="whitespace-nowrap text-xs">{stampLabel(event.time)}</TableCell>
+                                  <TableCell className="font-mono text-xs">{event.method || "—"}</TableCell>
+                                  <TableCell className="max-w-96 truncate font-mono text-xs" title={target}>
+                                    {target || "—"}
+                                  </TableCell>
+                                  <TableCell className="font-mono text-xs">{event.status || "—"}</TableCell>
+                                  <TableCell className="font-mono text-xs">
+                                    {event.source_ip && event.source_ip !== query.source_ip ? (
+                                      <button
+                                        type="button"
+                                        className="underline decoration-dotted underline-offset-2 hover:text-foreground"
+                                        title={t("trace.listHint")}
+                                        onClick={() => pivot({ source_ip: event.source_ip })}
+                                      >
+                                        {event.source_ip}
+                                      </button>
+                                    ) : (
+                                      event.source_ip || "—"
+                                    )}
+                                  </TableCell>
+                                  <TableCell className="max-w-64 truncate text-xs" title={event.user_agent}>
+                                    {event.user_agent || "—"}
+                                  </TableCell>
+                                  <TableCell className="text-xs">{event.action || "—"}</TableCell>
+                                </TableRow>
+                              );
+                            })}
+                          </TableBody>
+                        </Table>
+                      </CardContent>
+                    </Card>
+                  </>
+                ) : null}
+
+                <p className="text-muted-foreground text-xs">
+                  {t("trace.scope", {
+                    start: stampLabel(data.start),
+                    end: stampLabel(data.end),
+                    streams: data.streams.join(", ") || "—",
+                  })}
+                </p>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </SheetContent>
+    </Sheet>
+  );
+}

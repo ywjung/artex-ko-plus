@@ -107,6 +107,7 @@ export default function NotifyPage() {
       taskIDsText: (f.task_ids ?? []).join(","),
       assetIDsText: (f.asset_ids ?? []).join(","),
       onStatusChange: f.on_status_change ?? false,
+      onSIEMAnomaly: f.on_siem_anomaly ?? false,
     });
     setOpen(true);
   }
@@ -164,6 +165,7 @@ export default function NotifyPage() {
       task_ids: parseIDs(form.taskIDsText),
       asset_ids: parseIDs(form.assetIDsText),
       on_status_change: form.onStatusChange,
+      on_siem_anomaly: form.onSIEMAnomaly,
     };
   }
 
@@ -575,6 +577,17 @@ export default function NotifyPage() {
                       aria-label={t("aria.statusChange")}
                     />
                     {t("filter.onStatusChange")}
+                  </div>
+                  <div className="grid gap-1">
+                    <div className="flex items-center gap-2 text-sm">
+                      <Switch
+                        checked={form.onSIEMAnomaly}
+                        onCheckedChange={(v) => setF({ onSIEMAnomaly: v })}
+                        aria-label={t("aria.siemAnomaly")}
+                      />
+                      {t("filter.onSIEMAnomaly")}
+                    </div>
+                    <p className="text-muted-foreground text-xs">{t("filter.siemAnomalyHint")}</p>
                   </div>
                 </div>
               </div>

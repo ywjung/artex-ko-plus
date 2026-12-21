@@ -22,6 +22,11 @@ type Filter struct {
 	VulnClassExclude []string `json:"vulnclass_exclude"`
 	// OnStatusChange 决定该渠道是否接收漏洞状态变更事件（仅 realtime 模式有意义）。
 	OnStatusChange bool `json:"on_status_change"`
+	// OnSIEMAnomaly opts the channel in to SIEM anomalies. Off by default, like
+	// status changes: a channel set up for vulnerabilities stays that way.
+	// Only MinSeverity applies to them; the task, asset and vulnerability class
+	// conditions describe findings and do not hold anomalies back.
+	OnSIEMAnomaly bool `json:"on_siem_anomaly"`
 }
 
 // ParseFilter 解析渠道过滤配置。
@@ -71,6 +76,9 @@ func (f Filter) Validate() error {
 // **永不返回 error**，理由同 ParseFilter：任何内部异常都按「命中」处理。
 // 判定顺序：事件类型 → 级别门槛 → 任务/资产范围 → 漏洞类型关键词。
 func Match(f Filter, s Snapshot) bool {
+	if s.Kind == EventSIEMAnomaly {
+		return f.OnSIEMAnomaly && AtLeast(s.Severity, f.MinSeverity)
+	}
 	// 状态变更事件只有显式开启的渠道才接收。默认关，因为绝大多数使用者
 	// 期望「推送」指的是「发现新漏洞」，而不是流水账式地跟进每个状态流转。
 	if s.Kind == EventFindingStatusChanged && !f.OnStatusChange {

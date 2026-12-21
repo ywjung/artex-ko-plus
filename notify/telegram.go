@@ -162,7 +162,7 @@ func telegramBatchLine(it Item, idx int) string {
 // telegramBatchTitle 渲染汇总消息的标题行。条数用的是**本条实际包含**的条数，
 // 而不是本批总数——否则读者会以为消息头写的数字就是全部。
 func telegramBatchTitle(m Message, items []Item, total int) string {
-	title := fmt.Sprintf("취약점 요약 · 총 %d건", total)
+	title := fmt.Sprintf("%s 요약 · 총 %d건", itemNoun(m.Items), total)
 	if extra := total - len(items); extra > 0 {
 		title += fmt.Sprintf(" (앞 %d건만 표시, 나머지 %d건은 다음 메시지에서 이어집니다)", len(items), extra)
 	}

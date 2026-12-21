@@ -25,6 +25,9 @@ const (
 const (
 	EventFindingCreated       = "finding_created"
 	EventFindingStatusChanged = "finding_status_changed"
+	// EventSIEMAnomaly is an unusual pattern the SIEM overview found in a log
+	// connection's audit requests. It names no finding (finding_id 0).
+	EventSIEMAnomaly = "siem_anomaly"
 )
 
 // InitKind 是 config 里为空的 kind 的兜底值。

@@ -52,10 +52,11 @@ func htmlBody(m Message, maxRunes int) string {
 // htmlBatchIntro 渲染汇总邮件开头：条数与级别分布。
 func htmlBatchIntro(m Message) string {
 	var b strings.Builder
+	noun := htmlEscape(itemNoun(m.Items))
 	if m.WindowMinutes > 0 {
-		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">최근 %d분간 신규 취약점 %d건</h2>`, m.WindowMinutes, len(m.Items))
+		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">최근 %d분간 신규 %s %d건</h2>`, m.WindowMinutes, noun, len(m.Items))
 	} else {
-		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">신규 취약점 %d건</h2>`, len(m.Items))
+		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">신규 %s %d건</h2>`, noun, len(m.Items))
 	}
 	counts := map[string]int{}
 	for _, it := range m.Items {

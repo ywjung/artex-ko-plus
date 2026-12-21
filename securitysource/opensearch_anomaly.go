@@ -72,8 +72,8 @@ func (a *OverviewAnomaly) mark(m requestMarks) {
 	a.Artex, a.Unverified = m.artex, m.unverified
 }
 
-// artexOnly is an anomaly that ARTEX's own diagnosis fully explains.
-func (a OverviewAnomaly) artexOnly() bool {
+// ARTEXOnly reports an anomaly that ARTEX's own diagnosis fully explains.
+func (a OverviewAnomaly) ARTEXOnly() bool {
 	return a.Artex > 0 && a.Artex >= a.Count
 }
 
@@ -323,7 +323,7 @@ func overviewAnomalies(logs *OverviewLogs, in *anomalyInput) []OverviewAnomaly {
 	// severity: it is still listed, but what nobody announced comes first.
 	slices.SortStableFunc(out, func(a, b OverviewAnomaly) int {
 		return cmp.Or(cmp.Compare(anomalyRank(a.Severity), anomalyRank(b.Severity)),
-			cmp.Compare(boolRank(a.artexOnly()), boolRank(b.artexOnly())),
+			cmp.Compare(boolRank(a.ARTEXOnly()), boolRank(b.ARTEXOnly())),
 			cmp.Compare(slices.Index(anomalyKinds, a.Kind), slices.Index(anomalyKinds, b.Kind)),
 			cmp.Compare(b.Count, a.Count), cmp.Compare(a.Subject, b.Subject))
 	})

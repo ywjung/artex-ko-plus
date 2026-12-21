@@ -140,6 +140,7 @@ export type ChannelForm = {
   taskIDsText: string;
   assetIDsText: string;
   onStatusChange: boolean;
+  onSIEMAnomaly: boolean;
 };
 
 export const emptyForm = (kind: string): ChannelForm => ({
@@ -155,6 +156,7 @@ export const emptyForm = (kind: string): ChannelForm => ({
   taskIDsText: "",
   assetIDsText: "",
   onStatusChange: false,
+  onSIEMAnomaly: false,
 });
 
 // parseKV 解析「每行 KEY=VALUE」的文本域。

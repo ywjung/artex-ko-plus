@@ -1490,6 +1490,16 @@ CREATE TABLE IF NOT EXISTS security_sources (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
+-- SIEM 이상 징후 알림의 중복 방지. 연결마다 같은 이상 징후(종류와 출발지·User-Agent, 급증은 구간)를
+-- 마지막으로 알린 시각과 그때의 심각도 순위다. 이 행과 notification_events 의 이벤트는 한 트랜잭션에서 함께 쓴다.
+CREATE TABLE IF NOT EXISTS siem_anomaly_notices (
+    source_id     BIGINT NOT NULL REFERENCES security_sources(id) ON DELETE CASCADE,
+    key           TEXT NOT NULL,
+    severity_rank SMALLINT NOT NULL DEFAULT 0,
+    notified_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (source_id, key)
+);
+
 -- Source/retest IDs deliberately have no FK: historical executions must survive
 -- source removal, conversation removal, and task archive compaction/restore.
 CREATE TABLE IF NOT EXISTS finding_defense_executions (

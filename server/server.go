@@ -352,6 +352,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		// 검증하므로, 이 환경 변수로 백그라운드 루프만 끌 수 있다(미설정이 기본).
 		if os.Getenv(notifyBackgroundDisabledEnv) == "" {
 			s.goTracked(func(c context.Context) { newNotifier(s).Run(c) })
+			// SIEM 이상 징후를 주기적으로 계산해 알림 대기열에 넣는다. 받기로 한 채널이 없으면
+			// OpenSearch 에 묻지 않는다(siem_anomaly_watch.go).
+			s.goTracked(func(c context.Context) { newSIEMAnomalyWatch(s).Run(c) })
 		} else {
 			// 핵심 기능(취약점 IM 알림 전송)을 끄는 분기라 시작 로그를 남긴다. 이 변수는
 			// 통합 테스트 전용이므로, 운영에서 켜져 있으면 실수나 환경 상속을 의심할 단서가 된다.

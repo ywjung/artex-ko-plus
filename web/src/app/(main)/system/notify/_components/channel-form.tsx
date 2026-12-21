@@ -153,6 +153,7 @@ export function FilterSummary({ filter }: { filter: NotificationFilter }) {
   if (filter.task_ids?.length) parts.push(t("summary.taskCount", { n: filter.task_ids.length }));
   if (filter.asset_ids?.length) parts.push(t("summary.assetCount", { n: filter.asset_ids.length }));
   if (filter.on_status_change) parts.push(t("summary.statusChange"));
+  if (filter.on_siem_anomaly) parts.push(t("summary.siemAnomaly"));
   if (parts.length === 0) {
     return <p className="text-muted-foreground text-sm">{t("summary.all")}</p>;
   }

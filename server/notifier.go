@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -445,6 +446,16 @@ func (n *Notifier) renderBatch(ctx context.Context, deliveries []*db.Notificatio
 
 // itemFor 把事件快照渲染成待推送条目，顺带解析资产名与详情回链。
 func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL string) (notify.Item, error) {
+	if snap.Kind == notify.EventSIEMAnomaly {
+		// A SIEM anomaly names no finding or asset; it links to the screen
+		// that shows it (see siem_anomaly_watch.go).
+		item := notify.Item{Kind: snap.Kind, Name: snap.Name, VulnClass: snap.VulnClass,
+			Severity: snap.Severity, Summary: snap.Summary}
+		if baseURL != "" && strings.HasPrefix(snap.Link, "/") {
+			item.DetailURL = baseURL + snap.Link
+		}
+		return item, nil
+	}
 	assets, err := n.pg.NotificationAssetNames(ctx, snap.AssetIDs)
 	if err != nil {
 		// 资产名解析失败不该阻止推送：读不到名字比收不到通知轻得多，
@@ -452,6 +463,7 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 		log.Printf("[notify] 자산 이름 해석 실패 finding=%d: %v", snap.FindingID, err)
 	}
 	item := notify.Item{
+		Kind:       snap.Kind,
 		FindingID:  snap.FindingID,
 		Name:       snap.Name,
 		VulnClass:  snap.VulnClass,

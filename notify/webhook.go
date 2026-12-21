@@ -66,6 +66,9 @@ type webhookTemplateData struct {
 }
 
 type webhookItem struct {
+	// Kind is the event kind (finding_created, finding_status_changed or
+	// siem_anomaly), so one template can tell vulnerabilities and anomalies apart.
+	Kind          string
 	FindingID     int64
 	Name          string
 	VulnClass     string
@@ -204,6 +207,7 @@ func newWebhookTemplateData(m Message) webhookTemplateData {
 	}
 	for _, it := range m.Items {
 		wi := webhookItem{
+			Kind:          it.Kind,
 			FindingID:     it.FindingID,
 			Name:          it.Name,
 			VulnClass:     it.VulnClass,

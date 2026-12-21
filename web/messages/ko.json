@@ -4443,6 +4443,7 @@
       "offensive": "Offensive",
       "offensive-overview": "진단 현황",
       "defensive": "Defensive",
+      "defensive-siem": "SIEM 개요",
       "defensive-hunting": "자율헌팅",
       "security-sources": "로그 연결",
       "closed-loop": "Closed-loop",
@@ -5317,6 +5318,131 @@
         "budget_exhausted": "한도 도달",
         "model_error": "모델 오류"
       }
+    }
+  },
+  "siem": {
+    "title": "SIEM 개요",
+    "description": "OpenSearch 로그 연결의 감사 로그와 탐지 결과를 기간별로 모아 봅니다. 조회만 하고 OpenSearch에는 아무것도 쓰지 않습니다.",
+    "source": "로그 연결",
+    "index": "인덱스",
+    "allIndexes": "전체 인덱스",
+    "range": "기간",
+    "ranges": {
+      "1h": "1시간",
+      "24h": "24시간",
+      "7d": "7일",
+      "30d": "30일"
+    },
+    "intervals": {
+      "1m": "1분",
+      "30m": "30분",
+      "3h": "3시간",
+      "12h": "12시간"
+    },
+    "refresh": "새로고침",
+    "loadedAt": "{time} 기준",
+    "noSource": {
+      "title": "볼 수 있는 OpenSearch 연결이 없습니다",
+      "description": "로그 연결에서 OpenSearch 연결을 등록하면 여기서 감사 로그와 탐지 결과를 볼 수 있습니다.",
+      "disabled": "OpenSearch 연결 {n}개가 꺼져 있거나 인증 정보가 없습니다. 로그 연결에서 확인해 주세요.",
+      "action": "로그 연결로 이동"
+    },
+    "approximate": "여러 인덱스를 따로 집계해 합쳤습니다. 상위 목록과 출발지·진단 실행 수는 근사치입니다.",
+    "noAudit": "감사 로그 스트림이 없습니다",
+    "noDetections": "탐지 로그 유형을 지정한 경보 스트림이 없거나 탐지 결과를 읽지 못했습니다",
+    "fieldMissing": "인덱스에 집계할 수 있는 필드가 없어 비워 두었습니다",
+    "empty": "이 기간에 기록이 없습니다",
+    "kpi": {
+      "requests": "요청",
+      "sources": "출발지 IP",
+      "errors": "오류 응답",
+      "errorsHint": "4xx {client} · 5xx {server}",
+      "auth": "인증 실패",
+      "authHint": "401·403 응답",
+      "detections": "탐지 결과",
+      "alertDocs": "경보 문서 {n}건",
+      "runs": "ARTEX 진단 실행",
+      "runsHint": "검증 ID가 기록된 실행"
+    },
+    "chart": {
+      "requestsTitle": "요청 추이",
+      "detectionsTitle": "탐지 추이",
+      "detectionsHint": "탐지 규칙에 걸린 요청이 일어난 시각 기준",
+      "interval": "막대 하나 {interval}",
+      "ok": "정상·기타",
+      "client": "4xx",
+      "server": "5xx",
+      "detections": "탐지 결과"
+    },
+    "detection": {
+      "rules": "탐지 규칙별",
+      "tactics": "MITRE ATT&CK 전술",
+      "sources": "탐지된 출발지",
+      "none": "이 기간에 탐지 결과가 없습니다"
+    },
+    "list": {
+      "status": "상태 코드",
+      "methods": "메서드",
+      "actions": "조치",
+      "authSources": "인증 실패 출발지",
+      "paths": "경로 상위",
+      "sources": "출발지 IP 상위",
+      "userAgents": "User-Agent 상위"
+    },
+    "runs": {
+      "title": "ARTEX 진단 실행",
+      "description": "검증 ID(artex_verification_id 등)로 묶은 최근 실행",
+      "none": "이 기간에 검증 ID가 기록된 요청이 없습니다",
+      "id": "검증 ID",
+      "events": "요청",
+      "actions": "조치",
+      "first": "처음",
+      "last": "마지막"
+    },
+    "recentDetections": "최근 탐지 결과",
+    "recentEvents": "최근 이벤트",
+    "col": {
+      "time": "시각",
+      "level": "수준",
+      "rule": "규칙",
+      "source": "출발지",
+      "path": "경로",
+      "method": "메서드",
+      "status": "상태",
+      "userAgent": "User-Agent",
+      "action": "조치"
+    },
+    "level": {
+      "critical": "치명",
+      "high": "높음",
+      "medium": "중간",
+      "low": "낮음",
+      "informational": "정보",
+      "unknown": "알 수 없음"
+    },
+    "tactic": {
+      "reconnaissance": "정찰",
+      "resource_development": "자원 개발",
+      "initial_access": "초기 침투",
+      "execution": "실행",
+      "persistence": "지속성",
+      "privilege_escalation": "권한 상승",
+      "defense_evasion": "방어 회피",
+      "credential_access": "자격 증명 접근",
+      "discovery": "탐색",
+      "lateral_movement": "내부 이동",
+      "collection": "수집",
+      "command_and_control": "명령·제어",
+      "exfiltration": "유출",
+      "impact": "영향"
+    },
+    "scope": {
+      "toggle": "조회 범위와 필드 보기",
+      "window": "기간 {start} ~ {end}",
+      "audit": "감사 로그: {streams}",
+      "alerts": "경보 문서: {streams}",
+      "findings": "탐지 결과: {streams}",
+      "fields": "필드: {fields}"
     }
   },
   "remoteAccessPage": {

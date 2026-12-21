@@ -221,6 +221,7 @@ export const SCREEN_HELP: ReadonlyArray<readonly [route: string, heading: string
   ["/function/findings", "취약점"],
   ["/function/findings/detail", "취약점 상세"],
   ["/function/traffic", "트래픽"],
+  ["/defensive/siem", "SIEM 개요"],
   ["/defensive/hunting", "자율헌팅"],
   ["/function/purple/sources", "로그 연결"],
   ["/closed-loop", "개선·성능 평가"],

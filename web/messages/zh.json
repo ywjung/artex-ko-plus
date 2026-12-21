@@ -4443,6 +4443,7 @@
       "offensive": "Offensive",
       "offensive-overview": "诊断概览",
       "defensive": "Defensive",
+      "defensive-siem": "SIEM 概览",
       "defensive-hunting": "自主威胁狩猎",
       "security-sources": "日志连接",
       "closed-loop": "Closed-loop",
@@ -5317,6 +5318,131 @@
         "budget_exhausted": "达到上限",
         "model_error": "模型错误"
       }
+    }
+  },
+  "siem": {
+    "title": "SIEM 概览",
+    "description": "按时间段汇总 OpenSearch 日志连接中的审计日志与检测结果。仅查询，不向 OpenSearch 写入任何内容。",
+    "source": "日志连接",
+    "index": "索引",
+    "allIndexes": "全部索引",
+    "range": "时间段",
+    "ranges": {
+      "1h": "1小时",
+      "24h": "24小时",
+      "7d": "7天",
+      "30d": "30天"
+    },
+    "intervals": {
+      "1m": "1分钟",
+      "30m": "30分钟",
+      "3h": "3小时",
+      "12h": "12小时"
+    },
+    "refresh": "刷新",
+    "loadedAt": "{time} 更新",
+    "noSource": {
+      "title": "没有可查看的 OpenSearch 连接",
+      "description": "在日志连接中登记 OpenSearch 连接后，即可在此查看审计日志与检测结果。",
+      "disabled": "有 {n} 个 OpenSearch 连接已停用或未保存认证信息。请在日志连接中检查。",
+      "action": "前往日志连接"
+    },
+    "approximate": "多个索引分别汇总后合并，排行与来源、诊断执行数量为近似值。",
+    "noAudit": "没有审计日志流",
+    "noDetections": "没有指定检测日志类型的告警流，或无法读取检测结果",
+    "fieldMissing": "索引中没有可聚合的字段，因此留空",
+    "empty": "该时间段没有记录",
+    "kpi": {
+      "requests": "请求",
+      "sources": "来源 IP",
+      "errors": "错误响应",
+      "errorsHint": "4xx {client} · 5xx {server}",
+      "auth": "认证失败",
+      "authHint": "401·403 响应",
+      "detections": "检测结果",
+      "alertDocs": "告警文档 {n} 条",
+      "runs": "ARTEX 诊断执行",
+      "runsHint": "记录了验证 ID 的执行"
+    },
+    "chart": {
+      "requestsTitle": "请求趋势",
+      "detectionsTitle": "检测趋势",
+      "detectionsHint": "按命中检测规则的请求发生时间",
+      "interval": "每根柱 {interval}",
+      "ok": "正常·其他",
+      "client": "4xx",
+      "server": "5xx",
+      "detections": "检测结果"
+    },
+    "detection": {
+      "rules": "按检测规则",
+      "tactics": "MITRE ATT&CK 战术",
+      "sources": "被检测的来源",
+      "none": "该时间段没有检测结果"
+    },
+    "list": {
+      "status": "状态码",
+      "methods": "方法",
+      "actions": "处置",
+      "authSources": "认证失败来源",
+      "paths": "热门路径",
+      "sources": "热门来源 IP",
+      "userAgents": "热门 User-Agent"
+    },
+    "runs": {
+      "title": "ARTEX 诊断执行",
+      "description": "按验证 ID（如 artex_verification_id）归组的最近执行",
+      "none": "该时间段没有记录验证 ID 的请求",
+      "id": "验证 ID",
+      "events": "请求",
+      "actions": "处置",
+      "first": "首次",
+      "last": "最近"
+    },
+    "recentDetections": "最近检测结果",
+    "recentEvents": "最近事件",
+    "col": {
+      "time": "时间",
+      "level": "级别",
+      "rule": "规则",
+      "source": "来源",
+      "path": "路径",
+      "method": "方法",
+      "status": "状态",
+      "userAgent": "User-Agent",
+      "action": "处置"
+    },
+    "level": {
+      "critical": "严重",
+      "high": "高",
+      "medium": "中",
+      "low": "低",
+      "informational": "信息",
+      "unknown": "未知"
+    },
+    "tactic": {
+      "reconnaissance": "侦察",
+      "resource_development": "资源开发",
+      "initial_access": "初始访问",
+      "execution": "执行",
+      "persistence": "持久化",
+      "privilege_escalation": "权限提升",
+      "defense_evasion": "防御规避",
+      "credential_access": "凭据访问",
+      "discovery": "发现",
+      "lateral_movement": "横向移动",
+      "collection": "收集",
+      "command_and_control": "命令与控制",
+      "exfiltration": "数据渗出",
+      "impact": "影响"
+    },
+    "scope": {
+      "toggle": "查看查询范围与字段",
+      "window": "时间段 {start} ~ {end}",
+      "audit": "审计日志：{streams}",
+      "alerts": "告警文档：{streams}",
+      "findings": "检测结果：{streams}",
+      "fields": "字段：{fields}"
     }
   },
   "remoteAccessPage": {

@@ -24,6 +24,7 @@ func (s *Server) registerSecuritySources(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/purple/sources/{sourceID}/test", s.testSecuritySource)
 	mux.HandleFunc("GET /api/purple/sources/{sourceID}/indexes", s.listSecuritySourceIndexes)
 	mux.HandleFunc("POST /api/purple/sources/{sourceID}/streams/{streamIndex}/test", s.testSecuritySourceStream)
+	mux.HandleFunc("GET /api/purple/sources/{sourceID}/overview", s.securitySourceOverview)
 }
 func (s *Server) sourceCipher() (cipher.AEAD, error) {
 	if len(s.jwtKey) == 0 {

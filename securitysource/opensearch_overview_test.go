@@ -1,0 +1,300 @@
+package securitysource
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+var overviewNow = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+func overviewCaps(fields map[string]string) []byte {
+	out := map[string]any{}
+	for name, kind := range fields {
+		out[name] = map[string]any{kind: map[string]any{"type": kind, "searchable": true, "aggregatable": kind != "text"}}
+	}
+	b, _ := json.Marshal(map[string]any{"indices": []string{"x"}, "fields": out})
+	return b
+}
+
+func overviewSearch(total int, aggs map[string]any, hits ...map[string]any) []byte {
+	var resp map[string]any
+	_ = json.Unmarshal(osResponse(total, hits...), &resp)
+	resp["aggregations"] = aggs
+	b, _ := json.Marshal(resp)
+	return b
+}
+
+func testBuckets(pairs ...any) map[string]any {
+	buckets := []map[string]any{}
+	for i := 0; i < len(pairs); i += 2 {
+		buckets = append(buckets, map[string]any{"key": pairs[i], "doc_count": pairs[i+1]})
+	}
+	return map[string]any{"buckets": buckets}
+}
+
+func overviewFindingDoc(index, id string, at time.Time, sourceIP, path string) map[string]any {
+	source, _ := json.Marshal(map[string]any{"id": id, "@timestamp": at.Format(time.RFC3339Nano), "path": path, "status": 200,
+		"source_ip": sourceIP, "artex_verification_id": "run-1"})
+	return map[string]any{"index": index, "id": id, "found": true, "document": string(source)}
+}
+
+func overviewFinding(id string, at time.Time, rule string, tags []string, docs ...map[string]any) map[string]any {
+	return map[string]any{"id": id, "detectorId": "d1", "timestamp": at.UnixMilli(),
+		"queries": []map[string]any{{"id": "rule-" + rule, "name": rule, "tags": tags}}, "document_list": docs}
+}
+
+func jsonAt(body map[string]any, keys ...string) any {
+	var v any = body
+	for _, k := range keys {
+		m, _ := v.(map[string]any)
+		v = m[k]
+	}
+	return v
+}
+
+func TestOpenSearchOverview(t *testing.T) {
+	start := overviewNow.Add(-24 * time.Hour)
+	at := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	var searched []string
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/logs-web-*/_field_caps":
+			fields := r.URL.Query().Get("fields")
+			if !strings.Contains(fields, "source_ip") || !strings.Contains(fields, "path.keyword") || !strings.Contains(fields, "@timestamp") {
+				t.Errorf("field_caps fields = %s", fields)
+			}
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "text", "path.keyword": "keyword",
+				"method": "keyword", "status": "integer", "source_ip": "ip", "action": "keyword", "artex_verification_id": "keyword"}))
+		case r.URL.Path == "/logs-web-*/_search":
+			searched = append(searched, "logs")
+			body := decodeSearchBody(t, r)
+			raw, _ := json.Marshal(body)
+			if got := jsonAt(body, "aggs", "timeline", "date_histogram", "time_zone"); got != "+09:00" {
+				t.Errorf("time_zone = %v", got)
+			}
+			if got := jsonAt(body, "aggs", "timeline", "date_histogram", "fixed_interval"); got != "1800s" {
+				t.Errorf("fixed_interval = %v", got)
+			}
+			if got := jsonAt(body, "aggs", "paths", "terms", "field"); got != "path.keyword" {
+				t.Errorf("path aggregation field = %v", got)
+			}
+			if jsonAt(body, "aggs", "user_agents") != nil || jsonAt(body, "aggs", "classes") == nil {
+				t.Errorf("aggregations do not follow the field caps: %s", raw)
+			}
+			if src, _ := body["_source"].([]any); !slices.Contains(src, any("path")) || slices.Contains(src, any("path.keyword")) {
+				t.Errorf("_source = %v", body["_source"])
+			}
+			filter, _ := jsonAt(body, "query", "bool", "filter").([]any)
+			if len(filter) != 1 || !strings.Contains(string(raw), start.Format("2006-01-02T15:04:05")) {
+				t.Errorf("an audit stream without a dataset is bounded only by time: %v", filter)
+			}
+			hit := osHit("logs-web-2026.12.20", "e1", at.Add(5*time.Minute),
+				`{"@timestamp":"2026-12-20T03:05:00Z","path":"/rest/user/login","method":"POST","status":401,"source_ip":"10.0.0.7","action":"allowed","artex_verification_id":"run-1"}`)
+			_, _ = w.Write(overviewSearch(42, map[string]any{
+				"timeline": map[string]any{"buckets": []map[string]any{
+					{"key": at.UnixMilli(), "doc_count": 30, "classes": testBuckets("client", 4, "server", 1)},
+					// A key rounded differently still lands in its bucket.
+					{"key": at.Add(10 * time.Minute).UnixMilli(), "doc_count": 2},
+					{"key": start.Add(-time.Hour).UnixMilli(), "doc_count": 10},
+				}},
+				"classes":      testBuckets("client", 6, "server", 2),
+				"status":       testBuckets(200, 30, 401, 5, 500, 2),
+				"auth":         map[string]any{"doc_count": 5, "sources": testBuckets("10.0.0.7", 5)},
+				"methods":      testBuckets("GET", 37, "POST", 5),
+				"paths":        testBuckets("/", 20, "/rest/user/login", 5),
+				"sources":      testBuckets("10.0.0.7", 40, "10.0.0.8", 2),
+				"source_count": map[string]any{"value": 2},
+				"actions":      testBuckets("allowed", 40, "blocked", 2),
+				"run_count":    map[string]any{"value": 2},
+				"runs": map[string]any{"buckets": []map[string]any{
+					{"key": "run-2", "doc_count": 3, "first": map[string]any{"value": float64(at.Add(time.Hour).UnixMilli())},
+						"last": map[string]any{"value": float64(at.Add(2 * time.Hour).UnixMilli())}, "actions": testBuckets("blocked", 2, "allowed", 1)},
+					{"key": "run-1", "doc_count": 7, "first": map[string]any{"value": float64(at.UnixMilli())},
+						"last": map[string]any{"value": float64(at.Add(time.Minute).UnixMilli())}, "actions": testBuckets("allowed", 7)},
+				}},
+			}, hit))
+		case r.URL.Path == "/waf-alerts/_search":
+			searched = append(searched, "alerts")
+			body := decodeSearchBody(t, r)
+			raw, _ := json.Marshal(body)
+			if !strings.Contains(string(raw), `"event.dataset":["waf.alert"]`) || body["size"] != float64(0) {
+				t.Errorf("alert search = %s", raw)
+			}
+			_, _ = w.Write(overviewSearch(3, map[string]any{"timeline": testBuckets(at.UnixMilli(), 3)}))
+		case r.URL.Path == "/_plugins/_security_analytics/findings/_search":
+			searched = append(searched, "findings")
+			q := r.URL.Query()
+			if q.Get("detectorType") != "artex_web" || q.Get("startTime") != fmt.Sprint(start.UnixMilli()) ||
+				q.Get("endTime") != fmt.Sprint(overviewNow.Add(15*time.Minute).UnixMilli()) {
+				t.Errorf("findings query = %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write(osFindings(
+				overviewFinding("f1", at.Add(time.Minute), "SQL injection", []string{"high", "attack.initial_access", "attack.t1190"},
+					overviewFindingDoc("logs-web-2026.12.20", "a1", at, "10.0.0.7", "/rest/products/search"),
+					overviewFindingDoc("logs-web-2026.12.20", "a2", at.Add(time.Minute), "10.0.0.7", "/rest/products/search")),
+				overviewFinding("f2", at.Add(time.Minute), "Scanner", []string{"low", "attack.reconnaissance", "attack.t1595.002"},
+					overviewFindingDoc("logs-web-2026.12.20", "a3", at, "10.0.0.8", "/")),
+				// Another detector's index, and a document from before the window.
+				overviewFinding("f3", at, "Other", []string{"high"}, overviewFindingDoc("waf-2026.12.20", "b1", at, "10.0.0.9", "/")),
+				overviewFinding("f4", start.Add(time.Minute), "Scanner", []string{"low"},
+					overviewFindingDoc("logs-web-2026.12.19", "a0", start.Add(-time.Minute), "10.0.0.8", "/")),
+			))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected", http.StatusNotFound)
+		}
+	})
+	c.Streams = []LogStream{
+		{Index: "logs-web-*", Kind: "audit"},
+		{Index: "waf-alerts", Sourcetype: "waf.alert", Kind: "alert"},
+		{Index: "logs-web-*", Kind: "alert", Findings: "artex_web"},
+	}
+	got, err := OpenSearchOverview(t.Context(), c, auth, OverviewRequest{OffsetMinutes: 540, Now: overviewNow.Add(400 * time.Millisecond)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(searched, []string{"logs", "alerts", "findings"}) {
+		t.Fatalf("requests = %v", searched)
+	}
+	if got.Range != "24h" || !got.Start.Equal(start) || !got.End.Equal(overviewNow) || got.Approximate || len(got.Warnings) != 0 {
+		t.Fatalf("overview header = %+v", got)
+	}
+	if !slices.Equal(got.Indexes, []string{"logs-web-*", "waf-alerts"}) {
+		t.Fatalf("indexes = %v", got.Indexes)
+	}
+	want := OverviewFields{Timestamp: "@timestamp", Dataset: "event.dataset", Path: "path.keyword", Method: "method", Status: "status",
+		SourceIP: "source_ip", Action: "action", Run: "artex_verification_id"}
+	if got.Fields != want {
+		t.Fatalf("fields = %+v", got.Fields)
+	}
+	logs := got.Logs
+	if logs.Total != 42 || *logs.ClientErrors != 6 || *logs.ServerErrors != 2 || *logs.AuthFailures != 5 || *logs.Sources != 2 || *logs.Runs != 2 {
+		t.Fatalf("log counts = %+v", logs)
+	}
+	if len(logs.Timeline) != 48 || !logs.Timeline[0].Time.Equal(start) {
+		t.Fatalf("timeline has %d buckets from %v", len(logs.Timeline), logs.Timeline[0].Time)
+	}
+	slot := logs.Timeline[int(at.Sub(start)/(30*time.Minute))]
+	if slot.Total != 32 || slot.ClientErrors != 4 || slot.ServerErrors != 1 || logs.Timeline[0].Total != 10 {
+		t.Fatalf("timeline slot = %+v, first = %+v", slot, logs.Timeline[0])
+	}
+	if logs.Status[0] != (OverviewTerm{"200", 30}) || logs.Paths[1].Key != "/rest/user/login" || logs.AuthSources[0] != (OverviewTerm{"10.0.0.7", 5}) {
+		t.Fatalf("top lists = %+v %+v %+v", logs.Status, logs.Paths, logs.AuthSources)
+	}
+	if len(logs.RunList) != 2 || logs.RunList[0].ID != "run-2" || logs.RunList[0].Actions[0] != (OverviewTerm{"blocked", 2}) || !logs.RunList[1].First.Equal(at) {
+		t.Fatalf("runs = %+v", logs.RunList)
+	}
+	if len(logs.Recent) != 1 || logs.Recent[0] != (OverviewEvent{Time: at.Add(5 * time.Minute), Index: "logs-web-2026.12.20", Method: "POST",
+		Path: "/rest/user/login", Status: "401", SourceIP: "10.0.0.7", Action: "allowed", Run: "run-1"}) {
+		t.Fatalf("recent = %+v", logs.Recent)
+	}
+	if got.Alerts.Total != 3 || !slices.Equal(got.Alerts.Streams, []string{"waf-alerts · waf.alert"}) {
+		t.Fatalf("alerts = %+v", got.Alerts)
+	}
+	d := got.Detections
+	if d.Total != 3 || d.Truncated || d.Missing != 0 {
+		t.Fatalf("detections = %+v", d)
+	}
+	if d.Rules[0] != (OverviewRule{"SQL injection", "high", 2}) || d.Rules[1] != (OverviewRule{"Scanner", "low", 1}) || len(d.Rules) != 2 {
+		t.Fatalf("rules = %+v", d.Rules)
+	}
+	if !slices.Equal(d.Tactics, []OverviewTerm{{"initial_access", 2}, {"reconnaissance", 1}}) ||
+		!slices.Equal(d.Techniques, []OverviewTerm{{"T1190", 2}, {"T1595.002", 1}}) ||
+		!slices.Equal(d.Levels, []OverviewTerm{{"high", 2}, {"low", 1}}) || !slices.Equal(d.Sources, []OverviewTerm{{"10.0.0.7", 2}, {"10.0.0.8", 1}}) {
+		t.Fatalf("detection breakdown = %+v %+v %+v %+v", d.Tactics, d.Techniques, d.Levels, d.Sources)
+	}
+	if fslot := d.Timeline[int(at.Sub(start)/(30*time.Minute))]; fslot.Total != 3 || fslot.Levels["high"] != 2 {
+		t.Fatalf("detection timeline slot = %+v", fslot)
+	}
+	if !d.Recent[0].Time.Equal(at.Add(time.Minute)) || d.Recent[0].Path != "/rest/products/search" || d.Recent[0].Run != "run-1" {
+		t.Fatalf("recent findings = %+v", d.Recent)
+	}
+}
+
+func TestOpenSearchOverviewPartial(t *testing.T) {
+	// Two audit indexes are merged (approximately); a missing Security
+	// Analytics plugin only empties the detection part.
+	var bodies []string
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_field_caps"):
+			if r.URL.Path == "/old-web/_field_caps" {
+				_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "url.path": "keyword", "status": "keyword"}))
+				return
+			}
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "source.ip": "ip"}))
+		case strings.HasSuffix(r.URL.Path, "/_search") && !strings.HasPrefix(r.URL.Path, "/_plugins"):
+			raw, _ := json.Marshal(decodeSearchBody(t, r))
+			bodies = append(bodies, string(raw))
+			if r.URL.Path == "/old-web/_search" {
+				_, _ = w.Write(overviewSearch(5, map[string]any{"paths": testBuckets("/a", 3, "/b", 2),
+					"status": testBuckets("404", 5), "auth": map[string]any{"doc_count": 0}}))
+				return
+			}
+			_, _ = w.Write(overviewSearch(7, map[string]any{"paths": testBuckets("/a", 4, "/c", 3),
+				"sources": testBuckets("10.1.1.1", 7), "source_count": map[string]any{"value": 1}}))
+		default:
+			http.Error(w, `{"error":{"type":"invalid_index_name_exception","reason":"no such index [_plugins]"},"status":400}`, http.StatusBadRequest)
+		}
+	})
+	c.Streams = []LogStream{
+		{Index: "web", Sourcetype: "web.audit", Kind: "audit"},
+		{Index: "old-web", Kind: "audit"},
+		{Index: "web", Kind: "alert", Findings: "artex_web"},
+	}
+	got, err := OpenSearchOverview(t.Context(), c, auth, OverviewRequest{Range: "1h", Now: overviewNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Approximate || got.Detections != nil || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "Security Analytics") {
+		t.Fatalf("partial overview = approximate %v, detections %+v, warnings %v", got.Approximate, got.Detections, got.Warnings)
+	}
+	if !strings.Contains(bodies[0], `"event.dataset":["web.audit"]`) || strings.Contains(bodies[1], "event.dataset") {
+		t.Fatalf("dataset filters = %v", bodies)
+	}
+	if strings.Contains(bodies[0], `"classes"`) || strings.Contains(bodies[1], `"classes"`) || !strings.Contains(bodies[1], `"auth"`) {
+		t.Fatalf("status classes need an integer field; auth failures do not: %v", bodies)
+	}
+	logs := got.Logs
+	if logs.Total != 12 || !slices.Equal(logs.Paths, []OverviewTerm{{"/a", 7}, {"/c", 3}, {"/b", 2}}) || *logs.Sources != 1 ||
+		logs.ClientErrors != nil || logs.Runs != nil || *logs.AuthFailures != 0 || len(logs.Timeline) != 60 {
+		t.Fatalf("merged logs = %+v", logs)
+	}
+	if got.Fields.Path != "path" || got.Fields.SourceIP != "source.ip" || got.Fields.Status != "status" || got.Fields.Run != "" {
+		t.Fatalf("fields = %+v", got.Fields)
+	}
+
+	// Only the streams saved with one index.
+	bodies = nil
+	got, err = OpenSearchOverview(t.Context(), c, auth, OverviewRequest{Range: "7d", Index: "old-web", Now: overviewNow})
+	if err != nil || got.Approximate || got.Detections != nil || got.Logs.Total != 5 || len(bodies) != 1 || len(got.Logs.Timeline) != 56 {
+		t.Fatalf("index filter: %v %+v %d", err, got, len(bodies))
+	}
+}
+
+func TestOpenSearchOverviewInvalid(t *testing.T) {
+	c := Config{Type: TypeOpenSearch, BaseURL: "https://search.example.test:9200", Streams: []LogStream{{Index: "web", Kind: "audit"}}}
+	for name, tc := range map[string]struct {
+		c   Config
+		req OverviewRequest
+	}{
+		"splunk":        {Config{BaseURL: "https://splunk.example.test:8089"}, OverviewRequest{}},
+		"range":         {c, OverviewRequest{Range: "90d"}},
+		"offset":        {c, OverviewRequest{OffsetMinutes: 15 * 60}},
+		"unsaved index": {c, OverviewRequest{Index: "other"}},
+		"bad config":    {Config{Type: TypeOpenSearch, BaseURL: "https://search.example.test:9200", Streams: []LogStream{{Index: "a,b", Kind: "audit"}}}, OverviewRequest{}},
+	} {
+		if _, err := OpenSearchOverview(t.Context(), tc.c, Credentials{}, tc.req); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if zone := overviewZone(-210 * time.Minute); zone != "-03:30" {
+		t.Errorf("zone = %s", zone)
+	}
+}

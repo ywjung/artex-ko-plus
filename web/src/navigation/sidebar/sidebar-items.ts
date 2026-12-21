@@ -5,6 +5,7 @@ import {
   Bot,
   Brain,
   Bug,
+  ChartBarStacked,
   ClipboardList,
   FolderOpen,
   FolderSync,
@@ -90,6 +91,7 @@ export const sidebarItems: NavGroup[] = [
         title: "Defensive",
         icon: ShieldAlert,
         subItems: [
+          { id: "defensive-siem", title: "SIEM overview", url: "/defensive/siem", icon: ChartBarStacked },
           { id: "defensive-hunting", title: "Autonomous hunting", url: "/defensive/hunting", icon: Radar },
           { id: "security-sources", title: "Log connections", url: "/function/purple/sources", icon: Plug },
         ],

@@ -182,6 +182,8 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 - **지역·출처** 구역은 공개 IP와 위치(`geo.*`)를 넣은 샘플 데이터로만 채워집니다. 실제 실습 트래픽은 Docker 내부 주소에서 오므로 위치가 없습니다.
 - 대시보드는 시작 스크립트를 실행할 때마다 덮어씁니다. 화면에서 고친 내용을 남기려면 다른 이름으로 저장하세요.
 
+ARTEX에서도 **Defensive → SIEM 개요**로 같은 연결의 요약·추이·상위 목록·탐지 결과·진단 실행·최근 이벤트를 볼 수 있습니다. Dashboards 로그인이 필요 없고 원격 접속 기기에서도 보입니다. 규칙 조건 일치·지역·출처 패널은 Dashboards에만 있습니다. 자세한 내용은 [앱 안의 SIEM 개요](OPENSEARCH_SIEM_GUIDE_KO.md#앱-안의-siem-개요)를 보세요.
+
 **Discover**에서 인덱스 패턴 `practice-juice-shop-*`(감사 프록시 실제 로그) 또는 `practice-sample-web`(샘플)을 고릅니다. 예를 들어 `event.dataset:juice_shop.alert`로 경보만, `path:/ftp*`로 `/ftp` 요청만 볼 수 있습니다. 실습에서는 테넌트 선택 없이 바로 쓰도록 멀티 테넌시를 껐습니다.
 
 ## 정지·초기화

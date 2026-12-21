@@ -1,0 +1,885 @@
+package securitysource
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The in-app SIEM overview: a fixed set of read-only aggregations over the
+// streams an OpenSearch connection already has saved, for the Defensive
+// dashboard. Field names are discovered with _field_caps, so a cluster that
+// lacks a field (or keeps it only as analyzed text) leaves that one panel empty
+// instead of failing the whole view. The request carries no query text from
+// the user: only a preset range, an offset and one of the saved index names.
+// Nothing is ever written to the cluster.
+
+const (
+	overviewTopN      = 10
+	overviewRecent    = 20
+	overviewRuns      = 10
+	overviewMaxOffset = 14 * 60
+	// Raw findings pages read for one overview, across log types.
+	overviewFindingsBudget = 4 * maxResponseBytes
+)
+
+type overviewSpan struct {
+	span, interval time.Duration
+	fixed          string
+}
+
+var overviewRanges = map[string]overviewSpan{
+	"1h":  {time.Hour, time.Minute, "1m"},
+	"24h": {24 * time.Hour, 30 * time.Minute, "30m"},
+	"7d":  {7 * 24 * time.Hour, 3 * time.Hour, "3h"},
+	"30d": {30 * 24 * time.Hour, 12 * time.Hour, "12h"},
+}
+
+// Conventional names first (what the ARTEX audit logger and the practice lab
+// write), then the Elastic Common Schema names many shippers use.
+var overviewFieldCandidates = struct{ path, method, status, sourceIP, userAgent []string }{
+	path:      []string{"path", "url.path", "url.original"},
+	method:    []string{"method", "http.request.method"},
+	status:    []string{"status", "http.response.status_code"},
+	sourceIP:  []string{"source_ip", "source.ip", "client.ip"},
+	userAgent: []string{"user_agent", "user_agent.original"},
+}
+
+var overviewNumericTypes = map[string]bool{"long": true, "integer": true, "short": true, "byte": true, "unsigned_long": true}
+
+// MITRE ATT&CK enterprise tactics as Sigma tags them (attack.<name>).
+var overviewTactics = []string{"reconnaissance", "resource_development", "initial_access", "execution", "persistence",
+	"privilege_escalation", "defense_evasion", "credential_access", "discovery", "lateral_movement", "collection",
+	"command_and_control", "exfiltration", "impact"}
+
+var overviewTechnique = regexp.MustCompile(`^attack\.(t\d{4}(?:\.\d{3})?)$`)
+
+// OverviewRequest selects what the overview covers.
+type OverviewRequest struct {
+	Range string // 1h, 24h, 7d or 30d; empty means 24h
+	Index string // only the streams saved with this index; empty means all
+	// The viewer's UTC offset in minutes east (540 for KST), so timeline
+	// buckets start on the viewer's own hour and day boundaries.
+	OffsetMinutes int
+	Now           time.Time // zero means the current time
+}
+
+type OverviewTerm struct {
+	Key   string `json:"key"`
+	Count int    `json:"count"`
+}
+
+type OverviewBucket struct {
+	Time         time.Time      `json:"time"`
+	Total        int            `json:"total"`
+	ClientErrors int            `json:"client_errors,omitempty"`
+	ServerErrors int            `json:"server_errors,omitempty"`
+	Levels       map[string]int `json:"levels,omitempty"`
+}
+
+type OverviewRun struct {
+	ID      string         `json:"id"`
+	Events  int            `json:"events"`
+	First   time.Time      `json:"first"`
+	Last    time.Time      `json:"last"`
+	Actions []OverviewTerm `json:"actions"`
+}
+
+type OverviewEvent struct {
+	Time      time.Time `json:"time"`
+	Index     string    `json:"index"`
+	Method    string    `json:"method,omitempty"`
+	Path      string    `json:"path,omitempty"`
+	Status    string    `json:"status,omitempty"`
+	SourceIP  string    `json:"source_ip,omitempty"`
+	UserAgent string    `json:"user_agent,omitempty"`
+	Action    string    `json:"action,omitempty"`
+	Run       string    `json:"run,omitempty"`
+}
+
+// OverviewFields names the fields each panel read; empty means the indexes
+// have no aggregatable field of that kind, so the panel is left empty.
+type OverviewFields struct {
+	Timestamp string `json:"timestamp"`
+	Dataset   string `json:"dataset"`
+	Path      string `json:"path"`
+	Method    string `json:"method"`
+	Status    string `json:"status"`
+	SourceIP  string `json:"source_ip"`
+	UserAgent string `json:"user_agent"`
+	Action    string `json:"action"`
+	Run       string `json:"run"`
+}
+
+// OverviewLogs summarizes the audit streams. A nil count means its field is
+// missing, which is not the same as zero.
+type OverviewLogs struct {
+	Streams      []string         `json:"streams"`
+	Total        int              `json:"total"`
+	Sources      *int             `json:"sources"`
+	ClientErrors *int             `json:"client_errors"`
+	ServerErrors *int             `json:"server_errors"`
+	AuthFailures *int             `json:"auth_failures"`
+	Runs         *int             `json:"runs"`
+	Timeline     []OverviewBucket `json:"timeline"`
+	Status       []OverviewTerm   `json:"status"`
+	Methods      []OverviewTerm   `json:"methods"`
+	Paths        []OverviewTerm   `json:"paths"`
+	TopSources   []OverviewTerm   `json:"top_sources"`
+	UserAgents   []OverviewTerm   `json:"user_agents"`
+	Actions      []OverviewTerm   `json:"actions"`
+	AuthSources  []OverviewTerm   `json:"auth_sources"`
+	RunList      []OverviewRun    `json:"run_list"`
+	Recent       []OverviewEvent  `json:"recent"`
+}
+
+// OverviewAlerts counts documents in alert streams that are plain indexes.
+type OverviewAlerts struct {
+	Streams  []string         `json:"streams"`
+	Total    int              `json:"total"`
+	Timeline []OverviewBucket `json:"timeline"`
+}
+
+type OverviewRule struct {
+	Name  string `json:"name"`
+	Level string `json:"level"`
+	Count int    `json:"count"`
+}
+
+type OverviewFinding struct {
+	Time     time.Time `json:"time"`
+	Rule     string    `json:"rule"`
+	Level    string    `json:"level"`
+	Index    string    `json:"index"`
+	SourceIP string    `json:"source_ip,omitempty"`
+	Path     string    `json:"path,omitempty"`
+	Run      string    `json:"run,omitempty"`
+}
+
+// OverviewDetections summarizes Security Analytics findings: one entry per
+// rule and matched document still present, placed at the document's time.
+type OverviewDetections struct {
+	Streams    []string          `json:"streams"`
+	Total      int               `json:"total"`
+	Truncated  bool              `json:"truncated"`
+	Missing    int               `json:"missing"`
+	Timeline   []OverviewBucket  `json:"timeline"`
+	Rules      []OverviewRule    `json:"rules"`
+	Levels     []OverviewTerm    `json:"levels"`
+	Tactics    []OverviewTerm    `json:"tactics"`
+	Techniques []OverviewTerm    `json:"techniques"`
+	Sources    []OverviewTerm    `json:"sources"`
+	Recent     []OverviewFinding `json:"recent"`
+}
+
+type Overview struct {
+	Range    string    `json:"range"`
+	Start    time.Time `json:"start"`
+	End      time.Time `json:"end"`
+	Interval string    `json:"interval"`
+	// Every index the connection's streams name, for the index filter.
+	Indexes    []string            `json:"indexes"`
+	Index      string              `json:"index,omitempty"`
+	Fields     OverviewFields      `json:"fields"`
+	Logs       *OverviewLogs       `json:"logs"`
+	Alerts     *OverviewAlerts     `json:"alerts"`
+	Detections *OverviewDetections `json:"detections"`
+	// Several indexes were searched separately and their top lists and
+	// distinct counts added up, so those are approximations.
+	Approximate bool     `json:"approximate"`
+	Warnings    []string `json:"warnings"`
+}
+
+// overviewGroup is one search: an index and the datasets its streams name
+// (none means every document in the index).
+type overviewGroup struct {
+	index    string
+	all      bool
+	datasets []string
+}
+
+func (g *overviewGroup) add(dataset string) {
+	if dataset == "" {
+		g.all = true
+	} else if !slices.Contains(g.datasets, dataset) {
+		g.datasets = append(g.datasets, dataset)
+	}
+}
+
+func (g *overviewGroup) filterDatasets() []string {
+	if g.all {
+		return nil
+	}
+	return g.datasets
+}
+
+func streamLabel(s LogStream) string {
+	label := s.Index
+	if s.Sourcetype != "" {
+		label += " · " + s.Sourcetype
+	}
+	if s.Findings != "" {
+		label += " · 탐지 " + s.Findings
+	}
+	return label
+}
+
+// OpenSearchOverview reads the dashboard for one OpenSearch connection.
+func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req OverviewRequest) (*Overview, error) {
+	if !IsOpenSearch(c) {
+		return nil, fmt.Errorf("%w: SIEM 개요는 OpenSearch 연결에서만 볼 수 있습니다", ErrInvalid)
+	}
+	c, err := validateOpenSearch(c)
+	if err != nil {
+		return nil, err
+	}
+	if req.Range == "" {
+		req.Range = "24h"
+	}
+	span, ok := overviewRanges[req.Range]
+	if !ok {
+		return nil, fmt.Errorf("%w: 기간은 1h·24h·7d·30d 중에서 골라 주세요", ErrInvalid)
+	}
+	if req.OffsetMinutes < -overviewMaxOffset || req.OffsetMinutes > overviewMaxOffset {
+		return nil, fmt.Errorf("%w: 시간대 오프셋을 확인해 주세요", ErrInvalid)
+	}
+	now := req.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	end := now.UTC().Truncate(time.Second)
+	out := &Overview{Range: req.Range, Start: end.Add(-span.span), End: end, Interval: span.fixed, Index: req.Index,
+		Fields: OverviewFields{Timestamp: c.TimestampField, Dataset: c.SourcetypeField}, Warnings: []string{}}
+	streams := EffectiveStreams(c)
+	for _, s := range streams {
+		if !slices.Contains(out.Indexes, s.Index) {
+			out.Indexes = append(out.Indexes, s.Index)
+		}
+	}
+	if req.Index != "" && !slices.Contains(out.Indexes, req.Index) {
+		return nil, fmt.Errorf("%w: 이 연결에 저장된 인덱스를 골라 주세요", ErrInvalid)
+	}
+	tl := overviewTimeline{start: out.Start, end: out.End, step: span.interval, offset: time.Duration(req.OffsetMinutes) * time.Minute}
+
+	var audit, alerts []*overviewGroup
+	var auditLabels, alertLabels, findingLabels []string
+	var findings []openSearchFindingsPlan
+	for _, s := range streams {
+		if req.Index != "" && s.Index != req.Index {
+			continue
+		}
+		switch {
+		case s.Findings != "":
+			findings = appendFindingsPlan(findings, s, out.Start, out.End)
+			findingLabels = append(findingLabels, streamLabel(s))
+		case s.Kind == "audit":
+			audit = addOverviewGroup(audit, s)
+			auditLabels = append(auditLabels, streamLabel(s))
+		default:
+			alerts = addOverviewGroup(alerts, s)
+			alertLabels = append(alertLabels, streamLabel(s))
+		}
+	}
+	if len(audit) > 0 {
+		if out.Logs, err = overviewLogs(ctx, c, auth, audit, out, tl); err != nil {
+			return nil, err
+		}
+		out.Logs.Streams = auditLabels
+		out.Approximate = len(audit) > 1
+	}
+	if len(alerts) > 0 {
+		out.Alerts = overviewAlertDocs(ctx, c, auth, alerts, out, tl)
+		if out.Alerts != nil {
+			out.Alerts.Streams = alertLabels
+		}
+	}
+	if len(findings) > 0 {
+		out.Detections = overviewDetections(ctx, c, auth, findings, out, tl)
+		if out.Detections != nil {
+			out.Detections.Streams = findingLabels
+		}
+	}
+	return out, nil
+}
+
+func addOverviewGroup(groups []*overviewGroup, s LogStream) []*overviewGroup {
+	for _, g := range groups {
+		if g.index == s.Index {
+			g.add(s.Sourcetype)
+			return groups
+		}
+	}
+	g := &overviewGroup{index: s.Index}
+	g.add(s.Sourcetype)
+	return append(groups, g)
+}
+
+// overviewTimeline places counts in fixed buckets that start on the viewer's
+// local boundaries. Each returned bucket is slotted by its time, so a cluster
+// that rounds differently still lands every count in the window.
+type overviewTimeline struct {
+	start, end   time.Time
+	step, offset time.Duration
+}
+
+func (t overviewTimeline) slot(at time.Time) time.Time {
+	return at.Add(t.offset).Truncate(t.step).Add(-t.offset).UTC()
+}
+
+func (t overviewTimeline) buckets() []OverviewBucket {
+	var out []OverviewBucket
+	for at := t.slot(t.start); at.Before(t.end); at = at.Add(t.step) {
+		out = append(out, OverviewBucket{Time: at})
+	}
+	return out
+}
+
+func (t overviewTimeline) index(buckets []OverviewBucket, at time.Time) int {
+	if len(buckets) == 0 {
+		return -1
+	}
+	i := int(t.slot(at).Sub(buckets[0].Time) / t.step)
+	return min(max(i, 0), len(buckets)-1)
+}
+
+func (t overviewTimeline) histogram(field string) map[string]any {
+	return map[string]any{"date_histogram": map[string]any{
+		"field": field, "fixed_interval": fmt.Sprintf("%ds", int(t.step/time.Second)), "time_zone": overviewZone(t.offset),
+	}}
+}
+
+func overviewZone(offset time.Duration) string {
+	sign, minutes := "+", int(offset/time.Minute)
+	if minutes < 0 {
+		sign, minutes = "-", -minutes
+	}
+	return fmt.Sprintf("%s%02d:%02d", sign, minutes/60, minutes%60)
+}
+
+type overviewFieldCap struct{ aggregatable, numeric bool }
+
+// overviewFieldCaps reports, for each requested field present in the index,
+// whether every mapping of it can be aggregated and is an integer type.
+func overviewFieldCaps(ctx context.Context, c Config, auth Credentials, index string, names []string) (map[string]overviewFieldCap, error) {
+	path := "/" + index + "/_field_caps?ignore_unavailable=true&allow_no_indices=true&fields=" + url.QueryEscape(strings.Join(names, ","))
+	raw, err := openSearchRequest(ctx, c, auth, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Fields map[string]map[string]struct {
+			Aggregatable bool `json:"aggregatable"`
+		} `json:"fields"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return nil, fmt.Errorf("%w: 필드 정보 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
+	}
+	caps := make(map[string]overviewFieldCap, len(payload.Fields))
+	for name, types := range payload.Fields {
+		fc := overviewFieldCap{aggregatable: len(types) > 0, numeric: len(types) > 0}
+		for kind, info := range types {
+			fc.aggregatable = fc.aggregatable && info.Aggregatable
+			fc.numeric = fc.numeric && overviewNumericTypes[kind]
+		}
+		caps[name] = fc
+	}
+	return caps, nil
+}
+
+// overviewPick returns the first candidate that can be aggregated, or its
+// keyword sub-field when the candidate itself is analyzed text.
+func overviewPick(caps map[string]overviewFieldCap, candidates ...string) string {
+	for _, name := range candidates {
+		if caps[name].aggregatable {
+			return name
+		}
+		if caps[name+".keyword"].aggregatable {
+			return name + ".keyword"
+		}
+	}
+	return ""
+}
+
+func overviewCandidates(c Config) []string {
+	var names []string
+	for _, list := range [][]string{overviewFieldCandidates.path, overviewFieldCandidates.method, overviewFieldCandidates.status,
+		overviewFieldCandidates.sourceIP, overviewFieldCandidates.userAgent, {c.ActionField, c.CorrelationField}} {
+		for _, name := range list {
+			names = append(names, name, name+".keyword")
+		}
+	}
+	return append(names, c.TimestampField)
+}
+
+func overviewTerms(field string, size int) map[string]any {
+	return map[string]any{"terms": map[string]any{"field": field, "size": size}}
+}
+
+func overviewLogBody(c Config, f OverviewFields, numericStatus bool, datasets []string, out *Overview, tl overviewTimeline) map[string]any {
+	filter := []any{openSearchRange(c.TimestampField, out.Start, out.End)}
+	if len(datasets) > 0 {
+		filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
+	}
+	timeline := tl.histogram(c.TimestampField)
+	aggs := map[string]any{"timeline": timeline}
+	source := []string{c.TimestampField}
+	if f.Status != "" {
+		aggs["status"] = overviewTerms(f.Status, overviewTopN)
+		auth := map[string]any{"filter": map[string]any{"terms": map[string]any{f.Status: []string{"401", "403"}}}}
+		if f.SourceIP != "" {
+			auth["aggs"] = map[string]any{"sources": overviewTerms(f.SourceIP, overviewTopN)}
+		}
+		aggs["auth"] = auth
+		if numericStatus {
+			classes := map[string]any{"range": map[string]any{"field": f.Status, "ranges": []any{
+				map[string]any{"key": "client", "from": 400, "to": 500}, map[string]any{"key": "server", "from": 500, "to": 600}}}}
+			aggs["classes"] = classes
+			timeline["aggs"] = map[string]any{"classes": classes}
+		}
+	}
+	for _, p := range []struct{ name, field string }{{"methods", f.Method}, {"paths", f.Path}, {"sources", f.SourceIP}, {"user_agents", f.UserAgent}} {
+		if p.field != "" {
+			aggs[p.name] = overviewTerms(p.field, overviewTopN)
+		}
+	}
+	if f.SourceIP != "" {
+		aggs["source_count"] = map[string]any{"cardinality": map[string]any{"field": f.SourceIP}}
+	}
+	if f.Action != "" {
+		aggs["actions"] = overviewTerms(f.Action, 5)
+	}
+	if f.Run != "" {
+		runAggs := map[string]any{"first": map[string]any{"min": map[string]any{"field": c.TimestampField}},
+			"last": map[string]any{"max": map[string]any{"field": c.TimestampField}}}
+		if f.Action != "" {
+			runAggs["actions"] = overviewTerms(f.Action, 5)
+		}
+		aggs["runs"] = map[string]any{"terms": map[string]any{"field": f.Run, "size": overviewRuns, "order": map[string]any{"last": "desc"}}, "aggs": runAggs}
+		aggs["run_count"] = map[string]any{"cardinality": map[string]any{"field": f.Run}}
+	}
+	for _, name := range []string{f.Method, f.Path, f.Status, f.SourceIP, f.UserAgent, f.Action, f.Run} {
+		if name = strings.TrimSuffix(name, ".keyword"); name != "" && !slices.Contains(source, name) {
+			source = append(source, name)
+		}
+	}
+	return map[string]any{
+		"size":             overviewRecent,
+		"track_total_hits": true,
+		"timeout":          openSearchSearchTimeout,
+		"sort":             []any{map[string]any{c.TimestampField: map[string]any{"order": "desc", "unmapped_type": "date"}}},
+		"_source":          source,
+		"docvalue_fields":  []any{map[string]any{"field": c.TimestampField, "format": openSearchTimeFormat}},
+		"query":            map[string]any{"bool": map[string]any{"filter": filter}},
+		"aggs":             aggs,
+	}
+}
+
+type overviewBuckets struct {
+	Buckets []overviewAggBucket `json:"buckets"`
+}
+
+type overviewValue struct {
+	Value *float64 `json:"value"`
+}
+
+type overviewAggBucket struct {
+	Key      json.RawMessage  `json:"key"`
+	DocCount int              `json:"doc_count"`
+	Classes  *overviewBuckets `json:"classes"`
+	Actions  *overviewBuckets `json:"actions"`
+	First    *overviewValue   `json:"first"`
+	Last     *overviewValue   `json:"last"`
+}
+
+type overviewAggs struct {
+	Timeline    *overviewBuckets `json:"timeline"`
+	Status      *overviewBuckets `json:"status"`
+	Methods     *overviewBuckets `json:"methods"`
+	Paths       *overviewBuckets `json:"paths"`
+	Sources     *overviewBuckets `json:"sources"`
+	UserAgents  *overviewBuckets `json:"user_agents"`
+	Actions     *overviewBuckets `json:"actions"`
+	Classes     *overviewBuckets `json:"classes"`
+	Runs        *overviewBuckets `json:"runs"`
+	SourceCount *overviewValue   `json:"source_count"`
+	RunCount    *overviewValue   `json:"run_count"`
+	Auth        *struct {
+		DocCount int              `json:"doc_count"`
+		Sources  *overviewBuckets `json:"sources"`
+	} `json:"auth"`
+}
+
+// overviewKey turns a bucket key (a string, or a number for integer and date
+// fields) into display text.
+func overviewKey(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return string(raw)
+}
+
+// overviewTally merges top lists from several searches.
+type overviewTally map[string]int
+
+func (t overviewTally) add(b *overviewBuckets) {
+	if b == nil {
+		return
+	}
+	for _, bucket := range b.Buckets {
+		t[overviewKey(bucket.Key)] += bucket.DocCount
+	}
+}
+
+func (t overviewTally) top(n int) []OverviewTerm {
+	out := make([]OverviewTerm, 0, len(t))
+	for key, count := range t {
+		out = append(out, OverviewTerm{Key: key, Count: count})
+	}
+	slices.SortFunc(out, func(a, b OverviewTerm) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Key, b.Key))
+	})
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
+}
+
+func addCount(dst **int, n int) {
+	if *dst == nil {
+		*dst = new(int)
+	}
+	**dst += n
+}
+
+func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*overviewGroup, out *Overview, tl overviewTimeline) (*OverviewLogs, error) {
+	logs := &OverviewLogs{Timeline: tl.buckets(), Status: []OverviewTerm{}, Methods: []OverviewTerm{}, Paths: []OverviewTerm{},
+		TopSources: []OverviewTerm{}, UserAgents: []OverviewTerm{}, Actions: []OverviewTerm{}, AuthSources: []OverviewTerm{},
+		RunList: []OverviewRun{}, Recent: []OverviewEvent{}}
+	tallies := map[string]overviewTally{}
+	tally := func(name string) overviewTally {
+		if tallies[name] == nil {
+			tallies[name] = overviewTally{}
+		}
+		return tallies[name]
+	}
+	runs := map[string]*OverviewRun{}
+	runActions := map[string]overviewTally{}
+	missingTime := false
+	for _, g := range groups {
+		caps, err := overviewFieldCaps(ctx, c, auth, g.index, overviewCandidates(c))
+		if err != nil {
+			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, g.index)
+		}
+		f := OverviewFields{
+			Path: overviewPick(caps, overviewFieldCandidates.path...), Method: overviewPick(caps, overviewFieldCandidates.method...),
+			Status: overviewPick(caps, overviewFieldCandidates.status...), SourceIP: overviewPick(caps, overviewFieldCandidates.sourceIP...),
+			UserAgent: overviewPick(caps, overviewFieldCandidates.userAgent...),
+			Action:    overviewPick(caps, c.ActionField), Run: overviewPick(caps, c.CorrelationField),
+		}
+		if _, ok := caps[c.TimestampField]; !ok {
+			missingTime = true
+		}
+		mergeOverviewFields(&out.Fields, f)
+		body, err := json.Marshal(overviewLogBody(c, f, f.Status != "" && caps[f.Status].numeric, g.filterDatasets(), out, tl))
+		if err != nil {
+			return nil, err
+		}
+		raw, resp, err := openSearchSearch(ctx, c, auth, g.index, body)
+		if err != nil {
+			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, g.index)
+		}
+		if !resp.shardsComplete() {
+			out.Warnings = append(out.Warnings, "일부 샤드가 제때 응답하지 않아 "+g.index+" 집계가 실제보다 적을 수 있습니다")
+		}
+		var payload struct {
+			Aggregations overviewAggs `json:"aggregations"`
+		}
+		if json.Unmarshal(raw, &payload) != nil {
+			return nil, fmt.Errorf("%w: 집계 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
+		}
+		a := payload.Aggregations
+		if resp.Hits.Total != nil {
+			logs.Total += resp.Hits.Total.Value
+		}
+		if a.Timeline != nil {
+			for _, bucket := range a.Timeline.Buckets {
+				var ms int64
+				if json.Unmarshal(bucket.Key, &ms) != nil {
+					continue
+				}
+				slot := &logs.Timeline[tl.index(logs.Timeline, time.UnixMilli(ms))]
+				slot.Total += bucket.DocCount
+				if bucket.Classes != nil {
+					for _, class := range bucket.Classes.Buckets {
+						switch overviewKey(class.Key) {
+						case "client":
+							slot.ClientErrors += class.DocCount
+						case "server":
+							slot.ServerErrors += class.DocCount
+						}
+					}
+				}
+			}
+		}
+		if a.Classes != nil {
+			for _, class := range a.Classes.Buckets {
+				switch overviewKey(class.Key) {
+				case "client":
+					addCount(&logs.ClientErrors, class.DocCount)
+				case "server":
+					addCount(&logs.ServerErrors, class.DocCount)
+				}
+			}
+		}
+		if a.Auth != nil {
+			addCount(&logs.AuthFailures, a.Auth.DocCount)
+			tally("auth").add(a.Auth.Sources)
+		}
+		if a.SourceCount != nil && a.SourceCount.Value != nil {
+			addCount(&logs.Sources, int(*a.SourceCount.Value))
+		}
+		if a.RunCount != nil && a.RunCount.Value != nil {
+			addCount(&logs.Runs, int(*a.RunCount.Value))
+		}
+		for name, b := range map[string]*overviewBuckets{"status": a.Status, "methods": a.Methods, "paths": a.Paths,
+			"sources": a.Sources, "user_agents": a.UserAgents, "actions": a.Actions} {
+			tally(name).add(b)
+		}
+		if a.Runs != nil {
+			for _, bucket := range a.Runs.Buckets {
+				id := overviewKey(bucket.Key)
+				run := runs[id]
+				if run == nil {
+					run = &OverviewRun{ID: id}
+					runs[id] = run
+					runActions[id] = overviewTally{}
+				}
+				run.Events += bucket.DocCount
+				if bucket.First != nil && bucket.First.Value != nil {
+					if at := time.UnixMilli(int64(*bucket.First.Value)).UTC(); run.First.IsZero() || at.Before(run.First) {
+						run.First = at
+					}
+				}
+				if bucket.Last != nil && bucket.Last.Value != nil {
+					if at := time.UnixMilli(int64(*bucket.Last.Value)).UTC(); at.After(run.Last) {
+						run.Last = at
+					}
+				}
+				runActions[id].add(bucket.Actions)
+			}
+		}
+		for _, hit := range resp.Hits.Hits {
+			if event, ok := overviewEvent(c, f, hit); ok {
+				logs.Recent = append(logs.Recent, event)
+			}
+		}
+	}
+	if missingTime {
+		out.Warnings = append(out.Warnings, "감사 로그 인덱스에 시각 필드 "+c.TimestampField+"가 없어 해당 인덱스는 비어 보입니다. 로그 연결의 시각 필드를 확인해 주세요")
+	}
+	logs.Status, logs.Methods, logs.Paths = tally("status").top(overviewTopN), tally("methods").top(overviewTopN), tally("paths").top(overviewTopN)
+	logs.TopSources, logs.UserAgents = tally("sources").top(overviewTopN), tally("user_agents").top(overviewTopN)
+	logs.Actions, logs.AuthSources = tally("actions").top(5), tally("auth").top(overviewTopN)
+	for id, run := range runs {
+		run.Actions = runActions[id].top(5)
+		logs.RunList = append(logs.RunList, *run)
+	}
+	slices.SortFunc(logs.RunList, func(a, b OverviewRun) int { return cmp.Or(b.Last.Compare(a.Last), cmp.Compare(a.ID, b.ID)) })
+	logs.RunList = logs.RunList[:min(len(logs.RunList), overviewRuns)]
+	slices.SortStableFunc(logs.Recent, func(a, b OverviewEvent) int { return b.Time.Compare(a.Time) })
+	logs.Recent = logs.Recent[:min(len(logs.Recent), overviewRecent)]
+	return logs, nil
+}
+
+// mergeOverviewFields reports the first field name found for each panel.
+func mergeOverviewFields(dst *OverviewFields, f OverviewFields) {
+	for _, p := range []struct {
+		dst *string
+		v   string
+	}{{&dst.Path, f.Path}, {&dst.Method, f.Method}, {&dst.Status, f.Status}, {&dst.SourceIP, f.SourceIP},
+		{&dst.UserAgent, f.UserAgent}, {&dst.Action, f.Action}, {&dst.Run, f.Run}} {
+		if *p.dst == "" {
+			*p.dst = p.v
+		}
+	}
+}
+
+func overviewText(doc map[string]any, name string) string {
+	if name == "" {
+		return ""
+	}
+	value, _ := closedLoopScalarOK(field(doc, strings.TrimSuffix(name, ".keyword")))
+	return value
+}
+
+func overviewEvent(c Config, f OverviewFields, hit openSearchHit) (OverviewEvent, bool) {
+	var doc map[string]any
+	decoder := json.NewDecoder(strings.NewReader(string(hit.Source)))
+	decoder.UseNumber()
+	if decoder.Decode(&doc) != nil || doc == nil {
+		return OverviewEvent{}, false
+	}
+	var at time.Time
+	if values := hit.Fields[c.TimestampField]; len(values) > 0 {
+		var s string
+		if json.Unmarshal(values[0], &s) == nil {
+			at, _ = openSearchDocumentTime(s)
+		}
+	}
+	if at.IsZero() {
+		var ok bool
+		if at, ok = openSearchDocumentTime(field(doc, c.TimestampField)); !ok {
+			return OverviewEvent{}, false
+		}
+	}
+	return OverviewEvent{Time: at, Index: hit.Index, Method: overviewText(doc, f.Method), Path: overviewText(doc, f.Path),
+		Status: overviewText(doc, f.Status), SourceIP: overviewText(doc, f.SourceIP), UserAgent: overviewText(doc, f.UserAgent),
+		Action: overviewText(doc, f.Action), Run: overviewText(doc, f.Run)}, true
+}
+
+// overviewAlertDocs counts alert documents. A failure only empties this part.
+func overviewAlertDocs(ctx context.Context, c Config, auth Credentials, groups []*overviewGroup, out *Overview, tl overviewTimeline) *OverviewAlerts {
+	alerts := &OverviewAlerts{Timeline: tl.buckets()}
+	for _, g := range groups {
+		filter := []any{openSearchRange(c.TimestampField, out.Start, out.End)}
+		if datasets := g.filterDatasets(); len(datasets) > 0 {
+			filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
+		}
+		body, err := json.Marshal(map[string]any{"size": 0, "track_total_hits": true, "timeout": openSearchSearchTimeout,
+			"query": map[string]any{"bool": map[string]any{"filter": filter}}, "aggs": map[string]any{"timeline": tl.histogram(c.TimestampField)}})
+		if err != nil {
+			return nil
+		}
+		raw, resp, err := openSearchSearch(ctx, c, auth, g.index, body)
+		if err != nil {
+			out.Warnings = append(out.Warnings, "경보 인덱스 "+g.index+"를 읽지 못했습니다: "+err.Error())
+			return nil
+		}
+		var payload struct {
+			Aggregations overviewAggs `json:"aggregations"`
+		}
+		if json.Unmarshal(raw, &payload) != nil {
+			out.Warnings = append(out.Warnings, "경보 인덱스 "+g.index+" 집계 응답 형식이 올바르지 않습니다")
+			return nil
+		}
+		if resp.Hits.Total != nil {
+			alerts.Total += resp.Hits.Total.Value
+		}
+		if payload.Aggregations.Timeline != nil {
+			for _, bucket := range payload.Aggregations.Timeline.Buckets {
+				var ms int64
+				if json.Unmarshal(bucket.Key, &ms) == nil {
+					alerts.Timeline[tl.index(alerts.Timeline, time.UnixMilli(ms))].Total += bucket.DocCount
+				}
+			}
+		}
+	}
+	return alerts
+}
+
+// overviewDetections reads Security Analytics findings and counts one entry
+// per rule and matched document, at the document's time (the attack), within
+// the window. A failure only empties this part: the plugin may be missing.
+func overviewDetections(ctx context.Context, c Config, auth Credentials, plans []openSearchFindingsPlan, out *Overview, tl overviewTimeline) *OverviewDetections {
+	d := &OverviewDetections{Timeline: tl.buckets(), Rules: []OverviewRule{}, Levels: []OverviewTerm{}, Tactics: []OverviewTerm{},
+		Techniques: []OverviewTerm{}, Sources: []OverviewTerm{}, Recent: []OverviewFinding{}}
+	read := map[string][]openSearchFinding{}
+	budget := overviewFindingsBudget
+	type ruleKey struct{ name, level string }
+	rules := map[ruleKey]int{}
+	levels, tactics, techniques, sources := overviewTally{}, overviewTally{}, overviewTally{}, overviewTally{}
+	sourceFields := append([]string{out.Fields.SourceIP}, overviewFieldCandidates.sourceIP...)
+	pathFields := append([]string{out.Fields.Path}, overviewFieldCandidates.path...)
+	for _, plan := range plans {
+		findings, ok := read[plan.LogType]
+		if !ok {
+			raw, got, truncated, err := openSearchFindings(ctx, c, auth, plan.LogType, time.UnixMilli(plan.StartTime), time.UnixMilli(plan.EndTime), maxOpenSearchFindings, budget)
+			if err != nil {
+				out.Warnings = append(out.Warnings, "Security Analytics 탐지 결과를 읽지 못했습니다: "+err.Error())
+				return nil
+			}
+			budget -= len(raw)
+			d.Truncated = d.Truncated || truncated
+			findings = got
+			read[plan.LogType] = got
+		}
+		tags := map[string][]string{}
+		for _, finding := range findings {
+			for _, query := range finding.Queries {
+				for _, tag := range query.Tags {
+					if !slices.Contains(tags[query.ID], tag) {
+						tags[query.ID] = append(tags[query.ID], tag)
+					}
+				}
+			}
+		}
+		matched, missing := openSearchFindingAlerts(c, plan, "", "", findings)
+		d.Missing += missing
+		for _, alert := range matched {
+			if alert.at.Before(out.Start) || !alert.at.Before(out.End) {
+				continue
+			}
+			name, _ := alert.doc["rule_name"].(string)
+			level, _ := alert.doc["severity"].(string)
+			ruleID, _ := alert.doc["rule_id"].(string)
+			d.Total++
+			rules[ruleKey{name, level}]++
+			levels[level]++
+			for _, tag := range tags[ruleID] {
+				tag = strings.ToLower(tag)
+				if m := overviewTechnique.FindStringSubmatch(tag); m != nil {
+					techniques[strings.ToUpper(m[1])]++
+				} else if tactic, ok := strings.CutPrefix(tag, "attack."); ok && slices.Contains(overviewTactics, tactic) {
+					tactics[tactic]++
+				}
+			}
+			slot := &d.Timeline[tl.index(d.Timeline, alert.at)]
+			slot.Total++
+			if slot.Levels == nil {
+				slot.Levels = map[string]int{}
+			}
+			slot.Levels[level]++
+			finding := OverviewFinding{Time: alert.at, Rule: name, Level: level, Index: alert.index, Run: overviewText(alert.doc, out.Fields.Run)}
+			for _, name := range sourceFields {
+				if finding.SourceIP = overviewText(alert.doc, name); finding.SourceIP != "" {
+					break
+				}
+			}
+			for _, name := range pathFields {
+				if finding.Path = overviewText(alert.doc, name); finding.Path != "" {
+					break
+				}
+			}
+			if finding.SourceIP != "" {
+				sources[finding.SourceIP]++
+			}
+			d.Recent = append(d.Recent, finding)
+		}
+	}
+	for key, count := range rules {
+		d.Rules = append(d.Rules, OverviewRule{Name: key.name, Level: key.level, Count: count})
+	}
+	slices.SortFunc(d.Rules, func(a, b OverviewRule) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Level, b.Level))
+	})
+	d.Rules = d.Rules[:min(len(d.Rules), overviewTopN)]
+	d.Levels = levels.top(len(levels))
+	d.Tactics, d.Techniques, d.Sources = tactics.top(len(tactics)), techniques.top(overviewTopN), sources.top(overviewTopN)
+	slices.SortStableFunc(d.Recent, func(a, b OverviewFinding) int { return b.Time.Compare(a.Time) })
+	d.Recent = d.Recent[:min(len(d.Recent), overviewRecent)]
+	if d.Truncated {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("탐지 결과가 조회 한도(%d건)를 넘어 일부만 셌습니다. 기간을 좁혀 보세요", maxOpenSearchFindings))
+	}
+	if d.Missing > 0 {
+		out.Warnings = append(out.Warnings, "원본 문서가 없어 위치를 확인하지 못한 탐지 결과는 세지 않았습니다 (문서 삭제 또는 보존 기간 경과)")
+	}
+	return d
+}

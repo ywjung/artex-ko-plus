@@ -300,6 +300,31 @@ func TestOpenSearchIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("siem overview", func(t *testing.T) {
+		// Every audit document of the last day, across five indexes (one a
+		// data stream, one with a date_nanos timestamp), counted by the reader.
+		got, err := OpenSearchOverview(t.Context(), cfg, reader, OverviewRequest{Range: "24h", OffsetMinutes: 540})
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs := got.Logs
+		if logs.Total != 13 || got.Alerts.Total != 2 || !got.Approximate || got.Fields.Path != "path" || got.Fields.SourceIP != "source.ip" {
+			t.Fatalf("overview %+v, logs %+v, alerts %+v", got, logs, got.Alerts)
+		}
+		sum := 0
+		for _, bucket := range logs.Timeline {
+			sum += bucket.Total
+		}
+		if sum != 13 || logs.Paths[0] != (OverviewTerm{"/ftp/x", 2}) || logs.TopSources[0] != (OverviewTerm{"10.0.0.9", 1}) ||
+			len(logs.Recent) == 0 || logs.Recent[0].Path != "/ftp/recent" {
+			t.Fatalf("timeline %d, paths %v, sources %v, recent %+v", sum, logs.Paths, logs.TopSources, logs.Recent)
+		}
+		one, err := OpenSearchOverview(t.Context(), cfg, reader, OverviewRequest{Range: "1h", Index: prefix + "web-*"})
+		if err != nil || one.Logs.Total != 1 || one.Alerts != nil || one.Approximate {
+			t.Fatalf("one index over the last hour: %v %+v", err, one)
+		}
+	})
+
 	t.Run("missing configured index", func(t *testing.T) {
 		broken := cfg
 		broken.Streams = append(slices.Clone(cfg.Streams), LogStream{Index: prefix + "missing", Kind: "audit"})

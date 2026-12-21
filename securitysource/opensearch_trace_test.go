@@ -130,6 +130,7 @@ func TestOpenSearchTraceInvalid(t *testing.T) {
 	for name, req := range map[string]TraceRequest{
 		"range":          {Range: "90d"},
 		"status":         {TraceFilter: TraceFilter{Status: "200"}},
+		"origin":         {TraceFilter: TraceFilter{Origin: "scanner"}},
 		"control":        {TraceFilter: TraceFilter{Path: "/a\n/b"}},
 		"long":           {TraceFilter: TraceFilter{UserAgent: strings.Repeat("a", traceMaxValue+1)}},
 		"before range":   {Now: overviewNow, From: overviewNow.Add(-26 * time.Hour)},
@@ -146,5 +147,70 @@ func TestOpenSearchTraceInvalid(t *testing.T) {
 		if _, err := OpenSearchTrace(t.Context(), cfg, Credentials{}, req); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestOpenSearchTraceOrigin(t *testing.T) {
+	at := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	known := "0b8a6a52-4a4e-4f53-9a26-55c1fbc0a8b1"
+	run := VerificationRun{ID: known, Start: at, End: at.Add(time.Hour)}
+	var filters []string
+	marking := true
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/old-web/_field_caps":
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword"}))
+		case strings.HasSuffix(r.URL.Path, "/_field_caps"):
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "artex_verification_id": "keyword"}))
+		case strings.HasSuffix(r.URL.Path, "/_search"):
+			body := decodeSearchBody(t, r)
+			filter, _ := json.Marshal(jsonAt(body, "query", "bool", "filter"))
+			filters = append(filters, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/_search")+" "+string(filter))
+			if strings.HasPrefix(r.URL.Path, "/web/") && (jsonAt(body, "aggs", "artex") != nil) != marking {
+				t.Errorf("marking %v, aggs %v", marking, body["aggs"])
+			}
+			_, _ = w.Write(overviewSearch(9, map[string]any{"artex": map[string]any{"doc_count": 0}, "unverified": map[string]any{"doc_count": 9}},
+				osHit("web-1", "e1", at.Add(time.Minute), `{"@timestamp":"2026-12-20T03:01:00Z","path":"/a","artex_verification_id":"5c1d3e1e-0f6c-4a51-8d6e-5b0f2c9b7e10"}`)))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	c.Streams = []LogStream{{Index: "web", Kind: "audit"}, {Index: "old-web", Kind: "audit"}}
+	runs := func(time.Time, time.Time) ([]VerificationRun, error) { return []VerificationRun{run}, nil }
+
+	// Only unverified IDs: an index that records no ID has none and is left out.
+	got, err := OpenSearchTrace(t.Context(), c, auth, TraceRequest{Range: "24h", Now: overviewNow, Runs: runs,
+		TraceFilter: TraceFilter{Origin: OriginUnverified}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filters) != 1 || !strings.Contains(filters[0], `{"exists":{"field":"artex_verification_id"}}],"must_not":[{"bool":{"minimum_should_match":1,"should":[{"bool":{"filter":[{"term":{"artex_verification_id":"`+known+`"}}`) {
+		t.Fatalf("filters = %v", filters)
+	}
+	if got.Artex == nil || *got.Artex != 0 || *got.Unverified != 9 || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "old-web에는 검증 ID") ||
+		len(got.Events) != 1 || got.Events[0].Origin != OriginUnverified {
+		t.Fatalf("trace = %+v", got)
+	}
+
+	// All but ARTEX's own: an index without the field is searched whole.
+	filters = nil
+	if _, err = OpenSearchTrace(t.Context(), c, auth, TraceRequest{Range: "24h", Now: overviewNow, Runs: runs,
+		TraceFilter: TraceFilter{Origin: OriginOther}}); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(filters)
+	if len(filters) != 2 || strings.Contains(filters[0], "must_not") || !strings.HasPrefix(filters[0], "old-web ") ||
+		!strings.Contains(filters[1], `{"bool":{"must_not":[{"bool":{"minimum_should_match":1`) {
+		t.Fatalf("filters = %v", filters)
+	}
+
+	// ARTEX's own, with no run records to go by: nothing matches.
+	filters, marking = nil, false
+	if _, err = OpenSearchTrace(t.Context(), c, auth, TraceRequest{Range: "24h", Now: overviewNow,
+		TraceFilter: TraceFilter{Origin: OriginARTEX}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(filters) != 1 || !strings.Contains(filters[0], `{"match_none":{}}`) {
+		t.Fatalf("filters = %v", filters)
 	}
 }

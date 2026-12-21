@@ -19,7 +19,7 @@ import {
   ChartTooltipContent,
 } from "@/components/ui/chart";
 import { HttpError } from "@/lib/api";
-import type { SiemBucket, SiemRange, SiemTerm } from "@/lib/siem-api";
+import type { SiemBucket, SiemOrigin, SiemRange, SiemTerm } from "@/lib/siem-api";
 import { cn } from "@/lib/utils";
 
 // Series colors validated for color-vision deficiency on the light and dark
@@ -85,6 +85,27 @@ export function LevelBadge({ level }: { level: string }) {
       className={cn(known === "medium" && "border-amber-500/50 text-amber-700 dark:text-amber-300")}
     >
       {t(`level.${known}`)}
+    </Badge>
+  );
+}
+
+// Whose request it was, by its verification ID: ARTEX's own diagnosis, or an
+// ID ARTEX did not issue (which may be traffic dressed up as a diagnosis). The
+// label carries the meaning; color only repeats it.
+export function OriginBadge({ origin, className }: { origin?: SiemOrigin; className?: string }) {
+  const t = useTranslations("siem.origin");
+  if (!origin) return null;
+  return (
+    <Badge
+      variant={origin === "artex" ? "secondary" : "outline"}
+      title={t(`${origin}Title`)}
+      className={cn(
+        "font-normal",
+        origin === "unverified" && "border-amber-500/50 text-amber-700 dark:text-amber-300",
+        className,
+      )}
+    >
+      {t(origin)}
     </Badge>
   );
 }

@@ -37,6 +37,7 @@ import {
   errorText,
   intervalMs,
   LevelBadge,
+  OriginBadge,
   requestConfig,
   requestRows,
   SERIES,
@@ -142,6 +143,36 @@ function anomalyTrace(a: SiemAnomaly, step: number): TraceQuery {
   }
 }
 
+// How much of an anomaly ARTEX's own diagnosis explains, and how much carried a
+// verification ID ARTEX did not issue: the first eases it, the second is a
+// reason to look closer.
+function AnomalyOrigin({ anomaly: a }: { anomaly: SiemAnomaly }) {
+  const t = useTranslations("siem.anomaly");
+  const n = (v: number) => v.toLocaleString();
+  const parts: React.ReactNode[] = [];
+  if (a.artex && a.artex >= a.count) parts.push(t("artexAll"));
+  else if (a.artex) parts.push(t("artexSome", { count: n(a.artex), total: n(a.count) }));
+  if (a.unverified) {
+    parts.push(
+      <span key="unverified" className="text-amber-700 dark:text-amber-300">
+        {t("unverified", { count: n(a.unverified) })}
+      </span>,
+    );
+  }
+  if (parts.length === 0) return null;
+  return (
+    <div className="text-muted-foreground">
+      {parts.map((part, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: at most two fixed parts
+        <React.Fragment key={i}>
+          {i > 0 ? " · " : null}
+          {part}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
 // Signals found in the audit logs, strongest first. The checks line says
 // which ones ran, so "none" never hides a check that had no field to read.
 function AnomalyCard({
@@ -182,8 +213,12 @@ function AnomalyCard({
               >
                 <LevelBadge level={a.severity} />
                 <div className="min-w-0 flex-1">
-                  <div className="font-medium">{t(`anomaly.kind.${a.kind}`)}</div>
+                  <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                    {t(`anomaly.kind.${a.kind}`)}
+                    {a.artex && a.artex >= a.count ? <OriginBadge origin="artex" /> : null}
+                  </div>
                   <div className="break-words text-muted-foreground">{anomalyDetail(t, a, interval)}</div>
+                  <AnomalyOrigin anomaly={a} />
                 </div>
                 <Button
                   variant="ghost"
@@ -272,7 +307,7 @@ export default function SiemOverviewPage() {
 
   const requestChart = requestConfig(t);
   const step = data ? intervalMs(data.interval) : 0;
-  const startTrace = (origin: string, query: TraceQuery) => setTrace([{ ...query, origin }]);
+  const startTrace = (label: string, query: TraceQuery) => setTrace([{ ...query, label }]);
   const detectionConfig = { total: { label: t("chart.detections"), theme: SERIES.detections } } satisfies ChartConfig;
 
   let detectionHint: string | undefined;
@@ -629,7 +664,10 @@ export default function SiemOverviewPage() {
                       <TableBody>
                         {logs.run_list.map((run) => (
                           <TableRow key={run.id}>
-                            <TableCell className="font-mono text-xs">{run.id}</TableCell>
+                            <TableCell className="whitespace-nowrap font-mono text-xs">
+                              {run.id}
+                              <OriginBadge origin={run.origin} className="ml-1.5 font-sans" />
+                            </TableCell>
                             <TableCell className="text-right tabular-nums">{run.events.toLocaleString()}</TableCell>
                             <TableCell className="text-xs">
                               {run.actions.map((action) => `${action.key} ${action.count}`).join(" · ") || "—"}
@@ -716,7 +754,7 @@ export default function SiemOverviewPage() {
                             {event.path || "—"}
                           </TableCell>
                           <TableCell className="text-xs tabular-nums">{event.status || "—"}</TableCell>
-                          <TableCell className="font-mono text-xs">
+                          <TableCell className="whitespace-nowrap font-mono text-xs">
                             {event.source_ip ? (
                               <button
                                 type="button"
@@ -729,6 +767,7 @@ export default function SiemOverviewPage() {
                             ) : (
                               "—"
                             )}
+                            <OriginBadge origin={event.origin} className="ml-1.5 font-sans" />
                           </TableCell>
                           <TableCell className="max-w-64 truncate text-xs" title={event.user_agent}>
                             {event.user_agent || "—"}

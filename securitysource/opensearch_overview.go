@@ -70,6 +70,9 @@ type OverviewRequest struct {
 	// buckets start on the viewer's own hour and day boundaries.
 	OffsetMinutes int
 	Now           time.Time // zero means the current time
+	// Runs, when set, lists ARTEX's verification runs, so that its own
+	// requests can be told apart from everyone else's.
+	Runs VerificationRuns
 }
 
 type OverviewTerm struct {
@@ -83,6 +86,9 @@ type OverviewBucket struct {
 	ClientErrors int            `json:"client_errors,omitempty"`
 	ServerErrors int            `json:"server_errors,omitempty"`
 	Levels       map[string]int `json:"levels,omitempty"`
+	// ARTEX's own requests and unverified IDs, in all and among the 5xx;
+	// only the anomaly checks read them.
+	marks, serverMarks requestMarks
 }
 
 type OverviewRun struct {
@@ -91,6 +97,9 @@ type OverviewRun struct {
 	First   time.Time      `json:"first"`
 	Last    time.Time      `json:"last"`
 	Actions []OverviewTerm `json:"actions"`
+	// artex when ARTEX issued the ID, unverified when it did not; empty
+	// when the connection's requests are not told apart.
+	Origin string `json:"origin,omitempty"`
 }
 
 type OverviewEvent struct {
@@ -104,6 +113,7 @@ type OverviewEvent struct {
 	UserAgent string    `json:"user_agent,omitempty"`
 	Action    string    `json:"action,omitempty"`
 	Run       string    `json:"run,omitempty"`
+	Origin    string    `json:"origin,omitempty"` // artex or unverified, when Run is set
 }
 
 // OverviewFields names the fields each panel read; empty means the indexes
@@ -124,23 +134,27 @@ type OverviewFields struct {
 // OverviewLogs summarizes the audit streams. A nil count means its field is
 // missing, which is not the same as zero.
 type OverviewLogs struct {
-	Streams      []string         `json:"streams"`
-	Total        int              `json:"total"`
-	Sources      *int             `json:"sources"`
-	ClientErrors *int             `json:"client_errors"`
-	ServerErrors *int             `json:"server_errors"`
-	AuthFailures *int             `json:"auth_failures"`
-	Runs         *int             `json:"runs"`
-	Timeline     []OverviewBucket `json:"timeline"`
-	Status       []OverviewTerm   `json:"status"`
-	Methods      []OverviewTerm   `json:"methods"`
-	Paths        []OverviewTerm   `json:"paths"`
-	TopSources   []OverviewTerm   `json:"top_sources"`
-	UserAgents   []OverviewTerm   `json:"user_agents"`
-	Actions      []OverviewTerm   `json:"actions"`
-	AuthSources  []OverviewTerm   `json:"auth_sources"`
-	RunList      []OverviewRun    `json:"run_list"`
-	Recent       []OverviewEvent  `json:"recent"`
+	Streams      []string `json:"streams"`
+	Total        int      `json:"total"`
+	Sources      *int     `json:"sources"`
+	ClientErrors *int     `json:"client_errors"`
+	ServerErrors *int     `json:"server_errors"`
+	AuthFailures *int     `json:"auth_failures"`
+	Runs         *int     `json:"runs"`
+	// ARTEX's own requests and those with an unverified ID; nil when no
+	// index records the ID or the requests are not told apart.
+	Artex       *int             `json:"artex"`
+	Unverified  *int             `json:"unverified"`
+	Timeline    []OverviewBucket `json:"timeline"`
+	Status      []OverviewTerm   `json:"status"`
+	Methods     []OverviewTerm   `json:"methods"`
+	Paths       []OverviewTerm   `json:"paths"`
+	TopSources  []OverviewTerm   `json:"top_sources"`
+	UserAgents  []OverviewTerm   `json:"user_agents"`
+	Actions     []OverviewTerm   `json:"actions"`
+	AuthSources []OverviewTerm   `json:"auth_sources"`
+	RunList     []OverviewRun    `json:"run_list"`
+	Recent      []OverviewEvent  `json:"recent"`
 	// Anomalies are the signals found; AnomalyChecks the ones the fields
 	// allowed, so an empty list can be told apart from a skipped check.
 	Anomalies     []OverviewAnomaly `json:"anomalies"`
@@ -295,7 +309,8 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 		}
 	}
 	if len(audit) > 0 {
-		if out.Logs, err = overviewLogs(ctx, c, auth, audit, out, tl); err != nil {
+		runs, marking := loadRuns(req.Runs, out.Start, out.End, &out.Warnings)
+		if out.Logs, err = overviewLogs(ctx, c, auth, audit, out, tl, runs, marking); err != nil {
 			return nil, err
 		}
 		out.Logs.Streams = auditLabels
@@ -429,7 +444,13 @@ func overviewTerms(field string, size int) map[string]any {
 	return map[string]any{"terms": map[string]any{"field": field, "size": size}}
 }
 
-func overviewLogBody(c Config, f OverviewFields, numericStatus bool, datasets []string, out *Overview, tl overviewTimeline) map[string]any {
+// overviewClasses splits responses into 4xx and 5xx.
+func overviewClasses(status string) map[string]any {
+	return map[string]any{"range": map[string]any{"field": status, "ranges": []any{
+		map[string]any{"key": "client", "from": 400, "to": 500}, map[string]any{"key": "server", "from": 500, "to": 600}}}}
+}
+
+func overviewLogBody(c Config, f OverviewFields, numericStatus bool, datasets []string, out *Overview, tl overviewTimeline, m artexMarks) map[string]any {
 	filter := []any{openSearchRange(c.TimestampField, out.Start, out.End)}
 	if len(datasets) > 0 {
 		filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
@@ -441,16 +462,23 @@ func overviewLogBody(c Config, f OverviewFields, numericStatus bool, datasets []
 		aggs["status"] = overviewTerms(f.Status, overviewTopN)
 		auth := map[string]any{"filter": map[string]any{"terms": map[string]any{f.Status: []string{"401", "403"}}}}
 		if f.SourceIP != "" {
-			auth["aggs"] = map[string]any{"sources": overviewTerms(f.SourceIP, overviewTopN)}
+			auth["aggs"] = map[string]any{"sources": m.withAggs(overviewTerms(f.SourceIP, overviewTopN))}
 		}
 		aggs["auth"] = auth
 		if numericStatus {
-			classes := map[string]any{"range": map[string]any{"field": f.Status, "ranges": []any{
-				map[string]any{"key": "client", "from": 400, "to": 500}, map[string]any{"key": "server", "from": 500, "to": 600}}}}
-			aggs["classes"] = classes
-			timeline["aggs"] = map[string]any{"classes": classes}
+			aggs["classes"] = overviewClasses(f.Status)
 		}
 	}
+	// Per bar: the 4xx and 5xx split, and the requests that were ARTEX's.
+	perBar := map[string]any{}
+	if numericStatus {
+		perBar["classes"] = m.withAggs(overviewClasses(f.Status))
+	}
+	m.addAggs(perBar)
+	if len(perBar) > 0 {
+		timeline["aggs"] = perBar
+	}
+	m.addAggs(aggs)
 	for _, p := range []struct{ name, field string }{{"methods", f.Method}, {"paths", f.Path}, {"sources", f.SourceIP}, {"user_agents", f.UserAgent}} {
 		if p.field != "" {
 			aggs[p.name] = overviewTerms(p.field, overviewTopN)
@@ -471,7 +499,7 @@ func overviewLogBody(c Config, f OverviewFields, numericStatus bool, datasets []
 		aggs["runs"] = map[string]any{"terms": map[string]any{"field": f.Run, "size": overviewRuns, "order": map[string]any{"last": "desc"}}, "aggs": runAggs}
 		aggs["run_count"] = map[string]any{"cardinality": map[string]any{"field": f.Run}}
 	}
-	overviewAnomalyAggs(aggs, f, numericStatus)
+	overviewAnomalyAggs(aggs, f, numericStatus, m)
 	for _, name := range []string{f.Method, f.Path, f.Query, f.Status, f.SourceIP, f.UserAgent, f.Action, f.Run} {
 		if name = strings.TrimSuffix(name, ".keyword"); name != "" && !slices.Contains(source, name) {
 			source = append(source, name)
@@ -498,17 +526,17 @@ type overviewValue struct {
 }
 
 type overviewAggBucket struct {
-	Key      json.RawMessage  `json:"key"`
-	DocCount int              `json:"doc_count"`
-	Classes  *overviewBuckets `json:"classes"`
-	Actions  *overviewBuckets `json:"actions"`
-	First    *overviewValue   `json:"first"`
-	Last     *overviewValue   `json:"last"`
-	Paths    *overviewValue   `json:"paths"`
-	Sources  *overviewBuckets `json:"sources"`
-	Client   *struct {
-		DocCount int `json:"doc_count"`
-	} `json:"client"`
+	Key        json.RawMessage  `json:"key"`
+	DocCount   int              `json:"doc_count"`
+	Classes    *overviewBuckets `json:"classes"`
+	Actions    *overviewBuckets `json:"actions"`
+	First      *overviewValue   `json:"first"`
+	Last       *overviewValue   `json:"last"`
+	Paths      *overviewValue   `json:"paths"`
+	Sources    *overviewBuckets `json:"sources"`
+	Client     *overviewCount   `json:"client"`
+	Artex      *overviewCount   `json:"artex"`
+	Unverified *overviewCount   `json:"unverified"`
 }
 
 type overviewAggs struct {
@@ -525,6 +553,8 @@ type overviewAggs struct {
 	Tools       *overviewBuckets `json:"tools"`
 	SourceCount *overviewValue   `json:"source_count"`
 	RunCount    *overviewValue   `json:"run_count"`
+	Artex       *overviewCount   `json:"artex"`
+	Unverified  *overviewCount   `json:"unverified"`
 	Auth        *struct {
 		DocCount int              `json:"doc_count"`
 		Sources  *overviewBuckets `json:"sources"`
@@ -574,7 +604,8 @@ func addCount(dst **int, n int) {
 	**dst += n
 }
 
-func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*overviewGroup, out *Overview, tl overviewTimeline) (*OverviewLogs, error) {
+func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*overviewGroup, out *Overview, tl overviewTimeline,
+	runs []VerificationRun, marking bool) (*OverviewLogs, error) {
 	logs := &OverviewLogs{Timeline: tl.buckets(), Status: []OverviewTerm{}, Methods: []OverviewTerm{}, Paths: []OverviewTerm{},
 		TopSources: []OverviewTerm{}, UserAgents: []OverviewTerm{}, Actions: []OverviewTerm{}, AuthSources: []OverviewTerm{},
 		RunList: []OverviewRun{}, Recent: []OverviewEvent{}, AnomalyChecks: []string{}}
@@ -586,7 +617,7 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 		}
 		return tallies[name]
 	}
-	runs := map[string]*OverviewRun{}
+	runList := map[string]*OverviewRun{}
 	runActions := map[string]overviewTally{}
 	missingTime := false
 	for _, g := range groups {
@@ -603,7 +634,8 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 		for _, check := range overviewAnomalyChecks(f, numericStatus) {
 			anomalies.checks[check] = true
 		}
-		body, err := json.Marshal(overviewLogBody(c, f, numericStatus, g.filterDatasets(), out, tl))
+		marks := newArtexMarks(marking, c, f, runs)
+		body, err := json.Marshal(overviewLogBody(c, f, numericStatus, g.filterDatasets(), out, tl, marks))
 		if err != nil {
 			return nil, err
 		}
@@ -633,6 +665,7 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 				}
 				slot := &logs.Timeline[tl.index(logs.Timeline, time.UnixMilli(ms))]
 				slot.Total += bucket.DocCount
+				slot.marks.add(bucket.Artex, bucket.Unverified)
 				if bucket.Classes != nil {
 					for _, class := range bucket.Classes.Buckets {
 						switch overviewKey(class.Key) {
@@ -640,10 +673,15 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 							slot.ClientErrors += class.DocCount
 						case "server":
 							slot.ServerErrors += class.DocCount
+							slot.serverMarks.add(class.Artex, class.Unverified)
 						}
 					}
 				}
 			}
+		}
+		if marks.run != "" {
+			addCount(&logs.Artex, a.Artex.count())
+			addCount(&logs.Unverified, a.Unverified.count())
 		}
 		if a.Classes != nil {
 			for _, class := range a.Classes.Buckets {
@@ -672,10 +710,10 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 		if a.Runs != nil {
 			for _, bucket := range a.Runs.Buckets {
 				id := overviewKey(bucket.Key)
-				run := runs[id]
+				run := runList[id]
 				if run == nil {
 					run = &OverviewRun{ID: id}
-					runs[id] = run
+					runList[id] = run
 					runActions[id] = overviewTally{}
 				}
 				run.Events += bucket.DocCount
@@ -694,6 +732,9 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 		}
 		for _, hit := range resp.Hits.Hits {
 			if event, ok := overviewEvent(c, f, hit); ok {
+				if marks.run != "" {
+					event.Origin = requestOrigin(runs, event.Run, event.Time)
+				}
 				logs.Recent = append(logs.Recent, event)
 			}
 		}
@@ -704,8 +745,14 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 	logs.Status, logs.Methods, logs.Paths = tally("status").top(overviewTopN), tally("methods").top(overviewTopN), tally("paths").top(overviewTopN)
 	logs.TopSources, logs.UserAgents = tally("sources").top(overviewTopN), tally("user_agents").top(overviewTopN)
 	logs.Actions, logs.AuthSources = tally("actions").top(5), tally("auth").top(overviewTopN)
-	for id, run := range runs {
+	for id, run := range runList {
 		run.Actions = runActions[id].top(5)
+		if marking {
+			run.Origin = OriginUnverified
+			if slices.ContainsFunc(runs, func(r VerificationRun) bool { return r.ID == id }) {
+				run.Origin = OriginARTEX
+			}
+		}
 		logs.RunList = append(logs.RunList, *run)
 	}
 	slices.SortFunc(logs.RunList, func(a, b OverviewRun) int { return cmp.Or(b.Last.Compare(a.Last), cmp.Compare(a.ID, b.ID)) })

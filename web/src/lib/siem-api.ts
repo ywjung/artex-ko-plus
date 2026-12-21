@@ -19,12 +19,19 @@ export interface SiemBucket {
   levels?: Record<string, number>;
 }
 
+// Whose request it was, by its verification ID: "artex" when ARTEX issued the
+// ID and sent the request inside that run, "unverified" for any other ID.
+// Absent when the request carries none or the connection's requests are not
+// told apart (see securitysource/opensearch_artex.go).
+export type SiemOrigin = "artex" | "unverified";
+
 export interface SiemRun {
   id: string;
   events: number;
   first: string;
   last: string;
   actions: SiemTerm[];
+  origin?: SiemOrigin;
 }
 
 export interface SiemEvent {
@@ -38,6 +45,7 @@ export interface SiemEvent {
   user_agent?: string;
   action?: string;
   run?: string;
+  origin?: SiemOrigin;
 }
 
 // Field names each panel read; an empty name means the indexes have no
@@ -64,6 +72,10 @@ export interface SiemLogs {
   server_errors: number | null;
   auth_failures: number | null;
   runs: number | null;
+  // ARTEX's own requests and those with an unverified ID; null when no index
+  // records the ID or the requests are not told apart.
+  artex: number | null;
+  unverified: number | null;
   timeline: SiemBucket[];
   status: SiemTerm[];
   methods: SiemTerm[];
@@ -99,6 +111,9 @@ export interface SiemAnomaly {
   paths?: number;
   ratio?: number;
   sources?: SiemTerm[];
+  // Of count: ARTEX's own requests, and those with an unverified ID.
+  artex?: number;
+  unverified?: number;
 }
 
 export interface SiemAlerts {
@@ -157,11 +172,17 @@ export interface SiemOverview {
 export const SIEM_TRACE_STATUSES = ["4xx", "5xx", "auth"] as const;
 export type SiemTraceStatus = (typeof SIEM_TRACE_STATUSES)[number];
 
+// artex: ARTEX's own requests; unverified: a verification ID ARTEX did not
+// issue; other: all but ARTEX's own.
+export const SIEM_TRACE_ORIGINS = ["artex", "unverified", "other"] as const;
+export type SiemTraceOrigin = (typeof SIEM_TRACE_ORIGINS)[number];
+
 export interface SiemTraceFilter {
   source_ip?: string;
   user_agent?: string;
   path?: string;
   status?: SiemTraceStatus;
+  origin?: SiemTraceOrigin;
 }
 
 export interface SiemTraceRequest extends SiemTraceFilter {
@@ -179,6 +200,8 @@ export interface SiemTrace {
   fields: SiemFields;
   streams: string[];
   total: number;
+  artex: number | null; // of total, as in SiemLogs
+  unverified: number | null;
   first?: string;
   last?: string;
   timeline: SiemBucket[];

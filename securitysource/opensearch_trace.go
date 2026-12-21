@@ -42,7 +42,8 @@ type TraceRequest struct {
 	Index         string
 	OffsetMinutes int
 	Now           time.Time
-	From, To      time.Time // a window inside the range; zero means its edge
+	From, To      time.Time        // a window inside the range; zero means its edge
+	Runs          VerificationRuns // see OverviewRequest
 	TraceFilter
 }
 
@@ -52,22 +53,29 @@ type TraceFilter struct {
 	UserAgent string `json:"user_agent,omitempty"`
 	Path      string `json:"path,omitempty"`
 	Status    string `json:"status,omitempty"` // 4xx, 5xx or auth
+	// artex: ARTEX's own requests; unverified: those with a verification ID
+	// ARTEX did not issue; other: all but ARTEX's own.
+	Origin string `json:"origin,omitempty"`
 }
 
 // Trace is what a drill-down found.
 type Trace struct {
-	Range    string           `json:"range"`
-	Start    time.Time        `json:"start"`
-	End      time.Time        `json:"end"`
-	Interval string           `json:"interval"`
-	Index    string           `json:"index,omitempty"`
-	Filter   TraceFilter      `json:"filter"`
-	Fields   OverviewFields   `json:"fields"`
-	Streams  []string         `json:"streams"`
-	Total    int              `json:"total"`
-	First    *time.Time       `json:"first,omitempty"`
-	Last     *time.Time       `json:"last,omitempty"`
-	Timeline []OverviewBucket `json:"timeline"`
+	Range    string         `json:"range"`
+	Start    time.Time      `json:"start"`
+	End      time.Time      `json:"end"`
+	Interval string         `json:"interval"`
+	Index    string         `json:"index,omitempty"`
+	Filter   TraceFilter    `json:"filter"`
+	Fields   OverviewFields `json:"fields"`
+	Streams  []string       `json:"streams"`
+	Total    int            `json:"total"`
+	// Of Total, ARTEX's own requests and those with an unverified ID; nil
+	// when no index searched records the ID or requests are not told apart.
+	Artex      *int             `json:"artex"`
+	Unverified *int             `json:"unverified"`
+	First      *time.Time       `json:"first,omitempty"`
+	Last       *time.Time       `json:"last,omitempty"`
+	Timeline   []OverviewBucket `json:"timeline"`
 	// Whether the timeline splits 4xx and 5xx: a bucket leaves out a class
 	// it has none of, so its absence alone says nothing.
 	StatusClasses bool            `json:"status_classes"`
@@ -102,7 +110,7 @@ func traceStep(window time.Duration) (time.Duration, string) {
 
 // traceClauses turns the filter into exact clauses on one index's fields,
 // or names the field the index lacks.
-func traceClauses(filter TraceFilter, f OverviewFields, numericStatus bool) ([]any, string) {
+func traceClauses(filter TraceFilter, f OverviewFields, numericStatus bool, m artexMarks) ([]any, string) {
 	var clauses []any
 	for _, p := range []struct{ value, field, name string }{
 		{filter.SourceIP, f.SourceIP, "출발지 IP"}, {filter.UserAgent, f.UserAgent, "User-Agent"}, {filter.Path, f.Path, "경로"},
@@ -131,6 +139,23 @@ func traceClauses(filter TraceFilter, f OverviewFields, numericStatus bool) ([]a
 			from = 500
 		}
 		clauses = append(clauses, map[string]any{"range": map[string]any{f.Status: map[string]any{"gte": from, "lt": from + 100}}})
+	}
+	switch filter.Origin {
+	case "":
+	case OriginOther:
+		// An index that records no ID has none of ARTEX's requests.
+		if m.run != "" {
+			clauses = append(clauses, map[string]any{"bool": map[string]any{"must_not": []any{m.known()}}})
+		}
+	default:
+		if m.run == "" {
+			return nil, "검증 ID"
+		}
+		if filter.Origin == OriginARTEX {
+			clauses = append(clauses, m.known())
+		} else {
+			clauses = append(clauses, m.unverified())
+		}
 	}
 	return clauses, ""
 }
@@ -161,6 +186,9 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	}
 	if !slices.Contains([]string{"", TraceStatusClient, TraceStatusServer, TraceStatusAuth}, req.Status) {
 		return nil, fmt.Errorf("%w: 상태는 4xx·5xx·auth 중에서 골라 주세요", ErrInvalid)
+	}
+	if !slices.Contains([]string{"", OriginARTEX, OriginUnverified, OriginOther}, req.Origin) {
+		return nil, fmt.Errorf("%w: 요청 출처는 artex·unverified·other 중에서 골라 주세요", ErrInvalid)
 	}
 	now := req.Now
 	if now.IsZero() {
@@ -206,6 +234,9 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	if req.Index != "" && !slices.Contains(indexes, req.Index) {
 		return nil, fmt.Errorf("%w: 이 연결에 저장된 인덱스를 골라 주세요", ErrInvalid)
 	}
+	// Without the run records nothing is ARTEX's: a filter on origin still
+	// applies, with the warning loadRuns left saying why.
+	runs, marking := loadRuns(req.Runs, start, end, &out.Warnings)
 	tallies := map[string]overviewTally{}
 	searched := 0
 	for _, g := range groups {
@@ -215,7 +246,7 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 		}
 		f := overviewLogFields(c, caps)
 		numericStatus := f.Status != "" && caps[f.Status].numeric
-		clauses, missing := traceClauses(req.TraceFilter, f, numericStatus)
+		clauses, missing := traceClauses(req.TraceFilter, f, numericStatus, artexMarks{run: f.Run, timestamp: c.TimestampField, runs: runs})
 		if missing != "" {
 			out.Warnings = append(out.Warnings, g.index+"에는 "+missing+" 필드가 없어 추적에서 뺐습니다")
 			continue
@@ -227,7 +258,8 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 		if datasets := g.filterDatasets(); len(datasets) > 0 {
 			filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
 		}
-		body, err := json.Marshal(traceBody(c, f, numericStatus, filter, tl))
+		marks := newArtexMarks(marking, c, f, runs)
+		body, err := json.Marshal(traceBody(c, f, numericStatus, filter, tl, marks))
 		if err != nil {
 			return nil, err
 		}
@@ -272,6 +304,10 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 				}
 			}
 		}
+		if marks.run != "" {
+			addCount(&out.Artex, a.Artex.count())
+			addCount(&out.Unverified, a.Unverified.count())
+		}
 		if a.First != nil && a.First.Value != nil {
 			if at := time.UnixMilli(int64(*a.First.Value)).UTC(); out.First == nil || at.Before(*out.First) {
 				out.First = &at
@@ -291,6 +327,9 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 		}
 		for _, hit := range resp.Hits.Hits {
 			if event, ok := overviewEvent(c, f, hit); ok {
+				if marks.run != "" {
+					event.Origin = requestOrigin(runs, event.Run, event.Time)
+				}
 				out.Events = append(out.Events, event)
 			}
 		}
@@ -307,15 +346,15 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	return out, nil
 }
 
-func traceBody(c Config, f OverviewFields, numericStatus bool, filter []any, tl overviewTimeline) map[string]any {
+func traceBody(c Config, f OverviewFields, numericStatus bool, filter []any, tl overviewTimeline, m artexMarks) map[string]any {
 	timeline := tl.histogram(c.TimestampField)
 	aggs := map[string]any{"timeline": timeline,
 		"first": map[string]any{"min": map[string]any{"field": c.TimestampField}},
 		"last":  map[string]any{"max": map[string]any{"field": c.TimestampField}}}
 	if numericStatus {
-		timeline["aggs"] = map[string]any{"classes": map[string]any{"range": map[string]any{"field": f.Status, "ranges": []any{
-			map[string]any{"key": "client", "from": 400, "to": 500}, map[string]any{"key": "server", "from": 500, "to": 600}}}}}
+		timeline["aggs"] = map[string]any{"classes": overviewClasses(f.Status)}
 	}
+	m.addAggs(aggs)
 	for _, p := range []struct{ name, field string }{{"status", f.Status}, {"methods", f.Method}, {"paths", f.Path},
 		{"sources", f.SourceIP}, {"user_agents", f.UserAgent}, {"actions", f.Action}} {
 		if p.field != "" {

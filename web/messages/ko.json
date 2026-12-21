@@ -5373,7 +5373,10 @@
         "path_scan": "{subject} · 경로 {paths}개에 {count}건 요청, 그중 4xx {ratio}%",
         "attack_tool": "{subject} · {count}건 · 출발지 {sources}",
         "attack_toolNoSource": "{subject} · {count}건"
-      }
+      },
+      "artexAll": "모두 ARTEX 진단 요청입니다",
+      "artexSome": "{total}건 중 {count}건은 ARTEX 진단 요청",
+      "unverified": "확인 안 된 검증 ID {count}건"
     },
     "trace": {
       "title": "상세 추적",
@@ -5404,7 +5407,15 @@
       "shown": "최근 {shown}건만 보여 줍니다(전체 {total}건). 막대나 목록을 눌러 더 좁혀 보세요.",
       "allShown": "조건에 맞는 요청 전체입니다.",
       "fromBar": "요청 추이 · {time}부터 {interval}",
-      "scope": "조회 {start} ~ {end} · 감사 로그: {streams}"
+      "scope": "조회 {start} ~ {end} · 감사 로그: {streams}",
+      "originLabel": "요청 출처",
+      "originHint": "이 출처의 요청만 보기",
+      "origins": {
+        "all": "모든 출처",
+        "artex": "ARTEX 진단만",
+        "unverified": "확인 안 된 검증 ID만",
+        "other": "ARTEX 진단 제외"
+      }
     },
     "fieldMissing": "인덱스에 집계할 수 있는 필드가 없어 비워 두었습니다",
     "empty": "이 기간에 기록이 없습니다",
@@ -5499,6 +5510,12 @@
       "alerts": "경보 문서: {streams}",
       "findings": "탐지 결과: {streams}",
       "fields": "필드: {fields}"
+    },
+    "origin": {
+      "artex": "ARTEX 진단",
+      "artexTitle": "ARTEX가 발급한 검증 ID를 달고, 그 진단 실행 시간 안에 보낸 요청입니다",
+      "unverified": "확인 안 된 검증 ID",
+      "unverifiedTitle": "검증 ID 헤더가 있지만 ARTEX가 이 시간에 발급한 ID가 아닙니다. 진단 요청으로 위장한 요청일 수 있습니다"
     }
   },
   "remoteAccessPage": {

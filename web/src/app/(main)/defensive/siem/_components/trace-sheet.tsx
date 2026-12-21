@@ -19,18 +19,30 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
+  SIEM_TRACE_ORIGINS,
   SIEM_TRACE_STATUSES,
   type SiemRange,
   type SiemTrace,
+  type SiemTraceOrigin,
   type SiemTraceRequest,
   type SiemTraceStatus,
   siemApi,
 } from "@/lib/siem-api";
 
-import { addMs, errorText, intervalMs, requestConfig, requestRows, stampLabel, TimelineChart, TopList } from "./parts";
+import {
+  addMs,
+  errorText,
+  intervalMs,
+  OriginBadge,
+  requestConfig,
+  requestRows,
+  stampLabel,
+  TimelineChart,
+  TopList,
+} from "./parts";
 
 export interface TraceQuery extends SiemTraceRequest {
-  origin?: string; // what was clicked, shown under the title
+  label?: string; // what was clicked, shown under the title
 }
 
 const VALUE_KEYS = ["source_ip", "user_agent", "path"] as const;
@@ -83,7 +95,7 @@ export function TraceSheet({
       setError("");
       return;
     }
-    const { origin: _origin, ...filter } = query;
+    const { label: _label, ...filter } = query;
     setLoading(true);
     setError("");
     siemApi
@@ -103,20 +115,20 @@ export function TraceSheet({
 
   const pivot = (next: Partial<TraceQuery>) => {
     if (!query) return;
-    const merged: TraceQuery = { ...query, ...next, origin: undefined };
+    const merged: TraceQuery = { ...query, ...next, label: undefined };
     if (Object.entries(next).every(([key, value]) => query[key as keyof TraceQuery] === value)) return;
     onChange([...stack, merged]);
   };
   const drop = (...keys: Array<keyof TraceQuery>) => {
     if (!query) return;
-    const next: TraceQuery = { ...query, origin: undefined };
+    const next: TraceQuery = { ...query, label: undefined };
     for (const key of keys) delete next[key];
     onChange([...stack, next]);
   };
 
   const step = data ? intervalMs(data.interval) : 0;
   const short = data ? new Date(data.end).getTime() - new Date(data.start).getTime() <= 86_400_000 : true;
-  const origin = stack.find((q) => q.origin)?.origin;
+  const label = stack.find((q) => q.label)?.label;
 
   let summary = "";
   if (data && data.total === 0) summary = t("trace.none");
@@ -136,7 +148,7 @@ export function TraceSheet({
       >
         <SheetHeader className="border-b pr-12">
           <SheetTitle>{t("trace.title")}</SheetTitle>
-          <SheetDescription className="text-xs">{origin ?? t("trace.description")}</SheetDescription>
+          <SheetDescription className="text-xs">{label ?? t("trace.description")}</SheetDescription>
           <HelpLink doc="opensearch-siem" section="상세-추적" className="mt-1 w-fit" />
         </SheetHeader>
 
@@ -184,6 +196,25 @@ export function TraceSheet({
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
+              {data?.fields.run || query.origin ? (
+                <NativeSelect
+                  aria-label={t("trace.originLabel")}
+                  value={query.origin ?? ""}
+                  onChange={(e) => {
+                    const value = e.target.value as SiemTraceOrigin | "";
+                    if (value) pivot({ origin: value });
+                    else drop("origin");
+                  }}
+                  className="h-7 text-xs"
+                >
+                  <NativeSelectOption value="">{t("trace.origins.all")}</NativeSelectOption>
+                  {SIEM_TRACE_ORIGINS.map((origin) => (
+                    <NativeSelectOption key={origin} value={origin}>
+                      {t(`trace.origins.${origin}`)}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              ) : null}
             </div>
 
             {error ? (
@@ -203,6 +234,32 @@ export function TraceSheet({
             {data ? (
               <div className={loading ? "space-y-4 opacity-60 transition-opacity" : "space-y-4"}>
                 <p className="font-medium text-sm tabular-nums">{summary}</p>
+                {data.total > 0 && data.artex !== null && (data.artex > 0 || (data.unverified ?? 0) > 0) ? (
+                  <p className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs tabular-nums">
+                    {data.artex > 0 ? (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 hover:text-foreground"
+                        title={t("trace.originHint")}
+                        onClick={() => pivot({ origin: "artex" })}
+                      >
+                        <OriginBadge origin="artex" />
+                        {data.artex.toLocaleString()}
+                      </button>
+                    ) : null}
+                    {data.unverified ? (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 hover:text-foreground"
+                        title={t("trace.originHint")}
+                        onClick={() => pivot({ origin: "unverified" })}
+                      >
+                        <OriginBadge origin="unverified" />
+                        {data.unverified.toLocaleString()}
+                      </button>
+                    ) : null}
+                  </p>
+                ) : null}
                 {data.warnings.map((warning) => (
                   <Alert key={warning}>
                     <AlertDescription className="text-xs">{warning}</AlertDescription>
@@ -319,7 +376,7 @@ export function TraceSheet({
                                     {target || "—"}
                                   </TableCell>
                                   <TableCell className="font-mono text-xs">{event.status || "—"}</TableCell>
-                                  <TableCell className="font-mono text-xs">
+                                  <TableCell className="whitespace-nowrap font-mono text-xs">
                                     {event.source_ip && event.source_ip !== query.source_ip ? (
                                       <button
                                         type="button"
@@ -332,6 +389,7 @@ export function TraceSheet({
                                     ) : (
                                       event.source_ip || "—"
                                     )}
+                                    <OriginBadge origin={event.origin} className="ml-1.5 font-sans" />
                                   </TableCell>
                                   <TableCell className="max-w-64 truncate text-xs" title={event.user_agent}>
                                     {event.user_agent || "—"}

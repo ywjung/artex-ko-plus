@@ -84,7 +84,8 @@ func TestOpenSearchOverview(t *testing.T) {
 			if got := jsonAt(body, "aggs", "paths", "terms", "field"); got != "path.keyword" {
 				t.Errorf("path aggregation field = %v", got)
 			}
-			if jsonAt(body, "aggs", "user_agents") != nil || jsonAt(body, "aggs", "tools") != nil || jsonAt(body, "aggs", "classes") == nil {
+			if jsonAt(body, "aggs", "user_agents") != nil || jsonAt(body, "aggs", "tools") != nil || jsonAt(body, "aggs", "classes") == nil ||
+				jsonAt(body, "aggs", "artex") != nil {
 				t.Errorf("aggregations do not follow the field caps: %s", raw)
 			}
 			if jsonAt(body, "aggs", "probes", "terms", "order", "paths") != "desc" ||
@@ -313,5 +314,92 @@ func TestOpenSearchOverviewInvalid(t *testing.T) {
 	}
 	if zone := overviewZone(-210 * time.Minute); zone != "-03:30" {
 		t.Errorf("zone = %s", zone)
+	}
+}
+
+// With ARTEX's run records, its own requests are counted and marked, and an
+// ID it never issued is called unverified.
+func TestOpenSearchOverviewARTEX(t *testing.T) {
+	at := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	known := "0b8a6a52-4a4e-4f53-9a26-55c1fbc0a8b1"
+	forged := "5c1d3e1e-0f6c-4a51-8d6e-5b0f2c9b7e10"
+	marking := true
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/logs-web-*/_field_caps":
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "status": "integer",
+				"source_ip": "ip", "artex_verification_id": "keyword"}))
+		case "/logs-web-*/_search":
+			body := decodeSearchBody(t, r)
+			raw, _ := json.Marshal(body)
+			for _, at := range [][]string{{"aggs", "artex", "filter"}, {"aggs", "unverified", "filter"},
+				{"aggs", "timeline", "aggs", "artex"}, {"aggs", "timeline", "aggs", "classes", "aggs", "unverified"},
+				{"aggs", "auth", "aggs", "sources", "aggs", "artex"}, {"aggs", "probes", "aggs", "artex"}} {
+				if (jsonAt(body, at...) != nil) != marking {
+					t.Errorf("marking %v, %v in %s", marking, at, raw)
+				}
+			}
+			if jsonAt(body, "aggs", "classes", "aggs") != nil || strings.Contains(string(raw), `"term":{"artex_verification_id":"`+known+`"}`) != marking {
+				t.Errorf("body = %s", raw)
+			}
+			hits := []map[string]any{
+				osHit("logs-web-1", "e1", at.Add(5*time.Minute), `{"@timestamp":"2026-12-20T03:05:00Z","path":"/a","status":404,"source_ip":"10.0.0.8","artex_verification_id":"`+known+`"}`),
+				osHit("logs-web-1", "e2", at.Add(6*time.Minute), `{"@timestamp":"2026-12-20T03:06:00Z","path":"/b","status":404,"source_ip":"10.0.0.9","artex_verification_id":"`+forged+`"}`),
+				osHit("logs-web-1", "e3", at.Add(7*time.Minute), `{"@timestamp":"2026-12-20T03:07:00Z","path":"/c","status":200,"source_ip":"10.0.0.9"}`),
+			}
+			_, _ = w.Write(overviewSearch(90, map[string]any{
+				"timeline":   map[string]any{"buckets": []map[string]any{{"key": at.UnixMilli(), "doc_count": 90, "artex": map[string]any{"doc_count": 60}}}},
+				"artex":      map[string]any{"doc_count": 60},
+				"unverified": map[string]any{"doc_count": 8},
+				"runs":       testBuckets(known, 60, forged, 8),
+				"probes": map[string]any{"buckets": []map[string]any{
+					{"key": "10.0.0.8", "doc_count": 60, "paths": map[string]any{"value": 50}, "client": map[string]any{"doc_count": 55},
+						"artex": map[string]any{"doc_count": 60}, "unverified": map[string]any{"doc_count": 0}},
+				}},
+			}, hits...))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	c.Streams = []LogStream{{Index: "logs-web-*", Kind: "audit"}}
+	var asked [2]time.Time
+	got, err := OpenSearchOverview(t.Context(), c, auth, OverviewRequest{Now: overviewNow, Runs: func(start, end time.Time) ([]VerificationRun, error) {
+		asked = [2]time.Time{start, end}
+		return []VerificationRun{{ID: known, Start: at, End: at.Add(time.Hour)}}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !asked[0].Equal(got.Start) || !asked[1].Equal(got.End) {
+		t.Fatalf("runs asked for %v, overview %v-%v", asked, got.Start, got.End)
+	}
+	logs := got.Logs
+	if logs.Artex == nil || *logs.Artex != 60 || *logs.Unverified != 8 || len(got.Warnings) != 0 {
+		t.Fatalf("logs = %+v, warnings %v", logs, got.Warnings)
+	}
+	origins := map[string]string{}
+	for _, run := range logs.RunList {
+		origins[run.ID] = run.Origin
+	}
+	if origins[known] != OriginARTEX || origins[forged] != OriginUnverified {
+		t.Fatalf("run origins = %v", origins)
+	}
+	if len(logs.Recent) != 3 || logs.Recent[0].Origin != "" || logs.Recent[1].Origin != OriginUnverified || logs.Recent[2].Origin != OriginARTEX {
+		t.Fatalf("recent = %+v", logs.Recent)
+	}
+	if len(logs.Anomalies) != 1 || logs.Anomalies[0].Kind != AnomalyPathScan || logs.Anomalies[0].Artex != 60 {
+		t.Fatalf("anomalies = %+v", logs.Anomalies)
+	}
+
+	// Run records that cannot be read leave requests unmarked, with a warning.
+	marking = false
+	got, err = OpenSearchOverview(t.Context(), c, auth, OverviewRequest{Now: overviewNow,
+		Runs: func(time.Time, time.Time) ([]VerificationRun, error) { return nil, errors.New("db down") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Logs.Artex != nil || got.Logs.RunList[0].Origin != "" || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "진단 실행 기록") {
+		t.Fatalf("unreadable runs: logs %+v, warnings %v", got.Logs, got.Warnings)
 	}
 }

@@ -253,3 +253,50 @@ func TestDefensiveCaseRegisteredVerificationWindowsAcrossFindings(t *testing.T) 
 		}
 	}
 }
+
+func TestSIEMVerificationRuns(t *testing.T) {
+	d, id := purpleDB(t)
+	if _, err := d.SaveDefensePlan(t.Context(), id, purplePlan()); err != nil {
+		t.Fatal(err)
+	}
+	execution := createDefenseExecutionFixture(t, d, id, fileExecutionInput(t, d, id))
+	find := func(start, end time.Time) *InvestigationVerification {
+		t.Helper()
+		runs, err := d.SIEMVerificationRuns(t.Context(), start, end, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range runs {
+			if run.ID == execution.CorrelationID {
+				return &run
+			}
+		}
+		return nil
+	}
+	now := time.Now().UTC()
+	// Not started yet: nothing has been sent under its ID.
+	if find(now.Add(-time.Hour), now.Add(time.Minute)) != nil {
+		t.Fatal("a run that has not started vouches for its ID")
+	}
+	// Running: its window stays open until now, as its requests arrive.
+	if started, err := d.StartFindingRetest(t.Context(), execution.RetestID); err != nil || !started {
+		t.Fatal("start retest", started, err)
+	}
+	run := find(now.Add(-time.Hour), time.Now().UTC())
+	if run == nil || run.Start.After(time.Now()) || run.End.Before(time.Now().Add(50*time.Second)) {
+		t.Fatalf("running window = %+v", run)
+	}
+	// Finished: the same window the investigations use.
+	execution = completeDefenseExecutionFixture(t, d, execution)
+	run = find(time.Now().UTC().Add(-time.Hour), time.Now().UTC())
+	if run == nil || !run.Start.Equal(execution.Retest.StartedAt.Add(-30*time.Second)) || !run.End.Equal(execution.Retest.FinishedAt.Add(time.Minute)) {
+		t.Fatalf("finished window = %+v", run)
+	}
+	// A period before the run, or one that ended before it began, does not see it.
+	if find(now.Add(-48*time.Hour), now.Add(-24*time.Hour)) != nil {
+		t.Fatal("a run outside the period was listed")
+	}
+	if runs, err := d.SIEMVerificationRuns(t.Context(), now.Add(-time.Hour), time.Now().UTC(), 1); err != nil || len(runs) > 1 {
+		t.Fatal("limit not applied", len(runs), err)
+	}
+}

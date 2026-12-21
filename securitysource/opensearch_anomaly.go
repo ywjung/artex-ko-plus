@@ -61,6 +61,20 @@ type OverviewAnomaly struct {
 	Paths    int            `json:"paths,omitempty"`
 	Ratio    float64        `json:"ratio,omitempty"`
 	Sources  []OverviewTerm `json:"sources,omitempty"`
+	// Of Count, the requests ARTEX's own verification runs sent, and those
+	// carrying a verification ID ARTEX did not issue. Only set when the
+	// connection's requests are told apart (see opensearch_artex.go).
+	Artex      int `json:"artex,omitempty"`
+	Unverified int `json:"unverified,omitempty"`
+}
+
+func (a *OverviewAnomaly) mark(m requestMarks) {
+	a.Artex, a.Unverified = m.artex, m.unverified
+}
+
+// artexOnly is an anomaly that ARTEX's own diagnosis fully explains.
+func (a OverviewAnomaly) artexOnly() bool {
+	return a.Artex > 0 && a.Artex >= a.Count
 }
 
 // anomalyToolPattern is a Lucene regular expression for the terms
@@ -84,22 +98,23 @@ func anomalyToolPattern() string {
 }
 
 // overviewAnomalyAggs adds the aggregations the per-source signals need.
-func overviewAnomalyAggs(aggs map[string]any, f OverviewFields, numericStatus bool) {
+func overviewAnomalyAggs(aggs map[string]any, f OverviewFields, numericStatus bool, m artexMarks) {
 	if f.SourceIP != "" && f.Path != "" && numericStatus {
-		aggs["probes"] = map[string]any{
+		probes := map[string]any{
 			"terms": map[string]any{"field": f.SourceIP, "size": anomalyProbeN, "order": map[string]any{"paths": "desc"}},
 			"aggs": map[string]any{
 				"paths":  map[string]any{"cardinality": map[string]any{"field": f.Path}},
 				"client": map[string]any{"filter": map[string]any{"range": map[string]any{f.Status: map[string]any{"gte": 400, "lt": 500}}}},
 			},
 		}
+		aggs["probes"] = m.withAggs(probes)
 	}
 	if f.UserAgent != "" {
 		tools := map[string]any{"terms": map[string]any{"field": f.UserAgent, "size": anomalyToolN, "include": anomalyToolPattern()}}
 		if f.SourceIP != "" {
 			tools["aggs"] = map[string]any{"sources": overviewTerms(f.SourceIP, 3)}
 		}
-		aggs["tools"] = tools
+		aggs["tools"] = m.withAggs(tools)
 	}
 }
 
@@ -121,11 +136,15 @@ func overviewAnomalyChecks(f OverviewFields, numericStatus bool) []string {
 	return checks
 }
 
-type anomalyProbe struct{ requests, paths, client int }
+type anomalyProbe struct {
+	requests, paths, client int
+	marks                   requestMarks
+}
 
 type anomalyTool struct {
 	count   int
 	sources overviewTally
+	marks   requestMarks
 }
 
 // anomalyInput gathers, across log indexes, what the signals read.
@@ -133,13 +152,24 @@ type anomalyInput struct {
 	checks map[string]bool
 	probes map[string]*anomalyProbe
 	tools  map[string]*anomalyTool
+	auth   map[string]*requestMarks // by source, among its 401 and 403
 }
 
 func newAnomalyInput() *anomalyInput {
-	return &anomalyInput{checks: map[string]bool{}, probes: map[string]*anomalyProbe{}, tools: map[string]*anomalyTool{}}
+	return &anomalyInput{checks: map[string]bool{}, probes: map[string]*anomalyProbe{}, tools: map[string]*anomalyTool{},
+		auth: map[string]*requestMarks{}}
 }
 
 func (in *anomalyInput) add(a overviewAggs) {
+	if a.Auth != nil && a.Auth.Sources != nil {
+		for _, bucket := range a.Auth.Sources.Buckets {
+			key := overviewKey(bucket.Key)
+			if in.auth[key] == nil {
+				in.auth[key] = &requestMarks{}
+			}
+			in.auth[key].add(bucket.Artex, bucket.Unverified)
+		}
+	}
 	if a.Probes != nil {
 		for _, bucket := range a.Probes.Buckets {
 			key := overviewKey(bucket.Key)
@@ -155,6 +185,7 @@ func (in *anomalyInput) add(a overviewAggs) {
 			if bucket.Client != nil {
 				p.client += bucket.Client.DocCount
 			}
+			p.marks.add(bucket.Artex, bucket.Unverified)
 		}
 	}
 	if a.Tools != nil {
@@ -167,6 +198,7 @@ func (in *anomalyInput) add(a overviewAggs) {
 			}
 			tool.count += bucket.DocCount
 			tool.sources.add(bucket.Sources)
+			tool.marks.add(bucket.Artex, bucket.Unverified)
 		}
 	}
 }
@@ -189,7 +221,7 @@ func anomalyMedian(values []float64) float64 {
 // every busy hour a spike, and the spread is the median absolute deviation, so
 // the spike itself does not raise the bar. A floor of √median stands in for
 // the spread when the counts barely vary.
-func anomalySpikes(kind string, buckets []OverviewBucket, value func(OverviewBucket) int, minCount int) []OverviewAnomaly {
+func anomalySpikes(kind string, buckets []OverviewBucket, value func(OverviewBucket) int, marks func(OverviewBucket) requestMarks, minCount int) []OverviewAnomaly {
 	var active []OverviewBucket
 	for _, b := range buckets {
 		if b.Total > 0 {
@@ -221,7 +253,9 @@ func anomalySpikes(kind string, buckets []OverviewBucket, value func(OverviewBuc
 			severity = "high"
 		}
 		at := b.Time
-		out = append(out, OverviewAnomaly{Kind: kind, Severity: severity, Time: &at, Count: value(b), Baseline: math.Round(median*10) / 10})
+		spike := OverviewAnomaly{Kind: kind, Severity: severity, Time: &at, Count: value(b), Baseline: math.Round(median*10) / 10}
+		spike.mark(marks(b))
+		out = append(out, spike)
 	}
 	slices.SortFunc(out, func(a, b OverviewAnomaly) int { return cmp.Or(cmp.Compare(b.Count, a.Count), a.Time.Compare(*b.Time)) })
 	return out[:min(len(out), anomalySpikesKept)]
@@ -231,10 +265,12 @@ func anomalySpikes(kind string, buckets []OverviewBucket, value func(OverviewBuc
 func overviewAnomalies(logs *OverviewLogs, in *anomalyInput) []OverviewAnomaly {
 	out := []OverviewAnomaly{}
 	if in.checks[AnomalyRequestSpike] {
-		out = append(out, anomalySpikes(AnomalyRequestSpike, logs.Timeline, func(b OverviewBucket) int { return b.Total }, anomalySpikeMin)...)
+		out = append(out, anomalySpikes(AnomalyRequestSpike, logs.Timeline, func(b OverviewBucket) int { return b.Total },
+			func(b OverviewBucket) requestMarks { return b.marks }, anomalySpikeMin)...)
 	}
 	if in.checks[AnomalyErrorSpike] {
-		out = append(out, anomalySpikes(AnomalyErrorSpike, logs.Timeline, func(b OverviewBucket) int { return b.ServerErrors }, anomalyErrorMin)...)
+		out = append(out, anomalySpikes(AnomalyErrorSpike, logs.Timeline, func(b OverviewBucket) int { return b.ServerErrors },
+			func(b OverviewBucket) requestMarks { return b.serverMarks }, anomalyErrorMin)...)
 	}
 	if in.checks[AnomalyAuthFailures] {
 		for _, source := range logs.AuthSources {
@@ -245,7 +281,11 @@ func overviewAnomalies(logs *OverviewLogs, in *anomalyInput) []OverviewAnomaly {
 			if source.Count >= anomalyAuthHigh {
 				severity = "high"
 			}
-			out = append(out, OverviewAnomaly{Kind: AnomalyAuthFailures, Severity: severity, Subject: source.Key, Count: source.Count})
+			found := OverviewAnomaly{Kind: AnomalyAuthFailures, Severity: severity, Subject: source.Key, Count: source.Count}
+			if m := in.auth[source.Key]; m != nil {
+				found.mark(*m)
+			}
+			out = append(out, found)
 		}
 	}
 	if in.checks[AnomalyPathScan] {
@@ -261,8 +301,10 @@ func overviewAnomalies(logs *OverviewLogs, in *anomalyInput) []OverviewAnomaly {
 			if p.paths >= anomalyScanHigh {
 				severity = "high"
 			}
-			out = append(out, OverviewAnomaly{Kind: AnomalyPathScan, Severity: severity, Subject: source, Count: p.requests,
-				Paths: p.paths, Ratio: math.Round(ratio*1000) / 1000})
+			found := OverviewAnomaly{Kind: AnomalyPathScan, Severity: severity, Subject: source, Count: p.requests,
+				Paths: p.paths, Ratio: math.Round(ratio*1000) / 1000}
+			found.mark(p.marks)
+			out = append(out, found)
 		}
 	}
 	if in.checks[AnomalyAttackTool] {
@@ -271,16 +313,28 @@ func overviewAnomalies(logs *OverviewLogs, in *anomalyInput) []OverviewAnomaly {
 			if tool.count >= anomalyToolHigh {
 				severity = "high"
 			}
-			out = append(out, OverviewAnomaly{Kind: AnomalyAttackTool, Severity: severity, Subject: agent, Count: tool.count,
-				Sources: tool.sources.top(3)})
+			found := OverviewAnomaly{Kind: AnomalyAttackTool, Severity: severity, Subject: agent, Count: tool.count,
+				Sources: tool.sources.top(3)}
+			found.mark(tool.marks)
+			out = append(out, found)
 		}
 	}
+	// What ARTEX's own diagnosis fully explains goes after the rest of its
+	// severity: it is still listed, but what nobody announced comes first.
 	slices.SortStableFunc(out, func(a, b OverviewAnomaly) int {
 		return cmp.Or(cmp.Compare(anomalyRank(a.Severity), anomalyRank(b.Severity)),
+			cmp.Compare(boolRank(a.artexOnly()), boolRank(b.artexOnly())),
 			cmp.Compare(slices.Index(anomalyKinds, a.Kind), slices.Index(anomalyKinds, b.Kind)),
 			cmp.Compare(b.Count, a.Count), cmp.Compare(a.Subject, b.Subject))
 	})
 	return out[:min(len(out), anomalyMaxReported)]
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func anomalyRank(severity string) int {

@@ -5373,7 +5373,10 @@
         "path_scan": "{subject} · 请求了 {paths} 个路径共 {count} 次，其中 4xx 占 {ratio}%",
         "attack_tool": "{subject} · {count} 次 · 来源 {sources}",
         "attack_toolNoSource": "{subject} · {count} 次"
-      }
+      },
+      "artexAll": "全部为 ARTEX 诊断请求",
+      "artexSome": "{total} 条中有 {count} 条是 ARTEX 诊断请求",
+      "unverified": "未确认的验证 ID {count} 条"
     },
     "trace": {
       "title": "详细追踪",
@@ -5404,7 +5407,15 @@
       "shown": "仅显示最近 {shown} 次（共 {total} 次）。点击柱形或列表进一步缩小范围。",
       "allShown": "这是符合条件的全部请求。",
       "fromBar": "请求趋势 · {time} 起 {interval}",
-      "scope": "查询 {start} ~ {end} · 审计日志: {streams}"
+      "scope": "查询 {start} ~ {end} · 审计日志: {streams}",
+      "originLabel": "请求来源",
+      "originHint": "只看此来源的请求",
+      "origins": {
+        "all": "全部来源",
+        "artex": "仅 ARTEX 诊断",
+        "unverified": "仅未确认的验证 ID",
+        "other": "排除 ARTEX 诊断"
+      }
     },
     "fieldMissing": "索引中没有可聚合的字段，因此留空",
     "empty": "该时间段没有记录",
@@ -5499,6 +5510,12 @@
       "alerts": "告警文档：{streams}",
       "findings": "检测结果：{streams}",
       "fields": "字段：{fields}"
+    },
+    "origin": {
+      "artex": "ARTEX 诊断",
+      "artexTitle": "携带 ARTEX 签发的验证 ID，并在该诊断执行时间内发出的请求",
+      "unverified": "未确认的验证 ID",
+      "unverifiedTitle": "带有验证 ID 头，但不是 ARTEX 在此时间签发的 ID。可能是伪装成诊断的请求"
     }
   },
   "remoteAccessPage": {

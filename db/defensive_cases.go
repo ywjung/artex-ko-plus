@@ -257,3 +257,51 @@ func (d *DB) KnownDefensiveVerifications(ctx context.Context, scope investigatio
 	}
 	return out, rows.Err()
 }
+
+// siemRunOpen bounds a run that never recorded its end, so a stuck run
+// cannot vouch for its ID for ever.
+const siemRunOpen = 6 * time.Hour
+
+// SIEMVerificationRuns lists the defense verification runs whose request
+// window overlaps [start, end], most recent first and at most limit, for the
+// SIEM screens to tell ARTEX's own requests apart. Unlike the lookups above a
+// run still in progress counts: its window is open until now (at most
+// siemRunOpen after it started), since its requests arrive while the screen
+// is watched. The windows are the same as above: 30 seconds before the start,
+// a minute after the end.
+func (d *DB) SIEMVerificationRuns(ctx context.Context, start, end time.Time, limit int) ([]InvestigationVerification, error) {
+	now := time.Now()
+	rows, err := d.QueryContext(ctx, `SELECT e.correlation_id::text,`+executionRetestSQL+` FROM finding_defense_executions e LEFT JOIN finding_retests r ON r.id=e.retest_id AND r.finding_id=e.finding_id WHERE COALESCE((`+executionRetestSQL+`->>'started_at')::timestamptz,'infinity'::timestamptz)<=$2 AND COALESCE((`+executionRetestSQL+`->>'finished_at')::timestamptz,'infinity'::timestamptz)>=$1 ORDER BY (`+executionRetestSQL+`->>'started_at')::timestamptz DESC, e.id DESC LIMIT $3`, start.Add(-time.Minute), end.Add(30*time.Second), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []InvestigationVerification{}
+	for rows.Next() {
+		var item InvestigationVerification
+		var raw []byte
+		if err = rows.Scan(&item.ID, &raw); err != nil {
+			return nil, err
+		}
+		var retest FindingRetest
+		if err = json.Unmarshal(raw, &retest); err != nil {
+			return nil, err
+		}
+		if retest.StartedAt == nil {
+			continue
+		}
+		finished := now
+		if retest.FinishedAt != nil {
+			finished = *retest.FinishedAt
+		} else if open := retest.StartedAt.Add(siemRunOpen); open.Before(finished) {
+			finished = open
+		}
+		item.Start = retest.StartedAt.Add(-30 * time.Second)
+		item.End = finished.Add(time.Minute)
+		if item.End.Before(start) {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}

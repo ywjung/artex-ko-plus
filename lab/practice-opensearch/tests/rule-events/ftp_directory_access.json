@@ -1,0 +1,49 @@
+{
+  "note": "/ftp 디렉터리와 그 아래 파일 요청. 같은 요청의 경보(alert) 문서는 세지 않는다.",
+  "positive": [
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/ftp",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/ftp/legal.md",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/ftp/coupons_2013.md.bak",
+      "status": 403,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    }
+  ],
+  "negative": [
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/assets/public/images/products/apple_juice.jpg",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "alert",
+      "method": "GET",
+      "path": "/ftp",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    }
+  ]
+}

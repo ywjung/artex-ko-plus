@@ -91,6 +91,21 @@ elif what == "count":
     print(call(f"/{sys.argv[4]}/_count")[1].get("count", "?"))
 elif what == "health":
     print(call("/_cluster/health")[1].get("status", "?"))
+elif what in ("rules", "quiet-rules"):
+    # 대시보드가 쓰는 규칙 쿼리(SA 가 컴파일한 것)를 setup 의 코드로 그대로 받아 샘플 인덱스에 묻는다.
+    import importlib.util
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("opensearch_setup", "scripts/opensearch-setup.py")
+    setup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(setup)
+    node = setup.Node("127.0.0.1", int(port), sec / "tls", "admin", password)
+    rules = setup.detection_queries(node)
+    if what == "rules":
+        print(len(rules))
+    else:
+        quiet = [title for title, _, query in rules if node.call(
+            "POST", "/practice-sample-*/_count", {"query": {"query_string": {"query": query}}})[1]["count"] == 0]
+        print(", ".join(quiet) or "없음")
 PY
 }
 
@@ -150,6 +165,10 @@ phase_opensearch() {
   expect 'Dashboards' 401 "$(http "http://127.0.0.1:$dash_port/api/status")"
   # 기대값은 샘플을 만드는 코드에서 받는다. 숫자를 박아 두면 샘플을 고칠 때마다 어긋난다.
   expect '샘플 로그' "$(python3 -I scripts/opensearch-setup.py --sample-count)" "$(os_query count 'practice-sample-*')"
+  # 규칙 파일이 모두 Security Analytics 에 올라갔고, 대시보드가 쓰는 규칙 쿼리가 샘플에서 한 건 이상 걸리는지.
+  # 규칙 자체는 lab/practice-opensearch/tests 가 검사하고, 여기서는 SA 의 해석까지 확인한다.
+  expect '탐지 규칙 등록' "$(find lab/practice-opensearch/siem-rules -maxdepth 1 -name '*.yml' ! -name '.*' | wc -l | tr -d ' ')" "$(os_query rules)"
+  expect '샘플에서 안 걸리는 규칙' 없음 "$(os_query quiet-rules)"
   # 프록시를 지난 요청이 로그 수집기를 거쳐 OpenSearch 에 쌓이는지.
   before=$(os_query count 'practice-juice-shop-*')
   http "http://127.0.0.1:$audit_port/ftp/legal.md" >/dev/null

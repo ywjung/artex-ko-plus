@@ -16,7 +16,9 @@ detection:
       - 'nmap'
       - 'gobuster'
       - 'ffuf'
+      - 'Fuzz Faster U Fool'  # ffuf's default User-Agent; it does not contain 'ffuf'
       - 'dirbuster'
+      - 'DirBuster'           # DirBuster's default User-Agent; matching is case-sensitive
       - 'WPScan'
       - 'masscan'
       - 'zgrab'

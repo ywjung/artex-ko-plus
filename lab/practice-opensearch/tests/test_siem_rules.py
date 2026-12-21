@@ -1,0 +1,269 @@
+"""실습 SIEM 탐지 규칙(lab/practice-opensearch/siem-rules/*.yml) 검사.
+
+scripts/opensearch-setup.py 는 이 규칙을 Security Analytics(SA)에 올리고, 대시보드의 규칙·ATT&CK
+패널은 SA 가 컴파일한 쿼리를 그대로 쓴다. 이 검사는 OpenSearch 없이 다음을 확인한다.
+
+  1. 규칙 형식    pySigma 가 읽을 수 있고 파일마다 규칙이 하나다. id 와 제목이 겹치지 않고, 제목
+                  접두어·수준·ATT&CK 태그가 setup 과 대시보드가 기대하는 모양이다.
+  2. 필드         규칙이 쓰는 필드가 인덱스 매핑(opensearch-setup.index_mappings)에 있다. 문자열
+                  비교는 keyword 필드에, 숫자 비교는 숫자 필드에 건다.
+  3. 예시 이벤트  rule-events/<규칙>.json 의 positive 는 모두 걸리고 negative 는 하나도 걸리지 않는다.
+  4. 샘플 데이터  setup 이 넣는 샘플 요청 가운데 규칙마다 한 건 이상 걸린다. 그래야 처음 설치한
+                  대시보드의 규칙·ATT&CK 패널이 비지 않는다.
+
+일치 판정
+  규칙 해석은 pySigma 에 맡긴다. 여기서는 pySigma 가 만든 조건 트리(AND·OR·NOT·필드=값)를 따라가며
+  이벤트에 대 볼 뿐이다. 모르는 노드나 값 종류가 나오면 통과시키지 않고 오류를 낸다.
+  문자열 비교는 대소문자를 구분한다. SA 가 만든 쿼리는 keyword 필드에 와일드카드로 걸리고, keyword
+  필드는 대소문자를 구분하기 때문이다. SA 자체의 해석(공백을 _ws_ 로 적는 것 등)은 스택 통합
+  시험(scripts/stack-smoke.sh)이 실제 OpenSearch 에서 확인한다.
+
+실행: lab/practice-opensearch/tests/run.sh (컨테이너 안에서 고정한 pySigma 를 설치해 돈다).
+pySigma 가 설치된 환경이면 python3 -m unittest discover -s lab/practice-opensearch/tests 로도 돈다.
+"""
+
+import importlib.util
+import json
+import re
+import sys
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sigma.collection import SigmaCollection
+from sigma.conditions import (
+    ConditionAND,
+    ConditionFieldEqualsValueExpression,
+    ConditionNOT,
+    ConditionOR,
+)
+from sigma.rule import SigmaRule
+from sigma.types import SigmaNumber, SigmaString, SpecialChars
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+RULES_DIR = ROOT / "lab" / "practice-opensearch" / "siem-rules"
+EVENTS_DIR = HERE / "rule-events"
+TITLE_PREFIX = "ARTEX practice - "
+TECHNIQUE = re.compile(r"t\d{4}(\.\d{3})?")
+NUMBER_TYPES = {"byte", "short", "integer", "long", "float", "double"}
+MISSING = object()
+
+
+def load_setup():
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("opensearch_setup", ROOT / "scripts" / "opensearch-setup.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+SETUP = load_setup()
+
+
+def rule_files():
+    # setup 과 같은 기준: 점으로 시작하는 파일(macOS 메타데이터)은 규칙이 아니다.
+    return [path for path in sorted(RULES_DIR.glob("*.yml")) if not path.name.startswith(".")]
+
+
+def parse(path):
+    return list(SigmaCollection.from_yaml(path.read_text(encoding="utf-8")).rules)
+
+
+def parsed_rules():
+    """{파일 이름(확장자 제외): SigmaRule}. 읽을 수 없거나 규칙이 하나가 아닌 파일은 빠진다
+    (RuleFormat 이 실패로 알린다)."""
+    rules = {}
+    for path in rule_files():
+        try:
+            found = parse(path)
+        except Exception:  # noqa: BLE001 - 형식 검사가 원인을 보여 준다
+            continue
+        if len(found) == 1 and isinstance(found[0], SigmaRule):
+            rules[path.stem] = found[0]
+    return rules
+
+
+RULES = parsed_rules()
+
+
+def leaves(node):
+    if isinstance(node, (ConditionAND, ConditionOR, ConditionNOT)):
+        for arg in node.args:
+            yield from leaves(arg)
+    elif isinstance(node, ConditionFieldEqualsValueExpression):
+        yield node
+    else:
+        raise TypeError(f"이 검사가 다루지 않는 조건 노드: {type(node).__name__}")
+
+
+def rule_leaves(rule):
+    for condition in rule.detection.parsed_condition:
+        yield from leaves(condition.parsed)
+
+
+def string_pattern(value):
+    parts = []
+    for part in value.s:
+        if part == SpecialChars.WILDCARD_MULTI:
+            parts.append(".*")
+        elif part == SpecialChars.WILDCARD_SINGLE:
+            parts.append(".")
+        elif isinstance(part, str):
+            parts.append(re.escape(part))
+        else:
+            raise TypeError(f"이 검사가 다루지 않는 문자열 조각: {part!r}")
+    # 대소문자를 구분한다(OpenSearch keyword 필드와 같다).
+    return re.compile("^" + "".join(parts) + "$", re.DOTALL)
+
+
+def lookup(event, field):
+    value = event
+    for name in field.split("."):
+        if not isinstance(value, dict) or name not in value:
+            return MISSING
+        value = value[name]
+    return value
+
+
+def leaf_matches(leaf, event):
+    observed = lookup(event, leaf.field)
+    if observed is MISSING or observed is None:
+        return False
+    if isinstance(leaf.value, SigmaString):
+        return string_pattern(leaf.value).match(str(observed)) is not None
+    if isinstance(leaf.value, SigmaNumber):
+        return isinstance(observed, (int, float)) and not isinstance(observed, bool) and observed == leaf.value.number
+    raise TypeError(f"이 검사가 다루지 않는 값 종류: {type(leaf.value).__name__}")
+
+
+def evaluate(node, event):
+    if isinstance(node, ConditionAND):
+        return all(evaluate(arg, event) for arg in node.args)
+    if isinstance(node, ConditionOR):
+        return any(evaluate(arg, event) for arg in node.args)
+    if isinstance(node, ConditionNOT):
+        return not evaluate(node.args[0], event)
+    if isinstance(node, ConditionFieldEqualsValueExpression):
+        return leaf_matches(node, event)
+    raise TypeError(f"이 검사가 다루지 않는 조건 노드: {type(node).__name__}")
+
+
+def matches(rule, event):
+    return any(evaluate(condition.parsed, event) for condition in rule.detection.parsed_condition)
+
+
+def mapped_fields(properties, prefix=""):
+    fields = {}
+    for name, spec in properties.items():
+        if "properties" in spec:
+            fields.update(mapped_fields(spec["properties"], f"{prefix}{name}."))
+        else:
+            fields[f"{prefix}{name}"] = spec["type"]
+    return fields
+
+
+def attack_tags(rule):
+    tags = [str(tag) for tag in rule.tags]
+    values = [tag[len("attack."):] for tag in tags if tag.startswith("attack.")]
+    tactics = [v for v in values if not TECHNIQUE.fullmatch(v)]
+    techniques = [v for v in values if TECHNIQUE.fullmatch(v)]
+    return tactics, techniques
+
+
+class RuleFormat(unittest.TestCase):
+    def test_there_are_rules(self):
+        self.assertTrue(rule_files(), f"규칙 파일이 없습니다: {RULES_DIR}")
+
+    def test_every_file_is_one_sigma_rule(self):
+        for path in rule_files():
+            with self.subTest(rule=path.name):
+                found = parse(path)
+                self.assertEqual(len(found), 1, "파일마다 규칙이 하나여야 합니다")
+                self.assertIsInstance(found[0], SigmaRule, "상관 규칙·필터는 setup 이 다루지 않습니다")
+                self.assertIsNotNone(found[0].id, "id 가 없습니다")
+
+    def test_ids_and_titles_are_unique(self):
+        # setup 은 제목으로 SA 에 올린 규칙을 찾으므로 제목이 겹치면 한쪽이 덮인다.
+        ids = [str(rule.id) for rule in RULES.values()]
+        titles = [rule.title for rule in RULES.values()]
+        self.assertEqual(len(ids), len(set(ids)), f"id 가 겹칩니다: {sorted(ids)}")
+        self.assertEqual(len(titles), len(set(titles)), f"제목이 겹칩니다: {sorted(titles)}")
+
+    def test_title_prefix_and_level(self):
+        for name, rule in RULES.items():
+            with self.subTest(rule=name):
+                self.assertTrue(rule.title.startswith(TITLE_PREFIX), f"제목은 '{TITLE_PREFIX}' 로 시작해야 합니다")
+                self.assertIsNotNone(rule.level, "level 이 없습니다")
+                self.assertIn(rule.level.name.lower(), SETUP.LEVELS)
+
+    def test_attack_tags_feed_the_dashboard(self):
+        # 대시보드의 ATT&CK 패널은 setup.rule_attack_tags() 가 규칙 파일을 줄 단위로 읽은 결과를 쓴다.
+        # 같은 결과가 나오는지 확인해, 태그를 한 줄로 적는 것 같은 형식 차이를 잡는다.
+        from_setup = SETUP.rule_attack_tags()
+        for name, rule in RULES.items():
+            with self.subTest(rule=name):
+                tactics, techniques = attack_tags(rule)
+                self.assertEqual(len(tactics), 1, f"ATT&CK 전술 태그가 하나여야 합니다: {tactics}")
+                self.assertIn(tactics[0], SETUP.ATTACK_TACTICS)
+                self.assertEqual(len(techniques), 1, f"ATT&CK 기법 태그가 하나여야 합니다: {techniques}")
+                short = rule.title[len(TITLE_PREFIX):]
+                self.assertEqual(from_setup.get(short), (tactics[0], techniques[0].upper()),
+                                 "setup.rule_attack_tags() 가 읽은 값이 규칙과 다릅니다")
+
+
+class RuleFields(unittest.TestCase):
+    def test_fields_are_mapped_with_a_matching_type(self):
+        fields = mapped_fields(SETUP.index_mappings()["properties"])
+        for name, rule in RULES.items():
+            for leaf in rule_leaves(rule):
+                with self.subTest(rule=name, field=leaf.field):
+                    self.assertIn(leaf.field, fields, "인덱스 매핑에 없는 필드라 규칙이 걸리지 않습니다")
+                    if isinstance(leaf.value, SigmaString):
+                        self.assertEqual(fields[leaf.field], "keyword", "문자열 비교는 keyword 필드에만 겁니다")
+                    elif isinstance(leaf.value, SigmaNumber):
+                        self.assertIn(fields[leaf.field], NUMBER_TYPES, "숫자 비교는 숫자 필드에만 겁니다")
+                    else:
+                        self.fail(f"이 검사가 다루지 않는 값 종류: {type(leaf.value).__name__}")
+
+
+class RuleEvents(unittest.TestCase):
+    def test_every_rule_has_example_events(self):
+        rules = {path.stem for path in rule_files()}
+        events = {path.stem for path in EVENTS_DIR.glob("*.json")}
+        self.assertEqual(sorted(rules - events), [], "예시 이벤트 파일(rule-events/<규칙>.json)이 없는 규칙")
+        self.assertEqual(sorted(events - rules), [], "규칙 파일이 없는 예시 이벤트")
+
+    def examples(self, kind):
+        for name, rule in RULES.items():
+            path = EVENTS_DIR / f"{name}.json"
+            if path.exists():
+                events = json.loads(path.read_text(encoding="utf-8")).get(kind, [])
+                with self.subTest(rule=name):
+                    self.assertTrue(events, f"{kind} 예시가 없습니다")
+                yield name, rule, events
+
+    def test_positive_events_match(self):
+        for name, rule, events in self.examples("positive"):
+            for event in events:
+                with self.subTest(rule=name, event=event):
+                    self.assertTrue(matches(rule, event), "걸려야 할 이벤트가 걸리지 않았습니다")
+
+    def test_negative_events_do_not_match(self):
+        for name, rule, events in self.examples("negative"):
+            for event in events:
+                with self.subTest(rule=name, event=event):
+                    self.assertFalse(matches(rule, event), "걸리면 안 되는 이벤트가 걸렸습니다")
+
+
+class SampleCoverage(unittest.TestCase):
+    def test_every_rule_fires_on_sample_data(self):
+        samples = list(SETUP.sample_events(datetime.now(timezone.utc)))
+        for name, rule in RULES.items():
+            with self.subTest(rule=name):
+                hits = sum(1 for event in samples if matches(rule, event))
+                self.assertGreater(hits, 0, "샘플 데이터(opensearch-setup.sample_events)에 이 규칙에 걸리는 요청이 없습니다")
+
+
+if __name__ == "__main__":
+    unittest.main()

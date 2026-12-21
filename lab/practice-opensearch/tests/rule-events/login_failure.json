@@ -1,0 +1,35 @@
+{
+  "note": "로그인 API 가 401 을 돌려준 요청. 성공한 로그인과 다른 경로의 401 은 아니다.",
+  "positive": [
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/rest/user/login",
+      "status": 401,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    }
+  ],
+  "negative": [
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/rest/user/login",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/user/whoami",
+      "status": 401,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "alert",
+      "method": "POST",
+      "path": "/rest/user/login",
+      "status": 401,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    }
+  ]
+}

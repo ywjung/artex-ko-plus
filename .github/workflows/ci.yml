@@ -1,7 +1,8 @@
 # 푸시와 PR 마다 도는 검사. 로컬에서 손으로 돌리던 것과 같은 명령이다.
 #   go       gofmt, go vet, go test
 #   web      biome(오류만 실패), 타입 검사, 라이브러리 테스트, 감사 프록시 테스트
-#   repo     문서 링크, 셸 스크립트 문법, 포워더 문법, compose 파일, 스크립트·실습 도구의 Python 테스트
+#   repo     문서 링크, 셸 스크립트 문법, 포워더 문법, compose 파일, 스크립트·실습 도구의 Python 테스트,
+#            실습 SIEM 탐지 규칙(lab/practice-opensearch/tests: 형식, 필드, 예시 이벤트, 샘플 데이터)
 #   advisory 알려진 취약점 조회(govulncheck, npm audit). 새 권고가 나오면 코드가 그대로여도 걸리므로
 #            실패해도 다른 검사를 막지 않는다. 결과는 실행 기록에서 확인한다.
 # 탐지 규칙(detections/) 검사는 detections.yml 이 따로 돌린다.
@@ -91,6 +92,9 @@ jobs:
             printf '== %s\n' "$dir"
             python3 -m unittest discover -s "$dir" -p 'test_*.py'
           done
+      # pySigma 가 필요해 컨테이너 안에서 돈다. 로컬에서도 같은 스크립트를 쓴다.
+      - name: 실습 탐지 규칙
+        run: lab/practice-opensearch/tests/run.sh
 
   advisory:
     runs-on: ubuntu-latest

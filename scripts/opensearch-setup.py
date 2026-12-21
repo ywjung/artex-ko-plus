@@ -208,6 +208,30 @@ def security(node, reader_password, writer_password):
         node.call("PUT", f"/_plugins/_security/api/rolesmapping/{role}", {"users": [user]})
 
 
+KEYWORD = {"type": "keyword", "ignore_above": 2048}
+
+
+def index_mappings():
+    """감사 로그 인덱스(실제·샘플) 매핑. 탐지 규칙이 쓰는 필드는 여기 있어야 한다
+    (lab/practice-opensearch/tests 가 확인한다)."""
+    keyword = KEYWORD
+    return {
+        "dynamic_templates": [{"strings": {"match_mapping_type": "string", "mapping": keyword}}],
+        "properties": {
+            "@timestamp": {"type": "date"}, "timestamp": {"type": "date"}, "received_at": {"type": "date"},
+            "event": {"properties": {"dataset": {"type": "keyword"}}},
+            "id": keyword, "target": keyword, "path": keyword, "query": keyword, "method": keyword, "status": {"type": "integer"},
+            "action": keyword, "event_kind": keyword, "artex_verification_id": keyword, "source_ip": {"type": "ip"},
+            "user": keyword, "session": keyword, "user_agent": keyword,
+            "message": {"type": "text"}, "sample": {"type": "boolean"},
+            # 지역별 출처 패널용. 실제 로그는 사설 IP라 비어 있고, 샘플 데이터가 채운다.
+            "geo": {"properties": {
+                "country_iso": keyword, "country_name": keyword, "city": keyword,
+                "location": {"type": "geo_point"}}},
+        },
+    }
+
+
 def templates(node):
     # The audit proxy writes no target or dataset; the pipeline adds them without
     # overwriting values a document already carries (the sample index sets its own).
@@ -219,24 +243,9 @@ def templates(node):
             {"set": {"if": "ctx.event_kind != null", "field": "event.dataset", "value": "juice_shop.{{{event_kind}}}", "override": False}},
         ],
     })
-    keyword = {"type": "keyword", "ignore_above": 2048}
     body = {
         "settings": {"number_of_shards": 1, "number_of_replicas": 0, "default_pipeline": PIPELINE},
-        "mappings": {
-            "dynamic_templates": [{"strings": {"match_mapping_type": "string", "mapping": keyword}}],
-            "properties": {
-                "@timestamp": {"type": "date"}, "timestamp": {"type": "date"}, "received_at": {"type": "date"},
-                "event": {"properties": {"dataset": {"type": "keyword"}}},
-                "id": keyword, "target": keyword, "path": keyword, "query": keyword, "method": keyword, "status": {"type": "integer"},
-                "action": keyword, "event_kind": keyword, "artex_verification_id": keyword, "source_ip": {"type": "ip"},
-                "user": keyword, "session": keyword, "user_agent": keyword,
-                "message": {"type": "text"}, "sample": {"type": "boolean"},
-                # 지역별 출처 패널용. 실제 로그는 사설 IP라 비어 있고, 샘플 데이터가 채운다.
-                "geo": {"properties": {
-                    "country_iso": keyword, "country_name": keyword, "city": keyword,
-                    "location": {"type": "geo_point"}}},
-            },
-        },
+        "mappings": index_mappings(),
     }
     node.call("DELETE", f"/_index_template/{OLD_TEMPLATE}", ok=(200, 404))
     node.call("PUT", f"/_index_template/{SAMPLE_TEMPLATE}", {
@@ -252,7 +261,7 @@ def templates(node):
     if not live.get("indices"):
         node.call("PUT", f"/{BOOTSTRAP_INDEX}")
     node.call("POST", "/_aliases", {"actions": [{"add": {"index": "practice-juice-shop-*", "alias": LIVE_ALIAS}}]})
-    node.call("PUT", "/practice-juice-shop-*/_mapping", {"properties": {"user_agent": keyword, "query": keyword}})
+    node.call("PUT", "/practice-juice-shop-*/_mapping", {"properties": {"user_agent": KEYWORD, "query": KEYWORD}})
 
 
 def siem(node):
@@ -333,10 +342,11 @@ NUCLEI_UA = "Nuclei - Open-source project (github.com/projectdiscovery/nuclei)"
 def sample_events(now):
     """Clearly labelled sample traffic (sample=true) with public source IPs and
     geolocation, so the 지역·출처 panels show where attacks come from. Also exercises
-    every detection rule, so the ATT&CK panels have coverage. Real practice traffic
-    uses internal IPs and is not geolocated."""
+    every detection rule, so the ATT&CK panels have coverage (lab/practice-opensearch/tests
+    checks that). Real practice traffic uses internal IPs and is not geolocated."""
     B = BROWSER_UA
-    # (minutes, method, path, status, iso, ip, user, session, user_agent)
+    # (minutes, method, path[?query], status, iso, ip, user, session, user_agent)
+    # 쿼리 문자열은 감사 프록시가 적는 모양 그대로(디코딩한 값) 쓴다.
     plan = [
         # 정상 방문자 (여러 지역)
         (-170, "GET", "/", 200, "KR", "192.0.2.101", "", "s-kr", B),
@@ -357,17 +367,22 @@ def sample_events(now):
     plan += [(-100 + i, "POST", "/rest/user/login", 401, "BR", "198.51.100.9", "", "s-br", B) for i in range(6)]
     plan += [
         # 중국: sqlmap 스캐너 (reconnaissance/t1595 + discovery + collection)
-        (-90, "GET", "/rest/products/search?q=%27", 500, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
+        (-90, "GET", "/rest/products/search?q='", 500, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
         (-89, "GET", "/ftp", 200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
         (-88, "GET", "/rest/admin/application-configuration", 200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
         (-87, "GET", "/api/Users", 200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
         (-86, "GET", "/metrics", 200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
         (-85, "GET", "/ftp/package.json.bak", 403, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
+        # SQL 인젝션(initial_access/t1190). 공백이 든 패턴이라 대시보드의 _ws_ 처리도 함께 확인된다.
+        (-84, "GET", "/rest/products/search?q=')) UNION SELECT id,email,password,'4','5','6','7','8','9' FROM Users--",
+         200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
         # 미국: 수동 공격자 — /ftp 열람·백업 파일·관리 API (discovery/t1083,t1087 + collection/t1005)
         (-50, "GET", "/ftp", 200, "US", "203.0.113.11", "", "s-us", B),
         (-49, "GET", "/ftp/acquisitions.md", 200, "US", "203.0.113.11", "", "s-us", B),
         (-48, "GET", "/ftp/legal.md", 200, "US", "203.0.113.11", "", "s-us", B),
         (-47, "GET", "/ftp/coupons_2013.md.bak", 403, "US", "203.0.113.11", "", "s-us", B),
+        # 반사형 XSS 시도(initial_access/t1190)
+        (-46, "GET", '/rest/products/search?q=<iframe src="javascript:alert(`xss`)">', 200, "US", "203.0.113.11", "", "s-us", B),
         (-45, "GET", "/api/Users", 200, "US", "203.0.113.11", "", "s-us", B),
         (-44, "GET", "/rest/admin/application-configuration", 200, "US", "203.0.113.11", "", "s-us", B),
         # 인도: Nuclei 스캐너
@@ -375,8 +390,11 @@ def sample_events(now):
         (-18, "GET", "/ftp", 200, "IN", "203.0.113.200", "", "s-in", NUCLEI_UA),
         (-16, "GET", "/rest/admin/application-version", 200, "IN", "203.0.113.200", "", "s-in", NUCLEI_UA),
         (-14, "GET", "/ftp/eastere.gg", 403, "IN", "203.0.113.200", "", "s-in", NUCLEI_UA),
+        # 경로 탐색·로컬 파일 포함 시도(discovery/t1083)
+        (-12, "GET", "/?file=../../../../etc/passwd", 200, "IN", "203.0.113.200", "", "s-in", NUCLEI_UA),
     ]
-    for minutes, method, path, status, iso, ip, user, session, ua in plan:
+    for minutes, method, target, status, iso, ip, user, session, ua in plan:
+        path, _, query = target.partition("?")
         name, city, lat, lon = GEO[iso]
         at = (now + timedelta(minutes=minutes)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         audit = {
@@ -386,6 +404,8 @@ def sample_events(now):
             "event": {"dataset": "practice.sample.audit"},
             "geo": {"country_iso": iso, "country_name": name, "city": city, "location": {"lat": lat, "lon": lon}},
         }
+        if query:
+            audit["query"] = query
         yield audit
         if path == "/ftp" or path.startswith("/ftp/"):
             yield {**audit, "id": str(uuid.uuid4()), "event_kind": "alert", "audit_event_id": audit["id"],
@@ -411,6 +431,13 @@ INDEX_PATTERNS = (
 )
 
 
+def dashboard_query(compiled):
+    """Security Analytics 가 컴파일한 규칙 쿼리를 대시보드(Lucene)에서 쓸 수 있게 바꾼다.
+    SA 는 값 안의 공백을 _ws_ 로 적어 둔다. 그대로 쓰면 "UNION SELECT" 처럼 공백이 든
+    패턴은 아무 문서와도 맞지 않으므로, 이스케이프한 공백으로 되돌린다."""
+    return compiled.replace("_ws_", "\\ ")
+
+
 def detection_queries(node):
     """Each document rule as (short title, level, Lucene query), as the detector compiled it."""
     _, found = node.call("POST", "/_plugins/_security_analytics/rules/_search?pre_packaged=false", {
@@ -422,7 +449,8 @@ def detection_queries(node):
         # selection is not the rule, so it is left to the detector's own findings.
         if source.get("aggregationQueries") or not source.get("queries"):
             continue
-        rules.append((source["title"].replace("ARTEX practice - ", ""), source.get("level", ""), source["queries"][0]["value"]))
+        rules.append((source["title"].replace("ARTEX practice - ", ""), source.get("level", ""),
+                      dashboard_query(source["queries"][0]["value"])))
     order = ["critical", "high", "medium", "low", "informational"]
     return sorted(rules, key=lambda r: (order.index(r[1]) if r[1] in order else len(order), r[0]))
 

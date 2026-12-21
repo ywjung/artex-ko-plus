@@ -6,8 +6,9 @@
 #   기본 대상은 http://127.0.0.1:3000 — 이 주소는 감사 프록시를 거치므로, 여기로 보낸
 #   요청은 evidence-local/juice-shop-defense/logs 에 기록되고 OpenSearch 를 켜 두었다면
 #   practice-juice-shop-* 인덱스로도 들어간다. 즉 "공격"과 "탐지"를 한 번에 볼 수 있다.
-#   모든 요청에는 X-Artex-Sectest 헤더와 전용 User-Agent 를 붙여, SIEM 에서 이 점검이
-#   만든 이벤트만 골라 보기 쉽게 한다.
+#   모든 요청의 User-Agent 에 점검 이름과 실행 ID 를 넣는다(artex-sectest/1.0 (practice; run=<ID>)).
+#   감사 프록시는 헤더 가운데 User-Agent 를 기록하므로, SIEM 에서 user_agent 로 이 점검이 만든
+#   이벤트만 골라 볼 수 있다. X-Artex-Sectest 헤더에도 같은 ID 를 싣지만 프록시는 기록하지 않는다.
 #
 # 안전
 #   읽기 위주이고 대상을 망가뜨리지 않는다. 상태를 바꾸는 요청은 로그인 시도뿐이며
@@ -69,7 +70,7 @@ class Tester:
         url = self.target + path
         data = None
         h = {
-            "User-Agent": "artex-sectest/1.0 (practice)",
+            "User-Agent": user_agent(self.run_id),
             "X-Artex-Sectest": self.run_id,
             "Accept": "application/json, text/html;q=0.9, */*;q=0.8",
         }
@@ -318,6 +319,10 @@ class Tester:
         return True
 
 
+def user_agent(run_id):
+    return f"artex-sectest/1.0 (practice; run={run_id})"
+
+
 def main():
     ap = argparse.ArgumentParser(description="Juice Shop 연습 대상 보안 점검")
     ap.add_argument("--target", default="http://127.0.0.1:3000",
@@ -334,7 +339,8 @@ def main():
     run_id = uuid.uuid4().hex
 
     print(f"{c.BOLD}■ 보안 점검 — {args.target}{c.X}")
-    print(f"{c.DIM}  실행 ID: {run_id}  (SIEM 에서 X-Artex-Sectest 로 조회){c.X}\n")
+    print(f"{c.DIM}  실행 ID: {run_id}{c.X}")
+    print(f'{c.DIM}  SIEM 조회: user_agent:"{user_agent(run_id)}"  (모든 점검: user_agent:artex-sectest*){c.X}\n')
 
     t = Tester(args.target, run_id, args.timeout, not args.no_auth_noise)
     ok = t.run()

@@ -5350,6 +5350,28 @@
     "approximate": "多个索引分别汇总后合并，排行与来源、诊断执行数量为近似值。",
     "noAudit": "没有审计日志流",
     "noDetections": "没有指定检测日志类型的告警流，或无法读取检测结果",
+    "anomaly": {
+      "title": "异常迹象",
+      "description": "从审计日志聚合中找出与平常不同的活动。与检测规则分开，按统计和已知模式判断，并不代表一定是攻击。",
+      "none": "该时间段没有异常迹象",
+      "checked": "已检查: {kinds}",
+      "skipped": "因缺少字段而跳过: {kinds}",
+      "kind": {
+        "request_spike": "请求激增",
+        "error_spike": "5xx 错误激增",
+        "auth_failures": "认证失败反复",
+        "path_scan": "疑似路径探测（扫描）",
+        "attack_tool": "攻击工具 User-Agent"
+      },
+      "detail": {
+        "request_spike": "{time} 起 {interval} 内 {count} 次 · 平时（中位数）{baseline} 次",
+        "error_spike": "{time} 起 {interval} 内 5xx {count} 次 · 平时（中位数）{baseline} 次",
+        "auth_failures": "{subject} 收到 401·403 响应 {count} 次",
+        "path_scan": "{subject} · 请求了 {paths} 个路径共 {count} 次，其中 4xx 占 {ratio}%",
+        "attack_tool": "{subject} · {count} 次 · 来源 {sources}",
+        "attack_toolNoSource": "{subject} · {count} 次"
+      }
+    },
     "fieldMissing": "索引中没有可聚合的字段，因此留空",
     "empty": "该时间段没有记录",
     "kpi": {

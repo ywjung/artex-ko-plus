@@ -5350,6 +5350,28 @@
     "approximate": "여러 인덱스를 따로 집계해 합쳤습니다. 상위 목록과 출발지·진단 실행 수는 근사치입니다.",
     "noAudit": "감사 로그 스트림이 없습니다",
     "noDetections": "탐지 로그 유형을 지정한 경보 스트림이 없거나 탐지 결과를 읽지 못했습니다",
+    "anomaly": {
+      "title": "이상 징후",
+      "description": "감사 로그 집계에서 평소와 다른 움직임을 찾습니다. 탐지 규칙과 별개로 통계와 알려진 패턴으로 판단하며, 공격이라는 뜻은 아닙니다.",
+      "none": "이 기간에 이상 징후가 없습니다",
+      "checked": "확인한 항목: {kinds}",
+      "skipped": "필드가 없어 건너뜀: {kinds}",
+      "kind": {
+        "request_spike": "요청 급증",
+        "error_spike": "5xx 오류 급증",
+        "auth_failures": "인증 실패 반복",
+        "path_scan": "경로 탐색(스캔) 의심",
+        "attack_tool": "공격 도구 User-Agent"
+      },
+      "detail": {
+        "request_spike": "{time}부터 {interval} 동안 {count}건 · 평소(중앙값) {baseline}건",
+        "error_spike": "{time}부터 {interval} 동안 5xx {count}건 · 평소(중앙값) {baseline}건",
+        "auth_failures": "{subject}에 401·403 응답 {count}회",
+        "path_scan": "{subject} · 경로 {paths}개에 {count}건 요청, 그중 4xx {ratio}%",
+        "attack_tool": "{subject} · {count}건 · 출발지 {sources}",
+        "attack_toolNoSource": "{subject} · {count}건"
+      }
+    },
     "fieldMissing": "인덱스에 집계할 수 있는 필드가 없어 비워 두었습니다",
     "empty": "이 기간에 기록이 없습니다",
     "kpi": {

@@ -13,7 +13,7 @@ import { HelpLink } from "@/components/help-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   type ChartConfig,
   ChartContainer,
@@ -29,8 +29,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { HttpError } from "@/lib/api";
 import { type SecuritySource, securityApi, securitySourceType } from "@/lib/security-api";
 import {
+  SIEM_ANOMALY_KINDS,
   SIEM_RANGES,
+  type SiemAnomaly,
+  type SiemAnomalyKind,
   type SiemBucket,
+  type SiemLogs,
   type SiemOverview,
   type SiemRange,
   type SiemTerm,
@@ -134,6 +138,85 @@ function LevelBadge({ level }: { level: string }) {
     >
       {t(`level.${known}`)}
     </Badge>
+  );
+}
+
+function anomalyDetail(t: ReturnType<typeof useTranslations<"siem">>, a: SiemAnomaly, interval: string) {
+  const n = (value: number | undefined) => (value ?? 0).toLocaleString(undefined, { maximumFractionDigits: 1 });
+  switch (a.kind) {
+    case "request_spike":
+    case "error_spike":
+      return t(`anomaly.detail.${a.kind}`, {
+        time: a.time ? format(new Date(a.time), "MM/dd HH:mm") : "",
+        interval,
+        count: n(a.count),
+        baseline: n(a.baseline),
+      });
+    case "path_scan":
+      return t("anomaly.detail.path_scan", {
+        subject: a.subject ?? "",
+        paths: n(a.paths),
+        count: n(a.count),
+        ratio: n((a.ratio ?? 0) * 100),
+      });
+    case "attack_tool":
+      return a.sources?.length
+        ? t("anomaly.detail.attack_tool", {
+            subject: a.subject ?? "",
+            count: n(a.count),
+            sources: a.sources.map((s) => `${s.key} (${n(s.count)})`).join(", "),
+          })
+        : t("anomaly.detail.attack_toolNoSource", { subject: a.subject ?? "", count: n(a.count) });
+    default:
+      return t("anomaly.detail.auth_failures", { subject: a.subject ?? "", count: n(a.count) });
+  }
+}
+
+// Signals found in the audit logs, strongest first. The checks line says
+// which ones ran, so "none" never hides a check that had no field to read.
+function AnomalyCard({ logs, interval }: { logs: SiemLogs; interval: string }) {
+  const t = useTranslations("siem");
+  const kinds = (list: readonly SiemAnomalyKind[]) => list.map((kind) => t(`anomaly.kind.${kind}`)).join(" · ");
+  const skipped = SIEM_ANOMALY_KINDS.filter((kind) => !logs.anomaly_checks.includes(kind));
+  return (
+    <Card className="gap-3">
+      <CardHeader>
+        <CardTitle className="text-sm">
+          {t("anomaly.title")}
+          {logs.anomalies.length > 0 ? (
+            <span className="ml-2 font-normal text-muted-foreground tabular-nums">{logs.anomalies.length}</span>
+          ) : null}
+        </CardTitle>
+        <CardDescription className="text-xs">{t("anomaly.description")}</CardDescription>
+        <CardAction>
+          <HelpLink doc="opensearch-siem" section="이상-징후-판단-기준" />
+        </CardAction>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {logs.anomalies.length === 0 ? (
+          <p className="text-muted-foreground text-xs">{t("anomaly.none")}</p>
+        ) : (
+          <ul className="divide-y text-xs">
+            {logs.anomalies.map((a) => (
+              <li
+                key={`${a.kind}-${a.time ?? ""}-${a.subject ?? ""}`}
+                className="flex items-start gap-2 py-2 first:pt-0 last:pb-0"
+              >
+                <LevelBadge level={a.severity} />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">{t(`anomaly.kind.${a.kind}`)}</div>
+                  <div className="break-words text-muted-foreground">{anomalyDetail(t, a, interval)}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="text-muted-foreground text-xs">
+          {t("anomaly.checked", { kinds: kinds(logs.anomaly_checks) })}
+          {skipped.length > 0 ? ` · ${t("anomaly.skipped", { kinds: kinds(skipped) })}` : null}
+        </p>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -301,6 +384,8 @@ export default function SiemOverviewPage() {
   const usable = (sources ?? []).filter(eligible);
   const skipped = (sources ?? []).filter((s) => securitySourceType(s.config) === "opensearch" && !eligible(s)).length;
   const logs = data?.logs ?? null;
+  const intervalLabel =
+    data && t.has(`intervals.${data.interval}`) ? t(`intervals.${data.interval}`) : (data?.interval ?? "");
   const detections = data?.detections ?? null;
   const hasStatusClasses = logs?.client_errors != null;
 
@@ -477,14 +562,14 @@ export default function SiemOverviewPage() {
             <Kpi label={t("kpi.runs")} value={count(logs?.runs)} hint={t("kpi.runsHint")} />
           </div>
 
+          {logs ? <AnomalyCard logs={logs} interval={intervalLabel} /> : null}
+
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             <Card className="xl:col-span-2">
               <CardHeader>
                 <CardTitle className="text-sm">{t("chart.requestsTitle")}</CardTitle>
                 <CardDescription className="text-xs">
-                  {t("chart.interval", {
-                    interval: t.has(`intervals.${data.interval}`) ? t(`intervals.${data.interval}`) : data.interval,
-                  })}
+                  {t("chart.interval", { interval: intervalLabel })}
                 </CardDescription>
               </CardHeader>
               <CardContent>

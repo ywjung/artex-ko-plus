@@ -83,10 +83,10 @@ func TestOpenSearchIntegration(t *testing.T) {
 		"@timestamp": map[string]any{"type": "date", "format": "strict_date_optional_time||epoch_millis"},
 		"id":         map[string]any{"type": "keyword"}, "target": map[string]any{"type": "keyword"},
 		"path": map[string]any{"type": "keyword"}, "user": map[string]any{"type": "keyword"},
-		"event_kind": map[string]any{"type": "keyword"},
-		"host":       map[string]any{"properties": map[string]any{"name": map[string]any{"type": "keyword"}}},
-		"source":     map[string]any{"properties": map[string]any{"ip": map[string]any{"type": "ip"}}},
-		"event":      map[string]any{"properties": map[string]any{"dataset": map[string]any{"type": "keyword"}}},
+		"event_kind": map[string]any{"type": "keyword"}, "user_agent": map[string]any{"type": "keyword"},
+		"host":   map[string]any{"properties": map[string]any{"name": map[string]any{"type": "keyword"}}},
+		"source": map[string]any{"properties": map[string]any{"ip": map[string]any{"type": "ip"}}},
+		"event":  map[string]any{"properties": map[string]any{"dataset": map[string]any{"type": "keyword"}}},
 	}
 	withType := func(field, kind string) map[string]any {
 		out := map[string]any{}
@@ -134,7 +134,7 @@ func TestOpenSearchIntegration(t *testing.T) {
 	add("index", web, "w5", ts(at), map[string]any{"target": "http://other-host:3000/", "path": "/ftp/x"})         // never returned
 	add("index", web, "w6", ts(now.Add(-10*time.Hour)), map[string]any{"target": "juice-shop:3000", "path": "/ftp/old"})
 	add("index", web, "w7", at.UnixMilli(), map[string]any{"target": "juice-shop:3000", "path": "/ftp/epoch"}) // epoch_millis source format
-	add("index", web, "w-recent", ts(recent), map[string]any{"target": "juice-shop:3000", "path": "/ftp/recent"})
+	add("index", web, "w-recent", ts(recent), map[string]any{"target": "juice-shop:3000", "path": "/ftp/recent", "user_agent": "sqlmap/1.8#stable"})
 	add("index", "web-2026.12.18", "w8", ts(at), map[string]any{"target": "https://juice-shop:3000/ftp/b", "path": "/ftp/b"})
 	add("index", "alerts", "a1", ts(at), map[string]any{"target": "juice-shop:3000", "path": "/ftp/alert", "event": map[string]any{"dataset": "waf.alert"}})
 	add("index", "alerts", "a2", ts(at), map[string]any{"target": "juice-shop:3000", "path": "/ftp/other", "event": map[string]any{"dataset": "waf.other"}})
@@ -318,6 +318,11 @@ func TestOpenSearchIntegration(t *testing.T) {
 		if sum != 13 || logs.Paths[0] != (OverviewTerm{"/ftp/x", 2}) || logs.TopSources[0] != (OverviewTerm{"10.0.0.9", 1}) ||
 			len(logs.Recent) == 0 || logs.Recent[0].Path != "/ftp/recent" {
 			t.Fatalf("timeline %d, paths %v, sources %v, recent %+v", sum, logs.Paths, logs.TopSources, logs.Recent)
+		}
+		// The tool pattern runs as a Lucene expression in the terms include.
+		if !slices.Equal(logs.AnomalyChecks, []string{AnomalyRequestSpike, AnomalyAttackTool}) || len(logs.Anomalies) != 1 ||
+			logs.Anomalies[0].Kind != AnomalyAttackTool || logs.Anomalies[0].Subject != "sqlmap/1.8#stable" || logs.Anomalies[0].Count != 1 {
+			t.Fatalf("anomaly checks %v, anomalies %+v", logs.AnomalyChecks, logs.Anomalies)
 		}
 		one, err := OpenSearchOverview(t.Context(), cfg, reader, OverviewRequest{Range: "1h", Index: prefix + "web-*"})
 		if err != nil || one.Logs.Total != 1 || one.Alerts != nil || one.Approximate {

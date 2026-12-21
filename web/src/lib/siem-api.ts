@@ -72,6 +72,31 @@ export interface SiemLogs {
   auth_sources: SiemTerm[];
   run_list: SiemRun[];
   recent: SiemEvent[];
+  // Signals found, and the checks the fields allowed: a check missing here
+  // was skipped, which is not the same as finding nothing.
+  anomalies: SiemAnomaly[];
+  anomaly_checks: SiemAnomalyKind[];
+}
+
+export const SIEM_ANOMALY_KINDS = [
+  "request_spike",
+  "error_spike",
+  "auth_failures",
+  "path_scan",
+  "attack_tool",
+] as const;
+export type SiemAnomalyKind = (typeof SIEM_ANOMALY_KINDS)[number];
+
+export interface SiemAnomaly {
+  kind: SiemAnomalyKind;
+  severity: "high" | "medium";
+  time?: string; // spikes: start of the bucket
+  subject?: string; // a source IP or user agent
+  count: number;
+  baseline?: number; // spikes: median of buckets with traffic
+  paths?: number;
+  ratio?: number;
+  sources?: SiemTerm[];
 }
 
 export interface SiemAlerts {

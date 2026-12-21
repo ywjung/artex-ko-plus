@@ -84,8 +84,13 @@ func TestOpenSearchOverview(t *testing.T) {
 			if got := jsonAt(body, "aggs", "paths", "terms", "field"); got != "path.keyword" {
 				t.Errorf("path aggregation field = %v", got)
 			}
-			if jsonAt(body, "aggs", "user_agents") != nil || jsonAt(body, "aggs", "classes") == nil {
+			if jsonAt(body, "aggs", "user_agents") != nil || jsonAt(body, "aggs", "tools") != nil || jsonAt(body, "aggs", "classes") == nil {
 				t.Errorf("aggregations do not follow the field caps: %s", raw)
+			}
+			if jsonAt(body, "aggs", "probes", "terms", "order", "paths") != "desc" ||
+				jsonAt(body, "aggs", "probes", "aggs", "paths", "cardinality", "field") != "path.keyword" ||
+				jsonAt(body, "aggs", "probes", "aggs", "client", "filter", "range", "status", "gte") != float64(400) {
+				t.Errorf("probe aggregation = %v", jsonAt(body, "aggs", "probes"))
 			}
 			if src, _ := body["_source"].([]any); !slices.Contains(src, any("path")) || slices.Contains(src, any("path.keyword")) {
 				t.Errorf("_source = %v", body["_source"])
@@ -112,6 +117,11 @@ func TestOpenSearchOverview(t *testing.T) {
 				"source_count": map[string]any{"value": 2},
 				"actions":      testBuckets("allowed", 40, "blocked", 2),
 				"run_count":    map[string]any{"value": 2},
+				"probes": map[string]any{"buckets": []map[string]any{
+					{"key": "10.0.0.8", "doc_count": 40, "paths": map[string]any{"value": 30}, "client": map[string]any{"doc_count": 25}},
+					// Many paths, but almost all of them answered: not a scan.
+					{"key": "10.0.0.7", "doc_count": 400, "paths": map[string]any{"value": 120}, "client": map[string]any{"doc_count": 30}},
+				}},
 				"runs": map[string]any{"buckets": []map[string]any{
 					{"key": "run-2", "doc_count": 3, "first": map[string]any{"value": float64(at.Add(time.Hour).UnixMilli())},
 						"last": map[string]any{"value": float64(at.Add(2 * time.Hour).UnixMilli())}, "actions": testBuckets("blocked", 2, "allowed", 1)},
@@ -193,6 +203,13 @@ func TestOpenSearchOverview(t *testing.T) {
 	if len(logs.Recent) != 1 || logs.Recent[0] != (OverviewEvent{Time: at.Add(5 * time.Minute), Index: "logs-web-2026.12.20", Method: "POST",
 		Path: "/rest/user/login", Status: "401", SourceIP: "10.0.0.7", Action: "allowed", Run: "run-1"}) {
 		t.Fatalf("recent = %+v", logs.Recent)
+	}
+	if !slices.Equal(logs.AnomalyChecks, []string{AnomalyRequestSpike, AnomalyErrorSpike, AnomalyAuthFailures, AnomalyPathScan}) {
+		t.Fatalf("anomaly checks = %v", logs.AnomalyChecks)
+	}
+	if len(logs.Anomalies) != 1 || logs.Anomalies[0].Kind != AnomalyPathScan || logs.Anomalies[0].Subject != "10.0.0.8" ||
+		logs.Anomalies[0].Paths != 30 || logs.Anomalies[0].Ratio != 0.625 || logs.Anomalies[0].Severity != "medium" {
+		t.Fatalf("anomalies = %+v", logs.Anomalies)
 	}
 	if got.Alerts.Total != 3 || !slices.Equal(got.Alerts.Streams, []string{"waf-alerts · waf.alert"}) {
 		t.Fatalf("alerts = %+v", got.Alerts)

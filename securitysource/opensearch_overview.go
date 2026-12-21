@@ -138,6 +138,10 @@ type OverviewLogs struct {
 	AuthSources  []OverviewTerm   `json:"auth_sources"`
 	RunList      []OverviewRun    `json:"run_list"`
 	Recent       []OverviewEvent  `json:"recent"`
+	// Anomalies are the signals found; AnomalyChecks the ones the fields
+	// allowed, so an empty list can be told apart from a skipped check.
+	Anomalies     []OverviewAnomaly `json:"anomalies"`
+	AnomalyChecks []string          `json:"anomaly_checks"`
 }
 
 // OverviewAlerts counts documents in alert streams that are plain indexes.
@@ -464,6 +468,7 @@ func overviewLogBody(c Config, f OverviewFields, numericStatus bool, datasets []
 		aggs["runs"] = map[string]any{"terms": map[string]any{"field": f.Run, "size": overviewRuns, "order": map[string]any{"last": "desc"}}, "aggs": runAggs}
 		aggs["run_count"] = map[string]any{"cardinality": map[string]any{"field": f.Run}}
 	}
+	overviewAnomalyAggs(aggs, f, numericStatus)
 	for _, name := range []string{f.Method, f.Path, f.Status, f.SourceIP, f.UserAgent, f.Action, f.Run} {
 		if name = strings.TrimSuffix(name, ".keyword"); name != "" && !slices.Contains(source, name) {
 			source = append(source, name)
@@ -496,6 +501,11 @@ type overviewAggBucket struct {
 	Actions  *overviewBuckets `json:"actions"`
 	First    *overviewValue   `json:"first"`
 	Last     *overviewValue   `json:"last"`
+	Paths    *overviewValue   `json:"paths"`
+	Sources  *overviewBuckets `json:"sources"`
+	Client   *struct {
+		DocCount int `json:"doc_count"`
+	} `json:"client"`
 }
 
 type overviewAggs struct {
@@ -508,6 +518,8 @@ type overviewAggs struct {
 	Actions     *overviewBuckets `json:"actions"`
 	Classes     *overviewBuckets `json:"classes"`
 	Runs        *overviewBuckets `json:"runs"`
+	Probes      *overviewBuckets `json:"probes"`
+	Tools       *overviewBuckets `json:"tools"`
 	SourceCount *overviewValue   `json:"source_count"`
 	RunCount    *overviewValue   `json:"run_count"`
 	Auth        *struct {
@@ -562,7 +574,8 @@ func addCount(dst **int, n int) {
 func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*overviewGroup, out *Overview, tl overviewTimeline) (*OverviewLogs, error) {
 	logs := &OverviewLogs{Timeline: tl.buckets(), Status: []OverviewTerm{}, Methods: []OverviewTerm{}, Paths: []OverviewTerm{},
 		TopSources: []OverviewTerm{}, UserAgents: []OverviewTerm{}, Actions: []OverviewTerm{}, AuthSources: []OverviewTerm{},
-		RunList: []OverviewRun{}, Recent: []OverviewEvent{}}
+		RunList: []OverviewRun{}, Recent: []OverviewEvent{}, AnomalyChecks: []string{}}
+	anomalies := newAnomalyInput()
 	tallies := map[string]overviewTally{}
 	tally := func(name string) overviewTally {
 		if tallies[name] == nil {
@@ -588,7 +601,11 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 			missingTime = true
 		}
 		mergeOverviewFields(&out.Fields, f)
-		body, err := json.Marshal(overviewLogBody(c, f, f.Status != "" && caps[f.Status].numeric, g.filterDatasets(), out, tl))
+		numericStatus := f.Status != "" && caps[f.Status].numeric
+		for _, check := range overviewAnomalyChecks(f, numericStatus) {
+			anomalies.checks[check] = true
+		}
+		body, err := json.Marshal(overviewLogBody(c, f, numericStatus, g.filterDatasets(), out, tl))
 		if err != nil {
 			return nil, err
 		}
@@ -606,6 +623,7 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 			return nil, fmt.Errorf("%w: 집계 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
 		}
 		a := payload.Aggregations
+		anomalies.add(a)
 		if resp.Hits.Total != nil {
 			logs.Total += resp.Hits.Total.Value
 		}
@@ -696,6 +714,12 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 	logs.RunList = logs.RunList[:min(len(logs.RunList), overviewRuns)]
 	slices.SortStableFunc(logs.Recent, func(a, b OverviewEvent) int { return b.Time.Compare(a.Time) })
 	logs.Recent = logs.Recent[:min(len(logs.Recent), overviewRecent)]
+	for _, kind := range anomalyKinds {
+		if anomalies.checks[kind] {
+			logs.AnomalyChecks = append(logs.AnomalyChecks, kind)
+		}
+	}
+	logs.Anomalies = overviewAnomalies(logs, anomalies)
 	return logs, nil
 }
 

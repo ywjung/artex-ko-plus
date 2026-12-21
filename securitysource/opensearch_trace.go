@@ -84,6 +84,7 @@ type Trace struct {
 	Paths         []OverviewTerm  `json:"paths"`
 	Sources       []OverviewTerm  `json:"sources"`
 	UserAgents    []OverviewTerm  `json:"user_agents"`
+	Targets       []OverviewTerm  `json:"targets"` // the assets the requests went to; a hunt is scoped to one
 	Actions       []OverviewTerm  `json:"actions"`
 	Events        []OverviewEvent `json:"events"`
 	Approximate   bool            `json:"approximate"`
@@ -215,7 +216,7 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	out := &Trace{Range: req.Range, Start: start, End: end, Interval: label, Index: req.Index, Filter: req.TraceFilter,
 		Fields: OverviewFields{Timestamp: c.TimestampField, Dataset: c.SourcetypeField}, Streams: []string{},
 		Status: []OverviewTerm{}, Methods: []OverviewTerm{}, Paths: []OverviewTerm{}, Sources: []OverviewTerm{},
-		UserAgents: []OverviewTerm{}, Actions: []OverviewTerm{}, Events: []OverviewEvent{}, Warnings: []string{}}
+		UserAgents: []OverviewTerm{}, Actions: []OverviewTerm{}, Targets: []OverviewTerm{}, Events: []OverviewEvent{}, Warnings: []string{}}
 	tl := overviewTimeline{start: start, end: end, step: step, offset: time.Duration(req.OffsetMinutes) * time.Minute}
 	out.Timeline = tl.buckets()
 
@@ -319,7 +320,7 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 			}
 		}
 		for name, b := range map[string]*overviewBuckets{"status": a.Status, "methods": a.Methods, "paths": a.Paths,
-			"sources": a.Sources, "user_agents": a.UserAgents, "actions": a.Actions} {
+			"sources": a.Sources, "user_agents": a.UserAgents, "actions": a.Actions, "targets": a.Targets} {
 			if tallies[name] == nil {
 				tallies[name] = overviewTally{}
 			}
@@ -336,7 +337,7 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	}
 	out.Approximate = searched > 1
 	for name, dst := range map[string]*[]OverviewTerm{"status": &out.Status, "methods": &out.Methods, "paths": &out.Paths,
-		"sources": &out.Sources, "user_agents": &out.UserAgents, "actions": &out.Actions} {
+		"sources": &out.Sources, "user_agents": &out.UserAgents, "actions": &out.Actions, "targets": &out.Targets} {
 		if tallies[name] != nil {
 			*dst = tallies[name].top(overviewTopN)
 		}
@@ -356,7 +357,7 @@ func traceBody(c Config, f OverviewFields, numericStatus bool, filter []any, tl 
 	}
 	m.addAggs(aggs)
 	for _, p := range []struct{ name, field string }{{"status", f.Status}, {"methods", f.Method}, {"paths", f.Path},
-		{"sources", f.SourceIP}, {"user_agents", f.UserAgent}, {"actions", f.Action}} {
+		{"sources", f.SourceIP}, {"user_agents", f.UserAgent}, {"actions", f.Action}, {"targets", f.Target}} {
 		if p.field != "" {
 			aggs[p.name] = overviewTerms(p.field, overviewTopN)
 		}

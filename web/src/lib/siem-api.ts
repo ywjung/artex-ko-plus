@@ -61,6 +61,7 @@ export interface SiemFields {
   user_agent: string;
   action: string;
   run: string;
+  target?: string; // the asset a request went to
 }
 
 // A null count means its field is missing, which is not zero.
@@ -212,6 +213,7 @@ export interface SiemTrace {
   sources: SiemTerm[];
   user_agents: SiemTerm[];
   actions: SiemTerm[];
+  targets: SiemTerm[];
   events: SiemEvent[];
   approximate: boolean;
   warnings: string[];

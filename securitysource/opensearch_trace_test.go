@@ -30,10 +30,13 @@ func TestOpenSearchTrace(t *testing.T) {
 				t.Errorf("field_caps fields = %s", fields)
 			}
 			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "text", "path.keyword": "keyword",
-				"query": "keyword", "method": "keyword", "status": "integer", "source_ip": "ip", "user_agent": "keyword"}))
+				"query": "keyword", "method": "keyword", "status": "integer", "source_ip": "ip", "user_agent": "keyword", "target": "keyword"}))
 		case "/logs-web-*/_search":
 			body := decodeSearchBody(t, r)
 			raw, _ := json.Marshal(body)
+			if jsonAt(body, "aggs", "targets", "terms", "field") != "target" {
+				t.Errorf("targets agg = %s", raw)
+			}
 			// Exact values only, inside the bar's window.
 			filter, _ := jsonAt(body, "query", "bool", "filter").([]any)
 			if len(filter) != 3 || jsonAt(filter[1].(map[string]any), "term", "source_ip") != "10.0.0.7" ||
@@ -67,6 +70,7 @@ func TestOpenSearchTrace(t *testing.T) {
 				"paths":       testBuckets("/rest/user/login", 50, "/api/Users", 7),
 				"sources":     testBuckets("10.0.0.7", 57),
 				"user_agents": testBuckets("curl/8", 57),
+				"targets":     testBuckets("portal.lab:8080", 57),
 			}, hits...))
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
@@ -83,7 +87,8 @@ func TestOpenSearchTrace(t *testing.T) {
 		t.Fatalf("trace = %+v", got)
 	}
 	if !slices.Equal(got.Status, []OverviewTerm{{"401", 50}, {"403", 7}}) || !slices.Equal(got.UserAgents, []OverviewTerm{{"curl/8", 57}}) ||
-		len(got.Actions) != 0 || got.Fields.Query != "query" || got.Fields.UserAgent != "user_agent" {
+		len(got.Actions) != 0 || got.Fields.Query != "query" || got.Fields.UserAgent != "user_agent" ||
+		got.Fields.Target != "target" || !slices.Equal(got.Targets, []OverviewTerm{{"portal.lab:8080", 57}}) {
 		t.Fatalf("breakdown = %+v", got)
 	}
 	if len(got.Events) != 2 || got.Events[0].Path != "/api/Users" || got.Events[1].Query != "email=a" || got.Events[1].UserAgent != "curl/8" {

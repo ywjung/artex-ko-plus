@@ -6,7 +6,9 @@
 
 import * as React from "react";
 
-import { ArrowLeftIcon, XIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
+
+import { ArrowLeftIcon, CrosshairIcon, XIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { HelpLink } from "@/components/help-link";
@@ -46,6 +48,43 @@ export interface TraceQuery extends SiemTraceRequest {
 }
 
 const VALUE_KEYS = ["source_ip", "user_agent", "path"] as const;
+const HUNT_TERM_MAX = 200; // a hunt's question, in characters (see the hunting page)
+
+// The hunting form, filled from a trace: its connection, the top asset, its
+// path and window, and a question naming every other condition, since a hunt
+// is scoped by asset, path and time only. Nothing starts until the scope is
+// confirmed on the hunting page.
+function huntHref(
+  t: ReturnType<typeof useTranslations<"siem">>,
+  sourceId: string,
+  query: TraceQuery,
+  data: SiemTrace,
+): string {
+  const conditions: string[] = [];
+  for (const key of VALUE_KEYS) {
+    const value = query[key];
+    if (value) conditions.push(t(`trace.${key}`, { value }));
+  }
+  if (query.status) conditions.push(t(`trace.status.${query.status}`));
+  if (query.origin) conditions.push(t(`trace.origins.${query.origin}`));
+  let term = conditions.length ? t("trace.hunt.term", { conditions: conditions.join(", ") }) : t("trace.hunt.termAll");
+  const chars = Array.from(term);
+  if (chars.length > HUNT_TERM_MAX) term = `${chars.slice(0, HUNT_TERM_MAX - 1).join("")}…`;
+  const now = Date.now();
+  const end = Math.min(new Date(query.to ?? data.end).getTime(), now);
+  const start = Math.min(new Date(query.from ?? data.start).getTime(), end - 60_000);
+  const params = new URLSearchParams({
+    from: "siem",
+    source: sourceId,
+    term,
+    start: new Date(start).toISOString(),
+    end: new Date(end).toISOString(),
+  });
+  const target = data.targets[0]?.key;
+  if (target) params.set("target", target);
+  if (query.path) params.set("path", query.path);
+  return `/defensive/hunting?${params}`;
+}
 
 function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
   const t = useTranslations("siem.trace");
@@ -81,6 +120,7 @@ export function TraceSheet({
   onChange: (stack: TraceQuery[]) => void;
 }) {
   const t = useTranslations("siem");
+  const router = useRouter();
   const query = stack.at(-1);
   const [data, setData] = React.useState<SiemTrace | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -149,7 +189,22 @@ export function TraceSheet({
         <SheetHeader className="border-b pr-12">
           <SheetTitle>{t("trace.title")}</SheetTitle>
           <SheetDescription className="text-xs">{label ?? t("trace.description")}</SheetDescription>
-          <HelpLink doc="opensearch-siem" section="상세-추적" className="mt-1 w-fit" />
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <HelpLink doc="opensearch-siem" section="상세-추적" className="w-fit" />
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7"
+              disabled={!data || !query || loading}
+              title={t("trace.hunt.title")}
+              onClick={() => {
+                if (data && query) router.push(huntHref(t, sourceId, query, data));
+              }}
+            >
+              <CrosshairIcon />
+              {t("trace.hunt.start")}
+            </Button>
+          </div>
         </SheetHeader>
 
         {query ? (

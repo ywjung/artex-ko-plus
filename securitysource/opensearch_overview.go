@@ -44,13 +44,15 @@ var overviewRanges = map[string]overviewSpan{
 
 // Conventional names first (what the ARTEX audit logger and the practice lab
 // write), then the Elastic Common Schema names many shippers use.
-var overviewFieldCandidates = struct{ path, query, method, status, sourceIP, userAgent []string }{
+var overviewFieldCandidates = struct{ path, query, method, status, sourceIP, userAgent, target []string }{
 	path:      []string{"path", "url.path", "url.original"},
 	query:     []string{"query", "url.query"},
 	method:    []string{"method", "http.request.method"},
 	status:    []string{"status", "http.response.status_code"},
 	sourceIP:  []string{"source_ip", "source.ip", "client.ip"},
 	userAgent: []string{"user_agent", "user_agent.original"},
+	// The asset a request was sent to (host or host:port), as a hunt names it.
+	target: []string{"target", "url.domain"},
 }
 
 var overviewNumericTypes = map[string]bool{"long": true, "integer": true, "short": true, "byte": true, "unsigned_long": true}
@@ -129,6 +131,7 @@ type OverviewFields struct {
 	UserAgent string `json:"user_agent"`
 	Action    string `json:"action"`
 	Run       string `json:"run"`
+	Target    string `json:"target,omitempty"`
 }
 
 // OverviewLogs summarizes the audit streams. A nil count means its field is
@@ -432,7 +435,7 @@ func overviewPick(caps map[string]overviewFieldCap, candidates ...string) string
 func overviewCandidates(c Config) []string {
 	var names []string
 	for _, list := range [][]string{overviewFieldCandidates.path, overviewFieldCandidates.query, overviewFieldCandidates.method, overviewFieldCandidates.status,
-		overviewFieldCandidates.sourceIP, overviewFieldCandidates.userAgent, {c.ActionField, c.CorrelationField}} {
+		overviewFieldCandidates.sourceIP, overviewFieldCandidates.userAgent, overviewFieldCandidates.target, {c.ActionField, c.CorrelationField}} {
 		for _, name := range list {
 			names = append(names, name, name+".keyword")
 		}
@@ -547,6 +550,7 @@ type overviewAggs struct {
 	Sources     *overviewBuckets `json:"sources"`
 	UserAgents  *overviewBuckets `json:"user_agents"`
 	Actions     *overviewBuckets `json:"actions"`
+	Targets     *overviewBuckets `json:"targets"`
 	Classes     *overviewBuckets `json:"classes"`
 	Runs        *overviewBuckets `json:"runs"`
 	Probes      *overviewBuckets `json:"probes"`
@@ -775,6 +779,7 @@ func overviewLogFields(c Config, caps map[string]overviewFieldCap) OverviewField
 		Method: overviewPick(caps, overviewFieldCandidates.method...), Status: overviewPick(caps, overviewFieldCandidates.status...),
 		SourceIP: overviewPick(caps, overviewFieldCandidates.sourceIP...), UserAgent: overviewPick(caps, overviewFieldCandidates.userAgent...),
 		Action: overviewPick(caps, c.ActionField), Run: overviewPick(caps, c.CorrelationField),
+		Target: overviewPick(caps, overviewFieldCandidates.target...),
 	}
 }
 
@@ -784,7 +789,7 @@ func mergeOverviewFields(dst *OverviewFields, f OverviewFields) {
 		dst *string
 		v   string
 	}{{&dst.Path, f.Path}, {&dst.Query, f.Query}, {&dst.Method, f.Method}, {&dst.Status, f.Status}, {&dst.SourceIP, f.SourceIP},
-		{&dst.UserAgent, f.UserAgent}, {&dst.Action, f.Action}, {&dst.Run, f.Run}} {
+		{&dst.UserAgent, f.UserAgent}, {&dst.Action, f.Action}, {&dst.Run, f.Run}, {&dst.Target, f.Target}} {
 		if *p.dst == "" {
 			*p.dst = p.v
 		}

@@ -76,6 +76,42 @@ function mergeHistory(current: HuntingRunSummary[], loaded: HuntingRunSummary[])
     .slice(0, 50);
 }
 
+// A hunt opened from the SIEM trace (siem/_components/trace-sheet.tsx): its
+// connection, asset, path, window and question. It only fills the form; the
+// scope is still confirmed here before anything runs.
+interface SiemPrefill {
+  source: string;
+  term: string;
+  target: string;
+  path: string;
+  start: number;
+  end: number;
+}
+
+const SIEM_PREFILL_KEYS = ["from", "source", "term", "target", "path", "start", "end"] as const;
+
+function readSiemPrefill(): SiemPrefill | null {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("from") !== "siem") return null;
+  const end = Date.parse(params.get("end") ?? "");
+  const start = Date.parse(params.get("start") ?? "");
+  const until = Number.isFinite(end) ? Math.min(end, Date.now()) : Date.now();
+  return {
+    source: params.get("source") ?? "",
+    term: params.get("term") ?? "",
+    target: params.get("target") ?? "",
+    path: params.get("path") ?? "",
+    start: Number.isFinite(start) && start < until ? start : until - 86400000,
+    end: until,
+  };
+}
+
+function clearSiemPrefill() {
+  const url = new URL(window.location.href);
+  for (const key of SIEM_PREFILL_KEYS) url.searchParams.delete(key);
+  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
 function updateRunQuery(id: string) {
   const url = new URL(window.location.href);
   if (id) url.searchParams.set("run", id);
@@ -121,6 +157,8 @@ export default function HuntingPage() {
   const [run, setRun] = React.useState<HuntingRun | null>(null);
   const [refreshKey, setRefreshKey] = React.useState(0);
   const [formOpen, setFormOpen] = React.useState(true);
+  const [fromSiem, setFromSiem] = React.useState(false);
+  const siemPrefill = React.useRef<SiemPrefill | null>(null);
   const mounted = React.useRef(true);
   const metadataSeq = React.useRef(0);
   const detailEpoch = React.useRef(0);
@@ -186,7 +224,12 @@ export default function HuntingPage() {
 
   React.useEffect(() => {
     mounted.current = true;
-    if (new URLSearchParams(window.location.search).has("run")) setView("hunt");
+    siemPrefill.current = readSiemPrefill();
+    if (siemPrefill.current) {
+      // Open the filled form, not the latest run.
+      initialSelection.current = true;
+      setView("hunt");
+    } else if (new URLSearchParams(window.location.search).has("run")) setView("hunt");
     void load();
     void loadTrends();
     return () => {
@@ -194,6 +237,28 @@ export default function HuntingPage() {
       metadataSeq.current++;
     };
   }, [load, loadTrends]);
+
+  // Applied once the connections are known, so the connection's default log
+  // types come with it; a connection that is gone is left for the user to pick.
+  React.useEffect(() => {
+    const prefill = siemPrefill.current;
+    if (!prefill || loading) return;
+    siemPrefill.current = null;
+    clearSiemPrefill();
+    const source = sources.find((item) => item.id === prefill.source);
+    setSourceId(source?.id ?? "");
+    setSourcetypes(securitySourceDefaultScope(source));
+    setTerm(prefill.term);
+    setTarget(prefill.target);
+    setPathPrefix(prefill.path);
+    setStart(localTime(prefill.start));
+    setEnd(localTime(prefill.end));
+    setResearchURLs("");
+    setConfirmedScope(null);
+    setFormOpen(true);
+    setFromSiem(true);
+    requestAnimationFrame(() => document.getElementById(`${fieldId}-term`)?.focus());
+  }, [loading, sources, fieldId]);
 
   React.useEffect(() => {
     if (!trendCollection?.busy) return;
@@ -274,6 +339,7 @@ export default function HuntingPage() {
   };
 
   const openNewHunt = () => {
+    setFromSiem(false);
     initialSelection.current = true;
     detailEpoch.current++;
     selectedRef.current = "";
@@ -592,6 +658,11 @@ export default function HuntingPage() {
                     {error ? (
                       <Alert variant="destructive" className="mb-4">
                         <AlertDescription>{error}</AlertDescription>
+                      </Alert>
+                    ) : null}
+                    {fromSiem ? (
+                      <Alert className="mb-4">
+                        <AlertDescription className="text-xs">{t("form.fromSiem")}</AlertDescription>
                       </Alert>
                     ) : null}
                     <form

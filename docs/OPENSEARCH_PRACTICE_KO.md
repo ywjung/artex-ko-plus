@@ -54,6 +54,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 | 계정 / 비밀번호 | `artex_reader` / `cat .local-runtime/practice-opensearch/reader.password` 출력값 |
 | 시각 필드 · 데이터셋 필드 | 기본값 `@timestamp` · `event.dataset` |
 | 검증 ID 필드 · 차단·허용 결과 필드 | 기본값 `artex_verification_id` · `action` |
+| Dashboards 주소 (선택) | `http://127.0.0.1:5602` — SIEM 상세 추적의 **Discover에서 열기**에 씁니다 |
 
 로그 스트림은 다음 다섯 개를 등록합니다. 마지막 스트림은 **경보 스트림 추가** 후 **탐지 로그 유형**에 `artex_web`을 입력합니다.
 

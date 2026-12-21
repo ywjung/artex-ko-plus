@@ -20,6 +20,9 @@ const (
 	traceEvents     = 100 // requests listed, newest first
 	traceMaxBuckets = 60  // the finest trend that keeps at most this many bars
 	traceMaxValue   = 1024
+	// TraceExportEvents is the most requests an export lists: OpenSearch's
+	// default max_result_window, the deepest one search reads.
+	TraceExportEvents = 10000
 )
 
 // Trace statuses: a class of responses rather than one code.
@@ -44,6 +47,9 @@ type TraceRequest struct {
 	Now           time.Time
 	From, To      time.Time        // a window inside the range; zero means its edge
 	Runs          VerificationRuns // see OverviewRequest
+	// Events is how many requests to list, newest first: zero means the
+	// panel's 100, at most TraceExportEvents.
+	Events int
 	TraceFilter
 }
 
@@ -87,8 +93,11 @@ type Trace struct {
 	Targets       []OverviewTerm  `json:"targets"` // the assets the requests went to; a hunt is scoped to one
 	Actions       []OverviewTerm  `json:"actions"`
 	Events        []OverviewEvent `json:"events"`
-	Approximate   bool            `json:"approximate"`
-	Warnings      []string        `json:"warnings"`
+	// Discover opens each searched index's part in OpenSearch Dashboards;
+	// empty without the connection's Dashboards address.
+	Discover    []TraceDiscover `json:"discover"`
+	Approximate bool            `json:"approximate"`
+	Warnings    []string        `json:"warnings"`
 }
 
 func traceValue(name, value string) error {
@@ -216,7 +225,12 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	out := &Trace{Range: req.Range, Start: start, End: end, Interval: label, Index: req.Index, Filter: req.TraceFilter,
 		Fields: OverviewFields{Timestamp: c.TimestampField, Dataset: c.SourcetypeField}, Streams: []string{},
 		Status: []OverviewTerm{}, Methods: []OverviewTerm{}, Paths: []OverviewTerm{}, Sources: []OverviewTerm{},
-		UserAgents: []OverviewTerm{}, Actions: []OverviewTerm{}, Targets: []OverviewTerm{}, Events: []OverviewEvent{}, Warnings: []string{}}
+		UserAgents: []OverviewTerm{}, Actions: []OverviewTerm{}, Targets: []OverviewTerm{}, Events: []OverviewEvent{},
+		Discover: []TraceDiscover{}, Warnings: []string{}}
+	limit := traceEvents
+	if req.Events > 0 {
+		limit = min(req.Events, TraceExportEvents)
+	}
 	tl := overviewTimeline{start: start, end: end, step: step, offset: time.Duration(req.OffsetMinutes) * time.Minute}
 	out.Timeline = tl.buckets()
 
@@ -256,11 +270,16 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 		searched++
 		out.StatusClasses = out.StatusClasses || numericStatus
 		filter := append([]any{openSearchRange(c.TimestampField, start, end)}, clauses...)
-		if datasets := g.filterDatasets(); len(datasets) > 0 {
+		datasets := g.filterDatasets()
+		if len(datasets) > 0 {
 			filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
 		}
+		if pattern := DashboardsPattern(g.index); c.DashboardsURL != "" && pattern != "" {
+			out.Discover = append(out.Discover, TraceDiscover{Index: g.index,
+				URL: discoverURL(c, pattern, f, start, end, discoverQuery(c, f, numericStatus, datasets, req.TraceFilter))})
+		}
 		marks := newArtexMarks(marking, c, f, runs)
-		body, err := json.Marshal(traceBody(c, f, numericStatus, filter, tl, marks))
+		body, err := json.Marshal(traceBody(c, f, numericStatus, filter, tl, marks, limit))
 		if err != nil {
 			return nil, err
 		}
@@ -343,11 +362,11 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 		}
 	}
 	slices.SortStableFunc(out.Events, func(a, b OverviewEvent) int { return b.Time.Compare(a.Time) })
-	out.Events = out.Events[:min(len(out.Events), traceEvents)]
+	out.Events = out.Events[:min(len(out.Events), limit)]
 	return out, nil
 }
 
-func traceBody(c Config, f OverviewFields, numericStatus bool, filter []any, tl overviewTimeline, m artexMarks) map[string]any {
+func traceBody(c Config, f OverviewFields, numericStatus bool, filter []any, tl overviewTimeline, m artexMarks, size int) map[string]any {
 	timeline := tl.histogram(c.TimestampField)
 	aggs := map[string]any{"timeline": timeline,
 		"first": map[string]any{"min": map[string]any{"field": c.TimestampField}},
@@ -369,7 +388,7 @@ func traceBody(c Config, f OverviewFields, numericStatus bool, filter []any, tl 
 		}
 	}
 	return map[string]any{
-		"size":             traceEvents,
+		"size":             size,
 		"track_total_hits": true,
 		"timeout":          openSearchSearchTimeout,
 		"sort":             []any{map[string]any{c.TimestampField: map[string]any{"order": "desc", "unmapped_type": "date"}}},

@@ -240,9 +240,22 @@ export interface SiemTrace {
   actions: SiemTerm[];
   targets: SiemTerm[];
   events: SiemEvent[];
+  // One link per searched index into OpenSearch Dashboards Discover, with the
+  // window and exact values (not the origin); empty without the connection's
+  // Dashboards address.
+  discover: SiemTraceDiscover[];
   approximate: boolean;
   warnings: string[];
 }
+
+export interface SiemTraceDiscover {
+  index: string;
+  url: string;
+}
+
+// The most requests one export lists (the server's TraceExportEvents).
+export const SIEM_TRACE_EXPORT_MAX = 10_000;
+export type SiemTraceExportFormat = "csv" | "json";
 
 function siemQuery(range: SiemRange, index: string) {
   const query = new URLSearchParams({ range, tz: String(-new Date().getTimezoneOffset()) });
@@ -253,11 +266,26 @@ function siemQuery(range: SiemRange, index: string) {
 export const siemApi = {
   overview: (sourceId: string, range: SiemRange, index: string) =>
     http<SiemOverview>(`/purple/sources/${encodeURIComponent(sourceId)}/overview?${siemQuery(range, index)}`),
-  trace: (sourceId: string, range: SiemRange, index: string, request: SiemTraceRequest) => {
-    const query = siemQuery(range, index);
-    for (const [key, value] of Object.entries(request)) {
-      if (value) query.set(key, value);
-    }
-    return http<SiemTrace>(`/purple/sources/${encodeURIComponent(sourceId)}/trace?${query}`);
+  trace: (sourceId: string, range: SiemRange, index: string, request: SiemTraceRequest) =>
+    http<SiemTrace>(`/purple/sources/${encodeURIComponent(sourceId)}/trace?${traceQuery(range, index, request)}`),
+  // The trace's requests, newest first, up to SIEM_TRACE_EXPORT_MAX.
+  exportTrace: (
+    sourceId: string,
+    range: SiemRange,
+    index: string,
+    request: SiemTraceRequest,
+    format: SiemTraceExportFormat,
+  ) => {
+    const query = traceQuery(range, index, request);
+    query.set("format", format);
+    return http<Blob>(`/purple/sources/${encodeURIComponent(sourceId)}/trace/export?${query}`, undefined, "blob");
   },
 };
+
+function traceQuery(range: SiemRange, index: string, request: SiemTraceRequest) {
+  const query = siemQuery(range, index);
+  for (const [key, value] of Object.entries(request)) {
+    if (value) query.set(key, value);
+  }
+  return query;
+}

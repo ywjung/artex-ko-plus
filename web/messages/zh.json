@@ -4036,7 +4036,9 @@
       "openSearchFieldsHelp": "时间字段必须为 date 类型，作为所有查询的时间范围和事件时间。数据集字段建议使用 keyword 类型（ECS：event.dataset、data_stream.dataset）。验证 ID 字段需记录诊断请求的 ARTEX 执行 UUID，拦截·放行结果字段需记录 blocked·allowed，才能使用诊断执行验证。",
       "findingsOptional": "检测日志类型（可选）",
       "findingsHelp": "填写 Security Analytics 日志类型名称（例如 artex_web）后，该日志流不再检索索引，而是把对应检测器的检测结果作为告警读取。上方的索引·模式和数据集用于限定被检测原始文档的范围。请填写实际索引名称或模式，而不是别名。",
-      "findingsInvalid": "检测日志类型须以小写字母或数字开头，只能包含小写字母、数字、下划线和连字符，长度 2 至 50。"
+      "findingsInvalid": "检测日志类型须以小写字母或数字开头，只能包含小写字母、数字、下划线和连字符，长度 2 至 50。",
+      "dashboards_url": "Dashboards 地址（可选）",
+      "dashboardsHelp": "Dashboards 地址是在浏览器中打开的 OpenSearch Dashboards 地址（例如实验环境 http://127.0.0.1:5602）。填写后，SIEM 详细追踪中会出现 Discover 快捷链接。ARTEX 服务器不会访问此地址。"
     },
     "execution": {
       "title": "ARTEX 诊断 → 基于证据的防御验证",
@@ -5427,6 +5429,24 @@
         "title": "用当前条件填写自主狩猎设置。确认范围后在狩猎页面开始执行",
         "term": "调查 SIEM 详细追踪中发现的请求（{conditions}）是否为真实攻击、目标是什么、是否成功",
         "termAll": "调查 SIEM 详细追踪中发现的请求是否为真实攻击、目标是什么、是否成功"
+      },
+      "export": {
+        "title": "按时间倒序下载当前时段的请求，最多 {max} 条",
+        "done": "已导出 {n} 条请求",
+        "truncated": "共 {total} 条，仅导出了最新的 {max} 条。请缩小时段或条件后分批下载"
+      },
+      "share": {
+        "copy": "复制链接",
+        "title": "复制固定了当前时段和条件的本页面链接",
+        "copied": "已复制链接。仅登录本应用的用户可以打开",
+        "prompt": "请复制此链接"
+      },
+      "discover": {
+        "open": "在 Discover 中打开",
+        "openIndex": "Discover · {index}",
+        "title": "在 OpenSearch Dashboards Discover 中以相同时段和条件打开",
+        "noOrigin": "请求来源条件不会带到 Discover，仅应用时段和其他条件",
+        "setup": "如需在 Discover 中打开，请在日志连接中填写 Dashboards 地址。"
       }
     },
     "fieldMissing": "索引中没有可聚合的字段，因此留空",
@@ -5539,7 +5559,8 @@
       "newTitle": "时段开始前 {days} 天内没有出现过",
       "newSource": "首次出现的来源",
       "newAgent": "首次出现的 User-Agent"
-    }
+    },
+    "linkMissingSource": "无法使用链接中的日志连接，因此显示其他连接。请在日志连接中确认该连接是否已停用或缺少认证信息。"
   },
   "remoteAccessPage": {
     "title": "访问白名单",

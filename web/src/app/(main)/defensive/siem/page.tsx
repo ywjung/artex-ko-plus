@@ -29,6 +29,7 @@ import {
   type SiemRange,
   siemApi,
 } from "@/lib/siem-api";
+import { parseSiemLink, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
 import { cn } from "@/lib/utils";
 
 import {
@@ -277,6 +278,9 @@ export default function SiemOverviewPage() {
   const [loadedAt, setLoadedAt] = React.useState<Date | null>(null);
   // Drill-down steps; empty means the trace is closed.
   const [trace, setTrace] = React.useState<TraceQuery[]>([]);
+  // The address holds the view once the one it was opened with is applied.
+  const [linked, setLinked] = React.useState(false);
+  const [linkError, setLinkError] = React.useState(false);
   const request = React.useRef(0);
 
   React.useEffect(() => {
@@ -286,13 +290,41 @@ export default function SiemOverviewPage() {
         const sources = result.sources ?? [];
         setSources(sources);
         const usable = sources.filter(eligible);
+        // A link opened from elsewhere wins over this browser's last choice,
+        // and is not saved as one.
+        const link = parseSiemLink(window.location.search);
+        const shared = link.source ? usable.find((s) => s.id === link.source) : undefined;
+        if (link.source && !shared) setLinkError(true);
         const saved = window.localStorage.getItem(SOURCE_KEY);
-        setSourceId(usable.find((s) => s.id === saved)?.id ?? usable[0]?.id ?? "");
+        setSourceId(shared?.id ?? usable.find((s) => s.id === saved)?.id ?? usable[0]?.id ?? "");
         const savedRange = window.localStorage.getItem(RANGE_KEY);
-        if (SIEM_RANGES.includes(savedRange as SiemRange)) setRange(savedRange as SiemRange);
+        let next: SiemRange = SIEM_RANGES.includes(savedRange as SiemRange) ? (savedRange as SiemRange) : "24h";
+        if (shared && link.range) next = link.range;
+        if (shared && link.trace) next = rangeCovering(next, link.trace.from, Date.now());
+        setRange(next);
+        if (shared) {
+          setIndex(link.index ?? "");
+          if (link.trace) setTrace([link.trace]);
+        }
+        setLinked(true);
       })
       .catch((e) => setSourceError(errorText(e)));
   }, []);
+
+  React.useEffect(() => {
+    if (!linked) return;
+    const query = trace.at(-1);
+    let open: TraceQuery | undefined;
+    if (query) {
+      const { label: _label, ...conditions } = query;
+      open = conditions;
+    }
+    const search = siemLinkSearch({ source: sourceId || undefined, range, index: index || undefined, trace: open });
+    const next = `${window.location.pathname}${search ? `?${search}` : ""}`;
+    if (next !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(window.history.state, "", next);
+    }
+  }, [linked, sourceId, range, index, trace]);
 
   const load = React.useCallback(() => {
     if (!sourceId) return;
@@ -375,6 +407,11 @@ export default function SiemOverviewPage() {
       {sourceError ? (
         <Alert variant="destructive">
           <AlertDescription>{sourceError}</AlertDescription>
+        </Alert>
+      ) : null}
+      {linkError ? (
+        <Alert>
+          <AlertDescription>{t("linkMissingSource")}</AlertDescription>
         </Alert>
       ) : null}
 

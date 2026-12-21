@@ -70,6 +70,11 @@ func TestOpenSearchValidate(t *testing.T) {
 	if got.BaseURL != "https://search.example.test:9200" || got.TimestampField != "@timestamp" || got.SourcetypeField != "event.dataset" {
 		t.Fatalf("defaults not applied: %+v", got)
 	}
+	withDashboards := base
+	withDashboards.DashboardsURL = " http://127.0.0.1:5602/osd/ "
+	if got, err := Validate(withDashboards); err != nil || got.DashboardsURL != "http://127.0.0.1:5602/osd" {
+		t.Fatalf("dashboards address = %q, %v", got.DashboardsURL, err)
+	}
 	for name, mutate := range map[string]func(*Config){
 		"uppercase index":    func(c *Config) { c.Streams[0].Index = "Logs" },
 		"hidden index":       func(c *Config) { c.Streams[0].Index = ".kibana" },
@@ -90,6 +95,10 @@ func TestOpenSearchValidate(t *testing.T) {
 		"short fingerprint":  func(c *Config) { c.TLSFingerprint = "abcd" },
 		"control in label":   func(c *Config) { c.Streams[0].Label = "a\nb" },
 		"leading dash index": func(c *Config) { c.Streams[0].Index = "-logs" },
+		"dashboards scheme":  func(c *Config) { c.DashboardsURL = "javascript:alert(1)" },
+		"dashboards account": func(c *Config) { c.DashboardsURL = "http://admin:pw@127.0.0.1:5602" },
+		"dashboards query":   func(c *Config) { c.DashboardsURL = "http://127.0.0.1:5602/?x=1" },
+		"dashboards no host": func(c *Config) { c.DashboardsURL = "http:///app" },
 	} {
 		c := base
 		c.Streams = append([]LogStream(nil), base.Streams...)

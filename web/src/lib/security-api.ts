@@ -30,6 +30,9 @@ export interface SecuritySourceConfig {
   // OpenSearch only.
   timestamp_field?: string;
   sourcetype_field?: string;
+  // The OpenSearch Dashboards address a browser opens, for the SIEM trace's
+  // link to Discover; optional.
+  dashboards_url?: string;
 }
 
 export function securitySourceType(config?: SecuritySourceConfig): SecuritySourceType {

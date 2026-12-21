@@ -63,6 +63,9 @@ type Config struct {
 	// event time, and the keyword field a stream's optional dataset filters on.
 	TimestampField  string `json:"timestamp_field,omitempty"`
 	SourcetypeField string `json:"sourcetype_field,omitempty"`
+	// OpenSearch only, optional: the OpenSearch Dashboards address a browser
+	// opens, for the trace's link to Discover. It is never requested here.
+	DashboardsURL string `json:"dashboards_url,omitempty"`
 }
 type Credentials struct {
 	Username string `json:"username"`
@@ -139,7 +142,7 @@ func Validate(c Config) (Config, error) {
 		return c, fmt.Errorf("%w: 지원하지 않는 로그 연결 종류입니다", ErrInvalid)
 	}
 	// OpenSearch-only fields have no meaning in a Splunk search.
-	c.TimestampField, c.SourcetypeField = "", ""
+	c.TimestampField, c.SourcetypeField, c.DashboardsURL = "", "", ""
 	var e error
 	if c, e = validateBaseURL(c); e != nil {
 		return c, e

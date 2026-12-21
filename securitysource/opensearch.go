@@ -131,6 +131,15 @@ func validateOpenSearch(c Config) (Config, error) {
 	if !fieldName.MatchString(c.CorrelationField) || !fieldName.MatchString(c.ActionField) {
 		return c, fmt.Errorf("%w: 상관 ID·조치 필드 이름을 확인해 주세요", ErrInvalid)
 	}
+	if c.DashboardsURL = strings.TrimRight(strings.TrimSpace(c.DashboardsURL), "/"); c.DashboardsURL != "" {
+		// A browser opens it, often over plain http on the same machine; the
+		// path allows Dashboards behind a reverse proxy's base path.
+		u, e := url.Parse(c.DashboardsURL)
+		if e != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil ||
+			u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || len(c.DashboardsURL) > 512 {
+			return c, fmt.Errorf("%w: Dashboards 주소는 http(s)://호스트[:포트][/경로] 형식으로 입력해 주세요 (계정·쿼리 제외)", ErrInvalid)
+		}
+	}
 	return normalizeFingerprint(c)
 }
 

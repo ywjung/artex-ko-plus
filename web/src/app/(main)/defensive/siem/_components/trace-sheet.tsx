@@ -8,8 +8,10 @@ import * as React from "react";
 
 import { useRouter } from "next/navigation";
 
-import { ArrowLeftIcon, CrosshairIcon, XIcon } from "lucide-react";
+import { format } from "date-fns";
+import { ArrowLeftIcon, CrosshairIcon, DownloadIcon, ExternalLinkIcon, LinkIcon, XIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 
 import { HelpLink } from "@/components/help-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -20,16 +22,20 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { downloadSecurityJSON } from "@/lib/security-api";
 import {
+  SIEM_TRACE_EXPORT_MAX,
   SIEM_TRACE_ORIGINS,
   SIEM_TRACE_STATUSES,
   type SiemRange,
   type SiemTrace,
+  type SiemTraceExportFormat,
   type SiemTraceOrigin,
   type SiemTraceRequest,
   type SiemTraceStatus,
   siemApi,
 } from "@/lib/siem-api";
+import { pinnedTrace, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
 
 import {
   addMs,
@@ -125,7 +131,59 @@ export function TraceSheet({
   const [data, setData] = React.useState<SiemTrace | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [exporting, setExporting] = React.useState<SiemTraceExportFormat | null>(null);
   const request = React.useRef(0);
+
+  // What the panel shows, pinned to its window, so an export or a shared link
+  // reads the same requests later; an export asks in a range wide enough to
+  // still hold them (a shared link is widened where it is opened).
+  const shown = () => {
+    if (!query || !data) return null;
+    const { label: _label, ...filter } = query;
+    const trace = pinnedTrace(filter, data.start, data.end);
+    return { trace, range: rangeCovering(range, trace.from, Date.now()) };
+  };
+
+  const exportAs = async (kind: SiemTraceExportFormat) => {
+    const view = shown();
+    if (!view || !data) return;
+    setExporting(kind);
+    try {
+      const blob = await siemApi.exportTrace(sourceId, view.range, index, view.trace, kind);
+      downloadSecurityJSON(blob, `siem-trace-${format(new Date(), "yyyyMMdd-HHmmss")}.${kind}`);
+      if (data.total > SIEM_TRACE_EXPORT_MAX) {
+        toast.message(
+          t("trace.export.truncated", {
+            max: SIEM_TRACE_EXPORT_MAX.toLocaleString(),
+            total: data.total.toLocaleString(),
+          }),
+        );
+      } else toast.success(t("trace.export.done", { n: data.total.toLocaleString() }));
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const copyLink = async () => {
+    const view = shown();
+    if (!view) return;
+    const search = siemLinkSearch({
+      source: sourceId,
+      range,
+      index: index || undefined,
+      trace: view.trace,
+    });
+    const link = `${window.location.origin}${window.location.pathname}?${search}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      toast.success(t("trace.share.copied"));
+    } catch {
+      // No clipboard outside a secure context: show it to copy by hand.
+      window.prompt(t("trace.share.prompt"), link);
+    }
+  };
 
   React.useEffect(() => {
     const id = ++request.current;
@@ -204,6 +262,48 @@ export function TraceSheet({
               <CrosshairIcon />
               {t("trace.hunt.start")}
             </Button>
+            {(["csv", "json"] as const).map((kind) => (
+              <Button
+                key={kind}
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={!data || !query || loading || exporting !== null || data.total === 0}
+                title={t("trace.export.title", { max: SIEM_TRACE_EXPORT_MAX.toLocaleString() })}
+                onClick={() => exportAs(kind)}
+              >
+                <DownloadIcon />
+                {kind.toUpperCase()}
+              </Button>
+            ))}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7"
+              disabled={!data || !query || loading}
+              title={t("trace.share.title")}
+              onClick={copyLink}
+            >
+              <LinkIcon />
+              {t("trace.share.copy")}
+            </Button>
+            {data && !loading
+              ? data.discover.map((link) => (
+                  <Button key={link.index} variant="outline" size="sm" className="h-7" asChild>
+                    <a
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={query?.origin ? t("trace.discover.noOrigin") : t("trace.discover.title")}
+                    >
+                      <ExternalLinkIcon />
+                      {data.discover.length > 1
+                        ? t("trace.discover.openIndex", { index: link.index })
+                        : t("trace.discover.open")}
+                    </a>
+                  </Button>
+                ))
+              : null}
           </div>
         </SheetHeader>
 
@@ -466,6 +566,7 @@ export function TraceSheet({
                     end: stampLabel(data.end),
                     streams: data.streams.join(", ") || "—",
                   })}
+                  {data.discover.length === 0 ? ` ${t("trace.discover.setup")}` : null}
                 </p>
               </div>
             ) : null}

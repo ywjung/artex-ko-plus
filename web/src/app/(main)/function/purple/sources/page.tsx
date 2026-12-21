@@ -65,6 +65,7 @@ const DEFAULT_CONFIG: SecuritySourceConfig = {
   tls_fingerprint: "",
   timestamp_field: DEFAULT_TIMESTAMP_FIELD,
   sourcetype_field: DEFAULT_SOURCETYPE_FIELD,
+  dashboards_url: "",
 };
 const SPLUNK_CONFIG_FIELDS = ["correlation_field", "action_field", "tls_fingerprint"] as const;
 const OPENSEARCH_CONFIG_FIELDS = [
@@ -73,7 +74,10 @@ const OPENSEARCH_CONFIG_FIELDS = [
   "correlation_field",
   "action_field",
   "tls_fingerprint",
+  "dashboards_url",
 ] as const;
+// Fields left empty when not needed.
+const OPTIONAL_CONFIG_FIELDS = new Set<string>(["tls_fingerprint", "dashboards_url"]);
 
 function streamTitle(stream: SecurityLogStream): string {
   return [stream.index, stream.sourcetype, stream.findings].filter(Boolean).join(" · ");
@@ -100,6 +104,7 @@ function editableConfig(config?: SecuritySourceConfig): SecuritySourceConfig {
     action_field: base.action_field || DEFAULT_ACTION_FIELD,
     timestamp_field: base.timestamp_field ?? DEFAULT_TIMESTAMP_FIELD,
     sourcetype_field: base.sourcetype_field ?? DEFAULT_SOURCETYPE_FIELD,
+    dashboards_url: base.dashboards_url ?? "",
     streams: configuredStreams(base),
     index: "",
     audit_sourcetype: "",
@@ -293,7 +298,7 @@ export default function PurpleSourcesPage() {
       let credentials: { token?: string; username?: string; password?: string } = {};
       if (authMode === "token") credentials = { token: token.trim() };
       else if (authMode === "basic") credentials = { username: username.trim(), password };
-      const { timestamp_field, sourcetype_field, ...shared } = config;
+      const { timestamp_field, sourcetype_field, dashboards_url, ...shared } = config;
       await securityApi.saveSource(editing?.id ?? null, {
         name: name.trim(),
         config: {
@@ -308,6 +313,7 @@ export default function PurpleSourcesPage() {
             ? {
                 timestamp_field: timestamp_field?.trim() || DEFAULT_TIMESTAMP_FIELD,
                 sourcetype_field: sourcetype_field?.trim() || DEFAULT_SOURCETYPE_FIELD,
+                dashboards_url: dashboards_url?.trim() ?? "",
               }
             : {}),
         },
@@ -607,8 +613,10 @@ export default function PurpleSourcesPage() {
                         <Label htmlFor={`${fieldId}-${key}`}>{t(key)}</Label>
                         <Input
                           id={`${fieldId}-${key}`}
-                          required={key !== "tls_fingerprint"}
-                          maxLength={128}
+                          required={!OPTIONAL_CONFIG_FIELDS.has(key)}
+                          maxLength={key === "dashboards_url" ? 512 : 128}
+                          type={key === "dashboards_url" ? "url" : "text"}
+                          placeholder={key === "dashboards_url" ? "http://127.0.0.1:5602" : undefined}
                           value={config[key] ?? ""}
                           onChange={(event) => setConfig({ ...config, [key]: event.target.value })}
                         />
@@ -616,6 +624,7 @@ export default function PurpleSourcesPage() {
                     ))}
                   </div>
                   {isOpenSearch ? <p className="text-xs text-muted-foreground">{t("openSearchFieldsHelp")}</p> : null}
+                  {isOpenSearch ? <p className="text-xs text-muted-foreground">{t("dashboardsHelp")}</p> : null}
                   <p className="text-xs text-muted-foreground">{t("fingerprintHelp")}</p>
                   <div className="flex flex-col gap-2">
                     <Label htmlFor={`${fieldId}-auth`}>{t("authentication")}</Label>

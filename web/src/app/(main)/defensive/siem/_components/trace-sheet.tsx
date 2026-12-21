@@ -35,10 +35,9 @@ import {
   type SiemTraceStatus,
   siemApi,
 } from "@/lib/siem-api";
-import { pinnedTrace, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
+import { barWindow, pinnedTrace, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
 
 import {
-  addMs,
   errorText,
   intervalMs,
   OriginBadge,
@@ -442,7 +441,7 @@ export function TraceSheet({
                           config={requestConfig(t)}
                           keys={data.status_classes ? ["ok", "client", "server"] : ["ok"]}
                           range={short ? "24h" : data.range}
-                          onSelect={(time) => pivot({ from: time, to: addMs(time, step) })}
+                          onSelect={(time) => pivot(barWindow(time, step, data.start, data.end))}
                         />
                       </CardContent>
                     </Card>

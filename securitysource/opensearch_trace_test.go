@@ -130,6 +130,38 @@ func TestOpenSearchTraceMissingField(t *testing.T) {
 	}
 }
 
+// A shared link or an export is opened a little after it was made: its
+// window may then start before the range, and is still read as given.
+func TestOpenSearchTracePinnedWindow(t *testing.T) {
+	from := overviewNow.Add(-24*time.Hour - 10*time.Minute)
+	to := from.Add(time.Hour)
+	var raw []byte
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_field_caps"):
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "status": "integer", "source_ip": "ip"}))
+		case strings.HasSuffix(r.URL.Path, "/_search"):
+			raw, _ = json.Marshal(decodeSearchBody(t, r))
+			_, _ = w.Write(overviewSearch(0, map[string]any{}))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	got, err := OpenSearchTrace(t.Context(), c, auth, TraceRequest{Range: "24h", Now: overviewNow, From: from, To: to})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Start.Equal(from) || !got.End.Equal(to) ||
+		!strings.Contains(string(raw), `"gte":"2026-12-19T11:50:00.000Z"`) || !strings.Contains(string(raw), `"lt":"2026-12-19T12:50:00.000Z"`) {
+		t.Fatalf("window %s – %s, body %s", got.Start, got.End, raw)
+	}
+	// More than one bar (30 minutes for 24h) early is outside the range.
+	if _, err := OpenSearchTrace(t.Context(), c, auth, TraceRequest{Range: "24h", Now: overviewNow,
+		From: overviewNow.Add(-24*time.Hour - 30*time.Minute - time.Second)}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a bar and a second early: %v", err)
+	}
+}
+
 func TestOpenSearchTraceInvalid(t *testing.T) {
 	c := Config{Type: TypeOpenSearch, BaseURL: "https://search.example.test:9200", Streams: []LogStream{{Index: "web", Kind: "audit"}}}
 	for name, req := range map[string]TraceRequest{

@@ -1,4 +1,4 @@
-import { parseSiemLink, pinnedTrace, rangeCovering, siemLinkSearch } from "./siem-link.ts";
+import { barWindow, parseSiemLink, pinnedTrace, rangeCovering, siemLinkSearch } from "./siem-link.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -51,10 +51,33 @@ test("an aged window widens the range to reach it", () => {
   assert.equal(rangeCovering("1h", "2025-01-01T00:00:00Z", now), "30d");
 });
 
-test("a shared trace is pinned to the window it shows", () => {
+test("a shared trace is pinned to the window the server read", () => {
   const start = "2026-12-20T12:00:00Z";
   const end = "2026-12-21T12:00:00Z";
   assert.deepEqual(pinnedTrace({ source_ip: "10.0.0.7" }, start, end), { source_ip: "10.0.0.7", from: start, to: end });
   const bar = { from: "2026-12-21T03:30:00Z", to: "2026-12-21T04:00:00Z" };
-  assert.deepEqual(pinnedTrace(bar, start, end), bar);
+  assert.deepEqual(pinnedTrace(bar, bar.from, bar.to), bar);
+  // A window asked to end after "now" was read up to now: the link keeps that.
+  assert.deepEqual(pinnedTrace({ from: start, to: "2026-12-21T12:30:00Z" }, start, end), { from: start, to: end });
+});
+
+test("a bar's window is cut to the period its chart counted", () => {
+  const start = "2026-12-20T12:07:23.000Z";
+  const end = "2026-12-21T12:07:23.000Z";
+  const step = 30 * 60_000;
+  // First bar: aligned to the clock boundary, before the period.
+  assert.deepEqual(barWindow("2026-12-20T12:00:00.000Z", step, start, end), {
+    from: start,
+    to: "2026-12-20T12:30:00.000Z",
+  });
+  // A bar inside the period is left as it is.
+  assert.deepEqual(barWindow("2026-12-21T03:30:00.000Z", step, start, end), {
+    from: "2026-12-21T03:30:00.000Z",
+    to: "2026-12-21T04:00:00.000Z",
+  });
+  // Last bar: still filling, so it ends where the period ends.
+  assert.deepEqual(barWindow("2026-12-21T12:00:00.000Z", step, start, end), {
+    from: "2026-12-21T12:00:00.000Z",
+    to: end,
+  });
 });

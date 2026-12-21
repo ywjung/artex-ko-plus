@@ -20,9 +20,9 @@ const RANGE_MS: Record<SiemRange, number> = {
   "7d": 7 * 86_400_000,
   "30d": 30 * 86_400_000,
 };
-// The server takes a window that starts up to one bar before its range (the
-// first bar is aligned to the viewer's clock); half a bar leaves room for
-// the two clocks to differ.
+// The server reads a window as given when it starts up to one bar before its
+// range, so a link opened a little after it was copied keeps its range; half
+// a bar leaves room for the two clocks to differ.
 const RANGE_SLACK_MS: Record<SiemRange, number> = {
   "1h": 30_000,
   "24h": 15 * 60_000,
@@ -98,8 +98,20 @@ export function rangeCovering(range: SiemRange, from: string | undefined, now: n
   return RANGES.find(fits) ?? "30d";
 }
 
-// pinnedTrace fixes a trace to the window it shows, so whoever opens a shared
-// link reads the same requests rather than the last hour or day at that time.
+// pinnedTrace fixes a trace to the window the server read (start and end of
+// the trace it returned), so whoever opens a shared link or an export reads
+// the same requests rather than the last hour or day at that time.
 export function pinnedTrace(query: SiemTraceRequest, start: string, end: string): SiemTraceRequest {
-  return { ...query, from: query.from ?? start, to: query.to ?? end };
+  return { ...query, from: start, to: end };
+}
+
+// barWindow is the window behind a chart bar, cut to the period the chart
+// counted (start to end): the first bar begins on the viewer's clock
+// boundary before the period, and the last is still filling. The trace then
+// finds exactly the requests the bar counted.
+export function barWindow(time: string, stepMs: number, start: string, end: string): { from: string; to: string } {
+  const at = Date.parse(time);
+  const from = Math.max(at, Date.parse(start));
+  const to = Math.min(at + stepMs, Date.parse(end));
+  return { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
 }

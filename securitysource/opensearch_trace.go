@@ -206,14 +206,17 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	}
 	end := now.UTC().Truncate(time.Second)
 	start := end.Add(-span.span)
-	// A window from a bar of the trend may start before the range (the first
-	// bar is aligned to the viewer's boundary) or end after it (the last bar
-	// is still filling); only what lies inside the range is read.
+	// A window is read as given when it starts at most one bar before the
+	// range: a shared link or an export pins the window it was made for and
+	// is opened a little later, when "now" has moved on. (The page widens the
+	// range for older windows, and trims a bar of its charts to the period
+	// it was counted in, so the trace matches the bar.) Only the end is kept
+	// to now: nothing has been logged after it.
 	if !req.From.IsZero() {
 		if !req.From.Before(end) || req.From.Before(start.Add(-span.interval)) {
 			return nil, fmt.Errorf("%w: 추적 구간이 조회 기간 밖에 있습니다", ErrInvalid)
 		}
-		start = maxTime(start, req.From.UTC())
+		start = req.From.UTC()
 	}
 	if !req.To.IsZero() {
 		if !req.To.After(start) {
@@ -397,13 +400,6 @@ func traceBody(c Config, f OverviewFields, numericStatus bool, filter []any, tl 
 		"query":            map[string]any{"bool": map[string]any{"filter": filter}},
 		"aggs":             aggs,
 	}
-}
-
-func maxTime(a, b time.Time) time.Time {
-	if a.After(b) {
-		return a
-	}
-	return b
 }
 
 func minTime(a, b time.Time) time.Time {

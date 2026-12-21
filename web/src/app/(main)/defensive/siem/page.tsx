@@ -29,7 +29,7 @@ import {
   type SiemRange,
   siemApi,
 } from "@/lib/siem-api";
-import { parseSiemLink, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
+import { barWindow, parseSiemLink, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
 import { cn } from "@/lib/utils";
 
 import {
@@ -143,12 +143,13 @@ function anomalyDetail(t: ReturnType<typeof useTranslations<"siem">>, a: SiemAno
 }
 
 // The requests behind an anomaly: its bar for a spike, its subject otherwise.
-function anomalyTrace(a: SiemAnomaly, step: number): TraceQuery {
+// bar gives a bar's window inside the period the chart counted.
+function anomalyTrace(a: SiemAnomaly, bar: (time: string) => { from: string; to: string }): TraceQuery {
   switch (a.kind) {
     case "request_spike":
-      return a.time ? { from: a.time, to: addMs(a.time, step) } : {};
+      return a.time ? bar(a.time) : {};
     case "error_spike":
-      return a.time ? { from: a.time, to: addMs(a.time, step), status: "5xx" } : { status: "5xx" };
+      return a.time ? { ...bar(a.time), status: "5xx" } : { status: "5xx" };
     case "auth_failures":
       return { source_ip: a.subject, status: "auth" };
     case "path_scan":
@@ -371,6 +372,8 @@ export default function SiemOverviewPage() {
 
   const requestChart = requestConfig(t);
   const step = data ? intervalMs(data.interval) : 0;
+  const bar = (time: string) =>
+    data ? barWindow(time, step, data.start, data.end) : { from: time, to: addMs(time, step) };
   const startTrace = (label: string, query: TraceQuery) => setTrace([{ ...query, label }]);
   const detectionConfig = { total: { label: t("chart.detections"), theme: SERIES.detections } } satisfies ChartConfig;
 
@@ -593,7 +596,7 @@ export default function SiemOverviewPage() {
               logs={logs}
               interval={intervalLabel}
               lookbackDays={lookbackDays}
-              onTrace={(a, detail) => startTrace(`${t(`anomaly.kind.${a.kind}`)} · ${detail}`, anomalyTrace(a, step))}
+              onTrace={(a, detail) => startTrace(`${t(`anomaly.kind.${a.kind}`)} · ${detail}`, anomalyTrace(a, bar))}
             />
           ) : null}
 
@@ -616,10 +619,7 @@ export default function SiemOverviewPage() {
                     keys={hasStatusClasses ? ["ok", "client", "server"] : ["ok"]}
                     range={data.range}
                     onSelect={(time) =>
-                      startTrace(t("trace.fromBar", { time: stampLabel(time), interval: intervalLabel }), {
-                        from: time,
-                        to: addMs(time, step),
-                      })
+                      startTrace(t("trace.fromBar", { time: stampLabel(time), interval: intervalLabel }), bar(time))
                     }
                   />
                 )}

@@ -315,6 +315,15 @@ export default function SiemOverviewPage() {
   if (data?.alerts) detectionHint = t("kpi.alertDocs", { n: count(data.alerts.total) });
   else if (data && !detections) detectionHint = t("noDetections");
 
+  // A trend with nothing to plot shows the same message as the other panels
+  // instead of an empty axis.
+  let requestNote: string | undefined;
+  if (!logs) requestNote = t("noAudit");
+  else if (logs.total === 0) requestNote = t("empty");
+  let detectionNote: string | undefined;
+  if (!detections) detectionNote = t("noDetections");
+  else if (detections.total === 0) detectionNote = t("detection.none");
+
   const ruleName = ruleNamer([
     ...(detections?.rules ?? []).map((rule) => rule.name),
     ...(detections?.recent ?? []).map((finding) => finding.rule),
@@ -479,15 +488,15 @@ export default function SiemOverviewPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                {logs ? (
+                {requestNote || !logs ? (
+                  <p className="text-muted-foreground text-xs">{requestNote}</p>
+                ) : (
                   <TimelineChart
                     data={requestRows(logs.timeline)}
                     config={requestConfig}
                     keys={hasStatusClasses ? ["ok", "client", "server"] : ["ok"]}
                     range={data.range}
                   />
-                ) : (
-                  <p className="text-muted-foreground text-xs">{t("noAudit")}</p>
                 )}
               </CardContent>
             </Card>
@@ -497,15 +506,15 @@ export default function SiemOverviewPage() {
                 <CardDescription className="text-xs">{t("chart.detectionsHint")}</CardDescription>
               </CardHeader>
               <CardContent>
-                {detections ? (
+                {detectionNote || !detections ? (
+                  <p className="text-muted-foreground text-xs">{detectionNote}</p>
+                ) : (
                   <TimelineChart
                     data={detections.timeline.map((bucket) => ({ time: bucket.time, total: bucket.total }))}
                     config={detectionConfig}
                     keys={["total"]}
                     range={data.range}
                   />
-                ) : (
-                  <p className="text-muted-foreground text-xs">{t("noDetections")}</p>
                 )}
               </CardContent>
             </Card>

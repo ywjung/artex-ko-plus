@@ -231,6 +231,10 @@ def templates(node):
                 "action": keyword, "event_kind": keyword, "artex_verification_id": keyword, "source_ip": {"type": "ip"},
                 "user": keyword, "session": keyword, "user_agent": keyword,
                 "message": {"type": "text"}, "sample": {"type": "boolean"},
+                # 지역별 출처 패널용. 실제 로그는 사설 IP라 비어 있고, 샘플 데이터가 채운다.
+                "geo": {"properties": {
+                    "country_iso": keyword, "country_name": keyword, "city": keyword,
+                    "location": {"type": "geo_point"}}},
             },
         },
     }
@@ -307,37 +311,80 @@ def siem(node):
     return len(rule_ids)
 
 
+# 샘플 트래픽용 공개 출발지 IP 와 위치. 실제 실습 트래픽은 사설 IP(컨테이너 네트워크)라
+# 위치가 나오지 않으므로, 지역별 출처 패널은 이 샘플 데이터로 보여 준다. IP 는 문서용
+# 예약 대역(RFC 5737)이라 실제 호스트를 가리키지 않는다.
+GEO = {
+    "US": ("미국", "Ashburn", 39.0438, -77.4874),
+    "CN": ("중국", "Beijing", 39.9042, 116.4074),
+    "RU": ("러시아", "Moscow", 55.7558, 37.6173),
+    "KR": ("대한민국", "Seoul", 37.5665, 126.9780),
+    "DE": ("독일", "Frankfurt", 50.1109, 8.6821),
+    "BR": ("브라질", "São Paulo", -23.5505, -46.6333),
+    "IN": ("인도", "Mumbai", 19.0760, 72.8777),
+    "GB": ("영국", "London", 51.5074, -0.1278),
+}
+BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
+SQLMAP_UA = "sqlmap/1.8#stable (https://sqlmap.org)"
+NUCLEI_UA = "Nuclei - Open-source project (github.com/projectdiscovery/nuclei)"
+
+
 def sample_events(now):
-    """Clearly labelled sample traffic (sample=true) for an immediate functional test."""
-    attacker, visitor = "172.20.0.50", "172.20.0.21"
+    """Clearly labelled sample traffic (sample=true) with public source IPs and
+    geolocation, so the 지역·출처 panels show where attacks come from. Also exercises
+    every detection rule, so the ATT&CK panels have coverage. Real practice traffic
+    uses internal IPs and is not geolocated."""
+    B = BROWSER_UA
+    # (minutes, method, path, status, iso, ip, user, session, user_agent)
     plan = [
-        (-118, "GET", "/", 200, visitor, "", "s-visitor"),
-        (-117, "GET", "/rest/products/search", 200, visitor, "", "s-visitor"),
-        (-96, "POST", "/rest/user/login", 401, attacker, "", "s-attacker"),
-        (-95, "POST", "/rest/user/login", 401, attacker, "", "s-attacker"),
-        (-95, "POST", "/rest/user/login", 401, attacker, "", "s-attacker"),
-        (-94, "POST", "/rest/user/login", 200, attacker, "admin@juice-sh.op", "s-attacker"),
-        (-93, "GET", "/rest/user/whoami", 200, attacker, "admin@juice-sh.op", "s-attacker"),
-        (-90, "GET", "/administration", 200, attacker, "admin@juice-sh.op", "s-attacker"),
-        (-88, "GET", "/api/Users", 200, attacker, "admin@juice-sh.op", "s-attacker"),
-        (-70, "GET", "/ftp", 200, attacker, "admin@juice-sh.op", "s-attacker"),
-        (-69, "GET", "/ftp/acquisitions.md", 200, attacker, "admin@juice-sh.op", "s-attacker"),
-        (-68, "GET", "/ftp/legal.md", 200, attacker, "admin@juice-sh.op", "s-attacker"),
-        (-66, "GET", "/ftp/coupons_2013.md.bak", 403, attacker, "admin@juice-sh.op", "s-attacker"),
-        (-65, "GET", "/ftp/package.json.bak", 403, attacker, "admin@juice-sh.op", "s-attacker"),
-        (-60, "GET", "/rest/basket/1", 200, visitor, "jim@juice-sh.op", "s-visitor"),
-        (-30, "GET", "/rest/products/1/reviews", 200, visitor, "jim@juice-sh.op", "s-visitor"),
-        (-12, "GET", "/ftp/eastere.gg", 403, attacker, "", "s-attacker"),
-        (-5, "GET", "/rest/products/search", 200, visitor, "", "s-visitor"),
-        (-2, "GET", "/", 200, visitor, "", "s-visitor"),
+        # 정상 방문자 (여러 지역)
+        (-170, "GET", "/", 200, "KR", "192.0.2.101", "", "s-kr", B),
+        (-169, "GET", "/rest/products/search", 200, "KR", "192.0.2.101", "", "s-kr", B),
+        (-150, "GET", "/rest/products/1/reviews", 200, "KR", "192.0.2.101", "", "s-kr", B),
+        (-120, "GET", "/", 200, "GB", "198.51.100.150", "", "s-gb", B),
+        (-119, "GET", "/rest/products/search", 200, "GB", "198.51.100.150", "", "s-gb", B),
+        (-60, "GET", "/", 200, "DE", "203.0.113.77", "", "s-de", B),
+        (-58, "GET", "/rest/products/search", 200, "DE", "203.0.113.77", "", "s-de", B),
     ]
-    for minutes, method, path, status, ip, user, session in plan:
+    # 러시아: 로그인 무차별 대입(실패 8회) 뒤 성공 (credential_access / t1110)
+    plan += [(-140 + i, "POST", "/rest/user/login", 401, "RU", "192.0.2.44", "", "s-ru", B) for i in range(8)]
+    plan += [
+        (-131, "POST", "/rest/user/login", 200, "RU", "192.0.2.44", "admin@juice-sh.op", "s-ru", B),
+        (-130, "GET", "/rest/user/whoami", 200, "RU", "192.0.2.44", "admin@juice-sh.op", "s-ru", B),
+    ]
+    # 브라질: 로그인 무차별 대입(실패 6회)
+    plan += [(-100 + i, "POST", "/rest/user/login", 401, "BR", "198.51.100.9", "", "s-br", B) for i in range(6)]
+    plan += [
+        # 중국: sqlmap 스캐너 (reconnaissance/t1595 + discovery + collection)
+        (-90, "GET", "/rest/products/search?q=%27", 500, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
+        (-89, "GET", "/ftp", 200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
+        (-88, "GET", "/rest/admin/application-configuration", 200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
+        (-87, "GET", "/api/Users", 200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
+        (-86, "GET", "/metrics", 200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
+        (-85, "GET", "/ftp/package.json.bak", 403, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
+        # 미국: 수동 공격자 — /ftp 열람·백업 파일·관리 API (discovery/t1083,t1087 + collection/t1005)
+        (-50, "GET", "/ftp", 200, "US", "203.0.113.11", "", "s-us", B),
+        (-49, "GET", "/ftp/acquisitions.md", 200, "US", "203.0.113.11", "", "s-us", B),
+        (-48, "GET", "/ftp/legal.md", 200, "US", "203.0.113.11", "", "s-us", B),
+        (-47, "GET", "/ftp/coupons_2013.md.bak", 403, "US", "203.0.113.11", "", "s-us", B),
+        (-45, "GET", "/api/Users", 200, "US", "203.0.113.11", "", "s-us", B),
+        (-44, "GET", "/rest/admin/application-configuration", 200, "US", "203.0.113.11", "", "s-us", B),
+        # 인도: Nuclei 스캐너
+        (-20, "GET", "/", 200, "IN", "203.0.113.200", "", "s-in", NUCLEI_UA),
+        (-18, "GET", "/ftp", 200, "IN", "203.0.113.200", "", "s-in", NUCLEI_UA),
+        (-16, "GET", "/rest/admin/application-version", 200, "IN", "203.0.113.200", "", "s-in", NUCLEI_UA),
+        (-14, "GET", "/ftp/eastere.gg", 403, "IN", "203.0.113.200", "", "s-in", NUCLEI_UA),
+    ]
+    for minutes, method, path, status, iso, ip, user, session, ua in plan:
+        name, city, lat, lon = GEO[iso]
         at = (now + timedelta(minutes=minutes)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         audit = {
             "id": str(uuid.uuid4()), "timestamp": at, "event_kind": "audit", "method": method, "path": path,
             "status": status, "action": "allowed", "source_ip": ip, "user": user, "session": session,
-            "target": TARGET, "sample": True, "control_scope": "practice-sample",
+            "user_agent": ua, "target": TARGET, "sample": True, "control_scope": "practice-sample",
             "event": {"dataset": "practice.sample.audit"},
+            "geo": {"country_iso": iso, "country_name": name, "city": city, "location": {"lat": lat, "lon": lon}},
         }
         yield audit
         if path == "/ftp" or path.startswith("/ftp/"):
@@ -380,6 +427,45 @@ def detection_queries(node):
     return sorted(rules, key=lambda r: (order.index(r[1]) if r[1] in order else len(order), r[0]))
 
 
+# MITRE ATT&CK 전술 → 한국어 표시. 규칙 파일의 attack.<전술> 태그를 사람이 읽을 이름으로 바꾼다.
+ATTACK_TACTICS = {
+    "reconnaissance": "정찰", "resource_development": "자원 개발", "initial_access": "초기 침투",
+    "execution": "실행", "persistence": "지속성", "privilege_escalation": "권한 상승",
+    "defense_evasion": "방어 회피", "credential_access": "자격 증명 접근", "discovery": "탐색",
+    "lateral_movement": "내부 이동", "collection": "수집", "command_and_control": "명령·제어",
+    "exfiltration": "유출", "impact": "영향",
+}
+ATTACK_ORDER = list(ATTACK_TACTICS)
+
+
+def rule_attack_tags():
+    """규칙 파일에서 ATT&CK 태그를 읽어 {간략 제목: (전술, 기법)} 로 돌려준다.
+    detection_queries() 가 돌려주는 제목(접두어 제거)과 같은 키를 쓴다. yaml 의존성 없이 줄 단위로 읽는다."""
+    tags = {}
+    for path in sorted(RULES_DIR.glob("*.yml")):
+        if path.name.startswith("."):
+            continue
+        title, tactic, technique, in_tags = None, None, None, False
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("title:"):
+                title = line.split(":", 1)[1].strip().replace("ARTEX practice - ", "")
+            elif line.rstrip() == "tags:":
+                in_tags = True
+            elif in_tags:
+                item = line.strip()
+                if item.startswith("- attack."):
+                    value = item[len("- attack."):].strip()
+                    if len(value) > 1 and value[0] == "t" and value[1].isdigit():
+                        technique = value.upper()
+                    else:
+                        tactic = value
+                elif not item.startswith("-"):
+                    in_tags = False
+        if title and tactic:
+            tags[title] = (tactic, technique or "")
+    return tags
+
+
 SIEM_DASHBOARD = "artex-siem-overview"
 FINDINGS_INDEX = f".opensearch-sap-{LOG_TYPE}-findings*"
 # Objects earlier versions of the dashboard created and this one no longer uses.
@@ -395,7 +481,7 @@ SIEM_HEADER = f"""## ARTEX 실습 SIEM 개요
 """
 
 
-def siem_objects(pattern, rules):
+def siem_objects(pattern, sample_pattern, rules, attack):
     """Saved objects for the SIEM overview: visualizations, saved searches, one dashboard."""
     audit = "event_kind:audit"
     suspicious = " OR ".join(f"({query})" for _, _, query in rules) or "event_kind:alert"
@@ -409,13 +495,14 @@ def siem_objects(pattern, rules):
         rule_colors[f"[{level}] {title}"] = palette[used.get(level, 0) % len(palette)]
         used[level] = used.get(level, 0) + 1
     index_ref = [{"name": "kibanaSavedObjectMeta.searchSourceJSON.index", "type": "index-pattern", "id": pattern}]
+    sample_ref = [{"name": "kibanaSavedObjectMeta.searchSourceJSON.index", "type": "index-pattern", "id": sample_pattern}]
     no_index = json.dumps({"query": {"query": "", "language": "kuery"}, "filter": []})
 
-    def vis(name, title, kind, params, aggs, query=audit, language="kuery", colors=None):
+    def vis(name, title, kind, params, aggs, query=audit, language="kuery", colors=None, ref=None):
         indexed = kind not in ("markdown", "vega")
         meta = json.dumps({"query": {"query": query, "language": language}, "filter": [],
                            "indexRefName": "kibanaSavedObjectMeta.searchSourceJSON.index"}) if indexed else no_index
-        return {"type": "visualization", "id": f"artex-siem-{name}", "references": index_ref if indexed else [], "attributes": {
+        return {"type": "visualization", "id": f"artex-siem-{name}", "references": (ref or index_ref) if indexed else [], "attributes": {
             "title": title, "description": "", "version": 1,
             "uiStateJSON": json.dumps({"vis": {"colors": colors}} if colors else {}, ensure_ascii=False),
             "visState": json.dumps({"title": title, "type": kind, "params": params, "aggs": aggs}, ensure_ascii=False),
@@ -462,7 +549,7 @@ def siem_objects(pattern, rules):
                 "addTimeMarker": False, "labels": {"show": False},
                 "thresholdLine": {"show": False, "value": 10, "width": 1, "style": "full", "color": "#E7664C"}}
 
-    def tile(name, label, agg, query, ranges=None):
+    def tile(name, label, agg, query, ranges=None, ref=None):
         # A coloured number: green at zero, then amber and red as the count grows.
         style = {"bgFill": "#000", "bgColor": False, "labelColor": bool(ranges), "subText": "", "fontSize": 44}
         params = {"addTooltip": True, "addLegend": False, "type": "metric", "metric": {
@@ -471,7 +558,7 @@ def siem_objects(pattern, rules):
             "colorsRange": [{"from": a, "to": b} for a, b in (ranges or [(0, 100000000)])],
             "labels": {"show": True}, "invertColors": False, "style": style}}
         agg = {**agg, "params": {**agg["params"], "customLabel": label}}
-        return vis(f"kpi-{name}", label, "metric", params, [agg], query=query[0], language=query[1])
+        return vis(f"kpi-{name}", label, "metric", params, [agg], query=query[0], language=query[1], ref=ref)
 
     def findings(name, title, layers):
         # The detector's own findings, read from its findings index (finding time is epoch ms).
@@ -533,6 +620,28 @@ def siem_objects(pattern, rules):
     login = 'event_kind:audit and path:"/rest/user/login"'
     alarm = [(0, 1), (1, 20), (20, 100000000)]
 
+    # MITRE ATT&CK: 규칙을 전술로 묶고, 각 전술의 조건을 OR 로 합친다(기법 번호는 라벨에).
+    tactic_group = {}
+    for title, _, query in rules:
+        mapped = attack.get(title)
+        if not mapped:
+            continue
+        tactic, technique = mapped
+        bucket = tactic_group.setdefault(tactic, {"queries": [], "tech": set()})
+        bucket["queries"].append(query)
+        if technique:
+            bucket["tech"].add(technique)
+    ordered_tactics = [t for t in ATTACK_ORDER if t in tactic_group] + [t for t in tactic_group if t not in ATTACK_ORDER]
+    tactic_palette = ["#BD271E", "#E7664C", "#DA8B45", "#D6BF57", "#6092C0", "#54B399", "#9170B8", "#98A2B3"]
+    tactic_items, tactic_colors = [], {}
+    for i, tactic in enumerate(ordered_tactics):
+        bucket = tactic_group[tactic]
+        label = ATTACK_TACTICS.get(tactic, tactic)
+        if bucket["tech"]:
+            label += " (" + ", ".join(sorted(bucket["tech"])) + ")"
+        tactic_items.append({"input": {"query": " OR ".join(f"({q})" for q in bucket["queries"]), "language": "lucene"}, "label": label})
+        tactic_colors[label] = tactic_palette[i % len(tactic_palette)]
+
     def search(name, title, query, language, columns):
         return {"type": "search", "id": f"artex-siem-{name}", "references": index_ref, "attributes": {
             "title": title, "description": "", "hits": 0, "version": 1, "columns": columns, "sort": [["@timestamp", "desc"]],
@@ -569,6 +678,12 @@ def siem_objects(pattern, rules):
                    [count(), over_time(), filters(rule_filters)], query=suspicious, language="lucene", colors=rule_colors), 28, True),
               (vis("rules", "규칙별 조건 일치 요청", "vega", {"spec": json.dumps(rule_matches, ensure_ascii=False, indent=1)}, []), 20, True)]),
 
+        (5, [(section("attack", "MITRE ATT&CK", "탐지 규칙에 붙은 ATT&CK 전술·기법으로 조건 일치 요청을 분류합니다. 괄호 안은 규칙의 attack.tXXXX 기법 번호입니다."), 48, False)]),
+        (12, [(vis("attack-time", "전술별 조건 일치 요청 추이", "histogram", chart(),
+                   [count(), over_time(), filters(tactic_items)], query=suspicious, language="lucene", colors=tactic_colors), 28, True),
+              (vis("attack-table", "전술·기법별 요청", "table", table,
+                   [count(), filters(tactic_items, schema="bucket", agg_id="2")], query=suspicious, language="lucene"), 20, True)]),
+
         (5, [(section("traffic", "트래픽", "감사 프록시를 지난 모든 요청입니다."), 48, False)]),
         (12, [(vis("requests", "시간대별 요청 (응답 상태)", "area", chart("area", series="area"),
                    [count(), over_time(), status_filters], colors=STATUS_COLORS), 28, True),
@@ -588,6 +703,19 @@ def siem_objects(pattern, rules):
                    [count(), over_time(), terms("source_ip", "출발지 IP", size=5, schema="group", agg_id="3")]), 16, True),
               (vis("agent-table", "User-Agent 상위", "table", table,
                    [count(), metric_agg("3", "cardinality", "source_ip", "출발지 IP 수"), terms("user_agent", "User-Agent")]), 16, True)]),
+
+        (5, [(section("geo", "지역·출처", "실제 실습 트래픽은 내부(사설) IP라 위치가 나오지 않습니다. 이 구역은 공개 IP와 위치를 넣은 **샘플 데이터**(`practice-sample-web`, sample=true)로 공격이 어느 지역에서 들어오는지 보여 줍니다."), 48, False)]),
+        (12, [(tile("geo-countries", "출발지 국가 수", metric_agg("1", "cardinality", "geo.country_iso", ""), ("event_kind:audit", "kuery"), ref=sample_ref), 8, False),
+              (vis("geo-top", "출발지 국가 상위 (요청 수)", "histogram", chart(horizontal=True, legend=False),
+                   [count(), terms("geo.country_name", "국가", size=12, schema="segment")], query=audit, ref=sample_ref), 20, True),
+              (vis("geo-time", "국가별 요청 추이", "area", chart("area", series="area"),
+                   [count(), over_time(), terms("geo.country_name", "국가", size=6, schema="group", agg_id="3")], query=audit, ref=sample_ref), 20, True)]),
+        (13, [(vis("geo-table", "국가·출발지", "table", table,
+                   [count(), metric_agg("3", "cardinality", "source_ip", "출발지 IP 수"), metric_agg("4", "cardinality", "path", "경로 수"),
+                    metric_agg("5", "max", "@timestamp", "마지막 요청"), terms("geo.country_name", "국가", size=20)], query=audit, ref=sample_ref), 24, True),
+              (vis("geo-logins", "국가별 로그인 실패 (401)", "table", table,
+                   [count("실패 수"), metric_agg("3", "cardinality", "source_ip", "출발지 IP 수"), metric_agg("4", "max", "@timestamp", "마지막 실패"),
+                    terms("geo.country_name", "국가")], query='event_kind:audit and path:"/rest/user/login" and status:401', ref=sample_ref), 24, True)]),
 
         (5, [(section("auth", "인증", "`/rest/user/login` 요청입니다. 같은 출발지의 실패가 반복되면 무차별 대입 시도를 의심할 수 있습니다."), 48, False)]),
         (12, [(vis("login-time", "로그인 시도 결과 추이", "histogram", chart(),
@@ -654,7 +782,7 @@ def dashboards(host, port, password, rules):
              {"attributes": {"title": title, "timeFieldName": "@timestamp"}})
     call("POST", "/api/opensearch-dashboards/settings", {"changes": {"defaultIndex": INDEX_PATTERNS[0][0]}})
     print("Dashboards 인덱스 패턴: " + ", ".join(title for _, title in INDEX_PATTERNS))
-    objects = siem_objects(INDEX_PATTERNS[0][0], rules)
+    objects = siem_objects(INDEX_PATTERNS[0][0], INDEX_PATTERNS[1][0], rules, rule_attack_tags())
     out = call("POST", "/api/saved_objects/_bulk_create?overwrite=true", objects)
     failed = [f"{o.get('type')}/{o.get('id')}: {o['error'].get('message')}" for o in out.get("saved_objects", []) if o.get("error")]
     if failed:

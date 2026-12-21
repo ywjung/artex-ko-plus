@@ -5528,6 +5528,17 @@
       "artexTitle": "携带 ARTEX 签发的验证 ID，并在该诊断执行时间内发出的请求",
       "unverified": "未确认的验证 ID",
       "unverifiedTitle": "带有验证 ID 头，但不是 ARTEX 在此时间签发的 ID。可能是伪装成诊断的请求"
+    },
+    "baseline": {
+      "compare": "前 {period} {value} · {change}",
+      "flat": "无变化",
+      "fromZero": "新出现",
+      "note": "卡片下方的数字是与紧邻的前 {period}（{from}–{to}）的对比。“首次”表示时段开始前 {days} 天内没有出现过的值。",
+      "noHistory": "这 {days} 天内没有请求，因此不标记“首次”。",
+      "new": "首次",
+      "newTitle": "时段开始前 {days} 天内没有出现过",
+      "newSource": "首次出现的来源",
+      "newAgent": "首次出现的 User-Agent"
     }
   },
   "remoteAccessPage": {

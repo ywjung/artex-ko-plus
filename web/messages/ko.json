@@ -5528,6 +5528,17 @@
       "artexTitle": "ARTEX가 발급한 검증 ID를 달고, 그 진단 실행 시간 안에 보낸 요청입니다",
       "unverified": "확인 안 된 검증 ID",
       "unverifiedTitle": "검증 ID 헤더가 있지만 ARTEX가 이 시간에 발급한 ID가 아닙니다. 진단 요청으로 위장한 요청일 수 있습니다"
+    },
+    "baseline": {
+      "compare": "직전 {period} {value} · {change}",
+      "flat": "변화 없음",
+      "fromZero": "새로 생김",
+      "note": "타일 아래 수는 바로 앞 {period}({from}–{to})과 비교한 값입니다. ‘처음’은 기간 시작 전 {days}일 동안 없던 값입니다.",
+      "noHistory": "그 {days}일 동안 요청이 없어 ‘처음’ 표시는 하지 않습니다.",
+      "new": "처음",
+      "newTitle": "기간 시작 전 {days}일 동안 없던 값",
+      "newSource": "처음 보는 출발지",
+      "newAgent": "처음 보는 User-Agent"
     }
   },
   "remoteAccessPage": {

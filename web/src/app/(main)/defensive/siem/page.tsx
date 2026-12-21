@@ -10,6 +10,7 @@ import { useTranslations } from "next-intl";
 
 import { HelpLink } from "@/components/help-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ChartConfig } from "@/components/ui/chart";
@@ -84,16 +85,29 @@ function ruleNamer(names: string[]) {
   return (name: string) => name.slice(prefix.length);
 }
 
-function Kpi({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function Kpi({ label, value, hint, compare }: { label: string; value: string; hint?: string; compare?: string }) {
   return (
     <Card className="gap-1 py-4">
       <CardContent className="px-4">
         <div className="text-muted-foreground text-xs">{label}</div>
         <div className="mt-1 font-semibold text-2xl tabular-nums">{value}</div>
         {hint ? <div className="mt-1 truncate text-muted-foreground text-xs">{hint}</div> : null}
+        {compare ? (
+          <div className="mt-0.5 truncate text-muted-foreground text-xs tabular-nums" title={compare}>
+            {compare}
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );
+}
+
+// changeText says how a count moved from the previous period.
+function changeText(t: ReturnType<typeof useTranslations<"siem">>, current: number, previous: number) {
+  if (previous === 0) return current === 0 ? t("baseline.flat") : t("baseline.fromZero");
+  const pct = Math.round(((current - previous) / previous) * 100);
+  if (pct === 0) return t("baseline.flat");
+  return `${pct > 0 ? "+" : "−"}${Math.abs(pct).toLocaleString()}%`;
 }
 
 function anomalyDetail(t: ReturnType<typeof useTranslations<"siem">>, a: SiemAnomaly, interval: string) {
@@ -178,10 +192,12 @@ function AnomalyOrigin({ anomaly: a }: { anomaly: SiemAnomaly }) {
 function AnomalyCard({
   logs,
   interval,
+  lookbackDays,
   onTrace,
 }: {
   logs: SiemLogs;
   interval: string;
+  lookbackDays: number;
   onTrace: (a: SiemAnomaly, detail: string) => void;
 }) {
   const t = useTranslations("siem");
@@ -216,6 +232,11 @@ function AnomalyCard({
                   <div className="flex flex-wrap items-center gap-1.5 font-medium">
                     {t(`anomaly.kind.${a.kind}`)}
                     {a.artex && a.artex >= a.count ? <OriginBadge origin="artex" /> : null}
+                    {a.new ? (
+                      <Badge variant="outline" title={t("baseline.newTitle", { days: lookbackDays })}>
+                        {a.kind === "attack_tool" ? t("baseline.newAgent") : t("baseline.newSource")}
+                      </Badge>
+                    ) : null}
                   </div>
                   <div className="break-words text-muted-foreground">{anomalyDetail(t, a, interval)}</div>
                   <AnomalyOrigin anomaly={a} />
@@ -304,6 +325,17 @@ export default function SiemOverviewPage() {
     data && t.has(`intervals.${data.interval}`) ? t(`intervals.${data.interval}`) : (data?.interval ?? "");
   const detections = data?.detections ?? null;
   const hasStatusClasses = logs?.client_errors != null;
+  // The previous period of the same length, and the lookback window that
+  // "first seen" is measured against.
+  const base = logs?.baseline;
+  const period = t(`ranges.${data?.range ?? range}`);
+  const lookbackDays =
+    base && data ? Math.max(1, Math.round((Date.parse(data.start) - Date.parse(base.since)) / 86_400_000)) : 7;
+  const compare = (current: number | null | undefined, previous: number | null | undefined) =>
+    base && current != null && previous != null
+      ? t("baseline.compare", { period, value: count(previous), change: changeText(t, current, previous) })
+      : undefined;
+  const freshTitle = t("baseline.newTitle", { days: lookbackDays });
 
   const requestChart = requestConfig(t);
   const step = data ? intervalMs(data.interval) : 0;
@@ -470,8 +502,17 @@ export default function SiemOverviewPage() {
       {data ? (
         <div className={cn("flex flex-col gap-4", loading && "opacity-60")}>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <Kpi label={t("kpi.requests")} value={count(logs?.total)} hint={logs ? undefined : t("noAudit")} />
-            <Kpi label={t("kpi.sources")} value={count(logs?.sources)} />
+            <Kpi
+              label={t("kpi.requests")}
+              value={count(logs?.total)}
+              hint={logs ? undefined : t("noAudit")}
+              compare={compare(logs?.total, base?.previous.total)}
+            />
+            <Kpi
+              label={t("kpi.sources")}
+              value={count(logs?.sources)}
+              compare={compare(logs?.sources, base?.previous.sources)}
+            />
             <Kpi
               label={t("kpi.errors")}
               value={hasStatusClasses ? count((logs?.client_errors ?? 0) + (logs?.server_errors ?? 0)) : "—"}
@@ -480,16 +521,41 @@ export default function SiemOverviewPage() {
                   ? t("kpi.errorsHint", { client: count(logs?.client_errors), server: count(logs?.server_errors) })
                   : undefined
               }
+              compare={
+                hasStatusClasses && base?.previous.client_errors != null
+                  ? compare(
+                      (logs?.client_errors ?? 0) + (logs?.server_errors ?? 0),
+                      base.previous.client_errors + (base.previous.server_errors ?? 0),
+                    )
+                  : undefined
+              }
             />
-            <Kpi label={t("kpi.auth")} value={count(logs?.auth_failures)} hint={t("kpi.authHint")} />
+            <Kpi
+              label={t("kpi.auth")}
+              value={count(logs?.auth_failures)}
+              hint={t("kpi.authHint")}
+              compare={compare(logs?.auth_failures, base?.previous.auth_failures)}
+            />
             <Kpi label={t("kpi.detections")} value={detections ? count(detections.total) : "—"} hint={detectionHint} />
             <Kpi label={t("kpi.runs")} value={count(logs?.runs)} hint={t("kpi.runsHint")} />
           </div>
+          {base ? (
+            <p className="-mt-2 text-muted-foreground text-xs">
+              {t("baseline.note", {
+                period,
+                from: format(new Date(base.previous.start), "MM/dd HH:mm"),
+                to: format(new Date(base.previous.end), "MM/dd HH:mm"),
+                days: lookbackDays,
+              })}
+              {base.requests === 0 ? ` ${t("baseline.noHistory", { days: lookbackDays })}` : null}
+            </p>
+          ) : null}
 
           {logs ? (
             <AnomalyCard
               logs={logs}
               interval={intervalLabel}
+              lookbackDays={lookbackDays}
               onTrace={(a, detail) => startTrace(`${t(`anomaly.kind.${a.kind}`)} · ${detail}`, anomalyTrace(a, step))}
             />
           ) : null}
@@ -613,6 +679,8 @@ export default function SiemOverviewPage() {
                   items={logs.auth_sources}
                   missing={!data.fields.status || !data.fields.source_ip}
                   empty={t("empty")}
+                  fresh={base?.new_sources}
+                  freshTitle={freshTitle}
                   onSelect={(value) => startTrace(t("list.authSources"), { source_ip: value, status: "auth" })}
                 />
               </div>
@@ -622,6 +690,8 @@ export default function SiemOverviewPage() {
                   items={logs.paths}
                   missing={!data.fields.path}
                   empty={t("empty")}
+                  fresh={base?.new_paths}
+                  freshTitle={freshTitle}
                   onSelect={(value) => startTrace(t("list.paths"), { path: value })}
                 />
                 <TopList
@@ -629,6 +699,8 @@ export default function SiemOverviewPage() {
                   items={logs.top_sources}
                   missing={!data.fields.source_ip}
                   empty={t("empty")}
+                  fresh={base?.new_sources}
+                  freshTitle={freshTitle}
                   onSelect={(value) => startTrace(t("list.sources"), { source_ip: value })}
                 />
                 <TopList
@@ -636,6 +708,8 @@ export default function SiemOverviewPage() {
                   items={logs.user_agents}
                   missing={!data.fields.user_agent}
                   empty={t("empty")}
+                  fresh={base?.new_user_agents}
+                  freshTitle={freshTitle}
                   onSelect={(value) => startTrace(t("list.userAgents"), { user_agent: value })}
                 />
               </div>

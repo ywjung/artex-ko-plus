@@ -66,6 +66,9 @@ type OverviewAnomaly struct {
 	// connection's requests are told apart (see opensearch_artex.go).
 	Artex      int `json:"artex,omitempty"`
 	Unverified int `json:"unverified,omitempty"`
+	// New marks a subject the time before the range does not hold (see
+	// OverviewBaseline).
+	New bool `json:"new,omitempty"`
 }
 
 func (a *OverviewAnomaly) mark(m requestMarks) {

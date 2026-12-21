@@ -121,6 +121,8 @@ export function TopList({
   empty,
   label,
   onSelect,
+  fresh,
+  freshTitle,
 }: {
   title: string;
   description?: string;
@@ -129,6 +131,9 @@ export function TopList({
   empty: string;
   label?: (key: string) => React.ReactNode;
   onSelect?: (key: string) => void;
+  // Values seen for the first time, marked with freshTitle as explanation.
+  fresh?: readonly string[];
+  freshTitle?: string;
 }) {
   const t = useTranslations("siem");
   const max = Math.max(1, ...items.map((item) => item.count));
@@ -153,7 +158,14 @@ export function TopList({
                     style={{ width: `${(item.count / max) * 100}%` }}
                   />
                   <span className="relative flex items-center justify-between gap-3">
-                    <span className="min-w-0 truncate font-mono">{label ? label(item.key) : item.key || "—"}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="min-w-0 truncate font-mono">{label ? label(item.key) : item.key || "—"}</span>
+                      {fresh?.includes(item.key) ? (
+                        <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px]" title={freshTitle}>
+                          {t("baseline.new")}
+                        </Badge>
+                      ) : null}
+                    </span>
                     <span className="shrink-0 font-medium tabular-nums">{item.count.toLocaleString()}</span>
                   </span>
                 </>

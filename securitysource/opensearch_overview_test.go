@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,9 +50,18 @@ func overviewFinding(id string, at time.Time, rule string, tags []string, docs .
 		"queries": []map[string]any{{"id": "rule-" + rule, "name": rule, "tags": tags}}, "document_list": docs}
 }
 
+// jsonAt follows keys into a decoded body; a number steps into an array.
 func jsonAt(body map[string]any, keys ...string) any {
 	var v any = body
 	for _, k := range keys {
+		if list, ok := v.([]any); ok {
+			i, err := strconv.Atoi(k)
+			if err != nil || i < 0 || i >= len(list) {
+				return nil
+			}
+			v = list[i]
+			continue
+		}
 		m, _ := v.(map[string]any)
 		v = m[k]
 	}
@@ -72,9 +82,33 @@ func TestOpenSearchOverview(t *testing.T) {
 			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "text", "path.keyword": "keyword",
 				"method": "keyword", "status": "integer", "source_ip": "ip", "action": "keyword", "artex_verification_id": "keyword"}))
 		case r.URL.Path == "/logs-web-*/_search":
-			searched = append(searched, "logs")
 			body := decodeSearchBody(t, r)
 			raw, _ := json.Marshal(body)
+			if jsonAt(body, "aggs", "previous") != nil {
+				searched = append(searched, "baseline")
+				// The window before the range is the query; the previous
+				// period, of the range's length, a filter within it.
+				if jsonAt(body, "size") != float64(0) ||
+					jsonAt(body, "query", "bool", "filter", "0", "range", "@timestamp", "gte") != "2026-12-12T12:00:00.000Z" ||
+					jsonAt(body, "query", "bool", "filter", "0", "range", "@timestamp", "lt") != "2026-12-19T12:00:00.000Z" ||
+					jsonAt(body, "aggs", "previous", "filter", "range", "@timestamp", "gte") != "2026-12-18T12:00:00.000Z" ||
+					jsonAt(body, "aggs", "previous", "aggs", "classes") == nil || jsonAt(body, "aggs", "seen_agents") != nil {
+					t.Errorf("baseline body = %s", raw)
+				}
+				// Top list values and the path scan subject are looked up.
+				if fmt.Sprint(jsonAt(body, "aggs", "seen_sources", "filter", "terms", "source_ip")) != "[10.0.0.7 10.0.0.8]" ||
+					fmt.Sprint(jsonAt(body, "aggs", "seen_paths", "filter", "terms", "path.keyword")) != "[/ /rest/user/login]" {
+					t.Errorf("baseline keys = %s", raw)
+				}
+				_, _ = w.Write(overviewSearch(500, map[string]any{
+					"previous": map[string]any{"doc_count": 21, "source_count": map[string]any{"value": 3},
+						"classes": testBuckets("client", 3, "server", 1), "auth": map[string]any{"doc_count": 2}},
+					"seen_sources": map[string]any{"doc_count": 300, "keys": testBuckets("10.0.0.7", 300)},
+					"seen_paths":   map[string]any{"doc_count": 409, "keys": testBuckets("/", 400, "/rest/user/login", 9)},
+				}))
+				return
+			}
+			searched = append(searched, "logs")
 			if got := jsonAt(body, "aggs", "timeline", "date_histogram", "time_zone"); got != "+09:00" {
 				t.Errorf("time_zone = %v", got)
 			}
@@ -170,7 +204,7 @@ func TestOpenSearchOverview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(searched, []string{"logs", "alerts", "findings"}) {
+	if !slices.Equal(searched, []string{"logs", "baseline", "alerts", "findings"}) {
 		t.Fatalf("requests = %v", searched)
 	}
 	if got.Range != "24h" || !got.Start.Equal(start) || !got.End.Equal(overviewNow) || got.Approximate || len(got.Warnings) != 0 {
@@ -212,6 +246,15 @@ func TestOpenSearchOverview(t *testing.T) {
 		logs.Anomalies[0].Paths != 30 || logs.Anomalies[0].Ratio != 0.625 || logs.Anomalies[0].Severity != "medium" {
 		t.Fatalf("anomalies = %+v", logs.Anomalies)
 	}
+	b := logs.Baseline
+	if b == nil || b.Requests != 500 || b.Previous.Total != 21 || *b.Previous.Sources != 3 || *b.Previous.ClientErrors != 3 ||
+		*b.Previous.ServerErrors != 1 || *b.Previous.AuthFailures != 2 || !b.Previous.Start.Equal(start.Add(-24*time.Hour)) ||
+		!b.Previous.End.Equal(start) || !b.Since.Equal(start.Add(-7*24*time.Hour)) {
+		t.Fatalf("baseline = %+v", b)
+	}
+	if !slices.Equal(b.NewSources, []string{"10.0.0.8"}) || len(b.NewPaths) != 0 || len(b.NewUserAgents) != 0 || !logs.Anomalies[0].New {
+		t.Fatalf("new = %v %v %v, anomaly %+v", b.NewSources, b.NewPaths, b.NewUserAgents, logs.Anomalies[0])
+	}
 	if got.Alerts.Total != 3 || !slices.Equal(got.Alerts.Streams, []string{"waf-alerts · waf.alert"}) {
 		t.Fatalf("alerts = %+v", got.Alerts)
 	}
@@ -248,7 +291,19 @@ func TestOpenSearchOverviewPartial(t *testing.T) {
 			}
 			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "source.ip": "ip"}))
 		case strings.HasSuffix(r.URL.Path, "/_search") && !strings.HasPrefix(r.URL.Path, "/_plugins"):
-			raw, _ := json.Marshal(decodeSearchBody(t, r))
+			body := decodeSearchBody(t, r)
+			raw, _ := json.Marshal(body)
+			if jsonAt(body, "aggs", "previous") != nil {
+				// What each index held before the range adds up.
+				if r.URL.Path == "/old-web/_search" {
+					_, _ = w.Write(overviewSearch(3, map[string]any{"previous": map[string]any{"doc_count": 1, "auth": map[string]any{"doc_count": 1}},
+						"seen_paths": map[string]any{"keys": testBuckets("/b", 3)}}))
+					return
+				}
+				_, _ = w.Write(overviewSearch(10, map[string]any{"previous": map[string]any{"doc_count": 4},
+					"seen_paths": map[string]any{"keys": testBuckets("/a", 5)}}))
+				return
+			}
 			bodies = append(bodies, string(raw))
 			if r.URL.Path == "/old-web/_search" {
 				_, _ = w.Write(overviewSearch(5, map[string]any{"paths": testBuckets("/a", 3, "/b", 2),
@@ -286,6 +341,10 @@ func TestOpenSearchOverviewPartial(t *testing.T) {
 	}
 	if got.Fields.Path != "path" || got.Fields.SourceIP != "source.ip" || got.Fields.Status != "status" || got.Fields.Run != "" {
 		t.Fatalf("fields = %+v", got.Fields)
+	}
+	if b := logs.Baseline; b == nil || b.Requests != 13 || b.Previous.Total != 5 || b.Previous.Sources != nil || *b.Previous.AuthFailures != 1 ||
+		b.Previous.ClientErrors != nil || !slices.Equal(b.NewPaths, []string{"/c"}) || !slices.Equal(b.NewSources, []string{"10.1.1.1"}) {
+		t.Fatalf("merged baseline = %+v", b)
 	}
 
 	// Only the streams saved with one index.
@@ -332,6 +391,10 @@ func TestOpenSearchOverviewARTEX(t *testing.T) {
 		case "/logs-web-*/_search":
 			body := decodeSearchBody(t, r)
 			raw, _ := json.Marshal(body)
+			if jsonAt(body, "aggs", "previous") != nil {
+				_, _ = w.Write(overviewSearch(0, map[string]any{"previous": map[string]any{"doc_count": 0}}))
+				return
+			}
 			for _, at := range [][]string{{"aggs", "artex", "filter"}, {"aggs", "unverified", "filter"},
 				{"aggs", "timeline", "aggs", "artex"}, {"aggs", "timeline", "aggs", "classes", "aggs", "unverified"},
 				{"aggs", "auth", "aggs", "sources", "aggs", "artex"}, {"aggs", "probes", "aggs", "artex"}} {

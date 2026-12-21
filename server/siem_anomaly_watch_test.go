@@ -28,12 +28,12 @@ func TestSIEMAnomalyNotice(t *testing.T) {
 	}
 
 	auth := securitysource.OverviewAnomaly{Kind: securitysource.AnomalyAuthFailures, Severity: "medium",
-		Subject: "10.0.0.7", Count: 151, Artex: 20, Unverified: 3}
+		Subject: "10.0.0.7", Count: 151, Artex: 20, Unverified: 3, New: true}
 	key, snap = siemAnomalyNotice("실습 OpenSearch", auth, "30m")
 	if key != "auth_failures:10.0.0.7" || snap.Name != "인증 실패 반복 · 10.0.0.7" {
 		t.Fatalf("auth key %q, name %q", key, snap.Name)
 	}
-	if want := "실습 OpenSearch: 최근 24시간 동안 401·403 응답 151회 · 그중 ARTEX 진단 20건 · 확인 안 된 검증 ID 3건"; snap.Summary != want {
+	if want := "실습 OpenSearch: 최근 24시간 동안 401·403 응답 151회 · 처음 보는 출발지 · 그중 ARTEX 진단 20건 · 확인 안 된 검증 ID 3건"; snap.Summary != want {
 		t.Fatalf("auth summary = %q\nwant %q", snap.Summary, want)
 	}
 

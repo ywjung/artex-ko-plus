@@ -247,6 +247,13 @@ func siemAnomalyNotice(sourceName string, a securitysource.OverviewAnomaly, inte
 	default:
 		detail = fmt.Sprintf("%s%s건", window, siemCount(a.Count))
 	}
+	if a.New {
+		if a.Kind == securitysource.AnomalyAttackTool {
+			detail += " · 처음 보는 User-Agent"
+		} else {
+			detail += " · 처음 보는 출발지"
+		}
+	}
 	if a.Artex > 0 {
 		detail += fmt.Sprintf(" · 그중 ARTEX 진단 %s건", siemCount(a.Artex))
 	}

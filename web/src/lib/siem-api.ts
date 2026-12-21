@@ -91,6 +91,30 @@ export interface SiemLogs {
   // was skipped, which is not the same as finding nothing.
   anomalies: SiemAnomaly[];
   anomaly_checks: SiemAnomalyKind[];
+  // The range compared with the time before it; absent when that search
+  // failed (a warning says so).
+  baseline?: SiemBaseline;
+}
+
+// The summary counts over another period; null when the field is missing.
+export interface SiemPeriod {
+  start: string;
+  end: string;
+  total: number;
+  sources: number | null;
+  client_errors: number | null;
+  server_errors: number | null;
+  auth_failures: number | null;
+}
+
+export interface SiemBaseline {
+  previous: SiemPeriod; // the same length of time just before the range
+  since: string; // start of the lookback window, which ends at the range start
+  requests: number; // requests in the lookback window; with none nothing is new
+  // Top list values and anomaly subjects the lookback window does not hold.
+  new_sources: string[];
+  new_paths: string[];
+  new_user_agents: string[];
 }
 
 export const SIEM_ANOMALY_KINDS = [
@@ -115,6 +139,7 @@ export interface SiemAnomaly {
   // Of count: ARTEX's own requests, and those with an unverified ID.
   artex?: number;
   unverified?: number;
+  new?: boolean; // the subject is not in the baseline's lookback window
 }
 
 export interface SiemAlerts {

@@ -162,6 +162,9 @@ type OverviewLogs struct {
 	// allowed, so an empty list can be told apart from a skipped check.
 	Anomalies     []OverviewAnomaly `json:"anomalies"`
 	AnomalyChecks []string          `json:"anomaly_checks"`
+	// Baseline compares the range with the time before it; nil when that
+	// search failed (a warning says so).
+	Baseline *OverviewBaseline `json:"baseline,omitempty"`
 }
 
 // OverviewAlerts counts documents in alert streams that are plain indexes.
@@ -388,7 +391,7 @@ func overviewZone(offset time.Duration) string {
 	return fmt.Sprintf("%s%02d:%02d", sign, minutes/60, minutes%60)
 }
 
-type overviewFieldCap struct{ aggregatable, numeric bool }
+type overviewFieldCap struct{ aggregatable, numeric, ip bool }
 
 // overviewFieldCaps reports, for each requested field present in the index,
 // whether every mapping of it can be aggregated and is an integer type.
@@ -408,10 +411,11 @@ func overviewFieldCaps(ctx context.Context, c Config, auth Credentials, index st
 	}
 	caps := make(map[string]overviewFieldCap, len(payload.Fields))
 	for name, types := range payload.Fields {
-		fc := overviewFieldCap{aggregatable: len(types) > 0, numeric: len(types) > 0}
+		fc := overviewFieldCap{aggregatable: len(types) > 0, numeric: len(types) > 0, ip: len(types) > 0}
 		for kind, info := range types {
 			fc.aggregatable = fc.aggregatable && info.Aggregatable
 			fc.numeric = fc.numeric && overviewNumericTypes[kind]
+			fc.ip = fc.ip && kind == "ip"
 		}
 		caps[name] = fc
 	}
@@ -624,6 +628,7 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 	runList := map[string]*OverviewRun{}
 	runActions := map[string]overviewTally{}
 	missingTime := false
+	var passes []overviewPass
 	for _, g := range groups {
 		caps, err := overviewFieldCaps(ctx, c, auth, g.index, overviewCandidates(c))
 		if err != nil {
@@ -635,6 +640,7 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 		}
 		mergeOverviewFields(&out.Fields, f)
 		numericStatus := f.Status != "" && caps[f.Status].numeric
+		passes = append(passes, overviewPass{group: g, fields: f, numericStatus: numericStatus, ipSource: f.SourceIP != "" && caps[f.SourceIP].ip})
 		for _, check := range overviewAnomalyChecks(f, numericStatus) {
 			anomalies.checks[check] = true
 		}
@@ -769,6 +775,14 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 		}
 	}
 	logs.Anomalies = overviewAnomalies(logs, anomalies)
+	if base, err := overviewBaseline(ctx, c, auth, passes, out, logs); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		out.Warnings = append(out.Warnings, "이전 기간과 비교하지 못했습니다: "+err.Error())
+	} else {
+		logs.Baseline = base
+	}
 	return logs, nil
 }
 

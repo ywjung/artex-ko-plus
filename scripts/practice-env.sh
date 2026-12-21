@@ -92,6 +92,8 @@ practice_opensearch_tls() {
   chmod 700 "$practice_tls_new"
   practice_tls_abs=$(cd "$practice_tls_new" && pwd)
   # 이름(CN)은 설정 파일로 준다. LibreSSL(macOS)은 prompt = no 일 때 -subj 를 따르지 않는다.
+  # 노드·관리 인증서에는 SKI·AKI 를 넣는다. Python 3.13 부터 ssl.create_default_context() 가 켜는
+  # 엄격 검사(VERIFY_X509_STRICT)는 AKI 가 없는 인증서를 거부한다(stack-smoke.sh 가 그렇게 접속한다).
   practice_tls_config() {
     cat > "$practice_tls_abs/openssl.cnf" <<EOF
 [req]
@@ -108,10 +110,14 @@ basicConstraints = critical, CA:FALSE
 keyUsage = critical, digitalSignature, keyEncipherment
 extendedKeyUsage = serverAuth, clientAuth
 subjectAltName = DNS:practice-opensearch, DNS:opensearch, DNS:localhost, IP:127.0.0.1
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
 [v3_admin]
 basicConstraints = critical, CA:FALSE
 keyUsage = critical, digitalSignature, keyEncipherment
 extendedKeyUsage = clientAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
 EOF
   }
   (

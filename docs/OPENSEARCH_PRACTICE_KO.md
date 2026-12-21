@@ -173,6 +173,7 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 - 계정은 `admin`, `kibanaserver`, `artex_reader`, `practice_writer` 네 개뿐이고 비밀번호는 모두 이 기기에서 만든 값입니다. 계정 설정을 제한 없이 바꾸는 관리용 클라이언트 인증서의 키는 호스트의 `.local-runtime/practice-opensearch/tls/`에만 있고 컨테이너에는 넣지 않습니다.
 - 노드는 `127.0.0.1`에만 열려 있습니다. 실습용 구성이므로 다른 곳에 열거나 운영에 쓰지 마세요.
 - 인증서를 다시 만들려면 `ARTEX_PRACTICE_OS_RENEW_CERT=1 ./scripts/opensearch-start.sh`를 실행합니다. 인증서가 바뀌면 지문도 바뀌므로, **Defensive → 로그 연결**에서 연결을 열어 **인증서 SHA-256**을 새 값(`connection.txt`)으로 고쳐 저장해야 다시 연결됩니다. 인증서는 10년 동안 유효하고, 끝나기 30일 전부터 `./scripts/local-status.sh`가 알립니다.
+- 예전 버전에서 만든 노드·관리 인증서에는 키 식별자(SKI·AKI)가 없습니다. OpenSearch·Dashboards·로그 수집기·ARTEX 앱은 그대로 쓸 수 있지만, Python 3.13 이상의 기본 TLS 검사(`ssl.create_default_context()`, 예: `scripts/stack-smoke.sh`)는 이런 인증서를 거부합니다. 그런 도구를 이 설치에 쓰려면 위 명령으로 인증서를 새로 만들고 지문을 고칩니다.
 - **데모 인증서로 쓰던 설치에서 올라온 경우**: 예전에는 OpenSearch 이미지의 데모 인증서와 데모 계정(`kibanaro`, `logstash`, `readall`, `snapshotrestore`, `anomalyadmin`, 비밀번호는 계정 이름과 같음)을 그대로 썼습니다. 데모 인증서는 개인 키가 공개되어 있어, 포트에 닿기만 하면 누구나 최고 관리자가 될 수 있습니다. 새 버전의 `./scripts/local-start.sh`는 이런 설치의 OpenSearch를 건드리지 않고 알리기만 합니다. `./scripts/opensearch-start.sh`를 한 번 실행하면 데이터는 그대로 두고 인증서를 바꾸며 데모 계정을 지웁니다. 그다음 위와 같이 로그 연결의 지문을 고칩니다.
 - `artex_reader`는 `practice-*` 인덱스와 Security Analytics 탐지 결과만 읽을 수 있습니다. **인덱스 찾기**를 위해 모든 인덱스의 이름 조회만 허용했으므로 목록에 `security-auditlog-*` 같은 이름이 보일 수 있지만 내용은 읽을 수 없습니다.
 - 탐지 규칙은 실습용 예시입니다. 탐지기 경보에는 알림 채널을 연결하지 않았습니다.

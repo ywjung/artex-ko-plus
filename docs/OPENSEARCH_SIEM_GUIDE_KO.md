@@ -163,6 +163,7 @@ ARTEX 왼쪽 메뉴에서 **Defensive → 로그 연결**을 엽니다.
 감사 프록시를 지나는 요청이 기록됩니다. 호스트의 `http://127.0.0.1:8791`과 `http://127.0.0.1:3000`은 모두 감사 프록시로 들어가므로 둘 다 기록됩니다. Juice Shop은 격리된 네트워크에 있어 프록시를 거치지 않고는 닿을 수 없습니다.
 
 - **ARTEX로 쌓기**: **Offensive**에서 Juice Shop 진단을 실행하거나 취약점 상세에서 재검증을 실행합니다. ARTEX가 `http://juice-shop:3000`으로 보내는 요청은 항상 프록시를 지납니다.
+- **점검 스크립트로 쌓기**: `python3 -I scripts/practice-sectest.py`가 잘 알려진 Juice Shop 취약점을 한 번에 찔러 보고 결과를 표로 보여 줍니다. 실행할 때 출력되는 `user_agent:"…"` 검색식으로 그 실행의 요청만 골라 볼 수 있습니다. 자세한 내용은 [실습 문서](OPENSEARCH_PRACTICE_KO.md#실제-juice-shop-로그-쌓기)를 보세요.
 - **직접 쌓기**: 터미널에서 프록시로 요청을 보냅니다. 아래는 실습 규칙이 반응하는 예시입니다. 본인이 띄운 실습 대상에만 사용하세요.
 
 `/ftp` 디렉터리 접근(규칙 *FTP directory access*, low):
@@ -183,6 +184,14 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/j
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8791/ftp/coupons_2013.md.bak
 ```
 
+쿼리 문자열의 공격 구문(규칙 *SQL injection attempt*·*Cross-site scripting attempt*는 high, *Path traversal attempt*는 medium). `--data-urlencode`가 값을 인코딩하고, 프록시는 디코딩한 값을 `query`에 기록합니다.
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -G --data-urlencode "q=')) UNION SELECT id,email,password,'4','5','6','7','8','9' FROM Users--" http://127.0.0.1:8791/rest/products/search
+curl -s -o /dev/null -w '%{http_code}\n' -G --data-urlencode 'q=<script>alert(1)</script>' http://127.0.0.1:8791/rest/products/search
+curl -s -o /dev/null -w '%{http_code}\n' -G --data-urlencode 'file=../../../../etc/passwd' http://127.0.0.1:8791/
+```
+
 ## 4단계. SIEM 대시보드로 모니터링
 
 브라우저에서 `http://127.0.0.1:5602`를 열고 `admin`으로 로그인합니다. 비밀번호는 다음 명령으로 확인합니다.
@@ -193,7 +202,7 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 
 왼쪽 위 메뉴(☰)에서 **Dashboards → ARTEX 실습 SIEM 개요**를 엽니다. 주소는 `http://127.0.0.1:5602/app/dashboards#/view/artex-siem-overview`입니다.
 
-대시보드는 위에서 아래로 **요약 → 탐지 → 트래픽 → 출발지·클라이언트 → 인증 → ARTEX 진단 실행 → 최근 이벤트** 순서입니다. 위쪽에서 이상을 알아채고, 아래로 내려가며 원인을 좁히는 구성입니다.
+대시보드는 위에서 아래로 **요약 → 탐지 → MITRE ATT&CK → 트래픽 → 출발지·클라이언트 → 지역·출처 → 인증 → ARTEX 진단 실행 → 최근 이벤트** 순서입니다. 위쪽에서 이상을 알아채고, 아래로 내려가며 원인을 좁히는 구성입니다.
 
 ### 상단과 요약
 
@@ -233,6 +242,25 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 
 윗줄(①②③)과 아랫줄(④⑤)의 수가 다를 수 있습니다. 윗줄은 탐지기가 **실행된 뒤** 남긴 결과이고 이전 탐지기의 결과도 포함합니다. 아랫줄은 지금 규칙의 검색식을 **쌓여 있는 모든 로그**에 적용한 값이어서, 탐지기를 만들기 전의 로그도 셉니다. 또 윗줄 세 패널은 기간만 따르고, 검색창과 필터는 적용되지 않습니다.
 
+### MITRE ATT&CK
+
+탐지 바로 아래 구역입니다. 규칙 파일에 붙은 ATT&CK 태그(`attack.<전술>`, `attack.tXXXX`)로 규칙 조건에 맞는 요청을 공격 단계별로 나눕니다.
+
+| 패널 | 읽는 법 |
+| --- | --- |
+| 전술별 조건 일치 요청 추이 | 정찰·초기 침투·자격 증명 접근·탐색·수집 같은 공격 단계가 언제 나타났는지 봅니다. 정찰 뒤에 초기 침투 시도가 이어지는지 확인합니다 |
+| 전술·기법별 요청 | 전술마다 걸린 규칙과 기법 번호(괄호 안), 요청 수입니다 |
+
+| 전술 | 실습 규칙 (기법) |
+| --- | --- |
+| 정찰 | Scanner user agent (T1595) |
+| 초기 침투 | SQL injection attempt, Cross-site scripting attempt (T1190) |
+| 자격 증명 접근 | Login failure (T1110) |
+| 탐색 | Administrative API access (T1087), FTP directory access, Path traversal attempt (T1083) |
+| 수집 | Backup or confidential file probe (T1005) |
+
+규칙에 ATT&CK 태그가 없으면 이 구역에 나오지 않습니다. 규칙 검사(8단계)가 태그를 확인합니다.
+
 ### 트래픽
 
 ![트래픽 구역: 시간대별 요청, 상태 코드, 메서드, 경로 히트맵, 경로 상위](guide-images/opensearch-siem-dashboard-traffic-20261219.jpg)
@@ -261,6 +289,20 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 | ④ | 로그인 시도 결과 추이 | `/rest/user/login`의 성공(200)과 실패(401)입니다 |
 | ⑤ | 로그인 실패 출발지 상위 | 주소별 실패 수와 첫 실패·마지막 실패 시각입니다. 짧은 시간에 실패가 많으면 무차별 대입을 의심합니다 |
 
+### 지역·출처
+
+출발지·클라이언트와 인증 사이에 있는 구역입니다. 공격이 어느 나라에서 들어오는지 봅니다.
+
+| 패널 | 읽는 법 |
+| --- | --- |
+| 출발지 국가 수 | 요청을 보낸 서로 다른 나라 수입니다 |
+| 출발지 국가 상위 (요청 수) | 요청이 많은 나라입니다 |
+| 국가별 요청 추이 | 나라별 요청이 언제 몰렸는지 봅니다 |
+| 국가·출발지 | 나라·도시·출발지 IP별 요청 수입니다 |
+| 국가별 로그인 실패 (401) | 로그인 실패가 많은 나라입니다. 무차별 대입이 어디서 오는지 봅니다 |
+
+이 구역은 공개 IP와 위치를 넣은 **샘플 데이터**(`practice-sample-web`, `sample: true`)로만 채워집니다. 실제 실습 트래픽은 Docker 내부 주소에서 오므로 위치가 없습니다. 샘플은 시작 스크립트를 실행한 때를 기준으로 최근 3시간 안에 흩어져 있으니, 비어 있으면 기간을 넓히거나 시작 스크립트를 다시 실행하세요.
+
 ### ARTEX 진단 실행과 최근 이벤트
 
 ![진단 요청과 그 밖의 요청, 진단 실행별 요청, 최근 의심 요청 목록](guide-images/opensearch-siem-dashboard-run-events-20261219.jpg)
@@ -281,8 +323,10 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 | --- | --- |
 | 지금 이상이 있는가 | 요약 타일의 색 (그림 4 ④) |
 | 어떤 공격 유형인가 | 규칙별 탐지 결과 (그림 5 ②) |
+| 어느 공격 단계인가 | 전술별 조건 일치 요청 추이, 전술·기법별 요청 (MITRE ATT&CK 구역) |
 | 언제 일어났는가 | 탐지 결과 추이, 시간대별 요청 (그림 5 ①, 그림 6 ①) |
 | 누가 보냈는가 | 출발지 IP 상위, User-Agent 상위 (그림 7 ①③) |
+| 어느 지역에서 들어오는가 | 출발지 국가 상위, 국가·출발지 (지역·출처 구역, 샘플 데이터) |
 | 로그인을 계속 시도하는가 | 로그인 실패 출발지 상위 (그림 7 ⑤) |
 | ARTEX 진단인가, 다른 요청인가 | 진단 요청과 그 밖의 요청 (그림 8 ①) |
 | 실제 요청 내용은 무엇인가 | 최근 의심 요청의 행 펼치기 (그림 8 ③) |
@@ -322,7 +366,7 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 | ③ | 규칙의 태그(수준, 로그 유형, ATT&CK 분류) |
 | ④ | 탐지된 원본 문서가 있는 인덱스. 아래로 내리면 문서 내용이 보입니다 |
 
-실습 규칙 다섯 개의 조건은 [실습 문서의 규칙 표](OPENSEARCH_PRACTICE_KO.md#siem으로-쓰기-탐지-규칙과-탐지-결과)에 있습니다. 규칙에 걸린 요청 하나가 탐지 결과 하나가 되고, ARTEX는 이것을 경보 하나로 읽습니다.
+실습 규칙 여덟 개의 조건은 [실습 문서의 규칙 표](OPENSEARCH_PRACTICE_KO.md#siem으로-쓰기-탐지-규칙과-탐지-결과)에 있습니다. 규칙에 걸린 요청 하나가 탐지 결과 하나가 되고, ARTEX는 이것을 경보 하나로 읽습니다.
 
 ## 6단계. ARTEX에서 침해 조사
 
@@ -411,15 +455,22 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 
 7단계에서 탐지하지 못한 요청이 있으면 규칙을 고칩니다.
 
-1. `lab/practice-opensearch/siem-rules/`의 Sigma 규칙 파일(`.yml`)을 고치거나 새 파일을 추가합니다. `logsource.category`는 `artex_web`이어야 합니다.
-2. 시작 스크립트를 다시 실행합니다. 규칙이 바뀌면 탐지기를 새로 만들고, 대시보드의 규칙 패널도 함께 갱신합니다.
+1. `lab/practice-opensearch/siem-rules/`의 Sigma 규칙 파일(`.yml`)을 고치거나 새 파일을 추가합니다. `logsource.category`는 `artex_web`이어야 하고, 제목은 `ARTEX practice - `로 시작하며, ATT&CK 전술·기법 태그를 하나씩 붙입니다.
+2. 놓친 요청을 `lab/practice-opensearch/tests/rule-events/<규칙 파일 이름>.json`의 `positive`에, 걸리면 안 되는 비슷한 요청을 `negative`에 넣습니다. 새 규칙이면 이 파일을 새로 만듭니다.
+3. 규칙 검사를 돌립니다. Docker만 있으면 되고, 같은 검사가 푸시와 PR마다 CI에서도 돕니다. 무엇을 확인하는지는 [실습 문서의 규칙 검사](OPENSEARCH_PRACTICE_KO.md#규칙-검사)를 보세요.
+
+   ```bash
+   lab/practice-opensearch/tests/run.sh
+   ```
+
+4. 시작 스크립트를 다시 실행합니다. 규칙이 바뀌면 탐지기를 새로 만들고, 대시보드의 규칙 패널도 함께 갱신합니다.
 
    ```bash
    ./scripts/opensearch-start.sh
    ```
 
-3. 3단계처럼 요청을 다시 보내고, 1~2분 뒤 대시보드와 **Findings**에서 새 규칙이 걸리는지 확인합니다.
-4. 7단계를 다시 실행하면서 **개선 전 기준 실행**으로 이전 실행을 고르면 **개선 전후 비교**가 나옵니다.
+5. 3단계처럼 요청을 다시 보내고, 1~2분 뒤 대시보드와 **Findings**에서 새 규칙이 걸리는지 확인합니다.
+6. 7단계를 다시 실행하면서 **개선 전 기준 실행**으로 이전 실행을 고르면 **개선 전후 비교**가 나옵니다.
 
 알아 둘 점은 다음과 같습니다.
 
@@ -439,6 +490,8 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 | 방어 검증에서 경보가 없다고 나온다 | 탐지기 주기(1분)보다 빨리 조회했습니다 | 1~2분 뒤 **연결 로그·경보 조회**를 다시 누릅니다 |
 | 탐지 결과 추이에 막대가 하나뿐이다 | 탐지 결과가 한 시간대에만 있습니다. 이 차트는 데이터가 있는 시간대만 축에 그립니다 | 정상입니다 |
 | 대시보드를 고쳤는데 사라졌다 | 시작 스크립트가 대시보드를 덮어씁니다 | **Clone**으로 사본을 만들어 고칩니다 |
+| 규칙별 조건 일치 요청에 `UNION SELECT`처럼 공백이 든 구문이 잡히지 않는다 | 예전 버전이 만든 대시보드입니다. Security Analytics가 검색식의 공백을 `_ws_`로 적어 두는데, 예전 대시보드는 이것을 그대로 썼습니다 | `./scripts/opensearch-start.sh`를 다시 실행해 대시보드를 새로 만듭니다 |
+| 규칙 검사(`run.sh`)가 실패한다 | 예시 이벤트가 규칙과 맞지 않거나, 규칙이 인덱스에 없는 필드를 쓰거나, 샘플 데이터에 걸리는 요청이 없습니다 | 실패 메시지의 규칙·이벤트를 보고 규칙이나 `rule-events/` 파일을 고칩니다 |
 | 출발지 IP가 모두 `172.x.x.x`다 | 프록시가 본 주소는 Docker 네트워크의 게이트웨이입니다 | 실습 구성의 특성입니다 |
 
 ## 화면별 빠른 찾기

@@ -12,7 +12,7 @@
 | `log-shipper` | (내부) | Fluent Bit. 감사 프록시의 Juice Shop 요청 로그를 `practice-juice-shop-YYYY.MM.dd`로 보냄 |
 | `dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.9. SIEM 개요 대시보드와 Discover, Security Analytics 화면 |
 | 탐지기 `artex-practice-juice-shop` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 8개로 실제 요청 로그를 1분마다 검사 |
-| `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 47건. 모두 `sample: true` |
+| `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 50건. 모두 `sample: true`이며, 탐지 규칙 8개가 모두 한 건 이상 걸립니다 |
 
 호스트 포트가 9200·5601이 아니라 9201·5602인 이유는 다른 실습 스택이 9200·5601을 쓸 수 있기 때문입니다.
 
@@ -84,6 +84,19 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(프록시가 본 TCP 상대 주소), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 쿼리 문자열은 `query`에 기록하되, 이름에 token·password·secret·key·session·jwt·code 등이 들어간 파라미터의 값은 `***`로 가립니다(`token=***&q=hello`). 공격 구문이 담기는 `q=` 같은 값은 그대로 남습니다. `X-Forwarded-For` 같은 전달 헤더와 요청 본문은 기록하지 않습니다.
 
+잘 알려진 Juice Shop 취약점을 한 번에 찔러 보고 결과를 표로 보려면 점검 스크립트를 씁니다. 기본 대상은 감사 프록시를 거치는 `http://127.0.0.1:3000`이라, 점검 요청이 그대로 로그와 탐지 규칙으로 이어집니다.
+
+```bash
+python3 -I scripts/practice-sectest.py                 # 표로 결과 보기
+python3 -I scripts/practice-sectest.py --json 결과.json # JSON 으로도 저장
+python3 -I scripts/practice-sectest.py --no-auth-noise  # 로그인 실패 만들기 생략
+```
+
+- 점검 항목은 SQL 인젝션 로그인 우회, SQL 오류 노출, `/ftp` 노출, 관리 설정 노출, `/metrics` 노출, 보안 헤더, 검색어 반사(XSS), 로그인 실패 만들기(5회)입니다. 읽기 위주이고 계정을 만들거나 바꾸지 않습니다. 일부러 취약하게 만든 실습 대상에만 쓰세요.
+- 모든 요청의 User-Agent는 `artex-sectest/1.0 (practice; run=<실행 ID>)`입니다. 실행할 때 출력되는 `user_agent:"…"` 검색식을 Discover에 넣으면 그 실행의 요청만 보이고, `user_agent:artex-sectest*`로는 모든 점검 요청이 보입니다.
+- 로그인 우회처럼 요청 본문에 담긴 공격은 프록시가 본문을 기록하지 않으므로 탐지 규칙에 걸리지 않습니다. 쿼리 문자열과 경로에 담긴 공격만 걸립니다.
+- 대상에 닿지 못하면 종료 코드 2로 끝납니다. 그 밖에는 취약점이 있어도 0입니다(점검은 보고서이며 통과·실패 기준이 아닙니다).
+
 ## SIEM으로 쓰기: 탐지 규칙과 탐지 결과
 
 OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐지기 `artex-practice-juice-shop`은 별칭 `practice-juice-shop`(모든 `practice-juice-shop-*` 인덱스)을 1분마다 검사하고, 규칙에 맞는 문서마다 탐지 결과(finding)와 경보를 남깁니다.
@@ -95,7 +108,7 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 | Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.pyc`·`.sql`로 끝나거나 `%00` 포함 |
 | Path traversal attempt (`path_traversal.yml`) | medium | 쿼리 문자열에 `../`·`etc/passwd`·`php://` 같은 경로 탐색 구문 |
 | Administrative API access (`admin_api_access.yml`) | medium | `/rest/admin/`·`/api/Users` 경로 |
-| Scanner user agent (`scanner_user_agent.yml`) | medium | User-Agent에 sqlmap·Nikto·Nuclei 등 도구 이름 |
+| Scanner user agent (`scanner_user_agent.yml`) | medium | User-Agent에 sqlmap·Nikto·Nuclei·ffuf·DirBuster 등 도구의 기본 User-Agent 문자열 |
 | FTP directory access (`ftp_directory_access.yml`) | low | `/ftp` 경로 |
 | Login failure (`login_failure.yml`) | low | `/rest/user/login` 응답 401 |
 
@@ -111,6 +124,26 @@ ARTEX는 **탐지 로그 유형**을 입력한 경보 스트림에서 인덱스�
 - 직접 집계 규칙을 추가한 경우, 조건이 유지되는 동안 탐지기가 실행될 때마다 같은 문서를 다시 보고합니다. ARTEX는 규칙·문서별로 가장 이른 탐지 결과 하나만 경보로 읽으며, 규칙 이름 대신 `aggregation rule <규칙 ID>`로 표시합니다.
 - 원본 문서가 삭제된 탐지 결과가 조회 구간에 있으면 범위를 확인할 수 없으므로 경고와 함께 수집을 불완전으로 표시합니다.
 - 연결 계정에는 로그 인덱스 읽기 외에 클러스터 권한 `cluster:admin/opensearch/securityanalytics/findings/get`, `cluster:admin/opensearch/securityanalytics/detector/search`가 필요합니다. 실습의 `artex_reader`에는 스크립트가 부여합니다.
+
+### 규칙 검사
+
+규칙을 적용하기 전에 규칙 검사를 돌립니다. Docker 안에서 고정한 버전의 pySigma(2.0.0)로 규칙을 읽으므로 호스트에 따로 설치할 것이 없습니다. 푸시와 PR마다 CI(`.github/workflows/ci.yml`의 **실습 탐지 규칙** 단계)도 같은 스크립트를 돌립니다.
+
+```bash
+lab/practice-opensearch/tests/run.sh
+```
+
+| 검사 | 확인하는 것 |
+| --- | --- |
+| 형식 | 파일마다 Sigma 규칙이 하나이고 id·제목이 겹치지 않는다. 제목은 `ARTEX practice - `로 시작하고, 수준과 ATT&CK 전술·기법 태그가 하나씩 있다. 대시보드의 ATT&CK 구역이 읽는 값과 같다 |
+| 필드 | 규칙이 쓰는 필드가 인덱스 매핑에 있다. 문자열 조건은 keyword 필드에, 숫자 조건은 숫자 필드에 건다 |
+| 예시 이벤트 | `lab/practice-opensearch/tests/rule-events/<규칙 파일 이름>.json`의 `positive`는 모두 걸리고 `negative`는 하나도 걸리지 않는다 |
+| 샘플 데이터 | `scripts/opensearch-setup.py`가 넣는 샘플 요청 가운데 규칙마다 한 건 이상 걸린다 |
+
+- 규칙을 새로 만들면 같은 이름의 예시 이벤트 파일을 함께 만들고, 걸려야 할 요청과 비슷하지만 걸리면 안 되는 요청을 넣습니다. 감사 프록시가 적는 모양(디코딩한 쿼리 문자열, 민감한 값은 `***`)으로 씁니다.
+- 샘플 데이터에 걸리는 요청이 없으면 `opensearch-setup.py`의 `sample_events()`에 한 줄을 더합니다. 그래야 처음 설치한 대시보드의 규칙·ATT&CK 패널이 비지 않습니다.
+- 비교는 대소문자를 구분합니다. OpenSearch의 keyword 필드가 그렇게 비교하기 때문입니다.
+- 스택 통합 시험(`scripts/stack-smoke.sh`, CI의 `stack.yml`)은 실제 OpenSearch에서 규칙 파일이 모두 Security Analytics에 올라갔는지, 대시보드가 쓰는 규칙 검색식이 샘플에서 한 건 이상 걸리는지도 확인합니다.
 
 ## SIEM으로 쓰기: 진단 실행 검증과 규칙 평가
 
@@ -135,8 +168,10 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 | --- | --- |
 | 요약 | 전체 요청 · 의심 요청(규칙 조건 일치) · 오류 응답(4xx·5xx) · 출발지 IP 수 · 진단 실행 수 · 프록시 경보. 의심 요청·오류·경보 수치는 0이면 초록, 1건 이상 노랑, 20건 이상 빨강 |
 | 탐지 | 탐지기가 실제로 남긴 탐지 결과의 추이(수준별)·규칙별·수준별 분포, 같은 규칙의 검색식을 로그에 적용한 시간대별·규칙별 요청 수 |
+| MITRE ATT&CK | 규칙의 ATT&CK 태그로 조건 일치 요청을 나눈 전술별 추이, 전술·기법별 요청 수 |
 | 트래픽 | 시간대별 요청(응답 상태), 상태 코드·메서드 분포, 경로별 요청 히트맵, 요청 경로 상위(요청 수·출발지 IP 수·마지막 요청) |
 | 출발지·클라이언트 | 출발지 IP 상위(요청 수·경로 수·마지막 요청), 출발지 IP별 요청 추이, User-Agent 상위 |
+| 지역·출처 | 출발지 국가 수, 출발지 국가 상위, 국가별 요청 추이, 국가·출발지 표, 국가별 로그인 실패(401). 샘플 데이터(`practice-sample-web`)만 채웁니다 |
 | 인증 | 로그인 시도 결과 추이(성공·실패), 로그인 실패 출발지 상위(실패 수·첫 실패·마지막 실패) |
 | ARTEX 진단 실행 | 진단 요청과 그 밖의 요청 추이, 실행 UUID별 요청 수·경로 수·첫 요청·마지막 요청 |
 | 최근 이벤트 | 최근 의심 요청, 최근 프록시 경보, 최근 오류 응답 목록 |
@@ -144,6 +179,7 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 - **탐지 결과** 패널은 탐지기의 탐지 결과 인덱스(`.opensearch-sap-artex_web-findings*`)를 직접 읽습니다. 규칙을 바꿔 탐지기를 새로 만들기 전의 탐지 결과도 함께 보입니다. 한 번에 최근 5,000건까지 읽습니다.
 - **규칙 조건 일치** 패널은 탐지기가 컴파일한 규칙 검색식을 가져와 로그에 적용한 값입니다. 탐지기를 만들기 전에 쌓인 로그도 세므로 탐지 결과 수와 다를 수 있습니다. 규칙을 바꾸고 시작 스크립트를 다시 실행하면 검색식도 함께 갱신됩니다.
 - `source_ip`·`user_agent` 패널은 이 필드를 기록하기 시작한 뒤의 요청부터 채워집니다.
+- **지역·출처** 구역은 공개 IP와 위치(`geo.*`)를 넣은 샘플 데이터로만 채워집니다. 실제 실습 트래픽은 Docker 내부 주소에서 오므로 위치가 없습니다.
 - 대시보드는 시작 스크립트를 실행할 때마다 덮어씁니다. 화면에서 고친 내용을 남기려면 다른 이름으로 저장하세요.
 
 **Discover**에서 인덱스 패턴 `practice-juice-shop-*`(감사 프록시 실제 로그) 또는 `practice-sample-web`(샘플)을 고릅니다. 예를 들어 `event.dataset:juice_shop.alert`로 경보만, `path:/ftp*`로 `/ftp` 요청만 볼 수 있습니다. 실습에서는 테넌트 선택 없이 바로 쓰도록 멀티 테넌시를 껐습니다.

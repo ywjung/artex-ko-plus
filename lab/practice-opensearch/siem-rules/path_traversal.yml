@@ -1,0 +1,31 @@
+title: ARTEX practice - Path traversal attempt
+id: fe7f7000-f4a4-4aeb-b188-c0fd9f3524bd
+description: A request carried path-traversal or local-file-inclusion syntax in its query string (e.g. file=../../etc/passwd). URL path components are normalized by the proxy, so traversal is detected in the query string, not the path. Matching is substring-based.
+status: experimental
+author: ARTEX practice lab
+date: 2026/12/21
+logsource:
+  category: artex_web
+detection:
+  selection_kind:
+    event_kind: audit
+  selection_query:
+    query|contains:
+      - "../"
+      - "..%2f"
+      - "..%5c"
+      - "%2e%2e"
+      - "/etc/passwd"
+      - "etc/passwd"
+      - "/etc/shadow"
+      - "win.ini"
+      - "boot.ini"
+      - "php://"
+      - "file://"
+  condition: selection_kind and selection_query
+level: medium
+tags:
+  - attack.discovery
+  - attack.t1083
+falsepositives:
+  - Relative paths in a legitimate parameter value

@@ -33,7 +33,8 @@ function correlation(req) {
 
 // Who sent the request, as this proxy saw it: the TCP peer (never a forwarded
 // header, which the client controls) and a bounded, printable User-Agent.
-// The query string stays unrecorded: it routinely carries tokens.
+// The query string IS recorded (see requestPath), but with sensitive parameter
+// values redacted, because it routinely carries tokens.
 function requester(req) {
   const result = {};
   const peer = req.socket.remoteAddress;
@@ -47,15 +48,33 @@ function requester(req) {
   return result;
 }
 
+// Query-parameter names whose VALUE is redacted before logging. The name is kept,
+// so an attack payload in q=/search=/id= stays visible, but a token the client put
+// in the URL (token=, password=, sessionId=, code=, ...) never reaches the journal.
+const SENSITIVE_PARAM = /token|password|passwd|pwd|secret|api[_-]?key|(^|_)key$|auth|session|sid|jwt|otp|signature|(^|_)sig$|code/i;
+
+function sanitizeQuery(search) {
+  // `search` includes the leading '?'; values are decoded, then re-joined so attack
+  // payloads read naturally (q=' or 1=1) while sensitive values become ***.
+  const parts = [];
+  for (const [name, value] of new URLSearchParams(search)) {
+    parts.push(`${name}=${SENSITIVE_PARAM.test(name) ? '***' : value}`);
+  }
+  return parts.join('&');
+}
+
 function requestPath(target) {
   if (!target?.startsWith('/')) return { path: '', invalid_path: true, matches: false };
   try {
     // Concatenation preserves a leading // as a path, never as a new upstream host.
-    const encoded = new URL(`http://practice.invalid${target}`).pathname;
-    const decoded = decodeURIComponent(encoded);
+    const url = new URL(`http://practice.invalid${target}`);
+    const decoded = decodeURIComponent(url.pathname);
+    const query = sanitizeQuery(url.search);
     return {
       path: decoded.slice(0, 2048),
       ...(decoded.length > 2048 ? { path_truncated: true } : {}),
+      ...(query ? { query: query.slice(0, 2048) } : {}),
+      ...(query.length > 2048 ? { query_truncated: true } : {}),
       matches: decoded === '/ftp' || decoded.startsWith('/ftp/'),
     };
   } catch {

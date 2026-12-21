@@ -1,0 +1,31 @@
+title: ARTEX practice - Cross-site scripting attempt
+id: f441e8c8-83b0-4062-969b-d21b38c94bf2
+description: A request carried HTML or JavaScript injection syntax in its query string, a reflected-XSS probe. The audit proxy records the query (sensitive values redacted), so the payload is visible here. Matching is substring-based.
+status: experimental
+author: ARTEX practice lab
+date: 2026/12/21
+logsource:
+  category: artex_web
+detection:
+  selection_kind:
+    event_kind: audit
+  selection_query:
+    query|contains:
+      - "<script"
+      - "</script"
+      - "javascript:"
+      - "onerror="
+      - "onload="
+      - "onmouseover="
+      - "<iframe"
+      - "<svg"
+      - "<img "
+      - "alert("
+      - "document.cookie"
+  condition: selection_kind and selection_query
+level: high
+tags:
+  - attack.initial_access
+  - attack.t1190
+falsepositives:
+  - Legitimate content that happens to include HTML markup

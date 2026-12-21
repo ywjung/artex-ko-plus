@@ -227,7 +227,7 @@ def templates(node):
             "properties": {
                 "@timestamp": {"type": "date"}, "timestamp": {"type": "date"}, "received_at": {"type": "date"},
                 "event": {"properties": {"dataset": {"type": "keyword"}}},
-                "id": keyword, "target": keyword, "path": keyword, "method": keyword, "status": {"type": "integer"},
+                "id": keyword, "target": keyword, "path": keyword, "query": keyword, "method": keyword, "status": {"type": "integer"},
                 "action": keyword, "event_kind": keyword, "artex_verification_id": keyword, "source_ip": {"type": "ip"},
                 "user": keyword, "session": keyword, "user_agent": keyword,
                 "message": {"type": "text"}, "sample": {"type": "boolean"},
@@ -252,7 +252,7 @@ def templates(node):
     if not live.get("indices"):
         node.call("PUT", f"/{BOOTSTRAP_INDEX}")
     node.call("POST", "/_aliases", {"actions": [{"add": {"index": "practice-juice-shop-*", "alias": LIVE_ALIAS}}]})
-    node.call("PUT", "/practice-juice-shop-*/_mapping", {"properties": {"user_agent": keyword}})
+    node.call("PUT", "/practice-juice-shop-*/_mapping", {"properties": {"user_agent": keyword, "query": keyword}})
 
 
 def siem(node):

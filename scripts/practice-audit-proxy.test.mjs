@@ -62,6 +62,18 @@ test('real /ftp paths create independently identified audit and alert; lookalike
   assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('do-not-log'), false);
 });
 
+test('query string is recorded (attack payload kept) with sensitive parameter values redacted', async (t) => {
+  const f = await fixture(t);
+  // q= carries a SQL-injection payload (percent-encoded on the wire); token= is sensitive.
+  await request(f.port, '/rest/products/search?q=%27%20or%201%3D1--&token=do-not-log-token');
+  const audit = rows(f.dir, 'audit.jsonl');
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].path, '/rest/products/search');
+  assert.equal(audit[0].query.includes("q=' or 1=1--"), true);
+  assert.equal(audit[0].query.includes('token=***'), true);
+  assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('do-not-log-token'), false);
+});
+
 test('health is not audit evidence; invalid and duplicate UUID headers cannot acquire correlation', async (t) => {
   const seen = [];
   const f = await fixture(t, (req, res) => { seen.push(req.headers['x-artex-verification-id']); res.end(); });

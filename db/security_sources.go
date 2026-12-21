@@ -130,7 +130,10 @@ func (d *DB) SaveSecuritySource(ctx context.Context, id, expected int64, name st
 		}
 		cipher = old.SecretCipher
 	}
-	if old.Name == name && securitysource.EqualConfig(old.Config, cfg) && old.Enabled == enabled && string(old.SecretCipher) == string(cipher) {
+	// EqualConfig compares how searches run; the Dashboards address only
+	// changes a link, so it is compared on its own.
+	if old.Name == name && securitysource.EqualConfig(old.Config, cfg) && old.Config.DashboardsURL == cfg.DashboardsURL &&
+		old.Enabled == enabled && string(old.SecretCipher) == string(cipher) {
 		return old, tx.Commit()
 	}
 	raw, _ := json.Marshal(cfg)

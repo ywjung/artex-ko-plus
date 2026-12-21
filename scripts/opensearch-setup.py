@@ -829,13 +829,21 @@ def retention(node, days):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--secrets", required=True, type=Path)
+    p.add_argument("--secrets", type=Path)
+    # stack-smoke.sh 가 샘플 인덱스 문서 수를 숫자로 박아 두지 않고 여기서 받아 쓴다.
+    # 샘플을 고쳐도 기대값이 따라오므로 둘이 어긋나지 않는다. 클러스터에 붙지 않는다.
+    p.add_argument("--sample-count", action="store_true", help="샘플 문서 수만 출력하고 끝낸다")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", default=9201, type=int)
     p.add_argument("--dashboards-port", default=5602, type=int)
     p.add_argument("--step", choices=("cluster", "dashboards", "health", "ready", "shipping"), default="cluster")
     p.add_argument("--logs", type=Path, help="감사 프록시의 로그 폴더 (--step shipping)")
     a = p.parse_args()
+    if a.sample_count:
+        print(sum(1 for _ in sample_events(datetime.now(timezone.utc))))
+        return
+    if a.secrets is None:
+        p.error("--secrets 가 필요합니다.")
     env = env_file(a.secrets / "compose.env")
     admin = Node(a.host, a.port, a.secrets / "tls", "admin", env["PRACTICE_OS_ADMIN_PASSWORD"])
     pin = admin.pin

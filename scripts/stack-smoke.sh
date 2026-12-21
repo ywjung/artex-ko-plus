@@ -148,7 +148,8 @@ phase_opensearch() {
   expect '기본 비밀번호 로그인은 모두 거부' 401 "$(os_query defaults)"
   expect '클러스터 상태' green "$(os_query health)"
   expect 'Dashboards' 401 "$(http "http://127.0.0.1:$dash_port/api/status")"
-  expect '샘플 로그' 25 "$(os_query count 'practice-sample-*')"
+  # 기대값은 샘플을 만드는 코드에서 받는다. 숫자를 박아 두면 샘플을 고칠 때마다 어긋난다.
+  expect '샘플 로그' "$(python3 -I scripts/opensearch-setup.py --sample-count)" "$(os_query count 'practice-sample-*')"
   # 프록시를 지난 요청이 로그 수집기를 거쳐 OpenSearch 에 쌓이는지.
   before=$(os_query count 'practice-juice-shop-*')
   http "http://127.0.0.1:$audit_port/ftp/legal.md" >/dev/null

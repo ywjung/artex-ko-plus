@@ -11,8 +11,8 @@
 | `opensearch` | ARTEX 앱: `https://practice-opensearch:9200`(`https://opensearch:9200`도 같은 곳입니다)<br>호스트: `https://127.0.0.1:9201` | OpenSearch 2.19.9 단일 노드. 보안 플러그인(TLS·인증)을 켠 상태 |
 | `log-shipper` | (내부) | Fluent Bit. 감사 프록시의 Juice Shop 요청 로그를 `practice-juice-shop-YYYY.MM.dd`로 보냄 |
 | `dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.9. SIEM 개요 대시보드와 Discover, Security Analytics 화면 |
-| 탐지기 `artex-practice-juice-shop` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 5개로 실제 요청 로그를 1분마다 검사 |
-| `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 25건. 모두 `sample: true` |
+| 탐지기 `artex-practice-juice-shop` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 8개로 실제 요청 로그를 1분마다 검사 |
+| `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 47건. 모두 `sample: true` |
 
 호스트 포트가 9200·5601이 아니라 9201·5602인 이유는 다른 실습 스택이 9200·5601을 쓸 수 있기 때문입니다.
 
@@ -73,8 +73,8 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - 대상 `juice-shop:3000`, 경로 범위 `/ftp`, 기간은 최근 3시간으로 지정합니다.
 - **로그 연결 조회 조건 미리보기**에서 실제로 실행될 OpenSearch 검색식(JSON)을 확인한 뒤 **연결 로그 근거 조회·저장**을 누릅니다.
 - **sourcetype 범위**는 비워 둡니다. 비어 있으면 연결의 모든 스트림을 조회하고, 값을 넣으면 그 데이터셋의 스트림만 조회하므로 데이터셋이 없는 탐지 결과 스트림은 빠집니다. 탐지 결과가 포함되면 미리보기에 `findings` 항목이 나옵니다.
-- 샘플만 있다면 `/ftp` 요청 6건과 경보 6건이 근거로 저장됩니다. `/ftp` 밖의 요청은 경로 범위로 제외됩니다.
-- 샘플 시각은 스크립트를 실행한 때를 기준으로 최근 2시간 안에 흩어져 있습니다. 시간이 꽤 지났다면 `./scripts/opensearch-start.sh`를 다시 실행해 샘플을 새로 만들거나 조사 기간을 넓히세요.
+- 샘플만 있다면 `/ftp` 요청 8건과 경보 8건이 근거로 저장됩니다. `/ftp` 밖의 요청은 경로 범위로 제외됩니다.
+- 샘플 시각은 스크립트를 실행한 때를 기준으로 최근 3시간 안에 흩어져 있습니다. 시간이 꽤 지났다면 `./scripts/opensearch-start.sh`를 다시 실행해 샘플을 새로 만들거나 조사 기간을 넓히세요.
 
 필드 매핑은 기본값(`id`, `target`, `path`, `source_ip`, `user`, `session`, `action`, `status`, `event_kind`, `artex_verification_id`)과 실습 로그 필드가 같아 바꿀 필요가 없습니다.
 
@@ -82,7 +82,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 실습 대상 Juice Shop과 그 앞의 감사 프록시는 스택과 함께 기본으로 뜹니다. 따로 켤 것이 없습니다. ARTEX가 `http://juice-shop:3000`으로 보내는 요청은 항상 감사 프록시 → Juice Shop 경로로 갑니다. 호스트에서 직접 요청을 보내 보려면 `http://127.0.0.1:8791`(감사 프록시)을 사용합니다. 이후 ARTEX의 진단·방어 검증 요청이 `evidence-local/juice-shop-defense/logs`에 기록되고, 수집기가 몇 초 안에 `practice-juice-shop-YYYY.MM.dd`로 보냅니다. 인제스트 파이프라인이 `@timestamp`, `target`(`juice-shop:3000`), `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
 
-프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(프록시가 본 TCP 상대 주소), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 쿼리 문자열과 `X-Forwarded-For` 같은 전달 헤더는 기록하지 않습니다.
+프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(프록시가 본 TCP 상대 주소), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 쿼리 문자열은 `query`에 기록하되, 이름에 token·password·secret·key·session·jwt·code 등이 들어간 파라미터의 값은 `***`로 가립니다(`token=***&q=hello`). 공격 구문이 담기는 `q=` 같은 값은 그대로 남습니다. `X-Forwarded-For` 같은 전달 헤더와 요청 본문은 기록하지 않습니다.
 
 ## SIEM으로 쓰기: 탐지 규칙과 탐지 결과
 
@@ -90,11 +90,16 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 
 | 규칙 (파일) | 수준 | 조건 |
 | --- | --- | --- |
+| SQL injection attempt (`sql_injection.yml`) | high | 쿼리 문자열에 `' or `·`union select`·`sleep(` 같은 SQL 인젝션 구문 |
+| Cross-site scripting attempt (`xss_attempt.yml`) | high | 쿼리 문자열에 `<script`·`onerror=`·`javascript:` 같은 스크립트 삽입 구문 |
 | Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.pyc`·`.sql`로 끝나거나 `%00` 포함 |
+| Path traversal attempt (`path_traversal.yml`) | medium | 쿼리 문자열에 `../`·`etc/passwd`·`php://` 같은 경로 탐색 구문 |
 | Administrative API access (`admin_api_access.yml`) | medium | `/rest/admin/`·`/api/Users` 경로 |
 | Scanner user agent (`scanner_user_agent.yml`) | medium | User-Agent에 sqlmap·Nikto·Nuclei 등 도구 이름 |
 | FTP directory access (`ftp_directory_access.yml`) | low | `/ftp` 경로 |
 | Login failure (`login_failure.yml`) | low | `/rest/user/login` 응답 401 |
+
+쿼리 문자열 규칙 셋은 대소문자를 구분하는 부분 문자열 일치입니다. 경로의 `../`는 프록시가 URL을 정규화하면서 사라지므로 경로 탐색은 쿼리 문자열에서만 찾습니다. 로그인 API처럼 요청 본문에 담긴 공격은 본문을 기록하지 않아 이 규칙들에 걸리지 않습니다.
 
 규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/opensearch-start.sh`를 다시 실행하면 적용됩니다. 규칙이 바뀌면 탐지기를 새로 만들기 때문에 이전 탐지기의 탐지 결과는 더 이상 조회되지 않고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다.
 

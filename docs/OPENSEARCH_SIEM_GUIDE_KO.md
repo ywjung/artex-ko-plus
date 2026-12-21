@@ -20,7 +20,7 @@ flowchart LR
     P -- "요청 로그 파일" --> F["Fluent Bit<br>수집기"]
     subgraph OS["OpenSearch = SIEM"]
         I[("요청 로그 인덱스<br>practice-juice-shop-*")]
-        D["Security Analytics 탐지기<br>Sigma 규칙 5개 · 1분 주기"]
+        D["Security Analytics 탐지기<br>Sigma 규칙 8개 · 1분 주기"]
         R[("탐지 결과")]
         I --> D --> R
     end

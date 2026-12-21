@@ -175,6 +175,10 @@ services:
       LOG_DIR: /logs
       # 로그 파일 하나의 크기 한도(바이트). 넘으면 <이름>.1 로 넘기고 새 파일을 쓴다. 비우면 32 MiB.
       MAX_LOG_BYTES: ${ARTEX_PRACTICE_LOG_MAX_BYTES:-}
+      # X-Forwarded-For 를 믿을 앞단(역방향 프록시·부하 분산기)의 주소나 CIDR, 쉼표로 구분. 그 앞단이 보낸
+      # 요청만 헤더의 클라이언트 주소를 source_ip 로, 앞단 주소를 peer_ip 로 기록한다. gateway 는 이 컨테이너의
+      # 기본 게이트웨이, 곧 호스트에서 게시 포트로 들어온 요청이다. 비우면(기본) 아무도 믿지 않고 TCP 상대 주소를 기록한다.
+      TRUSTED_PROXIES: ${ARTEX_PRACTICE_TRUSTED_PROXIES:-}
     depends_on:
       test-juice-shop:
         condition: service_healthy

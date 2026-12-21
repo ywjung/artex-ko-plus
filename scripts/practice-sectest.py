@@ -20,12 +20,19 @@
 #   python3 -I scripts/practice-sectest.py --target http://127.0.0.1:8791
 #   python3 -I scripts/practice-sectest.py --json 결과.json # 표와 함께 JSON 으로도 저장
 #   python3 -I scripts/practice-sectest.py --no-auth-noise  # 인증 실패 흔적 만들기 생략
+#   python3 -I scripts/practice-sectest.py --forwarded-for 198.51.100.7  # 다른 출발지에서 온 것처럼
+#
+# 출발지 주소
+#   호스트에서 보낸 요청은 감사 프록시에 Docker 게이트웨이 주소로 보인다. --forwarded-for 는 모든 요청에
+#   X-Forwarded-For 를 붙인다. 프록시가 게이트웨이를 믿게 해 두면(ARTEX_PRACTICE_TRUSTED_PROXIES=gateway)
+#   그 주소가 source_ip 로 기록되고, 아니면 forwarded_for 에만 남는다(클라이언트가 주장한 주소일 뿐이므로).
 #
 # 종료 코드
 #   대상에 닿지 못하면 2, 그 밖에는 0(점검은 게이트가 아니라 보고서다).
 
 import argparse
 import base64
+import ipaddress
 import json
 import sys
 import time
@@ -58,11 +65,12 @@ SEV = {
 
 
 class Tester:
-    def __init__(self, target, run_id, timeout, auth_noise):
+    def __init__(self, target, run_id, timeout, auth_noise, forwarded_for=None):
         self.target = target.rstrip("/")
         self.run_id = run_id
         self.timeout = timeout
         self.auth_noise = auth_noise
+        self.forwarded_for = forwarded_for
         self.results = []  # (제목, 심각도, 됐는지, 한 줄 설명)
 
     # ── HTTP 한 번 ──────────────────────────────────────────────────
@@ -74,6 +82,8 @@ class Tester:
             "X-Artex-Sectest": self.run_id,
             "Accept": "application/json, text/html;q=0.9, */*;q=0.8",
         }
+        if self.forwarded_for:
+            h["X-Forwarded-For"] = self.forwarded_for
         if body is not None:
             data = json.dumps(body).encode()
             h["Content-Type"] = "application/json"
@@ -319,6 +329,13 @@ class Tester:
         return True
 
 
+def ip_address(text):
+    try:
+        return ipaddress.ip_address(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"IP 주소가 아닙니다: {text}") from None
+
+
 def user_agent(run_id):
     return f"artex-sectest/1.0 (practice; run={run_id})"
 
@@ -332,6 +349,8 @@ def main():
     ap.add_argument("--no-auth-noise", action="store_true",
                     help="탐지용 로그인 실패 만들기 단계를 생략")
     ap.add_argument("--no-color", action="store_true", help="색 끄기")
+    ap.add_argument("--forwarded-for", metavar="IP", type=ip_address,
+                    help="모든 요청에 X-Forwarded-For 로 붙일 출발지 주소 (감사 프록시가 믿을 때만 source_ip 가 된다)")
     args = ap.parse_args()
 
     on = sys.stdout.isatty() and not args.no_color
@@ -340,9 +359,12 @@ def main():
 
     print(f"{c.BOLD}■ 보안 점검 — {args.target}{c.X}")
     print(f"{c.DIM}  실행 ID: {run_id}{c.X}")
+    if args.forwarded_for:
+        print(f"{c.DIM}  X-Forwarded-For: {args.forwarded_for}{c.X}")
     print(f'{c.DIM}  SIEM 조회: user_agent:"{user_agent(run_id)}"  (모든 점검: user_agent:artex-sectest*){c.X}\n')
 
-    t = Tester(args.target, run_id, args.timeout, not args.no_auth_noise)
+    forwarded = str(args.forwarded_for) if args.forwarded_for else None
+    t = Tester(args.target, run_id, args.timeout, not args.no_auth_noise, forwarded)
     ok = t.run()
     if not ok:
         sys.exit(2)

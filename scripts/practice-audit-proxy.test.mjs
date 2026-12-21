@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { createPracticeProxy } from './practice-audit-proxy.mjs';
+import { createPracticeProxy, defaultGateway, forwardedClient, trustedProxies } from './practice-audit-proxy.mjs';
 
 const UUID = '11111111-2222-4333-8444-555555555555';
 const rows = (dir, name) => readFileSync(join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
@@ -302,7 +302,7 @@ test('journal records continuous healthy heartbeats and graceful shutdown', asyn
   }
 });
 
-test('audit and alert rows record the TCP peer and a bounded printable User-Agent', async (t) => {
+test('audit and alert rows record the TCP peer, not an untrusted X-Forwarded-For, and a bounded printable User-Agent', async (t) => {
   const f = await fixture(t);
   await request(f.port, '/ftp', { headers: { 'User-Agent': 'sqlmap/1.8 (test)', 'X-Forwarded-For': '203.0.113.9' } });
   await request(f.port, '/', { headers: { 'User-Agent': `a\tb${'x'.repeat(300)}` } });
@@ -317,5 +317,68 @@ test('audit and alert rows record the TCP peer and a bounded printable User-Agen
   assert.equal(audit[1].user_agent.startsWith('a?b'), true);
   assert.equal(audit[1].user_agent_truncated, true);
   assert.equal(Object.hasOwn(audit[2], 'user_agent'), false);
-  assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('203.0.113.9'), false);
+  // Nobody is trusted by default: the header is only what the client claims.
+  assert.equal(audit[0].forwarded_for, '203.0.113.9');
+  assert.equal(alerts[0].forwarded_for, '203.0.113.9');
+  assert.equal(Object.hasOwn(audit[0], 'peer_ip'), false);
+  assert.equal(Object.hasOwn(audit[1], 'forwarded_for'), false);
+});
+
+test('a trusted forwarder names the client; anyone else only claims one', async (t) => {
+  const seen = [];
+  const f = await fixture(t, (req, res) => { seen.push(req.headers['x-forwarded-for']); res.end(); }, {
+    trustedProxies: trustedProxies('127.0.0.1, 10.0.0.0/8'),
+  });
+  // The client wrote 203.0.113.9; the trusted hops appended 198.51.100.7 and 10.1.2.3.
+  await request(f.port, '/ftp', { headers: { 'X-Forwarded-For': '203.0.113.9, 198.51.100.7, 10.1.2.3' } });
+  // Malformed entries name nobody; the peer stays the source.
+  await request(f.port, '/', { headers: { 'X-Forwarded-For': '198.51.100.7, not-an-ip' } });
+  await request(f.port, '/', { headers: { 'X-Forwarded-For': `${'1'.repeat(300)}` } });
+  const audit = rows(f.dir, 'audit.jsonl');
+  const alerts = rows(f.dir, 'alerts.jsonl');
+  assert.equal(audit[0].source_ip, '198.51.100.7');
+  assert.equal(audit[0].peer_ip, '127.0.0.1');
+  assert.equal(audit[0].forwarded_for, '203.0.113.9, 198.51.100.7, 10.1.2.3');
+  assert.equal(alerts[0].source_ip, '198.51.100.7');
+  assert.equal(alerts[0].peer_ip, '127.0.0.1');
+  assert.equal(audit[1].source_ip, '127.0.0.1');
+  assert.equal(Object.hasOwn(audit[1], 'peer_ip'), false);
+  assert.equal(audit[2].source_ip, '127.0.0.1');
+  assert.equal(audit[2].forwarded_for.length, 256);
+  assert.equal(audit[2].forwarded_for_truncated, true);
+  // The proxy passes the header on as it came: the target sees what the client sent.
+  assert.deepEqual(seen, ['203.0.113.9, 198.51.100.7, 10.1.2.3', '198.51.100.7, not-an-ip', '1'.repeat(300)]);
+});
+
+test('X-Forwarded-For is read from the right, past trusted hops only', () => {
+  const list = trustedProxies('10.0.0.0/8, 2001:db8::/32');
+  assert.equal(forwardedClient('203.0.113.9', list), '203.0.113.9');
+  assert.equal(forwardedClient('6.6.6.6, 203.0.113.9, 10.0.0.2', list), '203.0.113.9');
+  assert.equal(forwardedClient('[2001:db8::5]:443, [2001:db9::1]:80', list), '2001:db9::1');
+  assert.equal(forwardedClient('198.51.100.7:5123', list), '198.51.100.7');
+  assert.equal(forwardedClient('::ffff:198.51.100.7', list), '198.51.100.7');
+  assert.equal(forwardedClient('10.0.0.3, 10.0.0.2', list), '10.0.0.3');
+  assert.equal(forwardedClient('203.0.113.9, unknown', list), null);
+  assert.equal(forwardedClient('', list), null);
+});
+
+test('TRUSTED_PROXIES takes addresses, CIDR blocks and the default gateway', () => {
+  assert.equal(trustedProxies(''), null);
+  assert.equal(trustedProxies(undefined), null);
+  assert.equal(trustedProxies(' , '), null);
+  const list = trustedProxies('gateway, 192.0.2.0/24', { gateway: () => '10.210.1.1' });
+  assert.equal(list.check('10.210.1.1'), true);
+  assert.equal(list.check('10.210.1.2'), false);
+  assert.equal(list.check('192.0.2.200'), true);
+  for (const bad of ['10.0.0.0/33', 'proxy.example', '10.0.0.1/8/1', '10.0.0.0/', '::1/129', 'gateway/24']) {
+    assert.throws(() => trustedProxies(bad, { gateway: () => '10.210.1.1' }), /TRUSTED_PROXIES/, bad);
+  }
+  assert.throws(() => trustedProxies('gateway', { gateway: () => null }), /no default gateway/);
+  const routes = [
+    'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT',
+    'eth1\t0002D20A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0',
+    'eth0\t00000000\t0101D20A\t0003\t0\t0\t0\t00000000\t0\t0\t0',
+  ].join('\n');
+  assert.equal(defaultGateway(routes), '10.210.1.1');
+  assert.equal(defaultGateway(routes.split('\n').slice(0, 2).join('\n')), null);
 });

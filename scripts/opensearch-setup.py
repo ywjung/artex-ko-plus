@@ -232,6 +232,8 @@ def index_mappings():
             "event": {"properties": {"dataset": {"type": "keyword"}}},
             "id": keyword, "target": keyword, "path": keyword, "query": keyword, "method": keyword, "status": {"type": "integer"},
             "action": keyword, "event_kind": keyword, "artex_verification_id": keyword, "source_ip": {"type": "ip"},
+            # 감사 프록시가 믿는 앞단을 거친 요청의 앞단 주소, 그리고 요청에 있던 X-Forwarded-For 원문.
+            "peer_ip": {"type": "ip"}, "forwarded_for": keyword,
             "user": keyword, "session": keyword, "user_agent": keyword,
             "message": {"type": "text"}, "sample": {"type": "boolean"},
             # 지역별 출처 패널용. 실제 로그는 사설 IP라 비어 있고, 샘플 데이터가 채운다.
@@ -268,6 +270,12 @@ def templates(node):
                                           "plugins.index_state_management.rollover_alias": LIVE_ALIAS}}})
     moved = live_alias(node)
     node.call("PUT", "/practice-juice-shop-*/_mapping", {"properties": {"user_agent": KEYWORD, "query": KEYWORD}})
+    # 지금 쓰는 인덱스에도 새 필드의 형식을 둔다. 이미 다른 형식으로 쌓인 인덱스가 있으면 그 인덱스는
+    # 그대로 두고, 다음 롤오버로 생기는 인덱스부터 맞는 형식이 된다.
+    status, _ = node.call("PUT", "/practice-juice-shop-*/_mapping",
+                          {"properties": {"peer_ip": {"type": "ip"}, "forwarded_for": KEYWORD}}, ok=(200, 400))
+    if status == 400:
+        print("  ! peer_ip 형식을 지금 인덱스에 두지 못했습니다(이미 다른 형식으로 쌓임). 다음 롤오버부터 적용됩니다.")
     return moved
 
 

@@ -83,7 +83,30 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 실습 대상 Juice Shop과 그 앞의 감사 프록시는 스택과 함께 기본으로 뜹니다. 따로 켤 것이 없습니다. ARTEX가 `http://juice-shop:3000`으로 보내는 요청은 항상 감사 프록시 → Juice Shop 경로로 갑니다. 호스트에서 직접 요청을 보내 보려면 `http://127.0.0.1:8791`(감사 프록시)을 사용합니다. 이후 ARTEX의 진단·방어 검증 요청이 `evidence-local/juice-shop-defense/logs`에 기록되고, 수집기가 몇 초 안에 `practice-juice-shop-YYYY.MM.dd`로 보냅니다. 인제스트 파이프라인이 `@timestamp`, `target`(`juice-shop:3000`), `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
 
-프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(프록시가 본 TCP 상대 주소), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 쿼리 문자열은 `query`에 기록하되, 이름에 token·password·secret·key·session·jwt·code 등이 들어간 파라미터의 값은 `***`로 가립니다(`token=***&q=hello`). 공격 구문이 담기는 `q=` 같은 값은 그대로 남습니다. `X-Forwarded-For` 같은 전달 헤더와 요청 본문은 기록하지 않습니다.
+프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(출발지 주소, 아래 참고), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 쿼리 문자열은 `query`에 기록하되, 이름에 token·password·secret·key·session·jwt·code 등이 들어간 파라미터의 값은 `***`로 가립니다(`token=***&q=hello`). 공격 구문이 담기는 `q=` 같은 값은 그대로 남습니다. 요청 본문은 기록하지 않습니다.
+
+### 출발지 주소와 X-Forwarded-For
+
+`source_ip`는 기본적으로 프록시가 본 TCP 상대 주소입니다. 실습 포트는 이 기기(127.0.0.1)에만 열려 있고, Docker는 호스트에서 들어온 연결의 주소를 네트워크 게이트웨이 주소(예: `10.210.1.1`)로 바꿉니다. 그래서 브라우저·점검 스크립트·sqlmap 등 호스트에서 보낸 요청은 모두 그 주소 하나로 보입니다. 실제로도 출발지는 이 기기 하나뿐이라 틀린 값은 아니지만, 출발지별 이상 징후(인증 실패 반복, 경로 탐색)는 한데 묶입니다. ARTEX가 `http://juice-shop:3000`으로 보내는 요청은 ARTEX 컨테이너 주소로 보입니다.
+
+| 필드 | 언제 | 뜻 |
+| --- | --- | --- |
+| `source_ip` | 항상 | 출발지. 믿는 앞단을 거친 요청이면 그 앞단이 `X-Forwarded-For`에 적은 클라이언트 주소, 아니면 TCP 상대 주소 |
+| `peer_ip` | 믿는 앞단을 거친 요청 | TCP 상대 주소, 곧 앞단의 주소 |
+| `forwarded_for` | 요청에 `X-Forwarded-For`가 있을 때 | 헤더 원문(출력 가능한 문자 256자까지). `peer_ip` 없이 이 필드만 있으면 클라이언트가 **주장한** 주소일 뿐입니다. 차단·횟수 제한을 피하려고 주소를 꾸민 흔적일 수 있습니다 |
+
+- **믿는 앞단 지정**: 감사 프록시 앞에 역방향 프록시나 부하 분산기를 둔다면, 그 주소나 CIDR을 `ARTEX_PRACTICE_TRUSTED_PROXIES`에 쉼표로 적습니다(`.env.local`이나 셸 환경 변수). 비워 두면(기본) 아무도 믿지 않습니다.
+- **읽는 방법**: 헤더를 오른쪽부터 읽어 믿는 앞단의 주소를 건너뛰고, 처음 나오는 다른 주소를 클라이언트로 봅니다. 각 앞단은 받은 연결의 주소를 오른쪽에 덧붙이므로, 그보다 왼쪽 값은 클라이언트가 써 넣은 것이라 믿지 않습니다. 주소가 아닌 값이 끼어 있으면 헤더를 쓰지 않고 TCP 상대 주소를 기록합니다.
+- **여러 출발지 연습**: `ARTEX_PRACTICE_TRUSTED_PROXIES=gateway`로 시작하면 게이트웨이(호스트에서 들어온 요청)를 앞단으로 봅니다. 이때는 이 기기의 어떤 프로그램이든 헤더로 출발지를 정할 수 있으니 연습할 때만 켭니다.
+
+  ```bash
+  ARTEX_PRACTICE_TRUSTED_PROXIES=gateway ./scripts/local-start.sh
+  python3 -I scripts/practice-sectest.py --forwarded-for 198.51.100.7
+  ./scripts/local-start.sh        # 연습이 끝나면 기본값(아무도 믿지 않음)으로
+  ```
+
+  프록시 로그(`docker logs artex-ko-plus-test-observer-1`)의 첫 줄에 지금 믿는 주소가 나옵니다.
+- 프록시는 헤더를 바꾸지 않고 Juice Shop에 그대로 넘깁니다. 실습 대상이 보는 요청은 클라이언트가 보낸 그대로입니다.
 
 잘 알려진 Juice Shop 취약점을 한 번에 찔러 보고 결과를 표로 보려면 점검 스크립트를 씁니다. 기본 대상은 감사 프록시를 거치는 `http://127.0.0.1:3000`이라, 점검 요청이 그대로 로그와 탐지 규칙으로 이어집니다.
 
@@ -91,6 +114,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 python3 -I scripts/practice-sectest.py                 # 표로 결과 보기
 python3 -I scripts/practice-sectest.py --json 결과.json # JSON 으로도 저장
 python3 -I scripts/practice-sectest.py --no-auth-noise  # 로그인 실패 만들기 생략
+python3 -I scripts/practice-sectest.py --forwarded-for 198.51.100.7  # X-Forwarded-For 붙이기
 ```
 
 - 점검 항목은 SQL 인젝션 로그인 우회, SQL 오류 노출, `/ftp` 노출, 관리 설정 노출, `/metrics` 노출, 보안 헤더, 검색어 반사(XSS), 로그인 실패 만들기(5회)입니다. 읽기 위주이고 계정을 만들거나 바꾸지 않습니다. 일부러 취약하게 만든 실습 대상에만 쓰세요.

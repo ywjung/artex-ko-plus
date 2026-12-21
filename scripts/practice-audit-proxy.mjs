@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Local practice detector: records real forwarded requests, not a production WAF.
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { BlockList, isIP } from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,19 +32,109 @@ function correlation(req) {
   return { correlation_status: 'valid', artex_verification_id: values[0].toLowerCase() };
 }
 
-// Who sent the request, as this proxy saw it: the TCP peer (never a forwarded
-// header, which the client controls) and a bounded, printable User-Agent.
+// An address as a client or forwarder wrote it: IPv4-mapped IPv6 unwrapped,
+// a port or IPv6 brackets dropped. Null for anything that is not an address.
+function addressOf(text) {
+  let value = text.trim();
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(value);
+  if (bracketed) value = bracketed[1];
+  else if (/^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(value)) value = value.slice(0, value.lastIndexOf(':'));
+  if (/^::ffff:/i.test(value) && isIP(value.slice(7)) === 4) value = value.slice(7);
+  return isIP(value) ? value : null;
+}
+
+const trusts = (list, address) => list.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
+
+// The container's default gateway, from the kernel route table text
+// (/proc/net/route). In the lab every request sent to a port published on the
+// host arrives from it.
+export function defaultGateway(routes) {
+  for (const line of routes.split('\n').slice(1)) {
+    const [, destination, gateway, flags] = line.trim().split(/\s+/);
+    // RTF_GATEWAY (0x2): the route goes through the gateway named on it.
+    if (destination !== '00000000' || !/^[0-9a-f]{8}$/i.test(gateway ?? '') || (Number.parseInt(flags, 16) & 2) === 0) continue;
+    const n = Number.parseInt(gateway, 16);
+    return [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24].join('.');
+  }
+  return null;
+}
+
+// Peers whose X-Forwarded-For is believed: reverse proxies or load balancers in
+// front of this one, as addresses or CIDR blocks separated by commas, where
+// "gateway" is the container's default gateway. Any other client can write that
+// header, so for it the header is recorded but never taken as the source.
+// Null when the list is empty: nobody is trusted.
+export function trustedProxies(text, { gateway = () => defaultGateway(readFileSync('/proc/net/route', 'utf8')) } = {}) {
+  const list = new BlockList();
+  let entries = 0;
+  for (const raw of (text ?? '').split(',')) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    const [name, bits, extra] = entry.split('/');
+    const address = name === 'gateway' && bits === undefined ? gateway() : name;
+    if (!address) throw new Error('TRUSTED_PROXIES: the container has no default gateway');
+    const family = isIP(address);
+    const prefix = Number(bits);
+    if (!family || extra !== undefined || (bits !== undefined && (!/^\d{1,3}$/.test(bits) || prefix > (family === 4 ? 32 : 128)))) {
+      throw new Error(`TRUSTED_PROXIES: ${entry} is not an address or CIDR block`);
+    }
+    const type = family === 4 ? 'ipv4' : 'ipv6';
+    if (bits === undefined) list.addAddress(address, type);
+    else list.addSubnet(address, prefix, type);
+    entries++;
+  }
+  return entries > 0 ? list : null;
+}
+
+// The client behind trusted forwarders: X-Forwarded-For read from the right,
+// past the forwarders' own addresses. Each forwarder appends the address it
+// received the request from, so everything left of the first untrusted entry
+// is whatever that client wrote, and is not believed. Null when an entry that
+// would be read is not an address: a malformed chain names nobody.
+export function forwardedClient(header, list) {
+  const hops = header.split(',');
+  for (let i = hops.length - 1; i >= 0; i--) {
+    const address = addressOf(hops[i]);
+    if (!address) return null;
+    if (!trusts(list, address)) return address;
+  }
+  // Every hop is a forwarder: the farthest one is the nearest thing to a client.
+  return addressOf(hops[0]);
+}
+
+const printable = (value, limit) => {
+  const text = value.replace(/[^\x20-\x7e]/g, '?');
+  return text.length > limit ? [text.slice(0, limit), true] : [text, false];
+};
+
+// Who sent the request: the TCP peer, or, when the peer is a trusted forwarder,
+// the client it names in X-Forwarded-For (the peer is then kept as peer_ip).
+// The header itself is recorded as forwarded_for whenever a request carries it:
+// from an untrusted peer it is only what the client claims, which is worth
+// seeing (an address planted to dodge a block or a rate limit), but it never
+// replaces the peer. Also a bounded, printable User-Agent.
 // The query string IS recorded (see requestPath), but with sensitive parameter
 // values redacted, because it routinely carries tokens.
-function requester(req) {
+function requester(req, trusted) {
   const result = {};
-  const peer = req.socket.remoteAddress;
-  if (peer) result.source_ip = peer.startsWith('::ffff:') ? peer.slice(7) : peer;
+  const peer = req.socket.remoteAddress ? addressOf(req.socket.remoteAddress) : null;
+  if (peer) result.source_ip = peer;
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim() !== '') {
+    const [text, truncated] = printable(forwarded, 256);
+    result.forwarded_for = text;
+    if (truncated) result.forwarded_for_truncated = true;
+    const client = peer && trusted && trusts(trusted, peer) ? forwardedClient(forwarded, trusted) : null;
+    if (client) {
+      result.source_ip = client;
+      result.peer_ip = peer;
+    }
+  }
   const agent = req.headers['user-agent'];
   if (typeof agent === 'string' && agent !== '') {
-    const printable = agent.replace(/[^\x20-\x7e]/g, '?');
-    result.user_agent = printable.slice(0, 256);
-    if (printable.length > 256) result.user_agent_truncated = true;
+    const [text, truncated] = printable(agent, 256);
+    result.user_agent = text;
+    if (truncated) result.user_agent_truncated = true;
   }
   return result;
 }
@@ -88,6 +179,7 @@ export function createPracticeProxy({
   heartbeatMs = 5000,
   maxLogBytes = 32 * 1024 * 1024,
   upstreamTimeoutMs = 30000,
+  trustedProxies: trusted = null, // a BlockList from trustedProxies(), or null
 } = {}) {
   if (!logDir) throw new Error('logDir is required');
   const target = new URL(upstream);
@@ -186,7 +278,7 @@ export function createPracticeProxy({
     const path = requestPath(req.url);
     const match = path.matches;
     delete path.matches;
-    const fields = { ...correlation(req), ...requester(req), method: req.method, ...path };
+    const fields = { ...correlation(req), ...requester(req, trusted), method: req.method, ...path };
     let recorded = false;
     let upstreamComplete = false;
     let upstreamStatus = null;
@@ -319,13 +411,19 @@ export function createPracticeProxy({
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // MAX_LOG_BYTES overrides the per-file size at which a log is rotated (default 32 MiB).
+  // TRUSTED_PROXIES names the forwarders whose X-Forwarded-For is believed (see trustedProxies).
   const maxLogBytes = Number(process.env.MAX_LOG_BYTES || 0);
+  const trusted = trustedProxies(process.env.TRUSTED_PROXIES);
   const proxy = createPracticeProxy({
     logDir: process.env.LOG_DIR || '/logs',
     ...(maxLogBytes > 0 ? { maxLogBytes } : {}),
+    trustedProxies: trusted,
   });
   await proxy.listen();
   process.stdout.write(`Local practice detector listening on 3000; rule ${RULE_ID}.\n`);
+  process.stdout.write(trusted
+    ? `Trusting X-Forwarded-For from: ${trusted.rules.join('; ')}.\n`
+    : 'Trusting no X-Forwarded-For: the source is the TCP peer.\n');
   for (const signal of ['SIGTERM', 'SIGINT']) {
     process.once(signal, async () => { await proxy.close(); process.exit(proxy.health().healthy ? 0 : 1); });
   }

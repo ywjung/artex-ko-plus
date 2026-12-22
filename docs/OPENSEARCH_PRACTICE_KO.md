@@ -205,7 +205,7 @@ lab/practice-opensearch/tests/run.sh
 - 같은 파일의 `live`에는 그 규칙에 걸려야 할 요청 하나를 적습니다(`method`·`path`·`params`·`json`·`user_agent`·`status`, 형식은 `tests/live_rules.py` 머리말). 규칙이 공백 자리에 `?`를 쓰면 `live`는 공백이 든 값을 보내, 탐지기가 그 패턴을 실제로 맞추는지 확인하게 합니다.
 - 샘플 데이터에 걸리는 요청이 없으면 `opensearch-setup.py`의 `sample_events()`에 한 줄을 더합니다. 그래야 처음 설치한 대시보드의 규칙·ATT&CK 패널이 비지 않습니다.
 - 비교는 대소문자를 구분합니다. OpenSearch의 keyword 필드가 그렇게 비교하기 때문입니다.
-- 스택 통합 시험(`scripts/stack-smoke.sh`, CI의 `stack.yml`)은 실제 OpenSearch에서 규칙 파일이 모두 Security Analytics에 올라갔는지, 대시보드가 쓰는 규칙 검색식이 샘플에서 한 건 이상 걸리는지도 확인합니다. 또 규칙마다 `live` 요청을 감사 프록시로 실제로 보내, 탐지기가 4분 안에 규칙마다 탐지 결과를 남기는지 봅니다. 위 검사는 pySigma로 판정하므로, Security Analytics가 규칙을 다르게 해석해 실제로는 걸리지 않는 경우(공백이 든 패턴처럼)는 이 시험에서만 드러납니다.
+- 스택 통합 시험(`scripts/stack-smoke.sh`, CI의 `stack.yml`)은 실제 OpenSearch에서 규칙 파일이 모두 Security Analytics에 올라갔는지, 대시보드가 쓰는 규칙 검색식이 샘플에서 한 건 이상 걸리는지도 확인합니다. 또 규칙마다 `live` 요청을 감사 프록시로 실제로 보내, 탐지기가 4분 안에 규칙마다 탐지 결과를 남기는지 봅니다. 이어서 그 스택의 ARTEX 앱에 실습 OpenSearch를 연결하고, 스택 네트워크에 띄운 시험용 Webhook 수신기를 탐지 결과만 받는 채널로 둔 뒤, 규칙마다 [탐지 결과 알림](OPENSEARCH_SIEM_GUIDE_KO.md#탐지-결과-알림)이 3분 안에 오는지(종류 `siem_detection`, 그 규칙의 상세 추적을 여는 `detail_path`) 확인합니다. 이 시험은 CI가 따로 띄운 스택에서만 돌고, 쓰던 설치의 연결·채널은 건드리지 않습니다. 위 검사는 pySigma로 판정하므로, Security Analytics가 규칙을 다르게 해석해 실제로는 걸리지 않는 경우(공백이 든 패턴처럼)는 이 시험에서만 드러납니다.
 - 쓰던 설치에서 같은 확인을 손으로 하려면 다음을 실행합니다. 규칙마다 요청을 하나씩 보내므로 실습 로그와 탐지 결과에 8건쯤 더해집니다.
 
   ```bash

@@ -5,7 +5,7 @@
 #   scripts/stack-smoke.sh all                 전부 차례로
 #   scripts/stack-smoke.sh start target ...    단계를 골라서 (아래 순서를 지킨다)
 #
-# 단계: start → target → remote → opensearch → backup-restore → status → down
+# 단계: start → target → remote → opensearch → notify → backup-restore → status → down
 #
 # 쓰던 설치를 건드리지 않도록, 기본 프로젝트(artex-local)로는 CI 밖에서 돌지 않는다. 손으로 돌릴 때는
 # 깨끗한 사본에서 프로젝트 이름과 포트를 따로 준다. 예:
@@ -112,6 +112,84 @@ elif what in ("rules", "quiet-rules"):
 PY
 }
 
+# 앱 API 를 부른다. 토큰은 이 설치의 서명 키(.local-runtime/jwt.key)로 2분짜리를 만들어 프로세스 안에서만 쓴다
+# (lab/purple/control.py 와 같은 방식). 비밀번호 파일도 프로세스 안에서만 읽는다.
+app_api() {
+  python3 -I - "$app_port" "$secrets" "$@" <<'PY'
+import base64, hashlib, hmac, json, ssl, sys, time, urllib.error, urllib.request
+from pathlib import Path
+port, sec, what = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
+key = Path(".local-runtime/jwt.key").read_bytes().strip()
+enc = lambda b: base64.urlsafe_b64encode(b).decode().rstrip("=")
+now = int(time.time())
+msg = enc(b'{"alg":"HS256","typ":"JWT"}') + "." + enc(json.dumps({"sub": "ARTEX", "iat": now, "exp": now + 120}).encode())
+token = msg + "." + enc(hmac.new(key, msg.encode(), hashlib.sha256).digest())
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def call(method, path, body=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    try:
+        with opener.open(req, timeout=60) as res:
+            raw = res.read()
+            return res.status, json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as err:
+        return err.code, {"error": err.read().decode(errors="replace")[:300]}
+if what == "source":
+    # 실습 OpenSearch 를 조회 전용 계정으로 연결한다. connection.txt 가 알려 주는 값과 같다.
+    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert((sec / "tls" / "node.pem").read_text())).hexdigest()
+    status, out = call("POST", "/api/purple/sources", {
+        "name": "실습 OpenSearch", "enabled": True,
+        "username": "artex_reader", "password": (sec / "reader.password").read_text().strip(),
+        "config": {"type": "opensearch", "base_url": "https://practice-opensearch:9200", "tls_fingerprint": pin,
+                   "timestamp_field": "@timestamp", "sourcetype_field": "event.dataset",
+                   "correlation_field": "artex_verification_id", "action_field": "action",
+                   "streams": [{"index": "practice-juice-shop-*", "kind": "audit", "sourcetype": "juice_shop.audit"},
+                               {"index": "practice-juice-shop-*", "kind": "alert", "findings": "artex_web"}]}})
+    if status not in (200, 201) or not out.get("id"):
+        sys.exit(f"연결 등록 실패 {status}: {out}")
+    status, test = call("POST", f"/api/purple/sources/{out['id']}/test", {})
+    if status != 200 or test.get("ok") is not True:
+        sys.exit(f"연결 확인 실패 {status}: {test}")
+    print(out["id"])
+elif what == "channel":
+    status, out = call("POST", "/api/notify/channels", {"name": "통합 시험 수신기", "kind": "webhook", "enabled": True,
+        "config": {"url": sys.argv[4]}, "filter": {"on_siem_detection": True}})
+    if status != 200 or not out.get("id"):
+        sys.exit(f"알림 채널 등록 실패 {status}: {out}")
+    print(out["id"])
+elif what == "delete-channel":
+    print(call("DELETE", f"/api/notify/channels/{sys.argv[4]}")[0])
+PY
+}
+
+# 시험용 Webhook 수신기가 받은 본문(한 줄에 하나)을 읽어, 탐지 결과 알림의 수와 잘못된 항목을 알린다.
+# 항목마다 kind 가 siem_detection 이고, detail_path 가 그 연결에서 그 규칙의 상세 추적을 열어야 한다.
+notify_report() {
+  python3 -I -c '
+import json, sys
+from urllib.parse import parse_qs, urlsplit
+source, rules, bad = sys.argv[1], set(), []
+for line in sys.stdin:
+    try:
+        body = json.loads(line)
+    except ValueError:
+        bad.append("JSON 이 아닌 본문")
+        continue
+    for item in body.get("items", []):
+        if item.get("kind") != "siem_detection":
+            bad.append(f"종류 {item.get("kind")!r}")
+            continue
+        link = urlsplit(item.get("detail_path") or "")
+        query = parse_qs(link.query)
+        if link.path != "/defensive/siem/" or query.get("source") != [source] or query.get("trace") != ["1"] or not query.get("rule"):
+            bad.append(f"링크 {item.get("detail_path")!r}")
+            continue
+        rules.add(query["rule"][0])
+print(len(rules), "; ".join(sorted(set(bad))) or "-")
+' "$1"
+}
+
 phase_start() {
   say '스택 시작'
   ./scripts/local-start.sh
@@ -195,6 +273,54 @@ phase_opensearch() {
   pass "규칙마다 요청이 탐지 결과가 됨 ($(os_query rules)개)"
 }
 
+# SIEM 탐지 결과 알림이 실제로 오는지. 앱에 실습 OpenSearch 를 연결하고, 스택 네트워크에 Webhook 수신기를 띄워
+# 탐지 결과만 받는 채널로 둔 뒤, 앱을 다시 시작해 감시가 30초 뒤에 바로 돌게 한다. opensearch 단계가 규칙마다
+# 탐지 결과를 남겼으므로 규칙마다 알림이 하나씩 와야 한다. 수신기는 앱 이미지의 node 로 띄워 받을 이미지가 없다.
+phase_notify() {
+  say 'SIEM 탐지 알림'
+  source_id=$(app_api source) || fail "앱에 실습 OpenSearch 를 연결하지 못했습니다: $source_id"
+  pass "앱에 실습 OpenSearch 연결 (연결 $source_id)"
+  app=$(compose ps -q artex)
+  network=$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$app" | tr ' ' '\n' | grep '_default$' | head -n 1)
+  image=$(docker inspect --format '{{.Config.Image}}' "$app")
+  probe="$project-notify-probe"
+  docker rm -f "$probe" >/dev/null 2>&1 || true
+  docker run -d --rm --name "$probe" --network "$network" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --user 65534:65534 --entrypoint node "$image" -e '
+      require("http").createServer((req, res) => {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", () => {
+          try { console.log(JSON.stringify(JSON.parse(body))); } catch { console.log("not json"); }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end("{}");
+        });
+      }).listen(8080);' >/dev/null || fail 'Webhook 수신기를 띄우지 못했습니다'
+  channel=$(app_api channel "http://$probe:8080/hook") || fail "알림 채널을 만들지 못했습니다: $channel"
+  pass "탐지 결과만 받는 Webhook 채널 (수신기 $probe)"
+  docker restart "$app" >/dev/null
+  tries=0
+  until curl --noproxy '*' -s --max-time 5 "http://127.0.0.1:$app_port/api/health" | grep -q '"ok":true'; do
+    tries=$((tries + 1))
+    [ "$tries" -le 30 ] || fail '다시 시작한 앱이 60초 안에 정상 상태를 알리지 않았습니다'
+    sleep 2
+  done
+  want=$(os_query rules)
+  tries=0
+  while :; do
+    report=$(docker logs "$probe" 2>/dev/null | notify_report "$source_id")
+    got=${report%% *}
+    [ "${report#* }" = - ] || fail "탐지 결과 알림이 잘못됐습니다: ${report#* }"
+    [ "$got" -ge "$want" ] && break
+    tries=$((tries + 1))
+    [ "$tries" -le 60 ] || fail "탐지 결과 알림이 3분 안에 규칙 $want개 중 $got개만 왔습니다"
+    sleep 3
+  done
+  pass "규칙마다 탐지 결과 알림이 옴 ($got개, 종류 siem_detection, 규칙 추적 링크)"
+  app_api delete-channel "$channel" >/dev/null || true
+  docker rm -f "$probe" >/dev/null 2>&1 || true
+}
+
 # 데이터를 다시 읽어 들이는 동안 클러스터는 green 이 아니다. green 이 될 때까지 기다린다.
 wait_green() {
   tries=0
@@ -260,6 +386,7 @@ for phase in "$@"; do
       phase_target
       phase_remote
       phase_opensearch
+      phase_notify
       phase_backup_restore
       phase_status
       phase_down
@@ -268,6 +395,7 @@ for phase in "$@"; do
     target) phase_target ;;
     remote) phase_remote ;;
     opensearch) phase_opensearch ;;
+    notify) phase_notify ;;
     backup-restore) phase_backup_restore ;;
     status) phase_status ;;
     down) phase_down ;;

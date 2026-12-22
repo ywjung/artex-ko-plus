@@ -1,6 +1,6 @@
 # 스택을 처음부터 띄워 주요 동작을 확인하는 통합 시험(scripts/stack-smoke.sh).
-# 새 설치, 시험 대상 격리, 원격 접속 거부, OpenSearch 계정과 로그 수집, 백업·복원, 상태 점검을 본다.
-# 이미지를 받고 빌드하느라 15분쯤 걸리므로, 스택을 띄우는 파일이 바뀌었을 때만 돈다.
+# 새 설치, 시험 대상 격리, 원격 접속 거부, OpenSearch 계정과 로그 수집, SIEM 탐지 결과 알림, 백업·복원, 상태 점검을 본다.
+# 이미지를 받고 빌드하느라 15분쯤 걸리므로, 스택을 띄우는 파일과 SIEM 알림 코드가 바뀌었을 때만 돈다.
 name: 스택 통합 시험
 
 on:
@@ -18,6 +18,12 @@ on:
       - scripts/practice-*
       - scripts/remote-access-*
       - scripts/stack-smoke.sh
+      - notify/**
+      - server/notifier.go
+      - server/siem_anomaly_watch.go
+      - securitysource/opensearch_overview.go
+      - securitysource/opensearch_siem.go
+      - db/siem_anomaly_notices.go
       - .github/workflows/stack.yml
   pull_request:
     paths:
@@ -31,6 +37,12 @@ on:
       - scripts/practice-*
       - scripts/remote-access-*
       - scripts/stack-smoke.sh
+      - notify/**
+      - server/notifier.go
+      - server/siem_anomaly_watch.go
+      - securitysource/opensearch_overview.go
+      - securitysource/opensearch_siem.go
+      - db/siem_anomaly_notices.go
       - .github/workflows/stack.yml
 
 permissions:
@@ -58,6 +70,8 @@ jobs:
         run: scripts/stack-smoke.sh remote
       - name: OpenSearch
         run: scripts/stack-smoke.sh opensearch
+      - name: SIEM 탐지 알림
+        run: scripts/stack-smoke.sh notify
       - name: 백업과 복원
         run: scripts/stack-smoke.sh backup-restore
       - name: 상태 점검

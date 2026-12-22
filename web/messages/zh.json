@@ -5899,6 +5899,24 @@
         "title": "事件分类",
         "description": "{source} · {time} · 检测 {count} 条"
       }
+    },
+    "report": {
+      "button": "报告",
+      "buttonTitle": "将本页内容生成一份时段报告",
+      "title": "SIEM 时段报告",
+      "description": "将指标、事件、检测规则、分类记录、风险来源、异常征兆、封锁、ATT&CK 覆盖和日志采集状态汇总到一份文档(韩文)。需要重新查询日志，可能需要一点时间。",
+      "range": "时段",
+      "ranges": {
+        "24h": "1 天",
+        "7d": "7 天",
+        "30d": "30 天"
+      },
+      "day": "最后一天",
+      "whole": "{first} ~ {last} 整日",
+      "untilNow": "截至现在的 {range}",
+      "print": "打印 · 存为 PDF",
+      "markdown": "下载 Markdown",
+      "done": "报告已下载"
     }
   },
   "remoteAccessPage": {

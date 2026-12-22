@@ -476,6 +476,13 @@ function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>
       for (const r of saved) reviews.set(r.source_ip, r);
       return { json: saved };
     }
+    if (method === "GET" && path === "/purple/sources/1/report") {
+      const html = call.query.get("format") === "html";
+      return {
+        body: html ? "<!DOCTYPE html><title>r</title><h1>SIEM 기간 보고서</h1>" : "# SIEM 기간 보고서\n",
+        contentType: html ? "text/html; charset=utf-8" : "text/markdown; charset=utf-8",
+      };
+    }
     if (method === "PUT" && path === "/purple/sources/1/incidents") {
       const { start, end, rules: _rules, ...body } = call.body as SiemIncidentRequest;
       return { json: { ...body, source_id: 1, started_at: start, reviewed_through: end, updated_at: iso(NOW) } };
@@ -653,6 +660,39 @@ test.describe("SIEM 개요", () => {
     expect(traced?.query.get("rule")).toBe("SQL injection attempt");
     expect(traced?.query.get("from")).toBe(iso(SPIKE));
     expect(traced?.query.get("to")).toBe(iso(SPIKE + 5 * MIN + 1000));
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("기간과 마지막 날을 골라 보고서를 내려받거나 인쇄용으로 연다", async ({ page }) => {
+    const { api } = await open(page);
+    await page.getByRole("button", { name: "보고서", exact: true }).click();
+    const popover = page.locator("[data-slot=popover-content][data-state=open]");
+    // It opens on the screen's range, up to now.
+    await expect(popover.getByLabel("기간")).toHaveValue("24h");
+    await expect(popover.getByLabel("마지막 날")).toHaveValue("2026-12-21");
+    await expect(popover).toContainText("지금까지 하루");
+    await popover.getByLabel("기간").selectOption("7d");
+    await popover.getByLabel("마지막 날").fill("2026-12-20");
+    await expect(popover).toContainText("2026-12-14 ~ 2026-12-20, 0시부터 24시까지");
+    const download = page.waitForEvent("download");
+    await popover.getByRole("button", { name: "Markdown 받기" }).click();
+    expect((await download).suggestedFilename()).toBe("siem-report-2026-12-20-7d.md");
+    await expect(page.getByText("보고서를 내려받았습니다")).toBeVisible();
+    const query = api.calls.find((c) => c.path === "/purple/sources/1/report")?.query;
+    expect(query?.get("format")).toBe("md");
+    expect(query?.get("range")).toBe("7d");
+    expect(query?.get("until")).toBe("2026-12-20T15:00:00.000Z");
+    expect(query?.get("tz")).toBe("540");
+
+    await page.getByRole("button", { name: "보고서", exact: true }).click();
+    await popover.getByRole("button", { name: "인쇄 · PDF 저장" }).click();
+    // The printed page is a frame of its own that may run no script.
+    const frame = page.locator("#siem-report-print");
+    await expect(frame).toHaveAttribute("sandbox", "allow-same-origin allow-modals");
+    await expect(frame.contentFrame().locator("h1")).toHaveText("SIEM 기간 보고서");
+    const printed = api.calls.filter((c) => c.path === "/purple/sources/1/report")[1];
+    expect(printed.query.get("format")).toBe("html");
+    expect(printed.query.has("until")).toBe(false);
     expect(api.unexpected).toEqual([]);
   });
 

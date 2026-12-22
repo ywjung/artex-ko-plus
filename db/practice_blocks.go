@@ -23,15 +23,24 @@ type PracticeBlock struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	Until        time.Time  `json:"until"`
 	AppliedAt    *time.Time `json:"applied_at,omitempty"`
+	RevokedAt    *time.Time `json:"revoked_at,omitempty"` // when it was lifted, or closed after it ended
 }
 
-const practiceBlockColumns = `id, ip, source_id, reason, approved_from, created_at, until, applied_at`
+// End is when the block stopped, or will: lifted or run out.
+func (b *PracticeBlock) End() time.Time {
+	if b.RevokedAt != nil && b.RevokedAt.Before(b.Until) {
+		return *b.RevokedAt
+	}
+	return b.Until
+}
+
+const practiceBlockColumns = `id, ip, source_id, reason, approved_from, created_at, until, applied_at, revoked_at`
 
 func scanPracticeBlock(row interface{ Scan(...any) error }) (*PracticeBlock, error) {
 	var b PracticeBlock
 	var source sql.NullInt64
-	var applied sql.NullTime
-	if err := row.Scan(&b.ID, &b.IP, &source, &b.Reason, &b.ApprovedFrom, &b.CreatedAt, &b.Until, &applied); err != nil {
+	var applied, revoked sql.NullTime
+	if err := row.Scan(&b.ID, &b.IP, &source, &b.Reason, &b.ApprovedFrom, &b.CreatedAt, &b.Until, &applied, &revoked); err != nil {
 		return nil, err
 	}
 	if source.Valid {
@@ -39,6 +48,9 @@ func scanPracticeBlock(row interface{ Scan(...any) error }) (*PracticeBlock, err
 	}
 	if applied.Valid {
 		b.AppliedAt = &applied.Time
+	}
+	if revoked.Valid {
+		b.RevokedAt = &revoked.Time
 	}
 	return &b, nil
 }
@@ -76,6 +88,24 @@ WHERE revoked_at IS NULL AND until > now() ORDER BY created_at DESC, id DESC`)
 	if err != nil {
 		return nil, err
 	}
+	return scanPracticeBlocks(rows)
+}
+
+// ListPracticeBlocksBetween returns the blocks raised from a connection that
+// were in force at some time from start to end, lifted and ended ones
+// included, the first approved first. Approving a block again while it is in
+// force moves created_at, so when it was first enforced counts as well.
+func (d *DB) ListPracticeBlocksBetween(ctx context.Context, sourceID int64, start, end time.Time) ([]*PracticeBlock, error) {
+	rows, err := d.QueryContext(ctx, `SELECT `+practiceBlockColumns+` FROM practice_blocks
+WHERE source_id = $1 AND LEAST(created_at, COALESCE(applied_at, created_at)) < $3
+  AND LEAST(until, COALESCE(revoked_at, until)) > $2 ORDER BY created_at, id`, sourceID, start, end)
+	if err != nil {
+		return nil, err
+	}
+	return scanPracticeBlocks(rows)
+}
+
+func scanPracticeBlocks(rows *sql.Rows) ([]*PracticeBlock, error) {
 	defer rows.Close()
 	out := []*PracticeBlock{}
 	for rows.Next() {

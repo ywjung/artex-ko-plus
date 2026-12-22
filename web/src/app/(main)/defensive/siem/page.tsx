@@ -72,6 +72,7 @@ import {
   TopList,
 } from "./_components/parts";
 import { PracticeBlockCard } from "./_components/practice-block";
+import { ReportButton } from "./_components/report";
 import { type TraceQuery, TraceSheet } from "./_components/trace-sheet";
 import { TriageCard, type TriageSave } from "./_components/triage";
 
@@ -678,6 +679,7 @@ export default function SiemOverviewPage() {
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
             {t("refresh")}
           </Button>
+          <ReportButton sourceId={sourceId} range={range} index={index} />
           {loadedAt ? (
             <span className="mb-1.5 text-muted-foreground text-xs">
               {t("loadedAt", { time: format(loadedAt, "HH:mm:ss") })}

@@ -89,3 +89,43 @@ func TestPracticeBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPracticeBlocksBetween(t *testing.T) {
+	d, _ := purpleDB(t)
+	source, err := d.SaveSecuritySource(t.Context(), 0, 0, "practice block history", securitysource.Config{Type: securitysource.TypeOpenSearch,
+		BaseURL: "https://opensearch.example.invalid:9200", Streams: []securitysource.LogStream{{Index: "logs-*", Kind: "audit"}}},
+		true, []byte("cipher-placeholder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.ExecContext(context.Background(), `DELETE FROM practice_blocks WHERE ip LIKE '203.0.113.%'`)
+		_ = d.DeleteSecuritySource(context.Background(), source.ID, source.Revision)
+	})
+	at := func(day, hour int) time.Time { return time.Date(2026, 12, day, hour, 0, 0, 0, time.UTC) }
+	add := func(ip string, source any, created, until time.Time, applied, revoked any) {
+		t.Helper()
+		if _, err := d.ExecContext(t.Context(), `INSERT INTO practice_blocks(ip, source_id, created_at, until, applied_at, revoked_at)
+VALUES ($1, $2, $3, $4, $5, $6)`, ip, source, created, until, applied, revoked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("203.0.113.1", source.ID, at(3, 0), at(6, 0), nil, nil)            // ended before
+	add("203.0.113.2", source.ID, at(3, 0), at(20, 0), nil, at(6, 0))      // lifted before
+	add("203.0.113.3", source.ID, at(3, 0), at(20, 0), at(3, 1), at(9, 0)) // lifted within
+	add("203.0.113.4", source.ID, at(10, 0), at(11, 0), nil, nil)          // within
+	add("203.0.113.5", source.ID, at(15, 0), at(20, 0), at(10, 0), nil)    // approved again after, enforced within
+	add("203.0.113.6", source.ID, at(14, 0), at(20, 0), nil, nil)          // from the period's end
+	add("203.0.113.7", nil, at(10, 0), at(11, 0), nil, nil)                // another connection's
+	list, err := d.ListPracticeBlocksBetween(t.Context(), source.ID, at(7, 0), at(14, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]time.Time{}
+	for _, b := range list {
+		got[b.IP] = b.End()
+	}
+	if len(got) != 3 || !got["203.0.113.3"].Equal(at(9, 0)) || !got["203.0.113.4"].Equal(at(11, 0)) || !got["203.0.113.5"].Equal(at(20, 0)) {
+		t.Fatalf("blocks = %v", got)
+	}
+}

@@ -1,4 +1,5 @@
 import { http } from "@/lib/api";
+import type { SiemReportRange } from "@/lib/siem-report";
 
 // In-app SIEM overview of one OpenSearch log connection (read-only
 // aggregations; see securitysource/opensearch_overview.go).
@@ -466,6 +467,8 @@ export interface SiemIncidentRequest {
   note: string;
 }
 
+export type SiemReportFormat = "md" | "html"; // html is laid out for printing
+
 export interface SiemIncidentSaved extends SiemIncidentReview {
   source_id: number;
   source_ip: string;
@@ -614,6 +617,13 @@ export const siemApi = {
       method: "PUT",
       body: JSON.stringify(request),
     }),
+  // The period up to until, or to now.
+  report: (sourceId: string, range: SiemReportRange, index: string, format: SiemReportFormat, until?: string) => {
+    const query = siemQuery(range, index);
+    query.set("format", format);
+    if (until) query.set("until", until);
+    return http<Blob>(`/purple/sources/${encodeURIComponent(sourceId)}/report?${query}`, undefined, "blob");
+  },
   // Also sets the incident's groups in the triage queue.
   reviewIncident: (sourceId: string, request: SiemIncidentRequest) =>
     http<SiemIncidentSaved>(`/purple/sources/${encodeURIComponent(sourceId)}/incidents`, {

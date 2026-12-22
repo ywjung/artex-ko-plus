@@ -1,0 +1,154 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/securitysource"
+)
+
+func TestSIEMReportRequest(t *testing.T) {
+	for query, want := range map[string]string{
+		"":                             "형식",
+		"format=pdf":                   "형식",
+		"format=md&range=1h":           "기간",
+		"format=md&until=yesterday":    "끝나는 시각",
+		"format=md&range=7d&tz=seoul":  "시간대",
+		"format=html&until=2026-12-22": "끝나는 시각",
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/purple/sources/1/report?"+query, nil)
+		req.SetPathValue("sourceID", "1")
+		(&Server{}).securitySourceReport(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%q = %d %s, want 400 naming %q", query, rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
+func TestSIEMZone(t *testing.T) {
+	for offset, want := range map[int]string{540: "UTC+09:00", 0: "UTC+00:00", -210: "UTC-03:30"} {
+		if got := siemZone(offset).String(); got != want {
+			t.Errorf("siemZone(%d) = %s, want %s", offset, got, want)
+		}
+	}
+}
+
+// siemReportFixture is a week, Monday to Sunday in Seoul, with an open attack
+// chain, a closed group and a block that held for all but one request.
+func siemReportFixture() siemReport {
+	start := time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC)
+	at := func(hours float64) time.Time { return start.Add(time.Duration(hours * float64(time.Hour))) }
+	ptr := func(t time.Time) *time.Time { return &t }
+	n := func(n int) *int { return &n }
+	sql := "ARTEX practice - SQL injection attempt"
+	outcomes := securitysource.OverviewOutcomes{OK: 2, Rejected: 1, Success: 2, Large: 1}
+	closed := &securitysource.DetectionTriage{Status: "closed", Verdict: "false_positive", Note: "검색어에 | 가 들어감", UpdatedAt: at(50)}
+	return siemReport{source: "실습 OpenSearch", generatedAt: at(170), zone: siemZone(540), overview: &securitysource.Overview{
+		Range: "7d", Start: start, End: at(168), Interval: "3h",
+		Logs: &securitysource.OverviewLogs{Total: 1200, Sources: n(4), ClientErrors: n(30), AuthFailures: n(0),
+			Timeline: []securitysource.OverviewBucket{{Time: at(0), Total: 100, ClientErrors: 10}, {Time: at(21), Total: 50}, {Time: at(24), Total: 7}},
+			Baseline: &securitysource.OverviewBaseline{Previous: securitysource.OverviewPeriod{Total: 1000, Sources: n(4), ClientErrors: n(45)}},
+			Anomalies: []securitysource.OverviewAnomaly{{Kind: securitysource.AnomalyAuthFailures, Severity: "high", Subject: "10.0.0.7",
+				Count: 150, Artex: 150}},
+			AnomalyChecks: []string{securitysource.AnomalyAuthFailures}},
+		Detections: &securitysource.OverviewDetections{Total: 6, Truncated: true,
+			Timeline: []securitysource.OverviewBucket{{Time: at(3), Total: 6, Levels: map[string]int{"high": 4, "medium": 2}}},
+			Rules: []securitysource.OverviewRule{{Name: sql, Level: "high", Count: 3, Artex: 1, Last: at(4), Outcomes: outcomes,
+				Sources: []securitysource.OverviewTerm{{Key: "10.0.0.7", Count: 3}}}},
+			Groups: []securitysource.OverviewDetectionGroup{
+				{Rule: sql, SourceIP: "10.0.0.7", Count: 3, State: securitysource.TriageStateNew},
+				{Rule: "Scanner", SourceIP: "10.0.0.8", Count: 2, State: securitysource.TriageStateClosed, Triage: closed},
+				{Rule: "Scanner", SourceIP: "10.0.0.9", Count: 1, State: securitysource.TriageStateARTEX}},
+			Attackers: []securitysource.OverviewAttacker{{SourceIP: "10.0.0.7", Stage: securitysource.StageSuccess, Recon: ptr(at(3)),
+				Success: ptr(at(4)), Detections: 3, Outcomes: outcomes, Risk: securitysource.OverviewRisk{Score: 98},
+				Anomalies: []string{securitysource.AnomalyAuthFailures}}},
+			AttackerTotal: 30,
+			Incidents: []securitysource.OverviewIncident{{SourceIP: "10.0.0.7", Start: at(3), End: at(4), Count: 3,
+				Stage: securitysource.StageSuccess, Outcomes: outcomes, Risk: securitysource.OverviewRisk{Score: 98},
+				Chain: &securitysource.IncidentChain{}, State: securitysource.TriageStateNew,
+				Rules: []securitysource.IncidentRule{{Rule: sql, Count: 3}}}},
+			IncidentTotal: 1,
+			Coverage: &securitysource.OverviewCoverage{Detectors: 1, Rules: 8, Read: true, Techniques: []securitysource.CoverageTechnique{
+				{ID: "T1190", Tactics: []string{"initial_access"}, Status: securitysource.CoverageValidated,
+					Rules: []securitysource.CoverageRule{{ID: "1", Name: sql, Count: 1}, {ID: "2", Name: sql, Count: 2, Artex: 1}}}}}},
+		Ingest:   []securitysource.OverviewIngest{{Stream: "practice-* · web-audit", Label: "웹 감사", Status: securitysource.IngestStopped, Last: ptr(at(100))}},
+		Warnings: []string{"경보 스트림 하나를 읽지 못했습니다"},
+	}, blocks: []siemReportBlock{
+		{PracticeBlock: &db.PracticeBlock{IP: "10.0.0.7", Reason: "SQL 인젝션", ApprovedFrom: "remote 192.0.2.9", CreatedAt: at(5), AppliedAt: ptr(at(5)),
+			Until: at(200), RevokedAt: ptr(at(29))}, effect: &practiceBlockEffect{Total: 4, Blocked: 3, Passed: 1}},
+		{PracticeBlock: &db.PracticeBlock{IP: "10.0.0.8", ApprovedFrom: "local", CreatedAt: at(6), Until: at(30)}},
+	}, blockTotal: 2}
+}
+
+func TestSIEMReport(t *testing.T) {
+	r := siemReportFixture()
+	got := r.document().Markdown()
+	for _, want := range []string{
+		"- 기간: 2026-12-14 00:00 ~ 2026-12-21 00:00 (7일, UTC+09:00)\n",
+		"- 로그 연결: 실습 OpenSearch\n",
+		// What is still open, and nothing that is not.
+		"- 종료하지 않은 공격 연쇄 1건\n- 종료하지 않은 사건 1건\n- 닫지 않은 탐지 묶음 1개\n- 위험도가 높은 출발지 1곳\n" +
+			"- 로그 수집이 멈춘 스트림: 웹 감사\n- 10.0.0.7: 차단한 뒤에도 막히지 않은 요청 1건\n",
+		"| 요청 | 1,200 | 1,000 | +200 |\n",
+		"| 출발지 IP | 4 | 4 | 0 |\n",
+		"| 4xx 응답 | 30 | 45 | -15 |\n",
+		"| 5xx 응답 | 필드 없음 | - | - |\n",
+		"| 인증 실패(401·403) | 0 | - | - |\n",
+		// Days are the viewer's, each listed even with nothing in it.
+		"| 2026-12-14 | 150 | 10 | 0 | 6 | 4 |\n| 2026-12-15 | 7 | 0 | 0 | 0 | 0 |\n| 2026-12-16 | 0 |",
+		"| 2026-12-20 | 0 | 0 | 0 | 0 | 0 |\n\n## 사건\n",
+		"| 2026-12-14 03:00 ~ 2026-12-14 04:00 | 10.0.0.7 | 성공 응답 · 공격 연쇄 | 98 | 3 | 2 (큰 응답 1) | ARTEX practice - SQL injection attempt (3) | 새 사건 | - |\n",
+		"| ARTEX practice - SQL injection attempt | 높음 | 3 | 1 | 2xx 2 · 4xx 1 | 2 (큰 응답 1) | 10.0.0.7 (3) | 2026-12-14 04:00 |\n",
+		"| 새 탐지 | 1 | 3 |\n| 닫힘 · 오탐 | 1 | 2 |\n| ARTEX 진단 | 1 | 1 |\n",
+		"| 2026-12-16 02:00 | Scanner | 10.0.0.8 | 2 | 닫힘 · 오탐 | 검색어에 \\| 가 들어감 |\n",
+		"| 10.0.0.7 | 98 | 성공 응답 | 2026-12-14 03:00 | - | 2026-12-14 04:00 | 3 | 2 (큰 응답 1) | 인증 실패 반복 |\n",
+		"출발지 30곳 중 위험도가 높은 1곳만 적었습니다.",
+		"| 인증 실패 반복 | 높음 | 10.0.0.7 | - | 150 | 모두 ARTEX 진단 |\n",
+		"| 10.0.0.7 | 2026-12-14 05:00 | 192.0.2.9 | 2026-12-14 05:00 | 2026-12-15 05:00 (해제) | 막힘 3 · 통과 1 | SQL 인젝션 |\n",
+		"| 10.0.0.8 | 2026-12-14 06:00 | 이 기기 | - | 2026-12-15 06:00 | 적용을 확인하지 못함 | - |\n",
+		"| 초기 침투 | T1190 | ARTEX 검증 | 3 | ARTEX practice - SQL injection attempt |\n",
+		"| practice-\\* · web-audit | 웹 감사 | 멈춤 | 2026-12-18 04:00 |",
+		"탐지 결과가 조회 한도를 넘어 일부만 셌습니다.",
+		"- 조회 경고: 경보 스트림 하나를 읽지 못했습니다\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	r.overview.Logs.Baseline.Previous = securitysource.OverviewPeriod{}
+	if none := r.document().Markdown(); !strings.Contains(none, "| 요청 | 1,200 | - | - |\n") ||
+		!strings.Contains(none, "직전 기간에는 남아 있는 로그가 없어") {
+		t.Error("compared with a period that has no logs")
+	}
+	if strings.Contains(got, "첫날과 마지막 날") {
+		t.Error("whole days are called partial")
+	}
+	if t.Failed() {
+		t.Log(got)
+	}
+}
+
+// Data that could not be read is said to be missing, not reported as none.
+func TestSIEMReportGaps(t *testing.T) {
+	start := time.Date(2026, 12, 21, 5, 10, 0, 0, time.UTC)
+	r := siemReport{source: "x", generatedAt: start, zone: siemZone(540), blocksErr: errors.New("down"),
+		overview: &securitysource.Overview{Range: "7d", Start: start, End: start.Add(7 * 24 * time.Hour)}}
+	got := r.document().Markdown()
+	for _, want := range []string{"탐지 결과를 읽지 못해", "차단 기록을 읽지 못했습니다", "감사 로그 스트림이 없거나 읽지 못해",
+		"규칙을 읽지 못해 채우지 못했습니다", "| 2026-12-21 | - | - | - | - | - |", "| 2026-12-28 |", "첫날과 마지막 날은"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	for _, wrong := range []string{"사건이 없습니다", "이상 징후가 없습니다", "먼저 확인할 것이 남아 있지 않습니다"} {
+		if strings.Contains(got, wrong) {
+			t.Errorf("a gap is reported as %q", wrong)
+		}
+	}
+}

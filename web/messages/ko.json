@@ -5899,6 +5899,24 @@
         "title": "사건 분류",
         "description": "{source} · {time} · 탐지 {count}건"
       }
+    },
+    "report": {
+      "button": "보고서",
+      "buttonTitle": "이 화면의 내용을 기간 보고서 한 부로 만듭니다",
+      "title": "SIEM 기간 보고서",
+      "description": "수치, 사건, 탐지 규칙, 분류 기록, 위험 출발지, 이상 징후, 차단, ATT&CK 커버리지, 로그 수집 상태를 한 문서에 담습니다. 로그를 다시 조회하므로 잠시 걸릴 수 있습니다.",
+      "range": "기간",
+      "ranges": {
+        "24h": "하루",
+        "7d": "7일",
+        "30d": "30일"
+      },
+      "day": "마지막 날",
+      "whole": "{first} ~ {last}, 0시부터 24시까지",
+      "untilNow": "지금까지 {range}",
+      "print": "인쇄 · PDF 저장",
+      "markdown": "Markdown 받기",
+      "done": "보고서를 내려받았습니다"
     }
   },
   "remoteAccessPage": {

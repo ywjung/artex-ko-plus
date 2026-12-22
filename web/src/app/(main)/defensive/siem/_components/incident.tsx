@@ -368,7 +368,7 @@ export function IncidentCard({
                   </div>
                 ) : (
                   <p
-                    className="truncate pl-6 text-[11px] text-muted-foreground"
+                    className="break-words pl-6 text-[11px] text-muted-foreground"
                     title={i.rules.map((r) => r.rule).join("\n")}
                   >
                     {i.rules.map((r) => `${ruleName(r.rule)} (${r.count.toLocaleString()})`).join(" → ")}

@@ -897,8 +897,9 @@ export default function SiemOverviewPage() {
           </div>
 
           {detections ? (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-              <Card className="gap-3">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+              {/* A third of a narrow window is too little for the rules' names. */}
+              <Card className="gap-3 lg:col-span-2 xl:col-span-1">
                 <CardHeader>
                   <CardTitle className="text-sm">{t("detection.rules")}</CardTitle>
                 </CardHeader>
@@ -906,11 +907,11 @@ export default function SiemOverviewPage() {
                   {detections.rules.length === 0 ? (
                     <p className="text-muted-foreground text-xs">{t("detection.none")}</p>
                   ) : (
-                    <ul className="space-y-1 text-xs">
+                    <ul className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs lg:grid-cols-2 xl:grid-cols-1">
                       {detections.rules.map((rule) => {
                         const muted = ruleMute(mutes, rule.name);
                         return (
-                          <li key={`${rule.name}-${rule.level}`} className="flex items-start gap-1">
+                          <li key={`${rule.name}-${rule.level}`} className="flex min-w-0 items-start gap-1">
                             <button
                               type="button"
                               title={`${rule.name}\n${t("detection.ruleHint")}`}
@@ -919,9 +920,9 @@ export default function SiemOverviewPage() {
                               }
                               className="block min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
-                              <span className="flex items-center gap-2">
+                              <span className="flex items-start gap-2">
                                 <LevelBadge level={rule.level} />
-                                <span className="min-w-0 flex-1 truncate">{ruleName(rule.name)}</span>
+                                <span className="min-w-0 flex-1 break-words">{ruleName(rule.name)}</span>
                                 <span className="font-medium tabular-nums">{rule.count.toLocaleString()}</span>
                               </span>
                               <span className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">

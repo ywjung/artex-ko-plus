@@ -272,7 +272,7 @@ export function AttackerCard({
                         ) : null}
                         {a.rules.length ? (
                           <span
-                            className="block truncate text-[11px] text-muted-foreground"
+                            className="block break-words text-[11px] text-muted-foreground"
                             title={a.rules.map((r) => r.key).join("\n")}
                           >
                             {a.rules.map((r) => `${ruleName(r.key)} (${r.count.toLocaleString()})`).join(", ")}

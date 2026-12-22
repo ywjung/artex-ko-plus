@@ -1089,6 +1089,29 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  test("창이 좁아도 규칙 이름이 잘리지 않는다", async ({ page }) => {
+    await open(page);
+    const listed = rulesCard(page).getByText("Scanner user agent", { exact: true });
+    const inline = page.getByText(/Scanner user agent \(\d+\)/); // an incident's course and a source's rules
+    await expect(listed).toBeVisible();
+    await expect(inline.first()).toBeVisible();
+    // Names long enough to need more than a line wherever they stand.
+    for (const names of [listed, inline])
+      await names.evaluateAll((all) => {
+        for (const e of all) {
+          e.textContent = "Backup or confidential file probe ".repeat(8);
+          e.setAttribute("data-long-name", "");
+        }
+      });
+    const long = page.locator("[data-long-name]");
+    expect(await long.count()).toBeGreaterThanOrEqual(3);
+    for (const width of [390, 768, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const cut = await long.evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+      expect(cut, `${width}px`).toBe(0);
+    }
+  });
+
   test("탐지 규칙의 알림을 기간을 정해 끄고, 해제하면 다시 끌 수 있다", async ({ page }) => {
     const { api } = await open(page);
     const card = rulesCard(page);

@@ -1,5 +1,5 @@
 {
-  "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다.",
+  "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다. 대소문자를 구분하므로 sqlmap 이 쓰는 대문자 구문도 넣었다.",
   "live": {
     "path": "/rest/products/search",
     "params": {
@@ -70,6 +70,46 @@
       "status": 200,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "query": "id=1; waitfor delay '0:0:5'--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "sqlmap/1.8.11#stable (https://sqlmap.org)",
+      "query": "q=apple')) AND 1=2--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "sqlmap/1.8.11#stable (https://sqlmap.org)",
+      "query": "q=apple')) AND (SELECT 1 FROM Users LIMIT 1)=1--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "sqlmap/1.8.11#stable (https://sqlmap.org)",
+      "query": "q=1')) ORDER BY 9--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/track-order/1",
+      "status": 200,
+      "user_agent": "sqlmap/1.8.11#stable (https://sqlmap.org)",
+      "query": "id=1 AND SLEEP(5)"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 500,
+      "user_agent": "sqlmap/1.8.11#stable (https://sqlmap.org)",
+      "query": "q=1 UNION ALL SELECT NULL,NULL,NULL--"
     }
   ],
   "negative": [
@@ -120,6 +160,22 @@
       "status": 200,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "query": "q=unions selected"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=Order by phone"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 500,
+      "user_agent": "sqlmap/1.8.11#stable (https://sqlmap.org)",
+      "query": "q=apple'"
     }
   ]
 }

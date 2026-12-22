@@ -142,7 +142,7 @@ python3 -I scripts/practice-traffic.py --dry-run      # 보내지 않고 출발�
 | 방문자(기본 10곳, 그중 하나는 IPv6) | 상품 검색·리뷰·언어 목록 같은 평범한 탐색 4–12건. 셋 중 하나쯤은 로그인을 한 번 틀림 | 출발지 상위 목록, 출발지 수 |
 | 로그인 대입 | 틀린 비밀번호로 로그인 24회(모두 401) | 이상 징후 **인증 실패 반복**, 탐지 규칙 *Login failure* |
 | 경로 탐색 | `/ftp` 백업 파일, `/encryptionkeys`·`/support/logs`의 없는 파일 등 36곳(4xx 32건) | 이상 징후 **경로 탐색(스캔) 의심**, 탐지 규칙 *FTP directory access*·*Backup or confidential file probe* |
-| sqlmap | 검색어에 SQL 인젝션 10건 | 이상 징후 **공격 도구 User-Agent**, 탐지 규칙 *Scanner user agent* |
+| sqlmap | 검색어에 SQL 인젝션 10건(처음 두 건은 평범한 값과 따옴표 하나) | 이상 징후 **공격 도구 User-Agent**, 탐지 규칙 *Scanner user agent*(10건)·*SQL injection attempt*(8건) |
 | Nuclei | 관리 설정·`/metrics`·키 파일·경로 이동 시도 10건 | 이상 징후 **공격 도구 User-Agent**, 탐지 규칙 *Scanner user agent*·*Administrative API access*·*Path traversal attempt* |
 
 - 출발지는 실행마다 문서용 예약 대역(`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`)에서 새로 고릅니다. 실제 호스트를 가리키지 않으며, 대시보드 샘플 데이터가 쓰는 주소는 피합니다. `--seed 숫자`를 주면 같은 출발지와 순서를 다시 만듭니다.
@@ -161,7 +161,7 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 
 | 규칙 (파일) | 수준 | 조건 |
 | --- | --- | --- |
-| SQL injection attempt (`sql_injection.yml`) | high | 쿼리 문자열에 `' or `·`union select`·`sleep(` 같은 SQL 인젝션 구문 |
+| SQL injection attempt (`sql_injection.yml`) | high | 쿼리 문자열에 `' or `·`union select`·`AND 1=`·`ORDER BY`·`sleep(` 같은 SQL 인젝션 구문 |
 | Cross-site scripting attempt (`xss_attempt.yml`) | high | 쿼리 문자열에 `<script`·`onerror=`·`javascript:` 같은 스크립트 삽입 구문 |
 | Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.pyc`·`.sql`로 끝나거나 `%00` 포함 |
 | Path traversal attempt (`path_traversal.yml`) | medium | 쿼리 문자열에 `../`·`etc/passwd`·`php://` 같은 경로 탐색 구문 |
@@ -170,7 +170,7 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 | FTP directory access (`ftp_directory_access.yml`) | low | `/ftp` 경로 |
 | Login failure (`login_failure.yml`) | low | `/rest/user/login` 응답 401 |
 
-쿼리 문자열 규칙 셋은 대소문자를 구분하는 부분 문자열 일치입니다. 경로의 `../`는 프록시가 URL을 정규화하면서 사라지므로 경로 탐색은 쿼리 문자열에서만 찾습니다. 로그인 API처럼 요청 본문에 담긴 공격은 본문을 기록하지 않아 이 규칙들에 걸리지 않습니다.
+쿼리 문자열 규칙 셋은 대소문자를 구분하는 부분 문자열 일치입니다. 그래서 SQL 인젝션 규칙은 키워드를 소문자와 대문자로 모두 적습니다(sqlmap은 대문자로 씁니다). `ORDER BY`와 `(SELECT`는 소문자로 쓰면 평범한 검색어와 구별되지 않아 대문자만 봅니다. `Union Select`처럼 섞어 쓴 구문은 걸리지 않습니다. 경로의 `../`는 프록시가 URL을 정규화하면서 사라지므로 경로 탐색은 쿼리 문자열에서만 찾습니다. 로그인 API처럼 요청 본문에 담긴 공격은 본문을 기록하지 않아 이 규칙들에 걸리지 않습니다.
 
 규칙 값에는 공백을 쓰지 않고, 그 자리에 아무 한 글자와 맞는 `?`를 씁니다(`union?select`, `Fuzz?Faster?U?Fool`). Security Analytics는 값의 공백을 `_ws_`로 바꿔 저장하는데, `query`·`user_agent` 같은 keyword 필드에서는 이것을 공백으로 되돌리지 않습니다. 그래서 공백이 든 패턴은 탐지기에서 아무 요청에도 걸리지 않습니다(2.19.9에서 확인). 예전 규칙에서는 `UNION SELECT`·`' or '`가 든 요청과 ffuf의 기본 User-Agent가 탐지되지 않았습니다. `?`는 공백 아닌 글자와도 맞으므로, `'?or?`는 `'World`처럼 따옴표 뒤 한 글자 다음에 `or`가 오는 값에도 걸립니다. 규칙 검사(`lab/practice-opensearch/tests/run.sh`)는 공백이 든 규칙 값을 실패로 처리합니다.
 

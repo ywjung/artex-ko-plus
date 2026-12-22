@@ -11,18 +11,32 @@ detection:
     event_kind: audit
   selection_query:
     # No pattern may contain a space (see the description); ? takes its place.
+    # Matching is case-sensitive, so each keyword is listed lowercase and uppercase
+    # (tools such as sqlmap write SQL uppercase). ORDER BY and (SELECT are listed
+    # uppercase only: lowercase they read like ordinary search text.
     query|contains:
       - "'?or?"
+      - "'?OR?"
       - "'?and?"
+      - "'?AND?"
       - "or?1=1"
       - "OR?1=1"
+      - "and?1="
+      - "AND?1="
       - "union?select"
       - "UNION?SELECT"
       - "union?all?select"
+      - "UNION?ALL?SELECT"
+      - "(SELECT"
+      - "ORDER?BY"
       - "sleep("
+      - "SLEEP("
       - "benchmark("
+      - "BENCHMARK("
       - "waitfor?delay"
+      - "WAITFOR?DELAY"
       - "information_schema"
+      - "INFORMATION_SCHEMA"
       - "'?--"
       - "'--"
   condition: selection_kind and selection_query

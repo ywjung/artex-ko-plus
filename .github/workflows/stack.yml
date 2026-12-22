@@ -1,6 +1,6 @@
 # 스택을 처음부터 띄워 주요 동작을 확인하는 통합 시험(scripts/stack-smoke.sh).
-# 새 설치, 시험 대상 격리, 원격 접속 거부, OpenSearch 계정과 로그 수집, SIEM 탐지 결과 알림, 백업·복원, 상태 점검을 본다.
-# 이미지를 받고 빌드하느라 15분쯤 걸리므로, 스택을 띄우는 파일과 SIEM 알림 코드가 바뀌었을 때만 돈다.
+# 새 설치, 시험 대상 격리, 원격 접속 거부, OpenSearch 계정과 로그 수집, SIEM 알림·조회·분류·보고서, 백업·복원, 상태 점검을 본다.
+# 이미지를 받고 빌드하느라 15분쯤 걸리므로, 스택을 띄우는 파일과 SIEM 코드가 바뀌었을 때만 돈다.
 name: 스택 통합 시험
 
 on:
@@ -20,10 +20,14 @@ on:
       - scripts/stack-smoke.sh
       - notify/**
       - server/notifier.go
-      - server/siem_anomaly_watch.go
-      - securitysource/opensearch_overview.go
-      - securitysource/opensearch_siem.go
-      - db/siem_anomaly_notices.go
+      - server/siem_*.go
+      - "!server/siem_*_test.go"
+      - server/practice_block*.go
+      - securitysource/opensearch_*.go
+      - "!securitysource/opensearch_*_test.go"
+      - report/**
+      - db/schema.sql
+      - db/siem_*.go
       - .github/workflows/stack.yml
   pull_request:
     paths:
@@ -39,10 +43,14 @@ on:
       - scripts/stack-smoke.sh
       - notify/**
       - server/notifier.go
-      - server/siem_anomaly_watch.go
-      - securitysource/opensearch_overview.go
-      - securitysource/opensearch_siem.go
-      - db/siem_anomaly_notices.go
+      - server/siem_*.go
+      - "!server/siem_*_test.go"
+      - server/practice_block*.go
+      - securitysource/opensearch_*.go
+      - "!securitysource/opensearch_*_test.go"
+      - report/**
+      - db/schema.sql
+      - db/siem_*.go
       - .github/workflows/stack.yml
 
 permissions:
@@ -72,6 +80,8 @@ jobs:
         run: scripts/stack-smoke.sh opensearch
       - name: SIEM 탐지 알림
         run: scripts/stack-smoke.sh notify
+      - name: SIEM 화면의 조회와 분류
+        run: scripts/stack-smoke.sh siem
       - name: 승인한 출발지 차단
         run: scripts/stack-smoke.sh block
       - name: 백업과 복원

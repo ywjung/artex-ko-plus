@@ -5,7 +5,7 @@
 #   scripts/stack-smoke.sh all                 전부 차례로
 #   scripts/stack-smoke.sh start target ...    단계를 골라서 (아래 순서를 지킨다)
 #
-# 단계: start → target → remote → opensearch → notify → block → backup-restore → status → down
+# 단계: start → target → remote → opensearch → notify → siem → block → backup-restore → status → down
 #
 # 쓰던 설치를 건드리지 않도록, 기본 프로젝트(artex-local)로는 CI 밖에서 돌지 않는다. 손으로 돌릴 때는
 # 깨끗한 사본에서 프로젝트 이름과 포트를 따로 준다. 예:
@@ -116,7 +116,8 @@ PY
 # (lab/purple/control.py 와 같은 방식). 비밀번호 파일도 프로세스 안에서만 읽는다.
 app_api() {
   python3 -I - "$app_port" "$secrets" "$@" <<'PY'
-import base64, hashlib, hmac, json, ssl, sys, time, urllib.error, urllib.request
+import base64, hashlib, hmac, json, ssl, sys, time, urllib.error, urllib.parse, urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 port, sec, what = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
 key = Path(".local-runtime/jwt.key").read_bytes().strip()
@@ -135,6 +136,13 @@ def call(method, path, body=None):
             return res.status, json.loads(raw) if raw else {}
     except urllib.error.HTTPError as err:
         return err.code, {"error": err.read().decode(errors="replace")[:300]}
+def practice_source():
+    # notify 단계가 연결한 실습 OpenSearch.
+    status, out = call("GET", "/api/purple/sources")
+    source = next((s["id"] for s in out.get("sources", []) if s.get("name") == "실습 OpenSearch"), None)
+    if source is None:
+        sys.exit(f"실습 OpenSearch 연결이 없습니다(notify 단계) {status}")
+    return source
 if what == "source":
     # 실습 OpenSearch 를 조회 전용 계정으로 연결한다. connection.txt 가 알려 주는 값과 같다.
     pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert((sec / "tls" / "node.pem").read_text())).hexdigest()
@@ -154,7 +162,7 @@ if what == "source":
     print(out["id"])
 elif what == "channel":
     status, out = call("POST", "/api/notify/channels", {"name": "통합 시험 수신기", "kind": "webhook", "enabled": True,
-        "config": {"url": sys.argv[4]}, "filter": {"on_siem_detection": True}})
+        "config": {"url": sys.argv[4]}, "filter": {"on_siem_detection": True, "on_siem_incident": True}})
     if status != 200 or not out.get("id"):
         sys.exit(f"알림 채널 등록 실패 {status}: {out}")
     print(out["id"])
@@ -171,11 +179,7 @@ elif what == "block":
     print(block["id"])
 elif what == "block-effect":
     # notify 단계가 연결한 실습 OpenSearch 로그로, 차단이 적용된 뒤 그 주소의 요청이 막혔는지 본다.
-    status, out = call("GET", "/api/purple/sources")
-    source = next((s["id"] for s in out.get("sources", []) if s.get("name") == "실습 OpenSearch"), None)
-    if source is None:
-        sys.exit(f"실습 OpenSearch 연결이 없습니다(notify 단계) {status}")
-    status, out = call("GET", f"/api/purple/practice-blocks?source={source}")
+    status, out = call("GET", f"/api/purple/practice-blocks?source={practice_source()}")
     block = next((b for b in out.get("blocks", []) if b.get("id") == int(sys.argv[4])), None)
     if status != 200 or block is None:
         sys.exit(f"차단 목록 읽기 실패 {status}: {out}")
@@ -185,16 +189,87 @@ elif what == "block-effect":
     print(effect.get("blocked", 0), effect.get("passed", 0))
 elif what == "unblock":
     print(call("DELETE", f"/api/purple/practice-blocks/{sys.argv[4]}")[0])
+elif what == "siem":
+    # SIEM 화면이 부르는 조회와 분류를 실제 OpenSearch 로 확인한다. 통과한 것마다 한 줄씩 알리고, 어긋나면 그 까닭으로 끝낸다.
+    want_rules, base = int(sys.argv[4]), f"/api/purple/sources/{practice_source()}"
+    def get(path, **query):
+        query = {k: v for k, v in query.items() if v is not None}
+        status, out = call("GET", f"{base}{path}?{urllib.parse.urlencode(query)}")
+        if status != 200:
+            sys.exit(f"{path} {query} 응답 {status}: {out}")
+        if out.get("warnings"):
+            sys.exit(f"{path} {query} 경고: {out['warnings']}")
+        return out
+    def need(ok, message):
+        if not ok:
+            sys.exit(message)
+    after = lambda at: (datetime.fromisoformat(at.replace("Z", "+00:00")) + timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
+
+    for period in ("1h", "24h", "7d", "30d"):
+        view = get("/overview", range=period, tz=540)
+        found = view.get("detections") or {}
+        need(view["logs"]["total"] > 0 and len(found.get("rules", [])) == want_rules and view["ingest"],
+             f"개요({period}): 요청 {view['logs']['total']}건, 걸린 규칙 {len(found.get('rules', []))}개(기대 {want_rules}개), 수집 스트림 {len(view['ingest'])}개")
+        need(sum(b["total"] for b in found["timeline"]) == found["total"], f"개요({period}): 추이의 합이 탐지 {found['total']}건과 다릅니다")
+        if period == "24h":
+            day = found
+    print(f"개요 1시간·24시간·7일·30일: 걸린 규칙 {want_rules}개, 경고 없음")
+    risky = [a["source_ip"] for a in day["attackers"] if a["risk"]["score"] >= 60]
+    incident = next((i for i in day["incidents"] if i.get("chain")), None)
+    need(incident and incident["source_ip"] in risky and incident["state"] == "new",
+         f"공격 연쇄가 있는 새 사건이나 위험 높음 출발지가 없습니다: 사건 {len(day['incidents'])}건, 위험 높음 {risky}")
+    print(f"사건: {incident['source_ip']} 의 공격 연쇄(탐지 {incident['count']}건, 위험도 {incident['risk']['score']})")
+
+    window = {"range": "24h", "source_ip": incident["source_ip"], "from": incident["start"], "to": after(incident["end"])}
+    trace = get("/trace", **window)
+    need(trace["total"] >= len(incident["rules"]) and trace["events"] and {e["source_ip"] for e in trace["events"]} == {incident["source_ip"]},
+         f"사건 추적: 요청 {trace['total']}건, 목록 {len(trace['events'])}건")
+    if trace.get("next"):
+        more = get("/trace/events", **{**window, "before": trace["next"]})
+        need(more["events"], "사건 추적의 다음 쪽이 비었습니다")
+    export = get("/trace/export", format="json", **window)
+    need(export["exported"] == trace["total"] == len(export["events"]), f"추적 내보내기 {export['exported']}건, 추적 {trace['total']}건")
+    for rule in incident["rules"]:
+        one = get("/trace", rule=rule["rule"], **window)
+        need(one["total"] > 0, f"규칙 추적이 비었습니다: {rule['rule']}")
+    print(f"추적: 사건의 요청 {trace['total']}건, 규칙 {len(incident['rules'])}개마다 걸린 요청, 내보내기 {export['exported']}건")
+
+    # 사건을 오탐으로 종료하면 사건과 그 묶음이 닫히고, 규칙마다 규칙 검사에 넣을 예시가 나와야 한다.
+    status, out = call("PUT", f"{base}/incidents", {"source_ip": incident["source_ip"], "start": incident["start"], "end": incident["end"],
+        "rules": [{"rule": r["rule"], "last": r["last"]} for r in incident["rules"]],
+        "status": "closed", "verdict": "false_positive", "note": "통합 시험"})
+    need(status == 200, f"사건 분류 저장 실패 {status}: {out}")
+    found = get("/overview", range="24h", tz=540)["detections"]
+    closed = next((i for i in found["incidents"] if i["source_ip"] == incident["source_ip"] and i["start"] == incident["start"]), {})
+    groups = {g["rule"]: g["state"] for g in found["groups"] if g["source_ip"] == incident["source_ip"]}
+    need(closed.get("state") == "closed" and closed["review"]["verdict"] == "false_positive" and set(groups.values()) == {"closed"},
+         f"종료한 사건의 상태 {closed.get('state')}, 탐지 분류 {groups}")
+    print(f"사건 분류: 종료하면 사건과 묶음 {len(groups)}개가 닫힘")
+    for rule in incident["rules"]:
+        examples = get("/rule-examples", rule=rule["rule"], range="24h")
+        need(examples["examples"] and examples["requests"] > 0, f"오탐 예시가 없습니다: {rule['rule']}")
+    print(f"오탐 예시: 규칙 {len(incident['rules'])}개마다 있음")
+
+    for kind, mark in (("md", "# "), ("html", "<!doctype html>")):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{base}/report?format={kind}&range=24h&tz=540",
+            headers={"Authorization": "Bearer " + token})
+        with opener.open(req, timeout=100) as res:
+            text = res.read().decode()
+        missing = [r["rule"] for r in incident["rules"] if r["rule"] not in text]
+        need(text.lower().startswith(mark) and "실습 OpenSearch" in text and incident["source_ip"] in text and not missing,
+             f"보고서({kind})에 없는 것: 규칙 {missing}, 앞부분 {text[:80]!r}")
+    print("기간 보고서: Markdown 과 인쇄용 HTML")
 PY
 }
 
-# 시험용 Webhook 수신기가 받은 본문(한 줄에 하나)을 읽어, 탐지 결과 알림의 수와 잘못된 항목을 알린다.
-# 항목마다 kind 가 siem_detection 이고, detail_path 가 그 연결에서 그 규칙의 상세 추적을 열어야 한다.
+# 시험용 Webhook 수신기가 받은 본문(한 줄에 하나)을 읽어, 탐지 결과·위험 출발지·공격 연쇄 알림의 수와 잘못된 항목을 알린다.
+# 항목마다 detail_path 가 그 연결의 상세 추적을 열어야 한다. siem_detection 은 규칙이나 출발지로, siem_incident 는
+# 출발지와 사건의 시작 시각으로 연다.
 notify_report() {
   python3 -I -c '
 import json, sys
 from urllib.parse import parse_qs, urlsplit
-source, rules, risks, bad = sys.argv[1], set(), set(), []
+source, rules, risks, chains, bad = sys.argv[1], set(), set(), [], []
 for line in sys.stdin:
     try:
         body = json.loads(line)
@@ -202,20 +277,25 @@ for line in sys.stdin:
         bad.append("JSON 이 아닌 본문")
         continue
     for item in body.get("items", []):
-        if item.get("kind") != "siem_detection":
+        if item.get("kind") not in ("siem_detection", "siem_incident"):
             bad.append(f"종류 {item.get("kind")!r}")
             continue
         link = urlsplit(item.get("detail_path") or "")
         query = parse_qs(link.query)
         if link.path != "/defensive/siem/" or query.get("source") != [source] or query.get("trace") != ["1"]:
             bad.append(f"링크 {item.get("detail_path")!r}")
+        elif item["kind"] == "siem_incident":
+            if query.get("source_ip") and query.get("from") and item.get("name", "").startswith("공격 연쇄"):
+                chains.append(query["source_ip"][0])  # 같은 사건으로 두 번 오면 안 된다
+            else:
+                bad.append(f"사건 알림 {item.get("name")!r} {item.get("detail_path")!r}")
         elif query.get("rule"):
             rules.add(query["rule"][0])  # 규칙마다 오는 탐지 결과 알림
         elif query.get("source_ip"):
             risks.add(query["source_ip"][0])  # 위험 출발지 알림
         else:
             bad.append(f"링크 {item.get("detail_path")!r}")
-print(len(rules), len(risks), "; ".join(sorted(set(bad))) or "-")
+print(len(rules), len(risks), len(chains), "; ".join(sorted(set(bad))) or "-")
 ' "$1"
 }
 
@@ -304,10 +384,11 @@ phase_opensearch() {
 }
 
 # SIEM 탐지 결과 알림이 실제로 오는지. 앱에 실습 OpenSearch 를 연결하고, 스택 네트워크에 Webhook 수신기를 띄워
-# 탐지 결과만 받는 채널로 둔 뒤, 앱을 다시 시작해 감시가 30초 뒤에 바로 돌게 한다. opensearch 단계가 규칙마다
+# 탐지 결과와 사건만 받는 채널로 둔 뒤, 앱을 다시 시작해 감시가 30초 뒤에 바로 돌게 한다. opensearch 단계가 규칙마다
 # 탐지 결과를 남겼으므로 규칙마다 알림이 하나씩 와야 한다. 그 요청을 모두 한 출발지(스택 네트워크 게이트웨이)가
-# 보냈으므로 그 출발지의 위험도는 60점을 넘고, 위험 출발지 알림도 하나 와야 한다. 수신기는 앱 이미지의 node 로
-# 띄워 받을 이미지가 없다.
+# 보냈으므로 그 출발지의 위험도는 60점을 넘고, 위험 출발지 알림도 하나 와야 한다. 요청 사이가 짧아 모두 사건 하나이고
+# 정찰·공격 시도·성공 응답이 이어지므로 공격 연쇄 알림도 하나 와야 한다. 수신기는 앱 이미지의 node 로 띄워 받을
+# 이미지가 없다.
 phase_notify() {
   say 'SIEM 탐지 알림'
   source_id=$(app_api source) || fail "앱에 실습 OpenSearch 를 연결하지 못했습니다: $source_id"
@@ -329,7 +410,7 @@ phase_notify() {
         });
       }).listen(8080);' >/dev/null || fail 'Webhook 수신기를 띄우지 못했습니다'
   channel=$(app_api channel "http://$probe:8080/hook") || fail "알림 채널을 만들지 못했습니다: $channel"
-  pass "탐지 결과만 받는 Webhook 채널 (수신기 $probe)"
+  pass "탐지 결과와 사건을 받는 Webhook 채널 (수신기 $probe)"
   docker restart "$app" >/dev/null
   tries=0
   until curl --noproxy '*' -s --max-time 5 "http://127.0.0.1:$app_port/api/health" | grep -q '"ok":true'; do
@@ -344,16 +425,33 @@ phase_notify() {
     got=${report%% *}
     rest=${report#* }
     risks=${rest%% *}
-    [ "${rest#* }" = - ] || fail "탐지 결과 알림이 잘못됐습니다: ${rest#* }"
-    [ "$got" -ge "$want" ] && [ "$risks" -ge 1 ] && break
+    rest=${rest#* }
+    chains=${rest%% *}
+    [ "${rest#* }" = - ] || fail "SIEM 알림이 잘못됐습니다: ${rest#* }"
+    [ "$chains" -le 1 ] || fail "공격 연쇄 알림이 사건 하나에 $chains번 왔습니다"
+    [ "$got" -ge "$want" ] && [ "$risks" -ge 1 ] && [ "$chains" -eq 1 ] && break
     tries=$((tries + 1))
-    [ "$tries" -le 60 ] || fail "탐지 결과 알림이 3분 안에 규칙 $want개 중 $got개, 위험 출발지 $risks곳만 왔습니다"
+    [ "$tries" -le 60 ] || fail "탐지 결과 알림이 3분 안에 규칙 $want개 중 $got개, 위험 출발지 $risks곳, 공격 연쇄 $chains건만 왔습니다"
     sleep 3
   done
   pass "규칙마다 탐지 결과 알림이 옴 ($got개, 종류 siem_detection, 규칙 추적 링크)"
   pass "위험 출발지 알림이 옴 ($risks곳, 출발지 추적 링크)"
+  pass "공격 연쇄 알림이 사건마다 한 번 옴 ($chains건, 종류 siem_incident, 사건 추적 링크)"
   app_api delete-channel "$channel" >/dev/null || true
   docker rm -f "$probe" >/dev/null 2>&1 || true
+}
+
+# SIEM 화면이 부르는 앱 API(개요·추적·사건 분류·오탐 예시·보고서)가 실제 OpenSearch 에서 맞는 답을 하는지. Go 시험은
+# 가짜 응답으로 돌므로, OpenSearch 가 질의를 다르게 읽거나 필드 매핑이 달라 생기는 어긋남은 여기서 잡는다.
+# notify 단계가 연결한 실습 OpenSearch 와, opensearch 단계가 규칙마다 남긴 탐지 결과를 쓴다. 이 단계가 사건을
+# 오탐으로 종료하므로 공격 연쇄 알림을 보는 notify 뒤에 둔다.
+phase_siem() {
+  say 'SIEM 화면의 조회와 분류'
+  if ! app_api siem "$(os_query rules)" >.smoke 2>&1; then
+    cat .smoke >&2
+    fail "SIEM 조회: $(tail -n 1 .smoke | cut -c1-700)"
+  fi
+  sed 's/^/  ok    /' .smoke
 }
 
 # 승인한 출발지 차단이 감사 프록시에서 실제로 걸리는지. 호스트에서 게시 포트로 보낸 요청은 프록시가 보기에 도커
@@ -475,6 +573,7 @@ for phase in "$@"; do
       phase_remote
       phase_opensearch
       phase_notify
+      phase_siem
       phase_block
       phase_backup_restore
       phase_status
@@ -485,6 +584,7 @@ for phase in "$@"; do
     remote) phase_remote ;;
     opensearch) phase_opensearch ;;
     notify) phase_notify ;;
+    siem) phase_siem ;;
     block) phase_block ;;
     backup-restore) phase_backup_restore ;;
     status) phase_status ;;

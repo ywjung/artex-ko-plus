@@ -155,6 +155,7 @@ export function FilterSummary({ filter }: { filter: NotificationFilter }) {
   if (filter.on_status_change) parts.push(t("summary.statusChange"));
   if (filter.on_siem_anomaly) parts.push(t("summary.siemAnomaly"));
   if (filter.on_siem_detection) parts.push(t("summary.siemDetection"));
+  if (filter.on_siem_incident) parts.push(t("summary.siemIncident"));
   if (parts.length === 0) {
     return <p className="text-muted-foreground text-sm">{t("summary.all")}</p>;
   }

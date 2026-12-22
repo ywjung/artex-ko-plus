@@ -32,6 +32,10 @@ const (
 	// log connection's requests, as the SIEM overview counts them per rule. It
 	// names no finding (finding_id 0).
 	EventSIEMDetection = "siem_detection"
+	// EventSIEMIncident is what one source address did in one sitting on a log
+	// connection, notified when it becomes an attack chain or goes on after an
+	// analyst closed it. It names no finding (finding_id 0).
+	EventSIEMIncident = "siem_incident"
 	// EventAccessAlert is a remote-access alert: an address not on the allow
 	// list tried to connect, or logins were locked. It is sent at once and
 	// never stored as an event.
@@ -41,8 +45,10 @@ const (
 )
 
 // IsSIEMEvent reports whether an event kind comes from a log connection
-// (an anomaly or a detection) rather than a vulnerability.
-func IsSIEMEvent(kind string) bool { return kind == EventSIEMAnomaly || kind == EventSIEMDetection }
+// (an anomaly, a detection or an incident) rather than a vulnerability.
+func IsSIEMEvent(kind string) bool {
+	return kind == EventSIEMAnomaly || kind == EventSIEMDetection || kind == EventSIEMIncident
+}
 
 // InitKind 是 config 里为空的 kind 的兜底值。
 const InitKind = KindDingTalk

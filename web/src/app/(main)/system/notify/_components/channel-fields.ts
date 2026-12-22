@@ -142,6 +142,7 @@ export type ChannelForm = {
   onStatusChange: boolean;
   onSIEMAnomaly: boolean;
   onSIEMDetection: boolean;
+  onSIEMIncident: boolean;
 };
 
 export const emptyForm = (kind: string): ChannelForm => ({
@@ -159,6 +160,7 @@ export const emptyForm = (kind: string): ChannelForm => ({
   onStatusChange: false,
   onSIEMAnomaly: false,
   onSIEMDetection: false,
+  onSIEMIncident: false,
 });
 
 // parseKV 解析「每行 KEY=VALUE」的文本域。

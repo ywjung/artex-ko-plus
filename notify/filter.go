@@ -30,6 +30,9 @@ type Filter struct {
 	// OnSIEMDetection opts the channel in to SIEM detections (Security
 	// Analytics rules that matched), on the same terms as anomalies.
 	OnSIEMDetection bool `json:"on_siem_detection"`
+	// OnSIEMIncident opts the channel in to SIEM incidents (an attack chain,
+	// a closed incident that went on), on the same terms as anomalies.
+	OnSIEMIncident bool `json:"on_siem_incident"`
 }
 
 // ParseFilter 解析渠道过滤配置。
@@ -84,6 +87,9 @@ func Match(f Filter, s Snapshot) bool {
 	}
 	if s.Kind == EventSIEMDetection {
 		return f.OnSIEMDetection && AtLeast(s.Severity, f.MinSeverity)
+	}
+	if s.Kind == EventSIEMIncident {
+		return f.OnSIEMIncident && AtLeast(s.Severity, f.MinSeverity)
 	}
 	// 状态变更事件只有显式开启的渠道才接收。默认关，因为绝大多数使用者
 	// 期望「推送」指的是「发现新漏洞」，而不是流水账式地跟进每个状态流转。

@@ -150,15 +150,19 @@ func TestSIEMWatchWanted(t *testing.T) {
 	ch := func(on *bool, filter string) *db.NotificationChannel {
 		return &db.NotificationChannel{Enabled: on, Filter: []byte(filter)}
 	}
-	if a, d := siemWatchWanted([]*db.NotificationChannel{ch(&enabled, `{"min_severity":"high"}`),
-		ch(&disabled, `{"on_siem_anomaly":true,"on_siem_detection":true}`)}); a || d {
-		t.Fatal("watching with no enabled channel opted in")
-	}
-	if a, d := siemWatchWanted([]*db.NotificationChannel{ch(&enabled, `{}`), ch(&enabled, `{"on_siem_anomaly":true}`)}); !a || d {
-		t.Fatalf("anomalies %v, detections %v; want only anomalies", a, d)
-	}
-	if a, d := siemWatchWanted([]*db.NotificationChannel{ch(&enabled, `{"on_siem_detection":true}`)}); a || !d {
-		t.Fatalf("anomalies %v, detections %v; want only detections", a, d)
+	for _, tc := range []struct {
+		channels []*db.NotificationChannel
+		want     [3]bool // anomalies, detections, incidents
+	}{
+		{[]*db.NotificationChannel{ch(&enabled, `{"min_severity":"high"}`),
+			ch(&disabled, `{"on_siem_anomaly":true,"on_siem_detection":true,"on_siem_incident":true}`)}, [3]bool{}},
+		{[]*db.NotificationChannel{ch(&enabled, `{}`), ch(&enabled, `{"on_siem_anomaly":true}`)}, [3]bool{true, false, false}},
+		{[]*db.NotificationChannel{ch(&enabled, `{"on_siem_detection":true}`)}, [3]bool{false, true, false}},
+		{[]*db.NotificationChannel{ch(&enabled, `{"on_siem_incident":true}`)}, [3]bool{false, false, true}},
+	} {
+		if a, d, i := siemWatchWanted(tc.channels); [3]bool{a, d, i} != tc.want {
+			t.Errorf("%s: wanted %v, want %v", tc.channels[len(tc.channels)-1].Filter, [3]bool{a, d, i}, tc.want)
+		}
 	}
 }
 

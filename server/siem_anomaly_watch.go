@@ -76,10 +76,11 @@ var siemAnomalyLabels = map[string]string{
 type siemSourceOverview func(ctx context.Context, source *db.SecuritySource, ingest bool) (*securitysource.Overview, error)
 
 // siemAnomalyWatch works out the SIEM overview of every enabled OpenSearch
-// connection on a timer and queues each new anomaly and stopped stream, and
-// each detection rule that matched, as a notification, for the channels that
-// opted in (notify.Filter.OnSIEMAnomaly, OnSIEMDetection). Without such a
-// channel it asks OpenSearch nothing.
+// connection on a timer and queues each new anomaly and stopped stream, each
+// detection rule that matched, and each attack chain or closed incident that
+// went on, as a notification, for the channels that opted in (notify.Filter
+// .OnSIEMAnomaly, OnSIEMDetection, OnSIEMIncident). Without such a channel it
+// asks OpenSearch nothing.
 type siemAnomalyWatch struct {
 	s        *Server
 	pg       *db.DB
@@ -130,8 +131,8 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 		log.Printf("[siem-watch] 알림 채널 읽기 실패: %v", err)
 		return 0
 	}
-	anomalies, detections := siemWatchWanted(channels)
-	if !anomalies && !detections {
+	anomalies, detections, incidents := siemWatchWanted(channels)
+	if !anomalies && !detections && !incidents {
 		return 0
 	}
 	sources, err := w.pg.ListSecuritySources(ctx)
@@ -161,8 +162,11 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 			n += w.queueDetections(ctx, source, out.Detections.Rules)
 			n += w.queueRisk(ctx, source, out.Detections.Attackers)
 		}
+		if incidents && out.Detections != nil {
+			n += w.queueIncidents(ctx, source, out)
+		}
 		if n > 0 {
-			log.Printf("[siem-watch] 연결 %d(%s): 새 이상 징후·수집 멈춤·탐지·위험 출발지 알림 %d건을 대기열에 넣었습니다", source.ID, source.Name, n)
+			log.Printf("[siem-watch] 연결 %d(%s): 새 이상 징후·수집 멈춤·탐지·위험 출발지·사건 알림 %d건을 대기열에 넣었습니다", source.ID, source.Name, n)
 		}
 		queued += n
 	}
@@ -278,8 +282,8 @@ func (w *siemAnomalyWatch) sourceOverview(ctx context.Context, source *db.Securi
 }
 
 // siemWatchWanted reports whether an enabled channel takes SIEM anomalies,
-// and whether one takes SIEM detections.
-func siemWatchWanted(channels []*db.NotificationChannel) (anomalies, detections bool) {
+// whether one takes SIEM detections and whether one takes SIEM incidents.
+func siemWatchWanted(channels []*db.NotificationChannel) (anomalies, detections, incidents bool) {
 	for _, ch := range channels {
 		if !ch.IsEnabled() {
 			continue
@@ -287,8 +291,9 @@ func siemWatchWanted(channels []*db.NotificationChannel) (anomalies, detections 
 		f := notify.ParseFilter(ch.Filter)
 		anomalies = anomalies || f.OnSIEMAnomaly
 		detections = detections || f.OnSIEMDetection
+		incidents = incidents || f.OnSIEMIncident
 	}
-	return anomalies, detections
+	return anomalies, detections, incidents
 }
 
 // siemDetectionNotice is one detection rule's dedupe key and notification:

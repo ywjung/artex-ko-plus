@@ -20,7 +20,7 @@ type Snapshot struct {
 	// 仅 kind=finding_status_changed 时非空。
 	FromStatus string `json:"from_status,omitempty"`
 	ToStatus   string `json:"to_status,omitempty"`
-	// Only for kind=siem_anomaly and siem_detection: the app path the item
+	// Only for the siem_* kinds: the app path the item
 	// links to (it starts with "/" and is joined to public_base_url).
 	Link string `json:"link,omitempty"`
 }
@@ -29,8 +29,9 @@ type Snapshot struct {
 type Item struct {
 	// Kind is the event kind; empty or a finding_* kind is a vulnerability,
 	// EventSIEMAnomaly a SIEM anomaly, EventSIEMDetection a SIEM detection,
-	// EventAccessAlert a remote-access alert, EventTest a channel test. It only
-	// changes the wording, and a webhook's body carries it as is.
+	// EventSIEMIncident a SIEM incident, EventAccessAlert a remote-access alert,
+	// EventTest a channel test. It only changes the wording, and a webhook's
+	// body carries it as is.
 	Kind      string
 	FindingID int64
 	Name      string
@@ -52,30 +53,27 @@ type Item struct {
 }
 
 // itemNoun names what a message's items are, for its headline: vulnerabilities,
-// SIEM anomalies, SIEM detections, or, in a digest holding several kinds,
-// SIEM events (anomalies and detections) or security events.
+// SIEM anomalies, SIEM detections, SIEM incidents, or, in a digest holding
+// several kinds, SIEM events (all from log connections) or security events.
 func itemNoun(items []Item) string {
-	anomalies, detections := 0, 0
+	nouns := map[string]string{EventSIEMAnomaly: "SIEM 이상 징후", EventSIEMDetection: "SIEM 탐지", EventSIEMIncident: "SIEM 사건"}
+	count, siem := map[string]int{}, 0
 	for _, it := range items {
-		switch it.Kind {
-		case EventSIEMAnomaly:
-			anomalies++
-		case EventSIEMDetection:
-			detections++
+		count[it.Kind]++
+		if IsSIEMEvent(it.Kind) {
+			siem++
 		}
 	}
-	switch {
-	case anomalies+detections == 0:
+	if siem == 0 {
 		return "취약점"
-	case anomalies == len(items):
-		return "SIEM 이상 징후"
-	case detections == len(items):
-		return "SIEM 탐지"
-	case anomalies+detections == len(items):
-		return "SIEM 이벤트"
-	default:
-		return "보안 이벤트"
 	}
+	if noun := nouns[items[0].Kind]; noun != "" && count[items[0].Kind] == len(items) {
+		return noun
+	}
+	if siem == len(items) {
+		return "SIEM 이벤트"
+	}
+	return "보안 이벤트"
 }
 
 // IsStatusChange 报告该条目是否为状态变更事件。

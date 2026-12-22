@@ -32,7 +32,7 @@
     "file": "OPENSEARCH_SIEM_GUIDE_KO.md",
     "group": "siem",
     "title": "OpenSearch SIEM 사용 가이드",
-    "summary": "연결 등록부터 대시보드, 탐지 결과, 조사, 방어 검증까지 화면 그림으로 설명"
+    "summary": "연결 등록부터 대시보드, 탐지 결과와 알림, 조사, 방어 검증까지 화면 그림으로 설명"
   },
   {
     "id": "opensearch-practice",

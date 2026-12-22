@@ -184,6 +184,10 @@ export interface SiemRule {
   name: string;
   level: string;
   count: number;
+  last: string; // when it last matched in the range
+  artex?: number; // of count, ARTEX's own diagnosis requests
+  unverified?: number; // of count, requests with a verification ID ARTEX did not issue
+  sources?: SiemTerm[]; // the source IPs it matched most, at most three
 }
 
 export interface SiemFinding {
@@ -241,6 +245,7 @@ export interface SiemTraceFilter {
   path?: string;
   status?: SiemTraceStatus;
   origin?: SiemTraceOrigin;
+  rule?: string; // a detection rule's name: the requests its findings name
 }
 
 export interface SiemTraceRequest extends SiemTraceFilter {

@@ -134,3 +134,18 @@ func TestSIEMTraceExportFormat(t *testing.T) {
 		t.Fatalf("bad from = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// Every condition a trace link carries reaches the trace request, the rule
+// one included.
+func TestSIEMTraceRequestFilter(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/api/purple/sources/1/trace?range=24h&tz=540&index=logs-*"+
+		"&source_ip=10.0.0.7&user_agent=sqlmap%2F1.8&path=%2Frest&status=auth&origin=other"+
+		"&rule=ARTEX+practice+-+SQL+injection+attempt&from=2026-12-21T03:00:00Z&to=2026-12-21T03:30:00Z", nil)
+	got, ok := siemTraceRequest(httptest.NewRecorder(), r)
+	want := securitysource.TraceFilter{SourceIP: "10.0.0.7", UserAgent: "sqlmap/1.8", Path: "/rest", Status: "auth",
+		Origin: "other", Rule: "ARTEX practice - SQL injection attempt"}
+	if !ok || got.TraceFilter != want || got.Range != "24h" || got.Index != "logs-*" || got.OffsetMinutes != 540 ||
+		!got.From.Equal(time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC)) || !got.To.Equal(time.Date(2026, 12, 21, 3, 30, 0, 0, time.UTC)) {
+		t.Fatalf("request = %+v, ok %v", got, ok)
+	}
+}

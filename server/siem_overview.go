@@ -129,7 +129,8 @@ func (s *Server) securitySourceOverview(w http.ResponseWriter, r *http.Request) 
 // from and to (RFC 3339) narrow the range; source_ip, user_agent and path are
 // exact values; status is 4xx, 5xx or auth (401 and 403); origin is artex
 // (ARTEX's own verification requests), unverified (a verification ID ARTEX
-// did not issue) or other (all but ARTEX's own). All are optional.
+// did not issue) or other (all but ARTEX's own); rule is a detection rule's
+// name, keeping the requests its findings name. All are optional.
 func (s *Server) securitySourceTrace(w http.ResponseWriter, r *http.Request) {
 	req, ok := siemTraceRequest(w, r)
 	if !ok {
@@ -177,7 +178,7 @@ func siemTraceRequest(w http.ResponseWriter, r *http.Request) (securitysource.Tr
 	query := r.URL.Query()
 	req := securitysource.TraceRequest{Range: query.Get("range"), Index: query.Get("index"), OffsetMinutes: offset,
 		TraceFilter: securitysource.TraceFilter{SourceIP: query.Get("source_ip"), UserAgent: query.Get("user_agent"),
-			Path: query.Get("path"), Status: query.Get("status"), Origin: query.Get("origin")}}
+			Path: query.Get("path"), Status: query.Get("status"), Origin: query.Get("origin"), Rule: query.Get("rule")}}
 	for _, p := range []struct {
 		name string
 		dst  *time.Time

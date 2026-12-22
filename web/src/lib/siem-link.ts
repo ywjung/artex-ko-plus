@@ -11,7 +11,7 @@ export interface SiemLink {
   trace?: SiemTraceRequest; // present when a trace is open, even with no condition
 }
 
-const VALUE_KEYS = ["source_ip", "user_agent", "path"] as const;
+const VALUE_KEYS = ["source_ip", "user_agent", "path", "rule"] as const;
 const VALUE_MAX = 1024; // the server's limit on one exact value
 // Records keyed by the API's types: the compiler checks they name every value.
 const RANGE_MS: Record<SiemRange, number> = {

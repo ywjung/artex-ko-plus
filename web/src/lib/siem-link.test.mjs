@@ -13,6 +13,7 @@ test("a shared trace survives the round trip", () => {
       path: "/rest/user/login?x=1&y=2",
       status: "auth",
       origin: "unverified",
+      rule: "ARTEX practice - SQL injection attempt",
       from: "2026-12-21T03:30:00.000Z",
       to: "2026-12-21T04:00:00.000Z",
     },

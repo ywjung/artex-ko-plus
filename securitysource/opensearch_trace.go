@@ -71,6 +71,9 @@ type TraceFilter struct {
 	// artex: ARTEX's own requests; unverified: those with a verification ID
 	// ARTEX did not issue; other: all but ARTEX's own.
 	Origin string `json:"origin,omitempty"`
+	// Rule keeps the requests a Security Analytics detection rule matched,
+	// by its name as the overview lists it: the documents its findings name.
+	Rule string `json:"rule,omitempty"`
 }
 
 // Trace is what a drill-down found.
@@ -228,7 +231,7 @@ func planTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest
 	if req.OffsetMinutes < -overviewMaxOffset || req.OffsetMinutes > overviewMaxOffset {
 		return nil, fmt.Errorf("%w: 시간대 오프셋을 확인해 주세요", ErrInvalid)
 	}
-	for _, v := range []struct{ name, value string }{{"출발지 IP", req.SourceIP}, {"User-Agent", req.UserAgent}, {"경로", req.Path}} {
+	for _, v := range []struct{ name, value string }{{"출발지 IP", req.SourceIP}, {"User-Agent", req.UserAgent}, {"경로", req.Path}, {"탐지 규칙", req.Rule}} {
 		if err := traceValue(v.name, v.value); err != nil {
 			return nil, err
 		}
@@ -301,6 +304,14 @@ func planTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest
 	if err != nil {
 		return nil, err
 	}
+	var ruleClause any
+	if req.Rule != "" {
+		docs, err := traceRuleDocs(ctx, c, auth, req, start, end, groups, &out.Warnings)
+		if err != nil {
+			return nil, err
+		}
+		ruleClause = docs.clause()
+	}
 	for _, p := range passes {
 		f, numericStatus := p.fields, p.numericStatus
 		clauses, missing := traceClauses(req.TraceFilter, f, numericStatus, artexMarks{run: f.Run, timestamp: c.TimestampField, runs: runs})
@@ -316,10 +327,96 @@ func planTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest
 					URL: discoverURL(c, pattern, f, start, end, discoverQuery(c, f, numericStatus, g.filterDatasets(), req.TraceFilter))})
 			}
 		}
+		clauses = append(clauses, p.scope(c)...)
+		if ruleClause != nil {
+			clauses = append(clauses, ruleClause)
+		}
 		plan.searches = append(plan.searches, &traceSearch{pass: p, fields: f, numericStatus: numericStatus,
-			clauses: append(clauses, p.scope(c)...), marks: newArtexMarks(marking, c, f, runs)})
+			clauses: clauses, marks: newArtexMarks(marking, c, f, runs)})
 	}
 	return plan, nil
+}
+
+// traceDocs are documents by index: the ones a detection rule matched.
+type traceDocs map[string][]string
+
+// clause keeps exactly these documents; with none it keeps nothing. An _id
+// is only unique within its index, so each index names its own.
+func (d traceDocs) clause() any {
+	if len(d) == 0 {
+		return map[string]any{"ids": map[string]any{"values": []string{}}}
+	}
+	indexes := make([]string, 0, len(d))
+	for index := range d {
+		indexes = append(indexes, index)
+	}
+	slices.Sort(indexes)
+	should := make([]any, 0, len(indexes))
+	for _, index := range indexes {
+		should = append(should, map[string]any{"bool": map[string]any{"filter": []any{
+			map[string]any{"term": map[string]any{"_index": index}},
+			map[string]any{"ids": map[string]any{"values": d[index]}},
+		}}})
+	}
+	return map[string]any{"bool": map[string]any{"should": should, "minimum_should_match": 1}}
+}
+
+// traceRuleDocs reads the findings of the connection's detection streams in
+// the window, as the overview counts them, and keeps the documents the named
+// rule matched there. Documents outside the audit indexes the trace searches
+// cannot be listed; a warning says how many.
+func traceRuleDocs(ctx context.Context, c Config, auth Credentials, req TraceRequest, start, end time.Time,
+	audit []*overviewGroup, warnings *[]string) (traceDocs, error) {
+	var plans []openSearchFindingsPlan
+	for _, s := range EffectiveStreams(c) {
+		if s.Findings != "" && (req.Index == "" || s.Index == req.Index) {
+			plans = appendFindingsPlan(plans, s, start, end)
+		}
+	}
+	if len(plans) == 0 {
+		return nil, fmt.Errorf("%w: 이 연결에는 탐지 로그 유형을 지정한 경보 스트림이 없어 탐지 규칙으로 추적할 수 없습니다", ErrInvalid)
+	}
+	docs := traceDocs{}
+	seen := map[string]bool{}
+	read := map[string][]openSearchFinding{}
+	budget := overviewFindingsBudget
+	truncated, outside := false, 0
+	for _, plan := range plans {
+		findings, ok := read[plan.LogType]
+		if !ok {
+			raw, got, cut, err := openSearchFindings(ctx, c, auth, plan.LogType, time.UnixMilli(plan.StartTime), time.UnixMilli(plan.EndTime), maxOpenSearchFindings, budget)
+			if err != nil {
+				return nil, err
+			}
+			budget -= len(raw)
+			truncated = truncated || cut
+			findings = got
+			read[plan.LogType] = got
+		}
+		alerts, _ := openSearchFindingAlerts(c, plan, "", "", findings, true)
+		for _, alert := range alerts {
+			if name, _ := alert.doc["rule_name"].(string); name != req.Rule || alert.at.Before(start) || !alert.at.Before(end) {
+				continue
+			}
+			key := alert.index + "\x00" + alert.docID
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if !slices.ContainsFunc(audit, func(g *overviewGroup) bool { return openSearchIndexMatch(g.index, alert.index) }) {
+				outside++
+				continue
+			}
+			docs[alert.index] = append(docs[alert.index], alert.docID)
+		}
+	}
+	if truncated {
+		*warnings = append(*warnings, fmt.Sprintf("탐지 결과가 많아 앞의 %d건까지만 읽어 이 규칙의 요청을 찾았습니다", maxOpenSearchFindings))
+	}
+	if outside > 0 {
+		*warnings = append(*warnings, fmt.Sprintf("이 규칙에 걸린 문서 %d건은 감사 로그 인덱스 밖에 있어 목록에 없습니다", outside))
+	}
+	return docs, nil
 }
 
 // filter keeps the search's requests logged in [from, to).

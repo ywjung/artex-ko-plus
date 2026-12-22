@@ -5425,6 +5425,7 @@
       "source_ip": "来源 {value}",
       "user_agent": "User-Agent {value}",
       "path": "路径 {value}",
+      "rule": "检测规则 {value}",
       "statusLabel": "响应类型",
       "status": {
         "all": "所有响应",
@@ -5472,7 +5473,7 @@
         "open": "在 Discover 中打开",
         "openIndex": "Discover · {index}",
         "title": "在 OpenSearch Dashboards Discover 中以相同时段和条件打开",
-        "noOrigin": "请求来源条件不会带到 Discover，仅应用时段和其他条件",
+        "noOrigin": "请求来源和检测规则条件不会带到 Discover，仅应用时段和其他条件",
         "setup": "如需在 Discover 中打开，请在日志连接中填写 Dashboards 地址。"
       },
       "more": "加载更多",
@@ -5508,7 +5509,11 @@
       "tactics": "MITRE ATT&CK 战术",
       "sources": "被检测的来源",
       "none": "该时间段没有检测结果",
-      "missing": "有 {n} 条检测结果的原始文档已不存在，未计入。可能是检测后文档被删除或超过了保留期限。"
+      "missing": "有 {n} 条检测结果的原始文档已不存在，未计入。可能是检测后文档被删除或超过了保留期限。",
+      "ruleHint": "点击可在详细追踪中查看命中此规则的请求",
+      "ruleLast": "最近 {time}",
+      "ruleArtex": "ARTEX 诊断 {n} 条",
+      "ruleUnverified": "未确认的验证 ID {n} 条"
     },
     "list": {
       "status": "状态码",

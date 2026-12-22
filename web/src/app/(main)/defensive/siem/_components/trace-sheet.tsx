@@ -53,7 +53,7 @@ export interface TraceQuery extends SiemTraceRequest {
   label?: string; // what was clicked, shown under the title
 }
 
-const VALUE_KEYS = ["source_ip", "user_agent", "path"] as const;
+const VALUE_KEYS = ["source_ip", "user_agent", "path", "rule"] as const;
 const HUNT_TERM_MAX = 200; // a hunt's question, in characters (see the hunting page)
 
 // The hunting form, filled from a trace: its connection, the top asset, its
@@ -332,7 +332,7 @@ export function TraceSheet({
                       href={link.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title={query?.origin ? t("trace.discover.noOrigin") : t("trace.discover.title")}
+                      title={query?.origin || query?.rule ? t("trace.discover.noOrigin") : t("trace.discover.title")}
                     >
                       <ExternalLinkIcon />
                       {data.discover.length > 1

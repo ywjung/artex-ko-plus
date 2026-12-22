@@ -134,6 +134,7 @@ type findingAlert struct {
 	at    time.Time
 	index string
 	id    string
+	docID string // the matched document's own _id in index
 }
 
 // openSearchFindingAlerts turns each matched document still present into one
@@ -232,7 +233,7 @@ func openSearchFindingAlerts(c Config, plan openSearchFindingsPlan, kindField, i
 					missing++
 					continue
 				}
-				alerts = append(alerts, findingAlert{line: line, doc: doc, at: at, index: matched.Index, id: id})
+				alerts = append(alerts, findingAlert{line: line, doc: doc, at: at, index: matched.Index, id: id, docID: matched.ID})
 			}
 		}
 	}

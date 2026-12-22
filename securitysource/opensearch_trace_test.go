@@ -98,6 +98,92 @@ func TestOpenSearchTrace(t *testing.T) {
 	}
 }
 
+// A rule trace keeps the requests the rule's findings name in the window:
+// each index with its own IDs; findings outside the window, of other rules
+// or on documents outside the audit indexes are left out (the last with a
+// warning).
+func TestOpenSearchTraceRule(t *testing.T) {
+	bar := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	var searched []string
+	findingsAsked := 0
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_plugins/_security_analytics/findings/_search":
+			findingsAsked++
+			if r.URL.Query().Get("detectorType") != "artex_web" {
+				t.Errorf("findings query = %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write(osFindings(
+				overviewFinding("f1", bar.Add(2*time.Minute), "SQL injection", []string{"high"},
+					overviewFindingDoc("logs-web-1", "a1", bar.Add(time.Minute), "10.0.0.7", "/s"),
+					overviewFindingDoc("logs-web-2", "a2", bar.Add(2*time.Minute), "10.0.0.7", "/s"),
+					// Before the window: the overview's bar does not count it.
+					overviewFindingDoc("logs-web-1", "a0", bar.Add(-time.Minute), "10.0.0.7", "/s"),
+					// Not an audit index: it cannot be listed.
+					overviewFindingDoc("waf-1", "w1", bar.Add(time.Minute), "10.0.0.7", "/s")),
+				overviewFinding("f2", bar.Add(3*time.Minute), "Scanner", []string{"low"},
+					overviewFindingDoc("logs-web-1", "a3", bar.Add(3*time.Minute), "10.0.0.8", "/")),
+				// The same document reported again: listed once.
+				overviewFinding("f3", bar.Add(4*time.Minute), "SQL injection", []string{"high"},
+					overviewFindingDoc("logs-web-1", "a1", bar.Add(time.Minute), "10.0.0.7", "/s")),
+			))
+		case "/logs-web-*/_field_caps":
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "status": "integer", "source_ip": "ip"}))
+		case "/logs-web-*/_search":
+			body := decodeSearchBody(t, r)
+			raw, _ := json.Marshal(body)
+			searched = append(searched, string(raw))
+			_, _ = w.Write(overviewSearch(2, map[string]any{}))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	c.Streams = []LogStream{{Index: "logs-web-*", Kind: "audit"}, {Index: "logs-web-*", Kind: "alert", Findings: "artex_web"},
+		{Index: "waf-*", Kind: "alert", Findings: "artex_web"}}
+	req := TraceRequest{Range: "24h", Now: overviewNow, From: bar, To: bar.Add(30 * time.Minute),
+		TraceFilter: TraceFilter{Rule: "SQL injection"}}
+	got, err := OpenSearchTrace(t.Context(), c, auth, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"bool":{"minimum_should_match":1,"should":[` +
+		`{"bool":{"filter":[{"term":{"_index":"logs-web-1"}},{"ids":{"values":["a1"]}}]}},` +
+		`{"bool":{"filter":[{"term":{"_index":"logs-web-2"}},{"ids":{"values":["a2"]}}]}}]}}`
+	if len(searched) != 1 || !strings.Contains(searched[0], want) {
+		t.Fatalf("search = %v, want the clause %s", searched, want)
+	}
+	if findingsAsked != 1 || got.Filter.Rule != "SQL injection" {
+		t.Fatalf("findings read %d times, filter %+v", findingsAsked, got.Filter)
+	}
+	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "1건은 감사 로그 인덱스 밖") {
+		t.Fatalf("warnings = %v", got.Warnings)
+	}
+
+	// A rule with no findings in the window lists nothing.
+	searched = nil
+	req.Rule = "Path traversal"
+	if _, err := OpenSearchTrace(t.Context(), c, auth, req); err != nil {
+		t.Fatal(err)
+	}
+	if len(searched) != 1 || !strings.Contains(searched[0], `{"ids":{"values":[]}}`) {
+		t.Fatalf("search = %v, want no documents", searched)
+	}
+
+	// Without a detection stream a rule cannot be traced.
+	c.Streams = c.Streams[:1]
+	req.Rule = "SQL injection"
+	if _, err := OpenSearchTrace(t.Context(), c, auth, req); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+	// A rule name is an exact value like the others.
+	c.Streams = []LogStream{{Index: "logs-web-*", Kind: "audit"}, {Index: "logs-web-*", Kind: "alert", Findings: "artex_web"}}
+	req.Rule = "bad\nname"
+	if _, err := OpenSearchTrace(t.Context(), c, auth, req); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid for a control character", err)
+	}
+}
+
 func TestOpenSearchTraceMissingField(t *testing.T) {
 	// One index cannot apply the filter: it is left out, said so, and the
 	// rest is still searched.

@@ -733,14 +733,41 @@ export default function SiemOverviewPage() {
                   {detections.rules.length === 0 ? (
                     <p className="text-muted-foreground text-xs">{t("detection.none")}</p>
                   ) : (
-                    <ul className="space-y-2 text-xs">
+                    <ul className="space-y-1 text-xs">
                       {detections.rules.map((rule) => (
-                        <li key={`${rule.name}-${rule.level}`} className="flex items-center gap-2">
-                          <LevelBadge level={rule.level} />
-                          <span className="min-w-0 flex-1 truncate" title={rule.name}>
-                            {ruleName(rule.name)}
-                          </span>
-                          <span className="font-medium tabular-nums">{rule.count.toLocaleString()}</span>
+                        <li key={`${rule.name}-${rule.level}`}>
+                          <button
+                            type="button"
+                            title={`${rule.name}\n${t("detection.ruleHint")}`}
+                            onClick={() =>
+                              startTrace(`${t("detection.rules")} · ${ruleName(rule.name)}`, { rule: rule.name })
+                            }
+                            className="block w-full rounded-md px-2 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <span className="flex items-center gap-2">
+                              <LevelBadge level={rule.level} />
+                              <span className="min-w-0 flex-1 truncate">{ruleName(rule.name)}</span>
+                              <span className="font-medium tabular-nums">{rule.count.toLocaleString()}</span>
+                            </span>
+                            <span className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
+                              {rule.last ? (
+                                <span>{t("detection.ruleLast", { time: stampLabel(rule.last) })}</span>
+                              ) : null}
+                              {rule.sources?.length ? (
+                                <span className="font-mono">
+                                  {rule.sources.map((s) => `${s.key} (${s.count.toLocaleString()})`).join(", ")}
+                                </span>
+                              ) : null}
+                              {rule.artex ? (
+                                <span>{t("detection.ruleArtex", { n: rule.artex.toLocaleString() })}</span>
+                              ) : null}
+                              {rule.unverified ? (
+                                <span className="text-amber-700 dark:text-amber-300">
+                                  {t("detection.ruleUnverified", { n: rule.unverified.toLocaleString() })}
+                                </span>
+                              ) : null}
+                            </span>
+                          </button>
                         </li>
                       ))}
                     </ul>

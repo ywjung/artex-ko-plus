@@ -112,7 +112,17 @@ const overview: SiemOverview = {
     truncated: false,
     missing: 1,
     timeline: buckets(START, 30 * MIN, 48, (i) => (i === 40 ? 3 : 0)),
-    rules: [{ name: "Scanner user agent", level: "medium", count: 3 }],
+    rules: [
+      {
+        name: "Scanner user agent",
+        level: "medium",
+        count: 3,
+        last: iso(SPIKE + 5 * MIN),
+        artex: 1,
+        unverified: 1,
+        sources: [{ key: "10.0.0.7", count: 3 }],
+      },
+    ],
     levels: [{ key: "medium", count: 3 }],
     tactics: [],
     techniques: [],
@@ -140,7 +150,7 @@ function trace(call: ApiCall, events: SiemEvent[], next?: string): SiemTrace {
     start: from,
     end: to,
     interval: "1m",
-    filter: { source_ip: call.query.get("source_ip") ?? undefined },
+    filter: { source_ip: call.query.get("source_ip") ?? undefined, rule: call.query.get("rule") ?? undefined },
     fields,
     streams: ["web-audit"],
     total: TRACE_TOTAL,
@@ -259,6 +269,30 @@ test.describe("SIEM 개요", () => {
     const { api } = await open(page);
     await expect(page.getByText("원본 문서가 없는 탐지 결과 1건은 세지 않았습니다.", { exact: false })).toBeVisible();
     await expect(page.locator("[data-slot=alert]")).toHaveCount(0);
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("탐지 규칙마다 마지막 시각·출발지·출처를 보이고, 누르면 그 규칙의 요청을 추적한다", async ({ page }) => {
+    const { api } = await open(page);
+    const card = page
+      .locator("[data-slot=card]")
+      .filter({ has: page.locator("[data-slot=card-title]", { hasText: /^탐지 규칙별$/ }) });
+    const rule = card.getByRole("button", { name: /Scanner user agent/ });
+    await expect(rule).toContainText("10.0.0.7 (3)");
+    await expect(rule).toContainText("ARTEX 진단 1건");
+    await expect(rule).toContainText("확인 안 된 검증 ID 1건");
+    await expect(rule).toContainText("마지막");
+    await rule.click();
+
+    const sheet = page.locator("[data-slot=sheet-content]");
+    await expect(sheet).toContainText("탐지 규칙 Scanner user agent");
+    const call = api.calls.find((c) => c.path === "/purple/sources/1/trace");
+    expect(call?.query.get("rule")).toBe("Scanner user agent");
+    expect(call?.query.get("source_ip")).toBeNull();
+    // The rule is a condition like the others: removing it widens the trace.
+    await sheet.getByRole("button", { name: "조건 빼기" }).click();
+    await expect.poll(() => api.calls.filter((c) => c.path === "/purple/sources/1/trace").length).toBe(2);
+    expect(api.calls.filter((c) => c.path === "/purple/sources/1/trace")[1].query.get("rule")).toBeNull();
     expect(api.unexpected).toEqual([]);
   });
 

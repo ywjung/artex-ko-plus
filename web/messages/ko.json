@@ -5425,6 +5425,7 @@
       "source_ip": "출발지 {value}",
       "user_agent": "User-Agent {value}",
       "path": "경로 {value}",
+      "rule": "탐지 규칙 {value}",
       "statusLabel": "응답 종류",
       "status": {
         "all": "모든 응답",
@@ -5472,7 +5473,7 @@
         "open": "Discover에서 열기",
         "openIndex": "Discover · {index}",
         "title": "OpenSearch Dashboards Discover에서 같은 구간과 조건으로 엽니다",
-        "noOrigin": "요청 출처 조건은 Discover로 넘기지 않습니다. 구간과 나머지 조건만 적용됩니다",
+        "noOrigin": "요청 출처와 탐지 규칙 조건은 Discover로 넘기지 않습니다. 구간과 나머지 조건만 적용됩니다",
         "setup": "Discover에서 열려면 로그 연결에 Dashboards 주소를 입력합니다."
       },
       "more": "더 보기",
@@ -5508,7 +5509,11 @@
       "tactics": "MITRE ATT&CK 전술",
       "sources": "탐지된 출발지",
       "none": "이 기간에 탐지 결과가 없습니다",
-      "missing": "원본 문서가 없는 탐지 결과 {n}건은 세지 않았습니다. 탐지 뒤 문서가 지워졌거나 보존 기간이 지난 경우입니다."
+      "missing": "원본 문서가 없는 탐지 결과 {n}건은 세지 않았습니다. 탐지 뒤 문서가 지워졌거나 보존 기간이 지난 경우입니다.",
+      "ruleHint": "누르면 이 규칙에 걸린 요청을 상세 추적으로 봅니다",
+      "ruleLast": "마지막 {time}",
+      "ruleArtex": "ARTEX 진단 {n}건",
+      "ruleUnverified": "확인 안 된 검증 ID {n}건"
     },
     "list": {
       "status": "상태 코드",

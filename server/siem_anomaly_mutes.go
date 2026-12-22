@@ -16,10 +16,17 @@ import (
 // SIEM anomaly mute rules: an analyst marks a recurring anomaly (a known
 // scanner, a test account) as expected, by its kind and subject, for a while.
 // Muted anomalies are not notified, and the SIEM screen sets them apart.
-// Spikes are not muted: each is its own time, and is notified once.
+// Spikes are not muted: each is its own time, and is notified once. A
+// detection rule is muted the same way, by its name under siemMuteDetection:
+// it is still counted, only not notified.
 
-// siemMuteKinds are the anomaly kinds with a subject to mute.
-var siemMuteKinds = []string{securitysource.AnomalyAuthFailures, securitysource.AnomalyPathScan, securitysource.AnomalyAttackTool}
+// siemMuteDetection is the mute kind of a detection rule, the rule's name
+// its subject.
+const siemMuteDetection = "detection"
+
+// siemMuteKinds are the anomaly kinds with a subject to mute, and detection
+// rules.
+var siemMuteKinds = []string{securitysource.AnomalyAuthFailures, securitysource.AnomalyPathScan, securitysource.AnomalyAttackTool, siemMuteDetection}
 
 // siemMuteDays are the lengths a rule may last.
 var siemMuteDays = []int{1, 7, 30, 90}
@@ -139,9 +146,9 @@ func (s *Server) unmuteSIEMAnomaly(w http.ResponseWriter, r *http.Request) {
 func siemMuteValues(kind, subject string, days int, reason string) (string, string) {
 	switch {
 	case !slices.Contains(siemMuteKinds, kind):
-		return "", "무시할 수 있는 이상 징후는 인증 실패 반복·경로 탐색·공격 도구 User-Agent입니다"
+		return "", "무시할 수 있는 것은 인증 실패 반복·경로 탐색·공격 도구 User-Agent 이상 징후와 탐지 규칙입니다"
 	case subject == "" || len(subject) > siemMuteSubjectMax || !utf8.ValidString(subject) || strings.IndexFunc(subject, unicode.IsControl) >= 0:
-		return "", "무시할 대상(출발지 IP 또는 User-Agent)을 확인해 주세요"
+		return "", "무시할 대상(출발지 IP, User-Agent 또는 탐지 규칙 이름)을 확인해 주세요"
 	case !slices.Contains(siemMuteDays, days):
 		return "", "무시할 기간은 1·7·30·90일 중에서 골라 주세요"
 	}
@@ -150,6 +157,13 @@ func siemMuteValues(kind, subject string, days int, reason string) (string, stri
 		return "", "이유는 줄바꿈 없이 200자 이내로 적어 주세요"
 	}
 	return reason, ""
+}
+
+// siemRuleMuted reports whether a rule silences the detection rule's notices.
+func siemRuleMuted(mutes []*db.SIEMAnomalyMute, name string) bool {
+	return slices.ContainsFunc(mutes, func(m *db.SIEMAnomalyMute) bool {
+		return m.Kind == siemMuteDetection && m.Subject == name && m.Until.After(time.Now())
+	})
 }
 
 // siemMuted reports whether a rule silences the anomaly.

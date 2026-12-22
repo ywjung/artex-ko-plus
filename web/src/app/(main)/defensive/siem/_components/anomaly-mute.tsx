@@ -19,16 +19,18 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
-  anomalyMute,
   SIEM_MUTE_DAYS,
   SIEM_MUTE_KINDS,
   type SiemAnomaly,
   type SiemAnomalyMute,
   type SiemAnomalyMuteRequest,
+  type SiemMuteKind,
 } from "@/lib/siem-api";
 
 // Muting an anomaly: it is not notified until the rule ends, and the panel
-// lists it under the rules instead (see server/siem_anomaly_mutes.go).
+// lists it under the rules instead. A detection rule is muted the same way,
+// by its name: still counted, only not notified (see
+// server/siem_anomaly_mutes.go).
 
 const REASON_MAX = 200;
 
@@ -41,10 +43,16 @@ export function canMute(a: SiemAnomaly) {
 }
 
 export function MuteButton({
-  anomaly,
+  kind,
+  subject,
+  title,
+  description,
   onMute,
 }: {
-  anomaly: SiemAnomaly;
+  kind: SiemMuteKind;
+  subject: string;
+  title: string; // the form's heading
+  description: string; // what is muted, and what muting it does
   onMute: (request: SiemAnomalyMuteRequest) => Promise<void>;
 }) {
   const t = useTranslations("siem.anomaly");
@@ -56,7 +64,7 @@ export function MuteButton({
   const save = (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
-    onMute({ kind: anomaly.kind, subject: anomaly.subject ?? "", days, reason })
+    onMute({ kind, subject, days, reason })
       .then(() => {
         setOpen(false);
         setReason("");
@@ -75,10 +83,8 @@ export function MuteButton({
       <PopoverContent align="end" className="w-80">
         <form className="flex flex-col gap-2.5" onSubmit={save}>
           <PopoverHeader>
-            <PopoverTitle className="text-sm">{t("mute.title")}</PopoverTitle>
-            <PopoverDescription className="break-words text-xs">
-              {t("mute.description", { kind: t(`kind.${anomaly.kind}`), subject: anomaly.subject ?? "" })}
-            </PopoverDescription>
+            <PopoverTitle className="text-sm">{title}</PopoverTitle>
+            <PopoverDescription className="break-words text-xs">{description}</PopoverDescription>
           </PopoverHeader>
           <div className="flex flex-col gap-1 text-xs">
             <label htmlFor={`${id}-days`}>{t("mute.days")}</label>
@@ -120,48 +126,49 @@ export function MuteButton({
   );
 }
 
-// The rules in force, each with the anomaly it silences in this view.
+// The rules in force, each with what it silences in this view.
 export function MuteRules({
   mutes,
-  anomalies,
-  detail,
+  label,
+  hit,
+  matched,
+  hint,
+  noMatch,
   onUnmute,
 }: {
   mutes: SiemAnomalyMute[];
-  anomalies: SiemAnomaly[];
-  detail: (a: SiemAnomaly) => string;
+  label: (m: SiemAnomalyMute) => string; // what a rule silences
+  hit: (m: SiemAnomalyMute) => string | undefined; // what it silences in this view, if anything
+  matched: string; // how much of this view the rules silence
+  hint: string;
+  noMatch: string;
   onUnmute: (mute: SiemAnomalyMute) => Promise<void>;
 }) {
   const t = useTranslations("siem.anomaly");
   const [busy, setBusy] = React.useState<number | null>(null);
   if (mutes.length === 0) return null;
-  const matched = anomalies.filter((a) => anomalyMute(mutes, a)).length;
   return (
     <Collapsible className="rounded-md border border-dashed px-2.5 py-1.5 text-xs">
       <CollapsibleTrigger className="group flex w-full items-center gap-1 text-left text-muted-foreground hover:text-foreground">
         <ChevronRightIcon className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         <BellOffIcon className="size-3.5" />
         {t("mute.rules", { n: mutes.length })}
-        <span className="ml-1">· {t("mute.matched", { n: matched })}</span>
+        <span className="ml-1">· {matched}</span>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <p className="mt-1.5 text-muted-foreground">{t("mute.rulesHint")}</p>
+        <p className="mt-1.5 text-muted-foreground">{hint}</p>
         <ul className="mt-1.5 divide-y">
           {mutes.map((m) => {
-            const hit = anomalies.find((a) => anomalyMute([m], a));
+            const silenced = hit(m);
             return (
               <li key={m.id} className="flex items-start gap-2 py-1.5">
                 <div className="min-w-0 flex-1">
-                  <div className="break-words font-medium">
-                    {t(`kind.${m.kind}`)} · {m.subject}
-                  </div>
+                  <div className="break-words font-medium">{label(m)}</div>
                   <div className="text-muted-foreground">
                     {t("mute.until", { until: untilLabel(m.until) })}
                     {m.reason ? ` · ${m.reason}` : null}
                   </div>
-                  <div className="break-words text-muted-foreground opacity-80">
-                    {hit ? detail(hit) : t("mute.noMatch")}
-                  </div>
+                  <div className="break-words text-muted-foreground opacity-80">{silenced ?? noMatch}</div>
                 </div>
                 <Button
                   variant="ghost"

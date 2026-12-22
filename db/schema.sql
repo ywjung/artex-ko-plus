@@ -1499,6 +1499,8 @@ CREATE TABLE IF NOT EXISTS siem_anomaly_notices (
     notified_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (source_id, key)
 );
+-- 마지막으로 알릴 때의 건수. 탐지 규칙은 쿨다운 안이라도 이 수의 몇 배로 늘면 한 번 더 알린다(0은 모름).
+ALTER TABLE siem_anomaly_notices ADD COLUMN IF NOT EXISTS notified_count BIGINT NOT NULL DEFAULT 0;
 
 -- SIEM 이상 징후 무시 규칙. 연결마다 종류와 대상(출발지 IP 또는 User-Agent)이 같은 이상 징후를 until 까지
 -- 알리지 않고, 화면에서는 따로 모아 보여 준다. 알고 있는 스캐너처럼 되풀이되는 신호를 위한 것이다.

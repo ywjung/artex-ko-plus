@@ -51,6 +51,10 @@ const (
 	// siemDetectionKeyPrefix keeps detection notices apart from anomalies,
 	// whose keys start with their kind.
 	siemDetectionKeyPrefix = "detection:"
+	// siemDetectionSurge is how many times the count last notified a rule
+	// must reach to be notified again within its cooldown: a rule that went
+	// from a few matches to an attack in progress.
+	siemDetectionSurge = 10
 )
 
 // siemAnomalyLabels are the anomaly kinds' names, as the SIEM screen gives them.
@@ -179,7 +183,8 @@ func (w *siemAnomalyWatch) queueAnomalies(ctx context.Context, source *db.Securi
 			continue // an analyst marked it as expected
 		}
 		key, snap := siemAnomalyNotice(source.ID, source.Name, a, interval)
-		ok, err := w.pg.RecordSIEMAnomaly(ctx, source.ID, key, siemAnomalyCooldown, snap)
+		ok, err := w.pg.RecordSIEMAnomaly(ctx, db.SIEMNotice{SourceID: source.ID, Key: key, Cooldown: siemAnomalyCooldown,
+			Count: a.Count, Snapshot: snap})
 		if err != nil {
 			log.Printf("[siem-watch] 연결 %d 이상 징후 알림 기록 실패: %v", source.ID, err)
 			continue
@@ -192,16 +197,23 @@ func (w *siemAnomalyWatch) queueAnomalies(ctx context.Context, source *db.Securi
 }
 
 // queueDetections queues, for each detection rule that matched on a
-// connection, one notice a cooldown, and reports how many. A rule whose every
-// match ARTEX's own diagnosis sent is left out, as such anomalies are.
+// connection, one notice a cooldown, and one more once it matches ten times as
+// often, and reports how many. A rule whose every match ARTEX's own diagnosis
+// sent is left out, as such anomalies are, and so is one an analyst muted.
 func (w *siemAnomalyWatch) queueDetections(ctx context.Context, source *db.SecuritySource, rules []securitysource.OverviewRule) int {
+	mutes, err := w.pg.ListSIEMAnomalyMutes(ctx, source.ID)
+	if err != nil {
+		log.Printf("[siem-watch] 연결 %d 무시 규칙 읽기 실패: %v", source.ID, err)
+		return 0 // left to the next round rather than notifying what an analyst muted
+	}
 	n := 0
 	for _, rule := range rules {
-		if rule.Count == 0 || rule.ARTEXOnly() {
+		if rule.Count == 0 || rule.ARTEXOnly() || siemRuleMuted(mutes, rule.Name) {
 			continue
 		}
 		key, snap := siemDetectionNotice(source.ID, source.Name, rule)
-		ok, err := w.pg.RecordSIEMAnomaly(ctx, source.ID, key, siemDetectionCooldown, snap)
+		ok, err := w.pg.RecordSIEMAnomaly(ctx, db.SIEMNotice{SourceID: source.ID, Key: key, Cooldown: siemDetectionCooldown,
+			Count: rule.Count, Surge: siemDetectionSurge, Snapshot: snap, Surged: siemDetectionSurged})
 		if err != nil {
 			log.Printf("[siem-watch] 연결 %d 탐지 알림 기록 실패: %v", source.ID, err)
 			continue
@@ -283,6 +295,15 @@ func siemDetectionNotice(sourceID int64, sourceName string, rule securitysource.
 		Summary:   sourceName + ": " + detail,
 		Link:      siemWatchLink(sourceID, siemRuleTrace(rule.Name)),
 	}
+}
+
+// siemDetectionSurged marks a detection notice sent again within its
+// cooldown because the rule now matches at least siemDetectionSurge times as
+// often as when it was last notified.
+func siemDetectionSurged(snap notify.Snapshot, last int64) notify.Snapshot {
+	snap.Name = strings.Replace(snap.Name, "탐지 규칙 · ", "탐지 규칙 급증 · ", 1)
+	snap.Summary += fmt.Sprintf(" · 마지막 알림 때 %s건에서 %d배 넘게 늘어 다시 알립니다", siemCount(int(last)), siemDetectionSurge)
+	return snap
 }
 
 // siemWatchLink is the SIEM screen a notice links to: its connection over

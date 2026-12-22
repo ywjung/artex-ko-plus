@@ -249,6 +249,11 @@ func TestSIEMDetectionWatchQueuesRulesOnce(t *testing.T) {
 		{Name: "FTP directory access", Level: "low", Count: 5, Last: last},
 		// Every match came from ARTEX's own diagnosis: no notice.
 		{Name: "Scanner user agent", Level: "medium", Count: 4, Artex: 4},
+		// An analyst muted it: no notice.
+		{Name: "Path traversal attempt", Level: "high", Count: 2, Last: last},
+	}
+	if _, err := f.pg.MuteSIEMAnomaly(t.Context(), source.ID, siemMuteDetection, "Path traversal attempt", "", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
 	}
 	w := newSIEMAnomalyWatch(f.s)
 	w.overview = siemFixedOverview(source.ID, nil, []securitysource.OverviewAnomaly{
@@ -288,6 +293,25 @@ func TestSIEMDetectionWatchQueuesRulesOnce(t *testing.T) {
 	want := fmt.Sprintf("https://artex.example.com/defensive/siem/?range=24h&rule=SQL+injection+attempt&source=%d&trace=1", source.ID)
 	if card, _ := body["actionCard"].(map[string]any); card == nil || card["singleURL"] != want {
 		t.Fatalf("detection link = %v, want %s", body, want)
+	}
+
+	// Ten times the count last notified is news within the cooldown, once.
+	rules[0].Count = 30
+	if n := w.step(t.Context()); n != 1 {
+		t.Fatalf("a surge queued %d, want 1", n)
+	}
+	if n := w.step(t.Context()); n != 0 {
+		t.Fatalf("the surge queued again (%d)", n)
+	}
+	f.deliver(t, ch, "https://artex.example.com")
+	if hook.count() != 2 {
+		t.Fatalf("channel got %d messages, want 2", hook.count())
+	}
+	text = markdownText(t, hook.body(t, 1))
+	for _, want := range []string{"탐지 규칙 급증 · SQL injection attempt", "최근 24시간 동안 30건", "마지막 알림 때 3건에서 10배 넘게 늘어 다시 알립니다"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("surge message lacks %q:\n%s", want, text)
+		}
 	}
 }
 

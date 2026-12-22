@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 
 import { format } from "date-fns";
-import { RefreshCwIcon, ScanSearchIcon } from "lucide-react";
+import { BellOffIcon, RefreshCwIcon, ScanSearchIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
@@ -22,7 +22,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { type SecuritySource, securityApi, securitySourceType } from "@/lib/security-api";
 import {
   anomalyMute,
+  ruleMute,
   SIEM_ANOMALY_KINDS,
+  SIEM_MUTE_DETECTION,
   SIEM_RANGES,
   type SiemAnomaly,
   type SiemAnomalyKind,
@@ -219,7 +221,9 @@ function AnomalyCard({
   const t = useTranslations("siem");
   const kinds = (list: readonly SiemAnomalyKind[]) => list.map((kind) => t(`anomaly.kind.${kind}`)).join(" · ");
   const skipped = SIEM_ANOMALY_KINDS.filter((kind) => !logs.anomaly_checks.includes(kind));
-  const active = logs.anomalies.filter((a) => !anomalyMute(mutes, a));
+  // Detection rule mutes are listed with the rules.
+  const anomalyMutes = mutes.filter((m) => m.kind !== SIEM_MUTE_DETECTION);
+  const active = logs.anomalies.filter((a) => !anomalyMute(anomalyMutes, a));
   return (
     <Card className="gap-3">
       <CardHeader>
@@ -260,7 +264,18 @@ function AnomalyCard({
                   <div className="break-words text-muted-foreground">{anomalyDetail(t, a, interval)}</div>
                   <AnomalyOrigin anomaly={a} />
                 </div>
-                {canMute(a) ? <MuteButton anomaly={a} onMute={onMute} /> : null}
+                {canMute(a) ? (
+                  <MuteButton
+                    kind={a.kind}
+                    subject={a.subject ?? ""}
+                    title={t("anomaly.mute.title")}
+                    description={t("anomaly.mute.description", {
+                      kind: t(`anomaly.kind.${a.kind}`),
+                      subject: a.subject ?? "",
+                    })}
+                    onMute={onMute}
+                  />
+                ) : null}
                 <Button
                   variant="ghost"
                   size="sm"
@@ -276,9 +291,17 @@ function AnomalyCard({
           </ul>
         )}
         <MuteRules
-          mutes={mutes}
-          anomalies={logs.anomalies}
-          detail={(a) => anomalyDetail(t, a, interval)}
+          mutes={anomalyMutes}
+          label={(m) => `${t(`anomaly.kind.${m.kind as SiemAnomalyKind}`)} · ${m.subject}`}
+          hit={(m) => {
+            const a = logs.anomalies.find((x) => anomalyMute([m], x));
+            return a ? anomalyDetail(t, a, interval) : undefined;
+          }}
+          matched={t("anomaly.mute.matched", {
+            n: logs.anomalies.filter((a) => anomalyMute(anomalyMutes, a)).length,
+          })}
+          hint={t("anomaly.mute.rulesHint")}
+          noMatch={t("anomaly.mute.noMatch")}
           onUnmute={onUnmute}
         />
         {mutesError ? (
@@ -734,44 +757,76 @@ export default function SiemOverviewPage() {
                     <p className="text-muted-foreground text-xs">{t("detection.none")}</p>
                   ) : (
                     <ul className="space-y-1 text-xs">
-                      {detections.rules.map((rule) => (
-                        <li key={`${rule.name}-${rule.level}`}>
-                          <button
-                            type="button"
-                            title={`${rule.name}\n${t("detection.ruleHint")}`}
-                            onClick={() =>
-                              startTrace(`${t("detection.rules")} · ${ruleName(rule.name)}`, { rule: rule.name })
-                            }
-                            className="block w-full rounded-md px-2 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            <span className="flex items-center gap-2">
-                              <LevelBadge level={rule.level} />
-                              <span className="min-w-0 flex-1 truncate">{ruleName(rule.name)}</span>
-                              <span className="font-medium tabular-nums">{rule.count.toLocaleString()}</span>
-                            </span>
-                            <span className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
-                              {rule.last ? (
-                                <span>{t("detection.ruleLast", { time: stampLabel(rule.last) })}</span>
-                              ) : null}
-                              {rule.sources?.length ? (
-                                <span className="font-mono">
-                                  {rule.sources.map((s) => `${s.key} (${s.count.toLocaleString()})`).join(", ")}
-                                </span>
-                              ) : null}
-                              {rule.artex ? (
-                                <span>{t("detection.ruleArtex", { n: rule.artex.toLocaleString() })}</span>
-                              ) : null}
-                              {rule.unverified ? (
-                                <span className="text-amber-700 dark:text-amber-300">
-                                  {t("detection.ruleUnverified", { n: rule.unverified.toLocaleString() })}
-                                </span>
-                              ) : null}
-                            </span>
-                          </button>
-                        </li>
-                      ))}
+                      {detections.rules.map((rule) => {
+                        const muted = ruleMute(mutes, rule.name);
+                        return (
+                          <li key={`${rule.name}-${rule.level}`} className="flex items-start gap-1">
+                            <button
+                              type="button"
+                              title={`${rule.name}\n${t("detection.ruleHint")}`}
+                              onClick={() =>
+                                startTrace(`${t("detection.rules")} · ${ruleName(rule.name)}`, { rule: rule.name })
+                              }
+                              className="block min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <span className="flex items-center gap-2">
+                                <LevelBadge level={rule.level} />
+                                <span className="min-w-0 flex-1 truncate">{ruleName(rule.name)}</span>
+                                <span className="font-medium tabular-nums">{rule.count.toLocaleString()}</span>
+                              </span>
+                              <span className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
+                                {rule.last ? (
+                                  <span>{t("detection.ruleLast", { time: stampLabel(rule.last) })}</span>
+                                ) : null}
+                                {rule.sources?.length ? (
+                                  <span className="font-mono">
+                                    {rule.sources.map((s) => `${s.key} (${s.count.toLocaleString()})`).join(", ")}
+                                  </span>
+                                ) : null}
+                                {rule.artex ? (
+                                  <span>{t("detection.ruleArtex", { n: rule.artex.toLocaleString() })}</span>
+                                ) : null}
+                                {rule.unverified ? (
+                                  <span className="text-amber-700 dark:text-amber-300">
+                                    {t("detection.ruleUnverified", { n: rule.unverified.toLocaleString() })}
+                                  </span>
+                                ) : null}
+                                {muted ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    <BellOffIcon className="size-3" />
+                                    {t("detection.mute.muted", { until: untilLabel(muted.until) })}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </button>
+                            {muted ? null : (
+                              <MuteButton
+                                kind={SIEM_MUTE_DETECTION}
+                                subject={rule.name}
+                                title={t("detection.mute.title")}
+                                description={t("detection.mute.description", { rule: rule.name })}
+                                onMute={mute}
+                              />
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
+                  <MuteRules
+                    mutes={mutes.filter((m) => m.kind === SIEM_MUTE_DETECTION)}
+                    label={(m) => t("detection.mute.label", { rule: ruleName(m.subject) })}
+                    hit={(m) => {
+                      const rule = detections.rules.find((r) => r.name === m.subject);
+                      return rule ? t("detection.mute.hit", { n: rule.count.toLocaleString() }) : undefined;
+                    }}
+                    matched={t("detection.mute.matched", {
+                      n: detections.rules.filter((r) => ruleMute(mutes, r.name)).length,
+                    })}
+                    hint={t("detection.mute.rulesHint")}
+                    noMatch={t("detection.mute.noMatch")}
+                    onUnmute={unmute}
+                  />
                 </CardContent>
               </Card>
               <TopList

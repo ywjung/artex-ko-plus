@@ -17,6 +17,9 @@ func TestSIEMMuteValues(t *testing.T) {
 	if reason, msg := siemMuteValues(securitysource.AnomalyAttackTool, "sqlmap/1.8 (https://sqlmap.org)", 30, "  사내 점검  "); msg != "" || reason != "사내 점검" {
 		t.Fatalf("valid rule: %q %q", reason, msg)
 	}
+	if _, msg := siemMuteValues(siemMuteDetection, "ARTEX practice - SQL injection attempt", 7, ""); msg != "" {
+		t.Fatalf("a detection rule: %q", msg)
+	}
 	for name, in := range map[string]struct {
 		kind, subject string
 		days          int
@@ -55,6 +58,19 @@ func TestSIEMMuteValues(t *testing.T) {
 
 // TestSIEMAnomalyMutes saves, lists and deletes rules through the API, and
 // checks that the watch does not notify a muted anomaly.
+// A detection rule mute silences that rule by its exact name while in force.
+func TestSIEMRuleMuted(t *testing.T) {
+	at := time.Now()
+	mutes := []*db.SIEMAnomalyMute{{Kind: siemMuteDetection, Subject: "SQL injection", Until: at.Add(time.Hour)},
+		{Kind: siemMuteDetection, Subject: "Scanner", Until: at.Add(-time.Second)},
+		{Kind: securitysource.AnomalyAttackTool, Subject: "Path traversal", Until: at.Add(time.Hour)}}
+	for name, want := range map[string]bool{"SQL injection": true, "sql injection": false, "Scanner": false, "Path traversal": false} {
+		if got := siemRuleMuted(mutes, name); got != want {
+			t.Errorf("siemRuleMuted(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestSIEMAnomalyMutes(t *testing.T) {
 	f := newNotifyFixture(t)
 	hook := newFakeWebhook(t)

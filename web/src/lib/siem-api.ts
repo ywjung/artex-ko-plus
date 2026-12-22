@@ -150,11 +150,15 @@ export const SIEM_MUTE_KINDS = [
   "attack_tool",
 ] as const satisfies readonly SiemAnomalyKind[];
 export const SIEM_MUTE_DAYS = [1, 7, 30, 90] as const;
+// A detection rule is muted by its name under this kind: still counted, only
+// not notified.
+export const SIEM_MUTE_DETECTION = "detection";
+export type SiemMuteKind = SiemAnomalyKind | typeof SIEM_MUTE_DETECTION;
 
 export interface SiemAnomalyMute {
   id: number;
   source_id: number;
-  kind: SiemAnomalyKind;
+  kind: SiemMuteKind;
   subject: string;
   reason: string;
   created_at: string;
@@ -162,7 +166,7 @@ export interface SiemAnomalyMute {
 }
 
 export interface SiemAnomalyMuteRequest {
-  kind: SiemAnomalyKind;
+  kind: SiemMuteKind;
   subject: string;
   days: (typeof SIEM_MUTE_DAYS)[number];
   reason: string;
@@ -172,6 +176,11 @@ export interface SiemAnomalyMuteRequest {
 export function anomalyMute(mutes: readonly SiemAnomalyMute[], a: SiemAnomaly): SiemAnomalyMute | undefined {
   if (!a.subject) return undefined;
   return mutes.find((m) => m.kind === a.kind && m.subject === a.subject);
+}
+
+// The rule that silences a detection rule's notices, if any.
+export function ruleMute(mutes: readonly SiemAnomalyMute[], name: string): SiemAnomalyMute | undefined {
+  return mutes.find((m) => m.kind === SIEM_MUTE_DETECTION && m.subject === name);
 }
 
 export interface SiemAlerts {

@@ -230,6 +230,10 @@ async function open(page: Page, search = "?source=1&range=24h") {
 
 const anomalyCard = (page: Page) =>
   page.locator("[data-slot=card]").filter({ has: page.locator("[data-slot=card-title]", { hasText: /^이상 징후/ }) });
+const rulesCard = (page: Page) =>
+  page
+    .locator("[data-slot=card]")
+    .filter({ has: page.locator("[data-slot=card-title]", { hasText: /^탐지 규칙별$/ }) });
 
 test.describe("SIEM 개요", () => {
   test("이상 징후를 기간을 정해 무시하고, 해제하면 다시 보인다", async ({ page }) => {
@@ -274,9 +278,7 @@ test.describe("SIEM 개요", () => {
 
   test("탐지 규칙마다 마지막 시각·출발지·출처를 보이고, 누르면 그 규칙의 요청을 추적한다", async ({ page }) => {
     const { api } = await open(page);
-    const card = page
-      .locator("[data-slot=card]")
-      .filter({ has: page.locator("[data-slot=card-title]", { hasText: /^탐지 규칙별$/ }) });
+    const card = rulesCard(page);
     const rule = card.getByRole("button", { name: /Scanner user agent/ });
     await expect(rule).toContainText("10.0.0.7 (3)");
     await expect(rule).toContainText("ARTEX 진단 1건");
@@ -293,6 +295,39 @@ test.describe("SIEM 개요", () => {
     await sheet.getByRole("button", { name: "조건 빼기" }).click();
     await expect.poll(() => api.calls.filter((c) => c.path === "/purple/sources/1/trace").length).toBe(2);
     expect(api.calls.filter((c) => c.path === "/purple/sources/1/trace")[1].query.get("rule")).toBeNull();
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("탐지 규칙의 알림을 기간을 정해 끄고, 해제하면 다시 끌 수 있다", async ({ page }) => {
+    const { api } = await open(page);
+    const card = rulesCard(page);
+    const row = card.locator("ul").first().locator("li").filter({ hasText: "Scanner user agent" });
+    await row.getByRole("button", { name: "무시" }).click();
+    const popover = page.locator("[data-slot=popover-content]");
+    await expect(popover).toContainText("이 탐지 규칙의 알림 끄기");
+    await expect(popover).toContainText("탐지 결과는 그대로 세고");
+    await popover.getByLabel("기간").selectOption("7");
+    await popover.getByRole("button", { name: "무시", exact: true }).click();
+
+    await expect(page.getByText("2026-12-28 21:00까지 무시합니다")).toBeVisible();
+    const saved = api.calls.find((c) => c.method === "POST");
+    expect(saved?.body).toEqual({ kind: "detection", subject: "Scanner user agent", days: 7, reason: "" });
+    // Still counted and listed, only not notified.
+    await expect(row.getByRole("button", { name: /Scanner user agent/ })).toContainText(
+      "2026-12-28 21:00까지 알림 꺼 둠",
+    );
+    await expect(row.getByRole("button", { name: "무시" })).toHaveCount(0);
+    // The anomaly panel lists its own rules only.
+    await expect(anomalyCard(page).getByRole("button", { name: /무시 규칙/ })).toHaveCount(0);
+    await card.getByRole("button", { name: /무시 규칙 1개/ }).click();
+    await expect(card).toContainText("이 기간에 걸린 규칙 1개");
+    await expect(card).toContainText("탐지 규칙 · Scanner user agent");
+    await expect(card).toContainText("이 기간에 3건 걸림");
+    await card.getByRole("button", { name: "해제" }).click();
+
+    await expect(page.getByText("무시 규칙을 해제했습니다")).toBeVisible();
+    await expect(row.getByRole("button", { name: "무시" })).toHaveCount(1);
+    expect(api.calls.some((c) => c.method === "DELETE")).toBe(true);
     expect(api.unexpected).toEqual([]);
   });
 

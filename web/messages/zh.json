@@ -5513,7 +5513,17 @@
       "ruleHint": "点击可在详细追踪中查看命中此规则的请求",
       "ruleLast": "最近 {time}",
       "ruleArtex": "ARTEX 诊断 {n} 条",
-      "ruleUnverified": "未确认的验证 ID {n} 条"
+      "ruleUnverified": "未确认的验证 ID {n} 条",
+      "mute": {
+        "title": "关闭此检测规则的通知",
+        "description": "{rule}。在此期间不发送该规则的检测结果通知。检测结果仍照常计数，也仍显示在此面板中。",
+        "muted": "{until} 前不通知",
+        "label": "检测规则 · {rule}",
+        "hit": "此期间命中 {n} 条",
+        "matched": "此期间命中的规则 {n} 个",
+        "rulesHint": "在期限结束前不发送同名检测规则的通知。检测结果仍照常计数。期限过后规则会自动删除。",
+        "noMatch": "此期间未命中"
+      }
     },
     "list": {
       "status": "状态码",

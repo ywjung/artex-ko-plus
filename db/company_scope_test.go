@@ -321,13 +321,21 @@ func TestCompanyScopeAttribution(t *testing.T) {
 	as := d.Assets()
 	cs := d.Companies()
 
+	// The scope below (198.51.100.0/24) must be the only one claiming its
+	// addresses: earlier runs that left their company behind would win.
+	if _, err := d.Exec(`DELETE FROM companies WHERE name LIKE 'ScopeCo %'`); err != nil {
+		d.Close()
+		t.Fatalf("clear earlier runs: %v", err)
+	}
 	var startMax int64
 	if err := d.QueryRow(`SELECT COALESCE(MAX(id),0) FROM assets`).Scan(&startMax); err != nil {
 		d.Close()
 		t.Fatalf("startMax: %v", err)
 	}
+	var cid int64
 	t.Cleanup(func() {
 		_, _ = d.Exec(`DELETE FROM assets WHERE id > $1`, startMax)
+		_, _ = d.Exec(`DELETE FROM companies WHERE id = $1`, cid) // its scope goes with it
 		d.Close()
 	})
 
@@ -338,7 +346,7 @@ func TestCompanyScopeAttribution(t *testing.T) {
 	ipOut := "203.0.113.9"
 	outDomain := fmt.Sprintf("other%d.net", uniq)
 
-	cid, _, err := cs.UpsertCompany(fmt.Sprintf("ScopeCo %d", uniq), "")
+	cid, _, err = cs.UpsertCompany(fmt.Sprintf("ScopeCo %d", uniq), "")
 	if err != nil {
 		t.Fatalf("UpsertCompany: %v", err)
 	}

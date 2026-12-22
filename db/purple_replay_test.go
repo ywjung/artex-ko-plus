@@ -302,7 +302,10 @@ func TestPurpleReplayFormatUpgradePreservesPlans(t *testing.T) {
 	defer tx.Rollback()
 	// Reconstruct only the original restrictive CHECK, then apply the real
 	// idempotent startup schema. Roll back all test DDL after the assertions.
-	if _, err = tx.Exec(`ALTER TABLE finding_defense_plans DROP CONSTRAINT finding_defense_plans_rule_format_v2_check;
+	// A database from before the upgrade holds no newer formats; one other
+	// tests already ran against can, so those rows go first (rolled back too).
+	if _, err = tx.Exec(`DELETE FROM finding_defense_plans WHERE rule_format NOT IN ('query','sigma','other');
+	ALTER TABLE finding_defense_plans DROP CONSTRAINT finding_defense_plans_rule_format_v2_check;
 	ALTER TABLE finding_defense_plans ADD CONSTRAINT finding_defense_plans_rule_format_check CHECK(rule_format IN ('query','sigma','other'))`); err != nil {
 		t.Fatal(err)
 	}

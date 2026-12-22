@@ -12,7 +12,7 @@ func TestCustomToolCRUD(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer d.Close()
+	t.Cleanup(func() { d.Close() }) // after the cleanups below: they run first and need d
 
 	key := "ct_test_tool"
 	_ = d.DeleteCustomTool(key) // clean slate

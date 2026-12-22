@@ -7,6 +7,18 @@ import (
 	"testing"
 )
 
+// clearTestProfiles removes profiles a test creates under fixed names. Older
+// runs closed the pool before their cleanups ran and so left them behind, and
+// the unique name would make every later run fail.
+func clearTestProfiles(t *testing.T, d *DB, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		if _, err := d.Exec(`DELETE FROM llm_profiles WHERE name=$1`, name); err != nil {
+			t.Fatalf("clear leftover profile %s: %v", name, err)
+		}
+	}
+}
+
 // TestPoolProfilesOrder pins the failover chain query: keyless profiles can't
 // serve a request and excluded ones aren't fallback targets, so neither belongs
 // in the chain; the rest come back by priority, highest first.
@@ -17,7 +29,8 @@ func TestPoolProfilesOrder(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer d.Close()
+	t.Cleanup(func() { d.Close() }) // after the cleanups below: they run first and need d
+	clearTestProfiles(t, d, "t-pool-lo", "t-pool-hi", "t-pool-excluded", "t-pool-nokey")
 
 	mk := func(name string, priority int, exclude bool, key string) int64 {
 		id, err := d.SaveProfile(&LLMProfile{

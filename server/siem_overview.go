@@ -121,6 +121,7 @@ func (s *Server) securitySourceOverview(w http.ResponseWriter, r *http.Request) 
 	if err == nil {
 		id, _ := pathInt(r, "sourceID")
 		s.joinSIEMTriage(ctx, id, out)
+		s.joinSIEMIncidents(ctx, id, out)
 	}
 	writeSIEM(w, out, err)
 }

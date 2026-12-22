@@ -1549,6 +1549,26 @@ CREATE TABLE IF NOT EXISTS siem_detection_triage (
     CHECK ((status = 'closed') = (verdict <> ''))
 );
 
+-- An analyst's review of one incident on the SIEM overview: a source address's
+-- detections with no long pause between them, from started_at through
+-- reviewed_through, the latest detection seen when saving. Incidents are worked
+-- out from the logs, so a review is matched to its incident by these times.
+CREATE TABLE IF NOT EXISTS siem_incident_reviews (
+    id               BIGSERIAL PRIMARY KEY,
+    source_id        BIGINT NOT NULL REFERENCES security_sources(id) ON DELETE CASCADE,
+    source_ip        TEXT NOT NULL CHECK (source_ip <> '' AND octet_length(source_ip) <= 256),
+    started_at       TIMESTAMPTZ NOT NULL,
+    reviewed_through TIMESTAMPTZ NOT NULL,
+    status           TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'closed')),
+    verdict          TEXT NOT NULL DEFAULT '' CHECK (verdict IN ('', 'true_positive', 'false_positive', 'benign', 'test')),
+    note             TEXT NOT NULL DEFAULT '',
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (started_at <= reviewed_through),
+    CHECK ((status = 'closed') = (verdict <> ''))
+);
+CREATE INDEX IF NOT EXISTS siem_incident_reviews_address
+    ON siem_incident_reviews(source_id, source_ip, reviewed_through);
+
 -- Source/retest IDs deliberately have no FK: historical executions must survive
 -- source removal, conversation removal, and task archive compaction/restore.
 CREATE TABLE IF NOT EXISTS finding_defense_executions (

@@ -87,13 +87,13 @@ func (o *OverviewOutcomes) add(r *outcomeRecord) {
 	}
 }
 
-// requestOutcome classes a response by the action field, then the status.
 // BlockAction reports whether an action field value says something stopped
 // the request.
 func BlockAction(action string) bool {
 	return slices.Contains(outcomeBlockActions, strings.ToLower(strings.TrimSpace(action)))
 }
 
+// requestOutcome classes a response by the action field, then the status.
 func requestOutcome(status, action string) string {
 	if BlockAction(action) {
 		return OutcomeBlocked
@@ -143,12 +143,12 @@ func (a OverviewAttacker) ARTEXOnly() bool {
 
 // outcomeRecord is one matched request, kept until the path sizes are known.
 type outcomeRecord struct {
-	rule, level, sourceIP, path, origin string
-	at                                  time.Time
-	recon                               bool
-	outcome                             string
-	size                                int64 // -1 when the document has none
-	success, large                      bool
+	rule, level, sourceIP, path, target, origin string
+	at                                          time.Time
+	recon                                       bool
+	outcome                                     string
+	size                                        int64 // -1 when the document has none
+	success, large                              bool
 }
 
 // outcomeRecords collects the matched requests while the overview reads the
@@ -177,6 +177,11 @@ func (o *outcomeRecords) add(doc map[string]any, f OverviewFields, rule, level, 
 			if o.sizeField == "" {
 				o.sizeField = name
 			}
+			break
+		}
+	}
+	for _, name := range append([]string{f.Target}, overviewFieldCandidates.target...) {
+		if r.target = overviewText(doc, name); r.target != "" {
 			break
 		}
 	}

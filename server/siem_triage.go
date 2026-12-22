@@ -157,6 +157,11 @@ func (s *Server) joinSIEMTriage(ctx context.Context, sourceID int64, out *securi
 	applySIEMTriage(out.Detections, list)
 }
 
+func detectionTriage(t *db.SIEMDetectionTriage) *securitysource.DetectionTriage {
+	return &securitysource.DetectionTriage{Status: t.Status, Verdict: t.Verdict, Note: t.Note,
+		ReviewedThrough: t.ReviewedThrough, UpdatedAt: t.UpdatedAt}
+}
+
 func applySIEMTriage(d *securitysource.OverviewDetections, list []*db.SIEMDetectionTriage) {
 	reviews := make(map[[2]string]*db.SIEMDetectionTriage, len(list))
 	verdicts := map[string]map[string]int{}
@@ -173,8 +178,7 @@ func applySIEMTriage(d *securitysource.OverviewDetections, list []*db.SIEMDetect
 		g := &d.Groups[i]
 		var review *securitysource.DetectionTriage
 		if t := reviews[[2]string{g.Rule, g.SourceIP}]; t != nil {
-			review = &securitysource.DetectionTriage{Status: t.Status, Verdict: t.Verdict, Note: t.Note,
-				ReviewedThrough: t.ReviewedThrough, UpdatedAt: t.UpdatedAt}
+			review = detectionTriage(t)
 		}
 		g.ApplyTriage(review)
 	}

@@ -36,7 +36,7 @@ import {
   type SiemTraceStatus,
   siemApi,
 } from "@/lib/siem-api";
-import { barWindow, pinnedTrace, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
+import { barWindow, huntLink, pinnedTrace, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
 
 import {
   errorText,
@@ -54,12 +54,9 @@ export interface TraceQuery extends SiemTraceRequest {
 }
 
 const VALUE_KEYS = ["source_ip", "user_agent", "path", "rule"] as const;
-const HUNT_TERM_MAX = 200; // a hunt's question, in characters (see the hunting page)
 
 // The hunting form, filled from a trace: its connection, the top asset, its
-// path and window, and a question naming every other condition, since a hunt
-// is scoped by asset, path and time only. Nothing starts until the scope is
-// confirmed on the hunting page.
+// path and window, and a question naming every other condition.
 function huntHref(
   t: ReturnType<typeof useTranslations<"siem">>,
   sourceId: string,
@@ -73,23 +70,13 @@ function huntHref(
   }
   if (query.status) conditions.push(t(`trace.status.${query.status}`));
   if (query.origin) conditions.push(t(`trace.origins.${query.origin}`));
-  let term = conditions.length ? t("trace.hunt.term", { conditions: conditions.join(", ") }) : t("trace.hunt.termAll");
-  const chars = Array.from(term);
-  if (chars.length > HUNT_TERM_MAX) term = `${chars.slice(0, HUNT_TERM_MAX - 1).join("")}…`;
+  const term = conditions.length
+    ? t("trace.hunt.term", { conditions: conditions.join(", ") })
+    : t("trace.hunt.termAll");
   const now = Date.now();
   const end = Math.min(new Date(query.to ?? data.end).getTime(), now);
   const start = Math.min(new Date(query.from ?? data.start).getTime(), end - 60_000);
-  const params = new URLSearchParams({
-    from: "siem",
-    source: sourceId,
-    term,
-    start: new Date(start).toISOString(),
-    end: new Date(end).toISOString(),
-  });
-  const target = data.targets[0]?.key;
-  if (target) params.set("target", target);
-  if (query.path) params.set("path", query.path);
-  return `/defensive/hunting?${params}`;
+  return huntLink({ source: sourceId, term, start, end, target: data.targets[0]?.key, path: query.path });
 }
 
 function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {

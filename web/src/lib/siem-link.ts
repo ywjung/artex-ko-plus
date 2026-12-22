@@ -115,3 +115,29 @@ export function barWindow(time: string, stepMs: number, start: string, end: stri
   const to = Math.min(at + stepMs, Date.parse(end));
   return { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
 }
+
+export const HUNT_TERM_MAX = 200; // a hunt's question, in characters (see the hunting page)
+
+// huntLink opens the hunting form filled from the SIEM: its connection, the
+// question, the asset, a path and a window, since a hunt is scoped by those
+// only. Nothing starts until the scope is confirmed on the hunting page.
+export function huntLink(hunt: {
+  source: string;
+  term: string;
+  start: number;
+  end: number;
+  target?: string;
+  path?: string;
+}): string {
+  const chars = Array.from(hunt.term);
+  const params = new URLSearchParams({
+    from: "siem",
+    source: hunt.source,
+    term: chars.length > HUNT_TERM_MAX ? `${chars.slice(0, HUNT_TERM_MAX - 1).join("")}…` : hunt.term,
+    start: new Date(hunt.start).toISOString(),
+    end: new Date(hunt.end).toISOString(),
+  });
+  if (hunt.target) params.set("target", hunt.target);
+  if (hunt.path) params.set("path", hunt.path);
+  return `/defensive/hunting?${params}`;
+}

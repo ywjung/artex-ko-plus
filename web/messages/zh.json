@@ -5848,6 +5848,57 @@
         "traceTitle": "追踪该来源的日志",
         "lift": "解除"
       }
+    },
+    "incident": {
+      "title": "事件",
+      "description": "把同一来源连续进行(安静不超过 1 小时)的检测归为一个事件，不含 ARTEX 诊断请求。分类后，该事件的检测分类分组也会记录相同的判定。",
+      "chainCount": "攻击链 {n} 件",
+      "chain": "攻击链 · {span}",
+      "chainTitle": "侦察 {recon} → 攻击尝试 {attempt} → 成功响应 {success}。30 分钟内依次发生，应优先确认。",
+      "span": {
+        "under": "不到 1 分钟",
+        "minutes": "{n} 分钟",
+        "hours": "{n} 小时"
+      },
+      "state": {
+        "new": "新事件",
+        "in_progress": "调查中",
+        "closed": "已结束",
+        "reopened": "再次延续"
+      },
+      "reopenedTitle": "以“{verdict}”结束后，同一来源的检测在 1 小时内又继续出现",
+      "byGroups": "该事件的检测分类分组已全部关闭，因此视为已结束",
+      "ongoing": "可能仍在进行",
+      "ongoingTitle": "最后一次检测在最近 1 小时内，可能还会继续",
+      "cut": "可能始于时段之前",
+      "cutTitle": "在查询时段开始后 1 小时内开始。选择更长的时段可能看到更早的部分",
+      "expand": "详细",
+      "collapse": "收起",
+      "timeline": "按规则的时间线",
+      "ruleSpan": "{first} ~ {last} · {n} 条",
+      "ruleHint": "追踪该事件中命中此规则的请求",
+      "paths": "命中较多的路径：",
+      "anomalies": "该来源的异常征兆(整个时段)：{kinds}",
+      "note": "备注：",
+      "review": "事件分类",
+      "trace": "追踪",
+      "traceTitle": "追踪该来源在此事件期间发送的全部请求",
+      "hunt": {
+        "start": "AI 调查",
+        "title": "用该事件填写自主狩猎设置。需在狩猎页面确认范围后才会开始执行，会产生模型费用，且日志会发送到所配置的 LLM",
+        "term": "调查 {ip} 引发的 SIEM 事件（{rules}）是否为真实攻击、目标是什么、是否成功"
+      },
+      "empty": {
+        "todo": "没有待处理的事件",
+        "done": "没有已结束的事件",
+        "all": "本时段没有事件"
+      },
+      "truncated": "共 {total} 个事件，仅显示应优先查看的 {n} 个。请缩小时段。",
+      "saved": "已分类该事件",
+      "dialog": {
+        "title": "事件分类",
+        "description": "{source} · {time} · 检测 {count} 条"
+      }
     }
   },
   "remoteAccessPage": {

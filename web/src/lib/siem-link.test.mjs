@@ -1,4 +1,12 @@
-import { barWindow, parseSiemLink, pinnedTrace, rangeCovering, siemLinkSearch } from "./siem-link.ts";
+import {
+  barWindow,
+  HUNT_TERM_MAX,
+  huntLink,
+  parseSiemLink,
+  pinnedTrace,
+  rangeCovering,
+  siemLinkSearch,
+} from "./siem-link.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -81,4 +89,16 @@ test("a bar's window is cut to the period its chart counted", () => {
     from: "2026-12-21T12:00:00.000Z",
     to: end,
   });
+});
+
+test("a hunt link carries its scope and clips a long question", () => {
+  const start = Date.parse("2026-12-22T03:00:00Z");
+  const hunt = { source: "1", term: "가".repeat(HUNT_TERM_MAX + 1), start, end: start + 60_000 };
+  const params = new URL(huntLink({ ...hunt, target: "juice-shop:3000" }), "http://x").searchParams;
+  assert.equal(Array.from(params.get("term")).length, HUNT_TERM_MAX);
+  assert.ok(params.get("term").endsWith("…"));
+  assert.equal(params.get("from"), "siem");
+  assert.equal(params.get("target"), "juice-shop:3000");
+  assert.equal(params.get("end"), "2026-12-22T03:01:00.000Z");
+  assert.equal(params.has("path"), false);
 });

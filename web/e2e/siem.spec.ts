@@ -5,6 +5,7 @@ import type {
   SiemAnomalyMute,
   SiemBucket,
   SiemEvent,
+  SiemIncidentRequest,
   SiemOverview,
   SiemPracticeBlock,
   SiemPracticeBlockRequest,
@@ -261,6 +262,82 @@ const overview: SiemOverview = {
       },
     ],
     attacker_total: 4,
+    // One sitting of 10.0.0.7 went from a scan to an answered injection; the
+    // other address was only refused.
+    incidents: [
+      {
+        source_ip: "10.0.0.7",
+        start: iso(SPIKE),
+        end: iso(SPIKE + 5 * MIN),
+        count: 5,
+        stage: "success",
+        level: "high",
+        recon: iso(SPIKE),
+        attempt: iso(SPIKE + 2 * MIN),
+        success: iso(SPIKE + 3 * MIN),
+        outcomes: { ok: 4, rejected: 1, success: 2, large: 1 },
+        risk: { score: 98, level: "high", detections: 48, anomalies: 0, success: 50 },
+        chain: { recon: iso(SPIKE), attempt: iso(SPIKE + 2 * MIN), success: iso(SPIKE + 3 * MIN) },
+        rules: [
+          {
+            rule: "Scanner user agent",
+            level: "medium",
+            stage: "recon",
+            count: 3,
+            first: iso(SPIKE),
+            last: iso(SPIKE + 4 * MIN),
+            outcomes: { ok: 2, rejected: 1 },
+          },
+          {
+            rule: "SQL injection attempt",
+            level: "high",
+            stage: "success",
+            count: 2,
+            first: iso(SPIKE + 2 * MIN),
+            last: iso(SPIKE + 5 * MIN),
+            success: iso(SPIKE + 3 * MIN),
+            outcomes: { ok: 2, success: 2, large: 1 },
+          },
+        ],
+        paths: [{ key: "/rest/products/search", count: 4 }],
+        target: "juice-shop:3000",
+        state: "new",
+      },
+      {
+        source_ip: "10.0.0.9",
+        start: iso(START + 10 * MIN),
+        end: iso(START + 10 * MIN),
+        cut: true,
+        count: 1,
+        stage: "attempt",
+        level: "high",
+        attempt: iso(START + 10 * MIN),
+        outcomes: { rejected: 1 },
+        risk: { score: 30, level: "medium", detections: 30, anomalies: 0, success: 0 },
+        rules: [
+          {
+            rule: "SQL injection attempt",
+            level: "high",
+            stage: "attempt",
+            count: 1,
+            first: iso(START + 10 * MIN),
+            last: iso(START + 10 * MIN),
+            outcomes: { rejected: 1 },
+          },
+        ],
+        paths: [],
+        state: "closed",
+        by_groups: true,
+        review: {
+          status: "closed",
+          verdict: "benign",
+          started_at: iso(START + 10 * MIN),
+          reviewed_through: iso(START + 10 * MIN),
+          updated_at: iso(START + 30 * MIN),
+        },
+      },
+    ],
+    incident_total: 2,
     size_field: "response_bytes",
     // ARTEX's diagnosis set off the scanner rule; the injection rule matched
     // others only; the traversal rule never matched in the range.
@@ -399,6 +476,10 @@ function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>
       for (const r of saved) reviews.set(r.source_ip, r);
       return { json: saved };
     }
+    if (method === "PUT" && path === "/purple/sources/1/incidents") {
+      const { start, end, rules: _rules, ...body } = call.body as SiemIncidentRequest;
+      return { json: { ...body, source_id: 1, started_at: start, reviewed_through: end, updated_at: iso(NOW) } };
+    }
     if (method === "GET" && path === "/purple/sources/1/anomaly-mutes") return { json: mutes };
     if (method === "POST" && path === "/purple/sources/1/anomaly-mutes") {
       const body = call.body as { kind: SiemAnomalyMute["kind"]; subject: string; days: number; reason: string };
@@ -527,6 +608,90 @@ test.describe("SIEM 개요", () => {
     await expect(row("app-audit")).toContainText("5분 전");
     await expect(row("app-audit")).toContainText("3시간 넘게 조용하면 멈춤");
     await expect(row("gone-*")).toContainText("조회하지 못했습니다: 인덱스가 없습니다");
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("한 출발지의 탐지를 사건으로 묶고, 공격 연쇄와 규칙별 흐름을 보이고, 사건을 추적·조사한다", async ({ page }) => {
+    const { api } = await open(page);
+    const card = page.getByTestId("siem-incidents");
+    await expect(card.locator("[data-slot=card-title]")).toContainText("사건1공격 연쇄 1건");
+    const rows = card.locator("li[data-state]");
+    // The closed one is out of the queue.
+    await expect(rows).toHaveCount(1);
+    const row = rows.first();
+    await expect(row).toHaveAttribute("data-chain", "");
+    await expect(row).toContainText("10.0.0.7");
+    await expect(row).toContainText("(5분)");
+    await expect(row).toContainText("새 사건");
+    await expect(row.getByText("공격 연쇄 · 3분", { exact: true })).toHaveAttribute(
+      "title",
+      /정찰 .* → 공격 시도 .* → 성공 응답/,
+    );
+    await expect(row).toContainText("위험 98");
+    await expect(row).toContainText("성공 응답 2 · 큰 응답 1");
+    await expect(row).toContainText("Scanner user agent (3) → SQL injection attempt (2)");
+
+    await row.getByRole("button", { name: "자세히" }).click();
+    const flow = row.getByRole("list", { name: "규칙별 시간 흐름" }).getByRole("button");
+    await expect(flow).toHaveCount(2);
+    await expect(flow.nth(1)).toContainText("SQL injection attempt");
+    await expect(row).toContainText("많이 걸린 경로: /rest/products/search (4)");
+
+    // The hunt is filled with the incident's scope, and starts nothing here.
+    const href = await row.getByRole("link", { name: "AI 조사" }).getAttribute("href");
+    const hunt = new URL(href ?? "", "http://x").searchParams;
+    expect(hunt.get("target")).toBe("juice-shop:3000");
+    expect(hunt.get("start")).toBe(iso(SPIKE));
+    expect(hunt.get("end")).toBe(iso(SPIKE + 5 * MIN + 1000));
+    expect(hunt.get("term")).toContain("출발지 10.0.0.7의 SIEM 사건(Scanner user agent, SQL injection attempt)");
+
+    await flow.nth(1).click();
+    const sheet = page.locator("[data-slot=sheet-content]");
+    await expect(sheet).toContainText("사건 · 10.0.0.7 · SQL injection attempt");
+    const traced = api.calls.find((c) => c.path === "/purple/sources/1/trace");
+    expect(traced?.query.get("source_ip")).toBe("10.0.0.7");
+    expect(traced?.query.get("rule")).toBe("SQL injection attempt");
+    expect(traced?.query.get("from")).toBe(iso(SPIKE));
+    expect(traced?.query.get("to")).toBe(iso(SPIKE + 5 * MIN + 1000));
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("사건을 분류하면 규칙마다 마지막으로 본 탐지까지 함께 보내고, 종료한 사건은 목록에서 빠진다", async ({
+    page,
+  }) => {
+    const { api } = await open(page);
+    const card = page.getByTestId("siem-incidents");
+    const rows = card.locator("li[data-state]");
+    await card.getByRole("button", { name: /^닫힘/ }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("종료 · 정상 활동");
+    await expect(rows.first().getByText("종료 · 정상 활동")).toHaveAttribute("title", /탐지 분류 묶음을 모두 닫아/);
+    await expect(rows.first()).toContainText("기간 앞에서 이어질 수 있음");
+    await card.getByRole("button", { name: /^처리할 것/ }).click();
+
+    await rows.first().getByRole("button", { name: "사건 분류" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("10.0.0.7");
+    await expect(dialog).toContainText("탐지 5건");
+    // Closing needs a verdict.
+    await expect(dialog.getByRole("button", { name: "저장" })).toBeDisabled();
+    await dialog.getByLabel("판정").selectOption("true_positive");
+    await dialog.getByLabel("메모").fill("계정 점검함");
+    await dialog.getByRole("button", { name: "저장" }).click();
+    await expect(page.getByText("사건을 분류했습니다")).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    expect(api.calls.find((c) => c.method === "PUT")?.body).toEqual({
+      source_ip: "10.0.0.7",
+      start: iso(SPIKE),
+      end: iso(SPIKE + 5 * MIN),
+      rules: [
+        { rule: "Scanner user agent", last: iso(SPIKE + 4 * MIN) },
+        { rule: "SQL injection attempt", last: iso(SPIKE + 5 * MIN) },
+      ],
+      status: "closed",
+      verdict: "true_positive",
+      note: "계정 점검함",
+    });
     expect(api.unexpected).toEqual([]);
   });
 

@@ -280,6 +280,8 @@ export interface SiemDetections {
   groups_truncated?: boolean;
   attackers?: SiemAttacker[]; // source addresses by how far they got, the first of attacker_total
   attacker_total?: number;
+  incidents?: SiemIncident[]; // what each address did in one sitting, those to look at first; the first of incident_total
+  incident_total?: number;
   size_field?: string; // the response size field 2xx answers were compared by
   coverage?: SiemCoverage; // the detectors' rules by ATT&CK technique
 }
@@ -410,6 +412,63 @@ export interface SiemAttacker {
   anomalies?: string[];
   artex?: number;
   risk: SiemRisk;
+}
+
+// An incident (securitysource/opensearch_incident.go): one source address's
+// detections with no pause of an hour between them, ARTEX's own left out.
+export interface SiemIncidentRule {
+  rule: string;
+  level: string;
+  stage: SiemAttackStage;
+  count: number;
+  first: string;
+  last: string;
+  success?: string; // when an attempt it matched was first answered 2xx
+  outcomes: SiemOutcomes;
+}
+
+export interface SiemIncidentReview extends SiemDetectionTriage {
+  started_at: string;
+}
+
+export interface SiemIncident {
+  source_ip: string;
+  start: string;
+  end: string;
+  cut?: boolean; // it may have begun before the range
+  ongoing?: boolean; // it ended under an hour before the range does
+  count: number; // detections
+  stage: SiemAttackStage;
+  level: string;
+  recon?: string;
+  attempt?: string;
+  success?: string;
+  outcomes: SiemOutcomes;
+  risk: SiemRisk;
+  // Reconnaissance, then an attempt, then one answered 2xx, within 30 minutes.
+  chain?: { recon: string; attempt: string; success: string };
+  rules: SiemIncidentRule[]; // in the order they first matched
+  paths: SiemTerm[];
+  target?: string; // the asset most requests went to
+  state: Exclude<SiemTriageState, "artex">;
+  new?: number; // detections after the review's reviewed_through
+  review?: SiemIncidentReview;
+  by_groups?: boolean; // closed because every rule's triage group was
+}
+
+export interface SiemIncidentRequest {
+  source_ip: string;
+  start: string;
+  end: string;
+  rules: { rule: string; last: string }[];
+  status: SiemTriageStatus;
+  verdict: SiemVerdict | "";
+  note: string;
+}
+
+export interface SiemIncidentSaved extends SiemIncidentReview {
+  source_id: number;
+  source_ip: string;
 }
 
 // One stream's ingestion health (securitysource/opensearch_ingest.go).
@@ -552,6 +611,12 @@ export const siemApi = {
   unblock: (id: number) => http<{ block: SiemPracticeBlock }>(`/purple/practice-blocks/${id}`, { method: "DELETE" }),
   triage: (sourceId: string, request: SiemTriageRequest) =>
     http<SiemTriageSaved[]>(`/purple/sources/${encodeURIComponent(sourceId)}/triage`, {
+      method: "PUT",
+      body: JSON.stringify(request),
+    }),
+  // Also sets the incident's groups in the triage queue.
+  reviewIncident: (sourceId: string, request: SiemIncidentRequest) =>
+    http<SiemIncidentSaved>(`/purple/sources/${encodeURIComponent(sourceId)}/incidents`, {
       method: "PUT",
       body: JSON.stringify(request),
     }),

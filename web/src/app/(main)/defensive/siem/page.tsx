@@ -33,22 +33,26 @@ import {
   type SiemAnomalyKind,
   type SiemAnomalyMute,
   type SiemAnomalyMuteRequest,
+  type SiemIncident,
   type SiemLogs,
   type SiemOverview,
   type SiemPracticeBlock,
   type SiemPracticeBlockRequest,
   type SiemPracticeBlocks,
   type SiemRange,
+  type SiemTriageStatus,
   type SiemVerdict,
   siemApi,
 } from "@/lib/siem-api";
 import { SIEM_TACTICS } from "@/lib/siem-coverage";
+import { applyIncident, incidentKey, incidentRequest, incidentWindow } from "@/lib/siem-incident";
 import { barWindow, parseSiemLink, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
 import { applySaved, triageRequest, verdictSummary } from "@/lib/siem-triage";
 import { cn } from "@/lib/utils";
 
 import { canMute, MuteButton, MuteRules, untilLabel } from "./_components/anomaly-mute";
 import { CoverageCard } from "./_components/coverage";
+import { IncidentCard } from "./_components/incident";
 import { IngestCard } from "./_components/ingest";
 import { AttackerCard, OutcomeLine, SuccessBadge } from "./_components/outcome";
 import {
@@ -493,6 +497,30 @@ export default function SiemOverviewPage() {
       },
     );
 
+  const saveIncident = (incident: SiemIncident, status: SiemTriageStatus, verdict: SiemVerdict | "", note: string) =>
+    siemApi.reviewIncident(sourceId, incidentRequest(incident, status, verdict, note)).then(
+      (saved) => {
+        setData((d) =>
+          d?.detections?.incidents
+            ? {
+                ...d,
+                detections: {
+                  ...d.detections,
+                  incidents: applyIncident(d.detections.incidents, incidentKey(incident), saved),
+                },
+              }
+            : d,
+        );
+        toast.success(t("incident.saved"));
+        // The order, and the triage groups it set, come from the server.
+        load();
+      },
+      (e) => {
+        toast.error(errorText(e));
+        throw e;
+      },
+    );
+
   const usable = (sources ?? []).filter(eligible);
   const skipped = (sources ?? []).filter((s) => securitySourceType(s.config) === "opensearch" && !eligible(s)).length;
   const logs = data?.logs ?? null;
@@ -537,6 +565,8 @@ export default function SiemOverviewPage() {
     ...(detections?.recent ?? []).map((finding) => finding.rule),
   ]);
 
+  const anomalyName = (kind: string) =>
+    (SIEM_ANOMALY_KINDS as readonly string[]).includes(kind) ? t(`anomaly.kind.${kind as SiemAnomalyKind}`) : kind;
   const verdictLabel = (v: SiemVerdict) => t(`triage.verdict.${v}`);
   const tacticLabel = (key: string) => (SIEM_TACTICS.includes(key) ? t(`tactic.${key}`) : key);
   const levelLabel = (level: string) => (LEVELS.includes(level) ? t(`level.${level}`) : level);
@@ -750,17 +780,34 @@ export default function SiemOverviewPage() {
             />
           ) : null}
 
+          {detections?.incidents?.length ? (
+            <IncidentCard
+              incidents={detections.incidents}
+              total={detections.incident_total ?? detections.incidents.length}
+              sourceId={sourceId}
+              ruleName={ruleName}
+              anomalies={(ip) =>
+                (detections.attackers?.find((a) => a.source_ip === ip)?.anomalies ?? []).map(anomalyName)
+              }
+              onTrace={(i, rule) =>
+                startTrace([t("incident.title"), i.source_ip, rule ? ruleName(rule) : ""].filter(Boolean).join(" · "), {
+                  source_ip: i.source_ip,
+                  ...(rule ? { rule } : {}),
+                  ...incidentWindow(i),
+                })
+              }
+              onSave={saveIncident}
+              blocking={blocks?.enabled ? { blocks: blocks.blocks, proxy: blocks.proxy, onBlock: block } : undefined}
+            />
+          ) : null}
+
           {detections?.attackers?.length ? (
             <AttackerCard
               attackers={detections.attackers}
               total={detections.attacker_total ?? detections.attackers.length}
               sizeField={detections.size_field}
               ruleName={ruleName}
-              anomalyName={(kind) =>
-                (SIEM_ANOMALY_KINDS as readonly string[]).includes(kind)
-                  ? t(`anomaly.kind.${kind as SiemAnomalyKind}`)
-                  : kind
-              }
+              anomalyName={anomalyName}
               onTrace={(a) => startTrace(`${t("attack.title")} · ${a.source_ip}`, { source_ip: a.source_ip })}
               mutes={mutes.filter((m) => m.kind === SIEM_MUTE_RISK)}
               onMute={mute}

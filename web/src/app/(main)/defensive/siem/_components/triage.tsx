@@ -112,6 +112,16 @@ export function TriageCard({
       else next.delete(triageKey(group));
       return next;
     });
+  const one = editing?.length === 1 ? editing[0] : undefined;
+  const dialogText = one
+    ? t("dialog.one", {
+        rule: ruleName(one.rule),
+        source: one.source_ip || t("noSource"),
+        count: one.count.toLocaleString(),
+        first: stamp(one.first),
+        last: stamp(one.last),
+      })
+    : t("dialog.many", { n: editing === null ? 0 : editing.length });
   const allOnPage = page.length > 0 && page.every((g) => selected.has(triageKey(g)));
 
   return (
@@ -259,9 +269,16 @@ export function TriageCard({
         ) : null}
         {truncated ? <p className="text-muted-foreground text-xs">{t("truncated", { n: groups.length })}</p> : null}
       </CardContent>
-      <TriageDialog
-        groups={editing}
-        ruleName={ruleName}
+      <ReviewDialog
+        subject={editing}
+        title={t("dialog.title")}
+        description={dialogText}
+        // A single group starts from its review; several start blank.
+        initial={{
+          status: "closed",
+          verdict: editing?.every((g) => g.state === "artex") ? "test" : "",
+          ...(editing?.length === 1 ? editing[0].triage : undefined),
+        }}
         onClose={() => setEditing(null)}
         onSave={(status, verdict, note) =>
           onSave(editing ?? [], status, verdict, note).then(() => {
@@ -274,14 +291,21 @@ export function TriageCard({
   );
 }
 
-function TriageDialog({
-  groups,
-  ruleName,
+// A review of one piece of work, a triage group (or several) or an incident:
+// its status, a verdict to close it with, and a note. subject is what is
+// reviewed, null while the dialog is closed.
+export function ReviewDialog({
+  subject,
+  title,
+  description,
+  initial,
   onClose,
   onSave,
 }: {
-  groups: SiemDetectionGroup[] | null;
-  ruleName: (name: string) => string;
+  subject: unknown;
+  title: string;
+  description: string;
+  initial: { status: SiemTriageStatus; verdict?: SiemVerdict | ""; note?: string };
   onClose: () => void;
   onSave: (status: SiemTriageStatus, verdict: SiemVerdict | "", note: string) => Promise<void>;
 }) {
@@ -291,15 +315,15 @@ function TriageDialog({
   const [note, setNote] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const id = React.useId();
-  // A single group starts from its review; several start blank.
+  // The fields start over with each subject, not with each render's initial.
+  const latest = React.useRef(initial);
+  latest.current = initial;
   React.useEffect(() => {
-    if (!groups) return;
-    const review = groups.length === 1 ? groups[0].triage : undefined;
-    setStatus(review?.status ?? "closed");
-    setVerdict(review?.verdict ?? (groups.every((g) => g.state === "artex") ? "test" : ""));
-    setNote(review?.note ?? "");
-  }, [groups]);
-  const one = groups?.length === 1 ? groups[0] : undefined;
+    if (subject === null) return;
+    setStatus(latest.current.status);
+    setVerdict(latest.current.verdict ?? "");
+    setNote(latest.current.note ?? "");
+  }, [subject]);
   const save = (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
@@ -308,22 +332,12 @@ function TriageDialog({
       .finally(() => setSaving(false));
   };
   return (
-    <Dialog open={groups !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
+    <Dialog open={subject !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent className="sm:max-w-md">
         <form className="flex flex-col gap-3" onSubmit={save}>
           <DialogHeader>
-            <DialogTitle>{t("dialog.title")}</DialogTitle>
-            <DialogDescription className="break-words">
-              {one
-                ? t("dialog.one", {
-                    rule: ruleName(one.rule),
-                    source: one.source_ip || t("noSource"),
-                    count: one.count.toLocaleString(),
-                    first: stamp(one.first),
-                    last: stamp(one.last),
-                  })
-                : t("dialog.many", { n: groups === null ? 0 : groups.length })}
-            </DialogDescription>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription className="break-words">{description}</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-1 text-xs">
             <label htmlFor={`${id}-status`}>{t("dialog.status")}</label>

@@ -242,6 +242,10 @@ type OverviewDetections struct {
 	// overviewAttackers of AttackerTotal (see opensearch_outcome.go).
 	Attackers     []OverviewAttacker `json:"attackers"`
 	AttackerTotal int                `json:"attacker_total"`
+	// Incidents are what each address did in one sitting, the first
+	// overviewIncidents of IncidentTotal (see opensearch_incident.go).
+	Incidents     []OverviewIncident `json:"incidents"`
+	IncidentTotal int                `json:"incident_total"`
 	// SizeField is the response size field 2xx answers were compared by;
 	// empty when the documents have none or the comparison failed.
 	SizeField string `json:"size_field,omitempty"`
@@ -483,6 +487,7 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 				anomalies = out.Logs.Anomalies
 			}
 			out.Detections.Attackers, out.Detections.AttackerTotal = out.Detections.records.attackers(anomalies)
+			out.Detections.Incidents, out.Detections.IncidentTotal = out.Detections.records.incidents(out.Start, out.End)
 			if req.Coverage {
 				var types []string
 				for _, plan := range findings {
@@ -1049,7 +1054,7 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 	runs []VerificationRun, marking bool) *OverviewDetections {
 	d := &OverviewDetections{Timeline: tl.buckets(), Rules: []OverviewRule{}, Levels: []OverviewTerm{}, Tactics: []OverviewTerm{},
 		Techniques: []OverviewTerm{}, Sources: []OverviewTerm{}, Recent: []OverviewFinding{}, Groups: []OverviewDetectionGroup{},
-		Attackers: []OverviewAttacker{}, records: &outcomeRecords{}, fired: map[string]*firedRule{}}
+		Attackers: []OverviewAttacker{}, Incidents: []OverviewIncident{}, records: &outcomeRecords{}, fired: map[string]*firedRule{}}
 	read := map[string][]openSearchFinding{}
 	budget := overviewFindingsBudget
 	type ruleKey struct{ name, level string }

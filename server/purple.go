@@ -21,6 +21,7 @@ func (s *Server) registerPurple(mux *http.ServeMux) {
 	s.registerSIEMAnomalyMutes(mux)
 	s.registerPracticeBlocks(mux)
 	s.registerSIEMTriage(mux)
+	s.registerSIEMIncidents(mux)
 	s.registerInvestigations(mux)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/defense", s.getFindingDefense)
 	mux.HandleFunc("PUT /api/exploration/findings/{id}/defense", s.saveFindingDefense)

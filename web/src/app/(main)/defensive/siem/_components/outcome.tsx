@@ -66,7 +66,7 @@ const RISK_TONE: Record<SiemRisk["level"], string> = {
 };
 
 // A source address's risk score, its parts on hover.
-function RiskBadge({ risk }: { risk: SiemRisk }) {
+export function RiskBadge({ risk }: { risk: SiemRisk }) {
   const t = useTranslations("siem.attack");
   return (
     <Badge
@@ -83,7 +83,7 @@ function stamp(time: string) {
   return format(new Date(time), "MM/dd HH:mm");
 }
 
-function Step({
+export function Step({
   label,
   reached,
   time,

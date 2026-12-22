@@ -173,15 +173,15 @@ func openSearchFindingAlerts(c Config, plan openSearchFindingsPlan, kindField, i
 			if !openSearchIndexMatch(plan.Index, matched.Index) {
 				continue
 			}
-			if !matched.Found || matched.Document == "" {
-				missing++
-				continue
-			}
 			key := rule.ID + "\x00" + matched.Index + "\x00" + matched.ID
 			if reported[key] {
 				continue
 			}
 			reported[key] = true
+			if !matched.Found || matched.Document == "" {
+				missing++
+				continue
+			}
 			var doc map[string]any
 			decoder := json.NewDecoder(strings.NewReader(matched.Document))
 			decoder.UseNumber()

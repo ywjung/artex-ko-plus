@@ -714,6 +714,11 @@ export default function SiemOverviewPage() {
                     range={data.range}
                   />
                 )}
+                {detections && detections.missing > 0 ? (
+                  <p className="mt-2 text-muted-foreground text-xs">
+                    {t("detection.missing", { n: detections.missing.toLocaleString() })}
+                  </p>
+                ) : null}
               </CardContent>
             </Card>
           </div>

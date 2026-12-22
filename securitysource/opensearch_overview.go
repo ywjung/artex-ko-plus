@@ -193,9 +193,12 @@ type OverviewFinding struct {
 // OverviewDetections summarizes Security Analytics findings: one entry per
 // rule and matched document still present, placed at the document's time.
 type OverviewDetections struct {
-	Streams    []string          `json:"streams"`
-	Total      int               `json:"total"`
-	Truncated  bool              `json:"truncated"`
+	Streams   []string `json:"streams"`
+	Total     int      `json:"total"`
+	Truncated bool     `json:"truncated"`
+	// Missing counts the rule and document pairs whose document could not be
+	// read (deleted, or past its retention): left out of the counts, and
+	// shown in the detection panel, not as a warning on the whole page.
 	Missing    int               `json:"missing"`
 	Timeline   []OverviewBucket  `json:"timeline"`
 	Rules      []OverviewRule    `json:"rules"`
@@ -1060,9 +1063,6 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 	d.Recent = d.Recent[:min(len(d.Recent), overviewRecent)]
 	if d.Truncated {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("탐지 결과가 조회 한도(%d건)를 넘어 일부만 셌습니다. 기간을 좁혀 보세요", maxOpenSearchFindings))
-	}
-	if d.Missing > 0 {
-		out.Warnings = append(out.Warnings, "원본 문서가 없어 위치를 확인하지 못한 탐지 결과는 세지 않았습니다 (문서 삭제 또는 보존 기간 경과)")
 	}
 	return d
 }

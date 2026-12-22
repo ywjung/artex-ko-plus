@@ -200,7 +200,7 @@ export interface SiemDetections {
   streams: string[];
   total: number;
   truncated: boolean;
-  missing: number;
+  missing: number; // rule and document pairs whose document is gone: not counted
   timeline: SiemBucket[];
   rules: SiemRule[];
   levels: SiemTerm[];

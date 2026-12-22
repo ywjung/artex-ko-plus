@@ -195,6 +195,12 @@ func TestOpenSearchOverview(t *testing.T) {
 				overviewFinding("f3", at, "Other", []string{"high"}, overviewFindingDoc("waf-2026.12.20", "b1", at, "10.0.0.9", "/")),
 				overviewFinding("f4", start.Add(time.Minute), "Scanner", []string{"low"},
 					overviewFindingDoc("logs-web-2026.12.19", "a0", start.Add(-time.Minute), "10.0.0.8", "/")),
+				// A deleted document, reported again on the next detector run:
+				// counted once, in the panel rather than as a page warning.
+				overviewFinding("f5", at.Add(2*time.Minute), "Scanner", []string{"low"},
+					map[string]any{"index": "logs-web-2026.12.20", "id": "gone", "found": false}),
+				overviewFinding("f6", at.Add(7*time.Minute), "Scanner", []string{"low"},
+					map[string]any{"index": "logs-web-2026.12.20", "id": "gone", "found": false}),
 			))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -265,7 +271,7 @@ func TestOpenSearchOverview(t *testing.T) {
 		t.Fatalf("alerts = %+v", got.Alerts)
 	}
 	d := got.Detections
-	if d.Total != 3 || d.Truncated || d.Missing != 0 {
+	if d.Total != 3 || d.Truncated || d.Missing != 1 {
 		t.Fatalf("detections = %+v", d)
 	}
 	if d.Rules[0] != (OverviewRule{"SQL injection", "high", 2}) || d.Rules[1] != (OverviewRule{"Scanner", "low", 1}) || len(d.Rules) != 2 {

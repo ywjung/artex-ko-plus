@@ -303,18 +303,54 @@ def live_alias(node):
     return True
 
 
-def siem(node, renew=False):
-    """Security Analytics: custom log type, Sigma rules and one detector (idempotent).
-    `renew` replaces the detector even when its rules are the same: one made while the
-    alias had no write index never kept its place in the request log."""
-    api = "/_plugins/_security_analytics"
-    _, found = node.call("POST", f"{api}/logtype/_search", {"size": 1, "query": {"term": {"name": LOG_TYPE}}})
-    if not found["hits"]["hits"]:
-        node.call("POST", f"{api}/logtype", {
-            "name": LOG_TYPE, "description": "ARTEX 실습 웹 요청 감사 로그 (감사 프록시)", "source": "Custom"})
-    _, found = node.call("POST", f"{api}/rules/_search?pre_packaged=false", {
-        "size": 200, "query": {"nested": {"path": "rule", "query": {"term": {"rule.category": LOG_TYPE}}}}})
-    existing = {hit["_source"]["title"]: (hit["_id"], hit["_source"].get("rule", "")) for hit in found["hits"]["hits"]}
+SAP = "/_plugins/_security_analytics"
+# 규칙이 바뀌면 지금 탐지기를 지우지 않고 꺼서 이 접두어를 붙인 이름으로 남긴다(물러난 탐지기).
+# 탐지 결과 API(detectorType)는 꺼진 탐지기의 탐지 결과도 돌려주므로, ARTEX 에서 바꾸기 전 탐지 결과가
+# 계속 보인다. 물러난 탐지기는 최근 RETIRED_KEEP 개만 남긴다(더 오래된 것은 지우고, 그 탐지 결과는
+# 더 이상 조회되지 않는다).
+RETIRED_PREFIX = f"{DETECTOR}-old-"
+RETIRED_KEEP = 3
+
+
+def detector_body(name, rule_ids, enabled=True, indices=(LIVE_ALIAS,)):
+    return {
+        "name": name, "type": "detector", "detector_type": LOG_TYPE, "enabled": enabled,
+        "schedule": {"period": {"interval": 1, "unit": "MINUTES"}},
+        "inputs": [{"detector_input": {
+            "description": "ARTEX 실습: 감사 프록시의 Juice Shop 요청 로그",
+            "indices": list(indices), "custom_rules": [{"id": i} for i in rule_ids], "pre_packaged_rules": []}}],
+        # One alert per rule match; no notification channel is attached in the lab.
+        "triggers": [{"name": "practice-any-rule", "severity": "3", "types": [LOG_TYPE],
+                      "ids": [], "sev_levels": [], "tags": [], "actions": []}],
+    }
+
+
+def detector_input(hit):
+    return hit["_source"]["inputs"][0]["detector_input"]
+
+
+def detector_rule_ids(hit):
+    return [rule["id"] for rule in detector_input(hit)["custom_rules"]]
+
+
+def practice_detectors(node):
+    """(지금 탐지기 목록, 물러난 탐지기 목록(오래된 것부터))."""
+    _, found = node.call("POST", f"{SAP}/detectors/_search", {"size": 100, "query": {"match_all": {}}})
+    hits = found["hits"]["hits"]
+    active = [hit for hit in hits if hit["_source"].get("name") == DETECTOR]
+    retired = sorted((hit for hit in hits if hit["_source"].get("name", "").startswith(RETIRED_PREFIX)),
+                     key=lambda hit: hit["_source"]["name"])
+    return active, retired
+
+
+def practice_rules(node):
+    """{규칙 문서 ID: (제목, 규칙 원문)}. 물러난 탐지기가 쓰는 예전 판도 들어 있다."""
+    _, found = node.call("POST", f"{SAP}/rules/_search?pre_packaged=false", {
+        "size": 500, "query": {"nested": {"path": "rule", "query": {"term": {"rule.category": LOG_TYPE}}}}})
+    return {hit["_id"]: (hit["_source"]["title"], hit["_source"].get("rule", "")) for hit in found["hits"]["hits"]}
+
+
+def rule_files_by_title():
     rules = {}
     for path in sorted(RULES_DIR.glob("*.yml")):
         if path.name.startswith("."):
@@ -325,39 +361,56 @@ def siem(node, renew=False):
         rules[next(line.split(":", 1)[1].strip() for line in text.splitlines() if line.startswith("title:"))] = text
     if not rules:
         sys.exit(f"탐지 규칙 파일이 없습니다: {RULES_DIR}")
-    _, found = node.call("POST", f"{api}/detectors/_search", {"size": 50, "query": {"match_all": {}}})
-    current = [hit for hit in found["hits"]["hits"] if hit["_source"].get("name") == DETECTOR]
-    unchanged = set(rules) == set(existing) and all(existing[t][1].strip() == rules[t].strip() for t in rules)
-    wanted = sorted(existing[t][0] for t in rules) if unchanged else None
-    if current and unchanged and not renew:
-        used = current[0]["_source"]["inputs"][0]["detector_input"]
-        if sorted(r["id"] for r in used["custom_rules"]) == wanted and used["indices"] == [LIVE_ALIAS]:
-            return len(rules)
-    # A rule cannot be changed while a detector uses it (the forced update fails in
-    # 2.19), so changed rules replace the detector. Its earlier findings are dropped.
-    for hit in current:
-        node.call("DELETE", f"{api}/detectors/{hit['_id']}")
+    return rules
+
+
+def siem(node, renew=False, now=None):
+    """Security Analytics: custom log type, Sigma rules and one detector (idempotent).
+    `renew` replaces the detector even when its rules are the same: one made while the
+    alias had no write index never kept its place in the request log.
+
+    A rule cannot be changed while a detector uses it (the forced update fails in 2.19),
+    and deleting a rule a detector uses drops that detector's findings. So a changed
+    rule is a new rule document, and the detector that used the old one is retired:
+    disabled and renamed, with its rules kept, so its findings stay readable."""
+    _, found = node.call("POST", f"{SAP}/logtype/_search", {"size": 1, "query": {"term": {"name": LOG_TYPE}}})
+    if not found["hits"]["hits"]:
+        node.call("POST", f"{SAP}/logtype", {
+            "name": LOG_TYPE, "description": "ARTEX 실습 웹 요청 감사 로그 (감사 프록시)", "source": "Custom"})
+    files = rule_files_by_title()
+    stored = practice_rules(node)
+    active, retired = practice_detectors(node)
+    in_use = set(detector_rule_ids(active[0])) if active else set()
+    # 파일과 같은 규칙 문서가 있으면 그대로 쓴다(지금 탐지기가 쓰는 문서를 먼저 고른다).
+    reuse = {}
+    for rule_id, (title, text) in sorted(stored.items(), key=lambda item: item[0] not in in_use):
+        if title in files and title not in reuse and text.strip() == files[title].strip():
+            reuse[title] = rule_id
+    if active and not renew and len(active) == 1 and len(reuse) == len(files):
+        used = detector_input(active[0])
+        if sorted(detector_rule_ids(active[0])) == sorted(reuse.values()) and used["indices"] == [LIVE_ALIAS]:
+            return len(files)
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%d-%H%M%S")
+    for n, hit in enumerate(active):
+        name = RETIRED_PREFIX + stamp + (f"-{n + 1}" if len(active) > 1 else "")
+        node.call("PUT", f"{SAP}/detectors/{hit['_id']}", detector_body(
+            name, detector_rule_ids(hit), enabled=False, indices=detector_input(hit)["indices"]))
+        retired.append(hit)
     rule_ids = []
-    for title, text in rules.items():
-        if title in existing and existing[title][1].strip() == text.strip():
-            rule_ids.append(existing[title][0])
+    for title, text in files.items():
+        if title in reuse:
+            rule_ids.append(reuse[title])
             continue
-        if title in existing:
-            node.call("DELETE", f"{api}/rules/{existing[title][0]}?forced=true")
-        _, out = node.call("POST", f"{api}/rules?category={LOG_TYPE}", text)
+        _, out = node.call("POST", f"{SAP}/rules?category={LOG_TYPE}", text)
         rule_ids.append(out["_id"])
-    for title in set(existing) - set(rules):
-        node.call("DELETE", f"{api}/rules/{existing[title][0]}?forced=true")
-    node.call("POST", f"{api}/detectors", {
-        "name": DETECTOR, "type": "detector", "detector_type": LOG_TYPE, "enabled": True,
-        "schedule": {"period": {"interval": 1, "unit": "MINUTES"}},
-        "inputs": [{"detector_input": {
-            "description": "ARTEX 실습: 감사 프록시의 Juice Shop 요청 로그",
-            "indices": [LIVE_ALIAS], "custom_rules": [{"id": i} for i in rule_ids], "pre_packaged_rules": []}}],
-        # One alert per rule match; no notification channel is attached in the lab.
-        "triggers": [{"name": "practice-any-rule", "severity": "3", "types": [LOG_TYPE],
-                      "ids": [], "sev_levels": [], "tags": [], "actions": []}],
-    })
+    node.call("POST", f"{SAP}/detectors", detector_body(DETECTOR, rule_ids))
+    for hit in retired[:-RETIRED_KEEP] if len(retired) > RETIRED_KEEP else []:
+        node.call("DELETE", f"{SAP}/detectors/{hit['_id']}", ok=(200, 404))
+    kept = retired[-RETIRED_KEEP:]
+    keep = set(rule_ids).union(*(detector_rule_ids(hit) for hit in kept))
+    # 어느 탐지기도 쓰지 않는 규칙(예전 판, 파일에서 지운 규칙)은 지운다.
+    for rule_id in set(stored) - keep:
+        node.call("DELETE", f"{SAP}/rules/{rule_id}?forced=true", ok=(200, 404))
     return len(rule_ids)
 
 
@@ -482,11 +535,16 @@ def dashboard_query(compiled):
 
 
 def detection_queries(node):
-    """Each document rule as (short title, level, Lucene query), as the detector compiled it."""
-    _, found = node.call("POST", "/_plugins/_security_analytics/rules/_search?pre_packaged=false", {
-        "size": 200, "query": {"nested": {"path": "rule", "query": {"term": {"rule.category": LOG_TYPE}}}}})
+    """Each document rule of the current detector as (short title, level, Lucene query),
+    as the detector compiled it. Retired detectors keep earlier versions; they are left out."""
+    active, _ = practice_detectors(node)
+    current = set(detector_rule_ids(active[0])) if active else None
+    _, found = node.call("POST", f"{SAP}/rules/_search?pre_packaged=false", {
+        "size": 500, "query": {"nested": {"path": "rule", "query": {"term": {"rule.category": LOG_TYPE}}}}})
     rules = []
     for hit in found["hits"]["hits"]:
+        if current is not None and hit["_id"] not in current:
+            continue
         source = hit["_source"]
         # An aggregation rule counts documents its selection matches; alone, the
         # selection is not the rule, so it is left to the detector's own findings.

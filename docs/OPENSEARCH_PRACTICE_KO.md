@@ -174,7 +174,7 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 
 규칙 값에는 공백을 쓰지 않고, 그 자리에 아무 한 글자와 맞는 `?`를 씁니다(`union?select`, `Fuzz?Faster?U?Fool`). Security Analytics는 값의 공백을 `_ws_`로 바꿔 저장하는데, `query`·`user_agent` 같은 keyword 필드에서는 이것을 공백으로 되돌리지 않습니다. 그래서 공백이 든 패턴은 탐지기에서 아무 요청에도 걸리지 않습니다(2.19.9에서 확인). 예전 규칙에서는 `UNION SELECT`·`' or '`가 든 요청과 ffuf의 기본 User-Agent가 탐지되지 않았습니다. `?`는 공백 아닌 글자와도 맞으므로, `'?or?`는 `'World`처럼 따옴표 뒤 한 글자 다음에 `or`가 오는 값에도 걸립니다. 규칙 검사(`lab/practice-opensearch/tests/run.sh`)는 공백이 든 규칙 값을 실패로 처리합니다.
 
-규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/opensearch-start.sh`를 다시 실행하면 적용됩니다. 규칙이 바뀌면 탐지기를 새로 만들기 때문에 이전 탐지기의 탐지 결과는 더 이상 조회되지 않고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다.
+규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/opensearch-start.sh`를 다시 실행하면 적용됩니다. 규칙이 바뀌면 탐지기를 새로 만들고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다. 바뀐 규칙은 Security Analytics에서 고칠 수 없어 새 규칙 문서가 됩니다. 이전 탐지기는 지우지 않고 꺼서 `artex-practice-juice-shop-old-<UTC 시각>`이라는 이름으로 남기며, 그 탐지기가 쓰던 규칙도 그대로 둡니다. 탐지 결과 API는 꺼진 탐지기의 탐지 결과도 돌려주므로 ARTEX의 조사·방어 검증·SIEM 개요에서 바꾸기 전 탐지 결과가 계속 보입니다. 이전 탐지기는 최근 3개만 남기고, 더 오래된 것은 지웁니다. 지운 탐지기의 탐지 결과는 ARTEX에서 더 이상 조회되지 않습니다(Dashboards의 탐지 패널에는 보존 기간 동안 남습니다). 어느 탐지기도 쓰지 않는 규칙 문서는 그때 함께 지웁니다.
 
 횟수·임계치를 세는 집계 규칙(`count() by ... > N`)은 실습 규칙에 넣지 않았습니다. 이 실습 구성(Security Analytics 2.19.7)에서는 규칙의 `timeframe`이 탐지기의 검색에 시간 범위로 들어가지 않아, 조건이 한 번 충족되면 탐지기가 1분마다 같은 탐지 결과를 계속 만드는 것을 확인했기 때문입니다. 반복 로그인 실패는 SIEM 대시보드의 **인증** 구역에서 출발지별로 확인합니다.
 

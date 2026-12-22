@@ -1,0 +1,187 @@
+"""opensearch-setup.py 의 siem(): 규칙이 바뀌면 지금 탐지기를 지우지 않고 물러나게 해서
+그 탐지 결과가 계속 조회되게 한다. Security Analytics API 를 흉내 낸 가짜 노드로 확인한다."""
+
+from datetime import datetime, timedelta, timezone
+import importlib.util
+import itertools
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.dont_write_bytecode = True
+SPEC = importlib.util.spec_from_file_location("opensearch_setup", ROOT / "scripts" / "opensearch-setup.py")
+setup = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(setup)
+SAP = setup.SAP
+
+
+class FakeSecurityAnalytics:
+    """규칙·탐지기 저장소만 흉내 낸다. 쓰는 탐지기가 있는 규칙은 forced 없이 지울 수 없고,
+    forced 로 지우면 실제처럼 그 탐지기의 규칙 목록에서도 빠진다."""
+
+    def __init__(self):
+        self.ids = (f"id{n}" for n in itertools.count(1))
+        self.logtypes, self.rules, self.detectors, self.calls = [], {}, {}, []
+
+    def call(self, method, path, body=None, ndjson=False, ok=(200, 201)):
+        self.calls.append((method, path))
+        route = path.split("?")[0]
+        if route == f"{SAP}/logtype/_search":
+            return 200, {"hits": {"hits": [{"_id": n} for n in self.logtypes]}}
+        if route == f"{SAP}/logtype":
+            self.logtypes.append(body["name"])
+            return 201, {}
+        if route == f"{SAP}/rules/_search":
+            return 200, {"hits": {"hits": [{"_id": i, "_source": dict(r)} for i, r in self.rules.items()]}}
+        if route == f"{SAP}/rules" and method == "POST":
+            rule_id = next(self.ids)
+            title = next(line.split(":", 1)[1].strip() for line in body.splitlines() if line.startswith("title:"))
+            level = next(line.split(":", 1)[1].strip() for line in body.splitlines() if line.startswith("level:"))
+            self.rules[rule_id] = {"title": title, "rule": body, "level": level, "queries": [{"value": f"q-{rule_id}"}]}
+            return 201, {"_id": rule_id}
+        if route.startswith(f"{SAP}/rules/") and method == "DELETE":
+            rule_id = route.rsplit("/", 1)[1]
+            users = [d for d in self.detectors.values() if rule_id in self.rule_ids(d)]
+            if users and "forced=true" not in path:
+                raise AssertionError(f"rule {rule_id} is used by a detector")
+            for detector in users:
+                detector["inputs"][0]["detector_input"]["custom_rules"] = [
+                    r for r in detector["inputs"][0]["detector_input"]["custom_rules"] if r["id"] != rule_id]
+            self.rules.pop(rule_id, None)
+            return 200, {}
+        if route == f"{SAP}/detectors/_search":
+            return 200, {"hits": {"hits": [{"_id": i, "_source": d} for i, d in self.detectors.items()]}}
+        if route == f"{SAP}/detectors" and method == "POST":
+            self.check_rules(body)
+            detector_id = next(self.ids)
+            self.detectors[detector_id] = body
+            return 201, {"_id": detector_id}
+        if route.startswith(f"{SAP}/detectors/") and method == "PUT":
+            self.check_rules(body)
+            self.detectors[route.rsplit("/", 1)[1]] = body
+            return 200, {}
+        if route.startswith(f"{SAP}/detectors/") and method == "DELETE":
+            self.detectors.pop(route.rsplit("/", 1)[1], None)
+            return 200, {}
+        raise AssertionError(f"unexpected call {method} {path}")
+
+    def check_rules(self, detector):
+        for rule_id in self.rule_ids(detector):
+            assert rule_id in self.rules, f"detector names a missing rule {rule_id}"
+
+    @staticmethod
+    def rule_ids(detector):
+        return [r["id"] for r in detector["inputs"][0]["detector_input"]["custom_rules"]]
+
+    def named(self, prefix):
+        return {i: d for i, d in self.detectors.items() if d["name"].startswith(prefix)}
+
+    def active(self):
+        found = [(i, d) for i, d in self.detectors.items() if d["name"] == setup.DETECTOR]
+        assert len(found) == 1, found
+        return found[0]
+
+
+class RetireInsteadOfDelete(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.rules_dir = self.tmp / "siem-rules"
+        shutil.copytree(setup.RULES_DIR, self.rules_dir)
+        self.saved = setup.RULES_DIR
+        setup.RULES_DIR = self.rules_dir
+        self.addCleanup(setattr, setup, "RULES_DIR", self.saved)
+        self.sa = FakeSecurityAnalytics()
+        self.clock = datetime(2026, 12, 22, 6, 0, tzinfo=timezone.utc)
+        self.count = len(list(self.rules_dir.glob("*.yml")))
+
+    def run_setup(self, **kw):
+        self.clock += timedelta(minutes=1)
+        return setup.siem(self.sa, now=self.clock, **kw)
+
+    def change(self, name="sql_injection.yml", note="x"):
+        path = self.rules_dir / name
+        path.write_text(path.read_text(encoding="utf-8") + f"# {note}\n", encoding="utf-8")
+
+    def test_first_run_creates_rules_and_one_enabled_detector(self):
+        self.assertEqual(self.run_setup(), self.count)
+        _, detector = self.sa.active()
+        self.assertTrue(detector["enabled"])
+        self.assertEqual(detector["inputs"][0]["detector_input"]["indices"], [setup.LIVE_ALIAS])
+        self.assertEqual(sorted(self.sa.rule_ids(detector)), sorted(self.sa.rules))
+        self.assertEqual(self.sa.named(setup.RETIRED_PREFIX), {})
+
+    def test_unchanged_rules_change_nothing(self):
+        self.run_setup()
+        before = (dict(self.sa.rules), {i: d["name"] for i, d in self.sa.detectors.items()})
+        self.sa.calls.clear()
+        self.assertEqual(self.run_setup(), self.count)
+        self.assertEqual((dict(self.sa.rules), {i: d["name"] for i, d in self.sa.detectors.items()}), before)
+        self.assertFalse([c for c in self.sa.calls if c[0] in ("PUT", "DELETE") or c[1].endswith("/detectors")])
+
+    def test_a_changed_rule_retires_the_detector_with_its_rules(self):
+        self.run_setup()
+        old_id, old = self.sa.active()
+        old_rules = self.sa.rule_ids(old)
+        self.change()
+        self.run_setup()
+        retired = self.sa.named(setup.RETIRED_PREFIX)
+        self.assertEqual(list(retired), [old_id])
+        self.assertFalse(retired[old_id]["enabled"])
+        self.assertEqual(retired[old_id]["name"], setup.RETIRED_PREFIX + "20261222-060200")
+        # The retired detector keeps every rule it had, so its findings stay readable.
+        self.assertEqual(self.sa.rule_ids(retired[old_id]), old_rules)
+        self.assertTrue(set(old_rules) <= set(self.sa.rules))
+        new_id, new = self.sa.active()
+        self.assertNotEqual(new_id, old_id)
+        self.assertTrue(new["enabled"])
+        # Unchanged rules are shared; only the changed one is a new document.
+        self.assertEqual(len(set(self.sa.rule_ids(new)) - set(old_rules)), 1)
+        self.assertEqual(len(self.sa.rules), self.count + 1)
+
+    def test_only_the_latest_retired_detectors_are_kept(self):
+        self.run_setup()
+        for n in range(setup.RETIRED_KEEP + 2):
+            self.change(note=str(n))
+            self.run_setup()
+        retired = self.sa.named(setup.RETIRED_PREFIX)
+        self.assertEqual(len(retired), setup.RETIRED_KEEP)
+        _, active = self.sa.active()
+        used = set(self.sa.rule_ids(active)).union(*(self.sa.rule_ids(d) for d in retired.values()))
+        # No rule is left that no detector uses, and every kept detector still has all its rules.
+        self.assertEqual(set(self.sa.rules), used)
+        for detector in retired.values():
+            self.assertEqual(len(self.sa.rule_ids(detector)), self.count)
+
+    def test_a_removed_rule_file_stays_while_a_retired_detector_uses_it(self):
+        self.run_setup()
+        (self.rules_dir / "ftp_directory_access.yml").unlink()
+        self.assertEqual(self.run_setup(), self.count - 1)
+        titles = [r["title"] for r in self.sa.rules.values()]
+        self.assertIn("ARTEX practice - FTP directory access", titles)
+        _, active = self.sa.active()
+        self.assertNotIn("ARTEX practice - FTP directory access",
+                         [self.sa.rules[i]["title"] for i in self.sa.rule_ids(active)])
+
+    def test_renew_retires_even_when_rules_are_the_same(self):
+        self.run_setup()
+        old_id, _ = self.sa.active()
+        self.run_setup(renew=True)
+        self.assertEqual(list(self.sa.named(setup.RETIRED_PREFIX)), [old_id])
+        self.assertEqual(len(self.sa.rules), self.count)
+
+    def test_dashboard_queries_come_from_the_current_detector_only(self):
+        self.run_setup()
+        self.change()
+        self.run_setup()
+        queries = setup.detection_queries(self.sa)
+        self.assertEqual(len(queries), self.count)
+        _, active = self.sa.active()
+        self.assertEqual(sorted(q for _, _, q in queries), sorted(f"q-{i}" for i in self.sa.rule_ids(active)))
+
+
+if __name__ == "__main__":
+    unittest.main()

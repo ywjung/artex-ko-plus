@@ -5434,7 +5434,7 @@
       "listHint": "누르면 이 값으로 좁혀 봅니다",
       "approximate": "필드 구성이 다른 인덱스를 따로 집계해 합쳐, 상위 목록은 근사치입니다.",
       "events": "요청",
-      "shown": "최근 {shown}건만 보여 줍니다(전체 {total}건). 막대나 목록을 눌러 더 좁혀 보세요.",
+      "shown": "최근 {shown}건을 보여 줍니다(전체 {total}건). 더 보기로 이어서 보거나 막대·목록을 눌러 좁혀 보세요.",
       "allShown": "조건에 맞는 요청 전체입니다.",
       "fromBar": "요청 추이 · {time}부터 {interval}",
       "scope": "조회 {start} ~ {end} · 감사 로그: {streams}",
@@ -5469,7 +5469,10 @@
         "title": "OpenSearch Dashboards Discover에서 같은 구간과 조건으로 엽니다",
         "noOrigin": "요청 출처 조건은 Discover로 넘기지 않습니다. 구간과 나머지 조건만 적용됩니다",
         "setup": "Discover에서 열려면 로그 연결에 Dashboards 주소를 입력합니다."
-      }
+      },
+      "more": "더 보기",
+      "moreLoading": "불러오는 중…",
+      "moreTitle": "이어서 이전 요청 100건을 불러옵니다"
     },
     "fieldMissing": "인덱스에 집계할 수 있는 필드가 없어 비워 두었습니다",
     "empty": "이 기간에 기록이 없습니다",

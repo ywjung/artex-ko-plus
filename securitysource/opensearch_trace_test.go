@@ -3,8 +3,10 @@ package securitysource
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +46,7 @@ func TestOpenSearchTrace(t *testing.T) {
 				!strings.Contains(string(raw), `"gte":"2026-12-20T03:00:00.000Z"`) || !strings.Contains(string(raw), `"lt":"2026-12-20T03:30:00.000Z"`) {
 				t.Errorf("filter = %s", raw)
 			}
-			if body["size"] != float64(traceEvents) || body["track_total_hits"] != true ||
+			if body["size"] != float64(traceEvents+1) || body["track_total_hits"] != true ||
 				jsonAt(body, "aggs", "timeline", "date_histogram", "fixed_interval") != "60s" ||
 				jsonAt(body, "aggs", "timeline", "aggs", "classes") == nil || jsonAt(body, "aggs", "user_agents") == nil {
 				t.Errorf("body = %s", raw)
@@ -285,5 +287,96 @@ func TestOpenSearchTraceSharedSearch(t *testing.T) {
 	if got.Approximate || len(searched) != 1 || got.Total != 5 || !slices.Equal(got.Sources, []OverviewTerm{{"10.0.0.7", 5}}) || len(got.Discover) != 2 ||
 		got.Discover[0].Index != "web" || got.Discover[1].Index != "shop-*" || !strings.Contains(got.Discover[1].URL, "shop.audit") {
 		t.Fatalf("searched %v, trace %+v", searched, got)
+	}
+}
+
+// TestOpenSearchTracePaging reads a trace a page at a time from two indexes
+// searched apart: every request is listed once, newest first, and the
+// requests logged at one time are never split between pages.
+func TestOpenSearchTracePaging(t *testing.T) {
+	base := overviewNow.Add(-time.Hour)
+	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
+	// seconds after base, per index: 8 and 6 are each logged three times
+	// across both indexes, so a page of three cannot end inside them alone.
+	docs := map[string][]int{"web": {9, 8, 8, 6, 5, 3}, "old": {8, 7, 6, 6, 4}}
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		index := strings.Trim(strings.TrimSuffix(r.URL.Path, "/_search"), "/")
+		if strings.HasSuffix(r.URL.Path, "/_field_caps") {
+			status := "integer"
+			if strings.HasPrefix(r.URL.Path, "/old/") {
+				status = "keyword" // a field of another type: searched apart
+			}
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "status": status}))
+			return
+		}
+		body := decodeSearchBody(t, r)
+		window, _ := jsonAt(body, "query", "bool", "filter").([]any)
+		bounds := jsonAt(window[0].(map[string]any), "range", "@timestamp").(map[string]any)
+		from, _ := time.Parse(time.RFC3339, bounds["gte"].(string))
+		to, _ := time.Parse(time.RFC3339, bounds["lt"].(string))
+		var hits []map[string]any
+		for i, s := range docs[index] {
+			if at(s).Before(from) || !at(s).Before(to) {
+				continue
+			}
+			hits = append(hits, osHit(index, fmt.Sprintf("%s-%d", index, i), at(s),
+				fmt.Sprintf(`{"@timestamp":%q,"path":"/%s/%d"}`, at(s).Format(time.RFC3339), index, i)))
+		}
+		total := len(hits)
+		hits = hits[:min(len(hits), int(body["size"].(float64)))]
+		_, _ = w.Write(overviewSearch(total, map[string]any{}, hits...))
+	})
+	c.Streams = []LogStream{{Index: "web", Kind: "audit"}, {Index: "old", Kind: "audit"}}
+	req := TraceRequest{Range: "24h", Now: overviewNow, Events: 3}
+	first, err := OpenSearchTrace(t.Context(), c, auth, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Total != 11 || first.Next == nil || !first.Next.Equal(at(8)) {
+		t.Fatalf("first page: total %d, next %v, events %d", first.Total, first.Next, len(first.Events))
+	}
+	pages := [][]OverviewEvent{first.Events}
+	req.From, req.To = first.Start, first.End
+	for next := first.Next; next != nil; {
+		req.Before = *next
+		page, err := OpenSearchTraceEvents(t.Context(), c, auth, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pages) > 5 {
+			t.Fatalf("paging does not end: %+v", page)
+		}
+		pages = append(pages, page.Events)
+		next = page.Next
+	}
+	var got []string
+	seen := map[string]bool{}
+	for i, page := range pages {
+		var line []string
+		for _, e := range page {
+			if seen[e.Path] {
+				t.Errorf("%s listed twice", e.Path)
+			}
+			seen[e.Path] = true
+			line = append(line, strconv.Itoa(int(e.Time.Sub(base)/time.Second)))
+		}
+		got = append(got, strings.Join(line, " "))
+		if i > 0 && len(page) > 0 && len(pages[i-1]) > 0 && !page[0].Time.Before(pages[i-1][len(pages[i-1])-1].Time) {
+			t.Errorf("page %d starts at %v, not before the page above", i, page[0].Time)
+		}
+	}
+	// 9 | 8 8 8 (all three) ; 7 | 6 6 6 ; 5 4 3
+	if want := []string{"9 8 8 8", "7 6 6 6", "5 4 3"}; !slices.Equal(got, want) || len(seen) != 11 {
+		t.Fatalf("pages = %q, want %q (%d listed)", got, want, len(seen))
+	}
+
+	// A page must start inside the window it pages.
+	req.Before = first.End.Add(time.Second)
+	if _, err := OpenSearchTraceEvents(t.Context(), c, auth, req); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("before past the window: %v", err)
+	}
+	req.Before = time.Time{}
+	if _, err := OpenSearchTraceEvents(t.Context(), c, auth, req); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("no before: %v", err)
 	}
 }

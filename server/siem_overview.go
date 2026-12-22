@@ -3,9 +3,12 @@ package server
 import (
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -143,6 +146,28 @@ func (s *Server) securitySourceTrace(w http.ResponseWriter, r *http.Request) {
 	writeSIEM(w, out, err)
 }
 
+// securitySourceTraceEvents lists the next page of a trace's requests.
+//
+//	GET /api/purple/sources/{sourceID}/trace/events?range=24h&from=...&to=...&source_ip=10.0.0.7&before=2026-12-21T03:41:07.123Z
+//
+// The parameters are the trace's, its window pinned with from and to, and
+// before is the next of the page above (the trace's or the last page's).
+func (s *Server) securitySourceTraceEvents(w http.ResponseWriter, r *http.Request) {
+	req, ok := siemTraceRequest(w, r)
+	if !ok {
+		return
+	}
+	config, auth, ok := s.siemSource(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	req.Runs = s.siemRuns(ctx)
+	out, err := securitysource.OpenSearchTraceEvents(ctx, config, auth, req)
+	writeSIEM(w, out, err)
+}
+
 // siemTraceRequest reads a trace's parameters, as documented above.
 func siemTraceRequest(w http.ResponseWriter, r *http.Request) (securitysource.TraceRequest, bool) {
 	offset, ok := siemOffset(w, r)
@@ -156,7 +181,7 @@ func siemTraceRequest(w http.ResponseWriter, r *http.Request) (securitysource.Tr
 	for _, p := range []struct {
 		name string
 		dst  *time.Time
-	}{{"from", &req.From}, {"to", &req.To}} {
+	}{{"from", &req.From}, {"to", &req.To}, {"before", &req.Before}} {
 		if v := query.Get(p.name); v != "" {
 			at, err := time.Parse(time.RFC3339, v)
 			if err != nil {
@@ -169,22 +194,26 @@ func siemTraceRequest(w http.ResponseWriter, r *http.Request) (securitysource.Tr
 	return req, true
 }
 
-// siemTraceExport is a trace's JSON download: what was asked, what was found
-// and the requests.
+// siemTraceExport is the head of a trace's JSON download: what was asked
+// and what was found. The requests follow it (see siemTraceExportTail).
 type siemTraceExport struct {
-	ExportedAt time.Time                      `json:"exported_at"`
-	SourceID   int64                          `json:"source_id"`
-	Range      string                         `json:"range"`
-	Start      time.Time                      `json:"start"`
-	End        time.Time                      `json:"end"`
-	Index      string                         `json:"index,omitempty"`
-	Filter     securitysource.TraceFilter     `json:"filter"`
-	Streams    []string                       `json:"streams"`
-	Total      int                            `json:"total"`
-	Exported   int                            `json:"exported"`
-	Truncated  bool                           `json:"truncated"` // more requests matched than were listed
-	Warnings   []string                       `json:"warnings"`
-	Events     []securitysource.OverviewEvent `json:"events"`
+	ExportedAt time.Time                  `json:"exported_at"`
+	SourceID   int64                      `json:"source_id"`
+	Range      string                     `json:"range"`
+	Start      time.Time                  `json:"start"`
+	End        time.Time                  `json:"end"`
+	Index      string                     `json:"index,omitempty"`
+	Filter     securitysource.TraceFilter `json:"filter"`
+	Streams    []string                   `json:"streams"`
+	Total      int                        `json:"total"`
+}
+
+// siemTraceExportTail ends the JSON download, after the requests: only then
+// is it known how many were listed and what went wrong on the way.
+type siemTraceExportTail struct {
+	Exported  int      `json:"exported"`
+	Truncated bool     `json:"truncated"` // more requests matched than were listed
+	Warnings  []string `json:"warnings"`
 }
 
 var siemTraceCSVHeader = []string{"time", "index", "method", "path", "query", "status", "source_ip", "user_agent", "action", "run", "origin"}
@@ -199,12 +228,15 @@ func csvCell(value string) string {
 }
 
 // securitySourceTraceExport downloads a trace's requests, newest first, up
-// to securitysource.TraceExportEvents.
+// to securitysource.TraceExportEvents, read and written a page at a time.
 //
 //	GET /api/purple/sources/{sourceID}/trace/export?format=csv&range=24h&source_ip=10.0.0.7
 //
-// format is csv or json; the rest is as for the trace. X-Trace-Total and
-// X-Trace-Exported say how many requests matched and how many are listed.
+// format is csv or json; the rest is as for the trace. X-Trace-Total says how
+// many requests matched and X-Trace-Exported how many the file lists, unless
+// the logs change while it is read; the JSON's exported is exact. A search
+// that fails after the first page cuts the download off, so a short file is
+// never taken for a whole one.
 func (s *Server) securitySourceTraceExport(w http.ResponseWriter, r *http.Request) {
 	format := r.URL.Query().Get("format")
 	if format != "csv" && format != "json" {
@@ -220,50 +252,115 @@ func (s *Server) securitySourceTraceExport(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	req.Runs = s.siemRuns(ctx)
-	req.Events = securitysource.TraceExportEvents
-	out, err := securitysource.OpenSearchTrace(ctx, config, auth, req)
+	req.Events = securitysource.TraceEventsPage
+	first, err := securitysource.OpenSearchTrace(ctx, config, auth, req)
 	if err != nil {
 		writeSIEM(w, nil, err)
 		return
 	}
+	// The pages read the first one's window, however long the export takes.
+	req.Now, req.From, req.To = first.End, first.Start, first.End
 	now := time.Now().UTC()
-	name := "siem-trace-" + now.Format("20060102-150405")
-	h := w.Header()
-	h.Set("Cache-Control", "no-store")
-	h.Set("X-Trace-Total", strconv.Itoa(out.Total))
-	h.Set("X-Trace-Exported", strconv.Itoa(len(out.Events)))
-	if format == "json" {
-		h.Set("Content-Disposition", `attachment; filename="`+name+`.json"`)
-		writeJSON(w, http.StatusOK, siemTraceExport{ExportedAt: now, SourceID: sourceID, Range: out.Range, Start: out.Start,
-			End: out.End, Index: out.Index, Filter: out.Filter, Streams: out.Streams, Total: out.Total, Exported: len(out.Events),
-			Truncated: out.Total > len(out.Events), Warnings: out.Warnings, Events: out.Events})
-		return
-	}
-	h.Set("Content-Type", "text/csv; charset=utf-8")
-	h.Set("Content-Disposition", `attachment; filename="`+name+`.csv"`)
-	w.WriteHeader(http.StatusOK)
-	_ = writeSIEMTraceCSV(w, out.Events)
+	head := siemTraceExport{ExportedAt: now, SourceID: sourceID, Range: first.Range, Start: first.Start, End: first.End,
+		Index: first.Index, Filter: first.Filter, Streams: first.Streams, Total: first.Total}
+	writeSIEMTraceExport(w, format, "siem-trace-"+now.Format("20060102-150405"), head, first,
+		securitysource.TraceExportEvents, func(before time.Time) (*securitysource.TraceEvents, error) {
+			req.Before = before
+			return securitysource.OpenSearchTraceEvents(ctx, config, auth, req)
+		})
 }
 
-// writeSIEMTraceCSV writes the requests with a header row. The byte order
-// mark lets spreadsheet programs read the UTF-8 as such.
-func writeSIEMTraceCSV(w io.Writer, events []securitysource.OverviewEvent) error {
-	if _, err := io.WriteString(w, "\ufeff"); err != nil {
-		return err
-	}
-	cw := csv.NewWriter(w)
-	_ = cw.Write(siemTraceCSVHeader)
-	for _, e := range events {
-		row := []string{e.Time.UTC().Format(time.RFC3339Nano), e.Index, e.Method, e.Path, e.Query, e.Status, e.SourceIP,
-			e.UserAgent, e.Action, e.Run, e.Origin}
-		for i := range row {
-			row[i] = csvCell(row[i])
+// writeSIEMTraceExport writes an export file: the first page of a trace,
+// then the pages more reads, up to limit requests.
+func writeSIEMTraceExport(w http.ResponseWriter, format, name string, head siemTraceExport, first *securitysource.Trace,
+	limit int, more func(before time.Time) (*securitysource.TraceEvents, error)) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Trace-Total", strconv.Itoa(first.Total))
+	h.Set("X-Trace-Exported", strconv.Itoa(min(first.Total, limit)))
+	var write func([]securitysource.OverviewEvent) error
+	listed := 0
+	if format == "json" {
+		h.Set("Content-Type", "application/json; charset=utf-8")
+		h.Set("Content-Disposition", `attachment; filename="`+name+`.json"`)
+		raw, _ := json.Marshal(head)
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(append(raw[:len(raw)-1], `,"events":[`...)); err != nil {
+			return
 		}
-		_ = cw.Write(row)
+		write = func(events []securitysource.OverviewEvent) error {
+			for _, e := range events {
+				line, err := json.Marshal(e)
+				if err != nil {
+					return err
+				}
+				if listed > 0 {
+					line = append([]byte{','}, line...)
+				}
+				if _, err := w.Write(line); err != nil {
+					return err
+				}
+				listed++
+			}
+			return nil
+		}
+	} else {
+		h.Set("Content-Type", "text/csv; charset=utf-8")
+		h.Set("Content-Disposition", `attachment; filename="`+name+`.csv"`)
+		w.WriteHeader(http.StatusOK)
+		// The byte order mark lets spreadsheet programs read the UTF-8 as such.
+		if _, err := io.WriteString(w, "\ufeff"); err != nil {
+			return
+		}
+		cw := csv.NewWriter(w)
+		_ = cw.Write(siemTraceCSVHeader)
+		write = func(events []securitysource.OverviewEvent) error {
+			for _, e := range events {
+				if err := cw.Write(siemTraceCSVRow(e)); err != nil {
+					return err
+				}
+				listed++
+			}
+			cw.Flush()
+			return cw.Error()
+		}
 	}
-	cw.Flush()
-	return cw.Error()
+	warnings := slices.Clone(first.Warnings)
+	events, next := first.Events, first.Next
+	for {
+		if err := write(events[:min(len(events), limit-listed)]); err != nil {
+			return // the client went away
+		}
+		if next == nil || listed >= limit {
+			break
+		}
+		page, err := more(*next)
+		if err != nil {
+			log.Printf("[siem] trace export stopped after %d of %d requests: %v", listed, first.Total, err)
+			panic(http.ErrAbortHandler)
+		}
+		for _, warning := range page.Warnings {
+			if !slices.Contains(warnings, warning) {
+				warnings = append(warnings, warning)
+			}
+		}
+		events, next = page.Events, page.Next
+	}
+	if format == "json" {
+		tail, _ := json.Marshal(siemTraceExportTail{Exported: listed, Truncated: first.Total > listed, Warnings: warnings})
+		_, _ = w.Write(append([]byte("],"), tail[1:]...))
+	}
+}
+
+// siemTraceCSVRow is a request's CSV row, in siemTraceCSVHeader's order.
+func siemTraceCSVRow(e securitysource.OverviewEvent) []string {
+	row := []string{e.Time.UTC().Format(time.RFC3339Nano), e.Index, e.Method, e.Path, e.Query, e.Status, e.SourceIP,
+		e.UserAgent, e.Action, e.Run, e.Origin}
+	for i := range row {
+		row[i] = csvCell(row[i])
+	}
+	return row
 }

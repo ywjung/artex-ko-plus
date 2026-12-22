@@ -27,6 +27,7 @@ import {
   SIEM_TRACE_EXPORT_MAX,
   SIEM_TRACE_ORIGINS,
   SIEM_TRACE_STATUSES,
+  type SiemEvent,
   type SiemRange,
   type SiemTrace,
   type SiemTraceExportFormat,
@@ -132,6 +133,13 @@ export function TraceSheet({
   const [error, setError] = React.useState("");
   const [exporting, setExporting] = React.useState<SiemTraceExportFormat | null>(null);
   const request = React.useRef(0);
+  // The pages read after the trace's own ("더 보기"), where the next one
+  // starts, and their warnings the trace did not already give.
+  const [more, setMore] = React.useState<{ events: SiemEvent[]; next?: string; warnings: string[] }>({
+    events: [],
+    warnings: [],
+  });
+  const [loadingMore, setLoadingMore] = React.useState(false);
 
   // What the panel shows, pinned to its window, so an export or a shared link
   // reads the same requests later; an export asks in a range wide enough to
@@ -195,10 +203,13 @@ export function TraceSheet({
     const { label: _label, ...filter } = query;
     setLoading(true);
     setError("");
+    setMore({ events: [], warnings: [] });
     siemApi
       .trace(sourceId, range, index, filter)
       .then((trace) => {
-        if (id === request.current) setData(trace);
+        if (id !== request.current) return;
+        setData(trace);
+        setMore({ events: [], next: trace.next, warnings: [] });
       })
       .catch((e) => {
         if (id !== request.current) return;
@@ -209,6 +220,34 @@ export function TraceSheet({
         if (id === request.current) setLoading(false);
       });
   }, [query, sourceId, range, index]);
+
+  const loadMore = () => {
+    const view = shown();
+    if (!view || !data || !more.next) return;
+    const id = request.current;
+    setLoadingMore(true);
+    siemApi
+      .traceEvents(sourceId, view.range, index, view.trace, more.next)
+      .then((page) => {
+        if (id !== request.current) return;
+        setMore((m) => ({
+          events: [...m.events, ...page.events],
+          next: page.next,
+          warnings: [
+            ...m.warnings,
+            ...page.warnings.filter((w) => !data.warnings.includes(w) && !m.warnings.includes(w)),
+          ],
+        }));
+      })
+      .catch((e) => {
+        if (id === request.current) toast.error(errorText(e));
+      })
+      .finally(() => {
+        if (id === request.current) setLoadingMore(false);
+      });
+  };
+
+  const events = data ? [...data.events, ...more.events] : [];
 
   const pivot = (next: Partial<TraceQuery>) => {
     if (!query) return;
@@ -414,7 +453,7 @@ export function TraceSheet({
                     ) : null}
                   </p>
                 ) : null}
-                {data.warnings.map((warning) => (
+                {[...data.warnings, ...more.warnings].map((warning) => (
                   <Alert key={warning}>
                     <AlertDescription className="text-xs">{warning}</AlertDescription>
                   </Alert>
@@ -495,9 +534,9 @@ export function TraceSheet({
                       <CardHeader>
                         <CardTitle className="text-sm">{t("trace.events")}</CardTitle>
                         <CardDescription className="text-xs">
-                          {data.events.length < data.total
+                          {events.length < data.total
                             ? t("trace.shown", {
-                                shown: data.events.length.toLocaleString(),
+                                shown: events.length.toLocaleString(),
                                 total: data.total.toLocaleString(),
                               })
                             : t("trace.allShown")}
@@ -517,7 +556,7 @@ export function TraceSheet({
                             </TableRow>
                           </TableHeader>
                           <TableBody>
-                            {data.events.map((event, i) => {
+                            {events.map((event, i) => {
                               const target = event.query ? `${event.path ?? ""}?${event.query}` : event.path;
                               return (
                                 // Events have no id of their own; the position
@@ -554,6 +593,19 @@ export function TraceSheet({
                             })}
                           </TableBody>
                         </Table>
+                        {more.next && events.length < data.total ? (
+                          <div className="mt-3 flex justify-center">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={loadingMore}
+                              title={t("trace.moreTitle")}
+                              onClick={loadMore}
+                            >
+                              {loadingMore ? t("trace.moreLoading") : t("trace.more")}
+                            </Button>
+                          </div>
+                        ) : null}
                       </CardContent>
                     </Card>
                   </>

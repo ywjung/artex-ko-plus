@@ -1,10 +1,13 @@
 package server
 
 import (
-	"bytes"
 	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,18 +17,15 @@ import (
 
 func TestWriteSIEMTraceCSV(t *testing.T) {
 	at := time.Date(2026, 12, 21, 3, 4, 5, 0, time.UTC)
-	var buf bytes.Buffer
-	err := writeSIEMTraceCSV(&buf, []securitysource.OverviewEvent{
+	rec := httptest.NewRecorder()
+	writeSIEMTraceExport(rec, "csv", "trace", siemTraceExport{}, &securitysource.Trace{Total: 2, Events: []securitysource.OverviewEvent{
 		{Time: at, Index: "logs-1", Method: "GET", Path: "/a,b", Query: `q="x"`, Status: "200", SourceIP: "10.0.0.7",
 			UserAgent: "=HYPERLINK(\"http://evil\")", Action: "-1+1", Run: "@SUM(A1)", Origin: "artex"},
 		{Time: at, Path: "/한글", UserAgent: "\tcmd", Status: "404"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw := buf.String()
-	if !strings.HasPrefix(raw, "\ufefftime,index,") {
-		t.Fatalf("header = %q", raw[:min(len(raw), 40)])
+	}}, 10, nil)
+	raw := rec.Body.String()
+	if !strings.HasPrefix(raw, "\ufefftime,index,") || rec.Header().Get("Content-Disposition") != `attachment; filename="trace.csv"` {
+		t.Fatalf("header = %q, %v", raw[:min(len(raw), 40)], rec.Header())
 	}
 	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(raw, "\ufeff"))).ReadAll()
 	if err != nil || len(rows) != 3 {
@@ -40,6 +40,81 @@ func TestWriteSIEMTraceCSV(t *testing.T) {
 	if rows[2][3] != "/한글" || rows[2][7] != "'\tcmd" {
 		t.Fatalf("row 2 = %q", rows[2])
 	}
+}
+
+// traceExportPages is a trace of n requests, one a second back from base,
+// read a page at a time.
+func traceExportPages(base time.Time, n, page int) (*securitysource.Trace, func(time.Time) (*securitysource.TraceEvents, error), *int) {
+	events := make([]securitysource.OverviewEvent, n)
+	for i := range events {
+		events[i] = securitysource.OverviewEvent{Time: base.Add(-time.Duration(i) * time.Second), Path: fmt.Sprintf("/%d", i)}
+	}
+	cut := func(from int) ([]securitysource.OverviewEvent, *time.Time) {
+		end := min(from+page, n)
+		if end == n {
+			return events[from:end], nil
+		}
+		next := events[end-1].Time
+		return events[from:end], &next
+	}
+	first, next := cut(0)
+	calls := 0
+	return &securitysource.Trace{Total: n, Events: first, Next: next, Warnings: []string{"first"}},
+		func(before time.Time) (*securitysource.TraceEvents, error) {
+			calls++
+			from := int(base.Sub(before)/time.Second) + 1
+			events, next := cut(from)
+			return &securitysource.TraceEvents{Events: events, Next: next, Warnings: []string{"page"}}, nil
+		}, &calls
+}
+
+func TestWriteSIEMTraceExportPages(t *testing.T) {
+	base := time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC)
+	// JSON: every page, in order, between the head and the tail.
+	first, more, calls := traceExportPages(base, 7, 3)
+	rec := httptest.NewRecorder()
+	writeSIEMTraceExport(rec, "json", "trace", siemTraceExport{SourceID: 4, Total: 7}, first, 100, more)
+	var doc struct {
+		SourceID  int64                          `json:"source_id"`
+		Total     int                            `json:"total"`
+		Events    []securitysource.OverviewEvent `json:"events"`
+		Exported  int                            `json:"exported"`
+		Truncated bool                           `json:"truncated"`
+		Warnings  []string                       `json:"warnings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("json: %v\n%s", err, rec.Body)
+	}
+	var paths []string
+	for _, e := range doc.Events {
+		paths = append(paths, e.Path)
+	}
+	if doc.SourceID != 4 || doc.Exported != 7 || doc.Truncated || *calls != 2 ||
+		strings.Join(paths, " ") != "/0 /1 /2 /3 /4 /5 /6" || !slices.Equal(doc.Warnings, []string{"first", "page"}) ||
+		rec.Header().Get("X-Trace-Exported") != "7" {
+		t.Fatalf("export = %+v (%d pages read)", doc, *calls)
+	}
+
+	// CSV past the limit: cut there, without reading pages it does not need.
+	first, more, calls = traceExportPages(base, 10, 3)
+	rec = httptest.NewRecorder()
+	writeSIEMTraceExport(rec, "csv", "trace", siemTraceExport{}, first, 5, more)
+	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(rec.Body.String(), "\ufeff"))).ReadAll()
+	if err != nil || len(rows) != 6 || rows[5][3] != "/4" || *calls != 1 ||
+		rec.Header().Get("X-Trace-Total") != "10" || rec.Header().Get("X-Trace-Exported") != "5" {
+		t.Fatalf("rows %d (%v), %d pages read, headers %v", len(rows), err, *calls, rec.Header())
+	}
+
+	// A page that cannot be read cuts the download off rather than end it short.
+	first, _, _ = traceExportPages(base, 7, 3)
+	defer func() {
+		if r := recover(); r != http.ErrAbortHandler {
+			t.Fatalf("recovered %v, want ErrAbortHandler", r)
+		}
+	}()
+	writeSIEMTraceExport(httptest.NewRecorder(), "csv", "trace", siemTraceExport{}, first, 100,
+		func(time.Time) (*securitysource.TraceEvents, error) { return nil, errors.New("timeout") })
+	t.Fatal("a failed page did not abort the export")
 }
 
 func TestSIEMTraceExportFormat(t *testing.T) {

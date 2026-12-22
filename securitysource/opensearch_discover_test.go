@@ -84,19 +84,19 @@ func TestDiscoverURL(t *testing.T) {
 }
 
 func TestOpenSearchTraceDiscoverAndExport(t *testing.T) {
-	at := time.Date(2026, 12, 20, 3, 4, 0, 0, time.UTC)
+	at := overviewNow.Add(-30 * time.Minute)
 	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/logs-web-*/_field_caps":
 			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "status": "integer", "source_ip": "ip"}))
 		case "/logs-web-*/_search":
 			body := decodeSearchBody(t, r)
-			if body["size"] != float64(TraceExportEvents) {
+			if body["size"] != float64(TraceEventsPage+1) {
 				raw, _ := json.Marshal(body)
 				t.Errorf("export size: %s", raw)
 			}
 			_, _ = w.Write(overviewSearch(12000, map[string]any{}, osHit("logs-web-1", "e1", at,
-				`{"@timestamp":"2026-12-20T03:04:00Z","path":"/a","status":404,"source_ip":"10.0.0.7"}`)))
+				`{"@timestamp":"`+at.Format(time.RFC3339)+`","path":"/a","status":404,"source_ip":"10.0.0.7"}`)))
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)

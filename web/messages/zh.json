@@ -5434,7 +5434,7 @@
       "listHint": "点击以此值缩小范围",
       "approximate": "字段结构不同的索引分别汇总后合并，热门列表为近似值。",
       "events": "请求",
-      "shown": "仅显示最近 {shown} 次（共 {total} 次）。点击柱形或列表进一步缩小范围。",
+      "shown": "显示最近 {shown} 条（共 {total} 条）。点“加载更多”继续查看，或点击柱形、列表缩小范围。",
       "allShown": "这是符合条件的全部请求。",
       "fromBar": "请求趋势 · {time} 起 {interval}",
       "scope": "查询 {start} ~ {end} · 审计日志: {streams}",
@@ -5469,7 +5469,10 @@
         "title": "在 OpenSearch Dashboards Discover 中以相同时段和条件打开",
         "noOrigin": "请求来源条件不会带到 Discover，仅应用时段和其他条件",
         "setup": "如需在 Discover 中打开，请在日志连接中填写 Dashboards 地址。"
-      }
+      },
+      "more": "加载更多",
+      "moreLoading": "加载中…",
+      "moreTitle": "继续加载更早的 100 条请求"
     },
     "fieldMissing": "索引中没有可聚合的字段，因此留空",
     "empty": "该时间段没有记录",

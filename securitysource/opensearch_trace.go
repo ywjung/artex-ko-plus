@@ -17,12 +17,18 @@ import (
 // text, so a value cannot widen or rewrite the search.
 
 const (
-	traceEvents     = 100 // requests listed, newest first
+	traceEvents     = 100 // requests listed, newest first, and listed by each page after
 	traceMaxBuckets = 60  // the finest trend that keeps at most this many bars
 	traceMaxValue   = 1024
-	// TraceExportEvents is the most requests an export lists: OpenSearch's
-	// default max_result_window, the deepest one search reads.
-	TraceExportEvents = 10000
+	// TraceEventsPage is the most requests one page lists. A page searches
+	// for one more, which stays under OpenSearch's default max_result_window.
+	TraceEventsPage = 5000
+	// traceTieMax is the most requests logged at one time a page takes in
+	// (see tracePlan.page): OpenSearch's default max_result_window.
+	traceTieMax = 10000
+	// TraceExportEvents is the most requests an export lists, read a page at
+	// a time.
+	TraceExportEvents = 100000
 )
 
 // Trace statuses: a class of responses rather than one code.
@@ -48,8 +54,11 @@ type TraceRequest struct {
 	From, To      time.Time        // a window inside the range; zero means its edge
 	Runs          VerificationRuns // see OverviewRequest
 	// Events is how many requests to list, newest first: zero means the
-	// panel's 100, at most TraceExportEvents.
+	// panel's 100, at most TraceEventsPage.
 	Events int
+	// Before lists only the requests logged before it: it is the Next of the
+	// page before, and OpenSearchTraceEvents needs it.
+	Before time.Time
 	TraceFilter
 }
 
@@ -93,6 +102,9 @@ type Trace struct {
 	Targets       []OverviewTerm  `json:"targets"` // the assets the requests went to; a hunt is scoped to one
 	Actions       []OverviewTerm  `json:"actions"`
 	Events        []OverviewEvent `json:"events"`
+	// Next is where the page after Events starts (TraceRequest.Before);
+	// absent when Events holds every request.
+	Next *time.Time `json:"next,omitempty"`
 	// Discover opens each searched index's part in OpenSearch Dashboards;
 	// empty without the connection's Dashboards address.
 	Discover    []TraceDiscover `json:"discover"`
@@ -170,8 +182,35 @@ func traceClauses(filter TraceFilter, f OverviewFields, numericStatus bool, m ar
 	return clauses, ""
 }
 
-// OpenSearchTrace reads the audit log requests that match one drill-down.
-func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest) (*Trace, error) {
+// TraceEvents is a page of a trace's requests after the first.
+type TraceEvents struct {
+	Events   []OverviewEvent `json:"events"`
+	Next     *time.Time      `json:"next,omitempty"` // as in Trace; it may lead to an empty page
+	Warnings []string        `json:"warnings"`
+}
+
+// tracePlan is a checked trace request, ready to search.
+type tracePlan struct {
+	c        Config
+	out      *Trace // what the plan already tells: window, streams, fields, links and warnings
+	tl       overviewTimeline
+	runs     []VerificationRun
+	searches []*traceSearch
+	limit    int // requests a page lists
+}
+
+// traceSearch is one search of a trace: a pass of indexes and the clauses
+// that keep its requests. The window is added per search.
+type traceSearch struct {
+	pass          *overviewPass
+	fields        OverviewFields
+	numericStatus bool
+	clauses       []any
+	marks         artexMarks
+}
+
+// planTrace checks a request and readies its searches.
+func planTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest) (*tracePlan, error) {
 	if !IsOpenSearch(c) {
 		return nil, fmt.Errorf("%w: 상세 추적은 OpenSearch 연결에서만 볼 수 있습니다", ErrInvalid)
 	}
@@ -224,18 +263,20 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 		}
 		end = minTime(end, req.To.UTC())
 	}
+	if !req.Before.IsZero() && (!req.Before.After(start) || req.Before.After(end)) {
+		return nil, fmt.Errorf("%w: 다음 목록의 시작 시각이 추적 구간 밖에 있습니다", ErrInvalid)
+	}
 	step, label := traceStep(end.Sub(start))
 	out := &Trace{Range: req.Range, Start: start, End: end, Interval: label, Index: req.Index, Filter: req.TraceFilter,
 		Fields: OverviewFields{Timestamp: c.TimestampField, Dataset: c.SourcetypeField}, Streams: []string{},
 		Status: []OverviewTerm{}, Methods: []OverviewTerm{}, Paths: []OverviewTerm{}, Sources: []OverviewTerm{},
 		UserAgents: []OverviewTerm{}, Actions: []OverviewTerm{}, Targets: []OverviewTerm{}, Events: []OverviewEvent{},
 		Discover: []TraceDiscover{}, Warnings: []string{}}
-	limit := traceEvents
+	plan := &tracePlan{c: c, out: out, limit: traceEvents,
+		tl: overviewTimeline{start: start, end: end, step: step, offset: time.Duration(req.OffsetMinutes) * time.Minute}}
 	if req.Events > 0 {
-		limit = min(req.Events, TraceExportEvents)
+		plan.limit = min(req.Events, TraceEventsPage)
 	}
-	tl := overviewTimeline{start: start, end: end, step: step, offset: time.Duration(req.OffsetMinutes) * time.Minute}
-	out.Timeline = tl.buckets()
 
 	var groups []*overviewGroup
 	var indexes []string
@@ -255,12 +296,11 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	// Without the run records nothing is ARTEX's: a filter on origin still
 	// applies, with the warning loadRuns left saying why.
 	runs, marking := loadRuns(req.Runs, start, end, &out.Warnings)
+	plan.runs = runs
 	passes, _, err := planOverviewPasses(ctx, c, auth, groups)
 	if err != nil {
 		return nil, err
 	}
-	tallies := map[string]overviewTally{}
-	searched := 0
 	for _, p := range passes {
 		f, numericStatus := p.fields, p.numericStatus
 		clauses, missing := traceClauses(req.TraceFilter, f, numericStatus, artexMarks{run: f.Run, timestamp: c.TimestampField, runs: runs})
@@ -269,27 +309,126 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 			continue
 		}
 		mergeOverviewFields(&out.Fields, f)
-		searched++
 		out.StatusClasses = out.StatusClasses || numericStatus
-		filter := append(append([]any{openSearchRange(c.TimestampField, start, end)}, clauses...), p.scope(c)...)
 		for _, g := range p.groups {
 			if pattern := DashboardsPattern(g.index); c.DashboardsURL != "" && pattern != "" {
 				out.Discover = append(out.Discover, TraceDiscover{Index: g.index,
 					URL: discoverURL(c, pattern, f, start, end, discoverQuery(c, f, numericStatus, g.filterDatasets(), req.TraceFilter))})
 			}
 		}
-		marks := newArtexMarks(marking, c, f, runs)
-		body, err := json.Marshal(traceBody(c, f, numericStatus, filter, tl, marks, limit))
+		plan.searches = append(plan.searches, &traceSearch{pass: p, fields: f, numericStatus: numericStatus,
+			clauses: append(clauses, p.scope(c)...), marks: newArtexMarks(marking, c, f, runs)})
+	}
+	return plan, nil
+}
+
+// filter keeps the search's requests logged in [from, to).
+func (s *traceSearch) filter(c Config, from, to time.Time) []any {
+	return append([]any{openSearchRange(c.TimestampField, from, to)}, s.clauses...)
+}
+
+// events reads hits as requests, keeping those logged in [from, to): a
+// range is whole milliseconds, and a nanosecond time can fall outside it.
+func (s *traceSearch) events(p *tracePlan, hits []openSearchHit, from, to time.Time) []OverviewEvent {
+	var out []OverviewEvent
+	for _, hit := range hits {
+		event, ok := overviewEvent(p.c, s.fields, hit)
+		if !ok || event.Time.Before(from) || !event.Time.Before(to) {
+			continue
+		}
+		if s.marks.run != "" {
+			event.Origin = requestOrigin(p.runs, event.Run, event.Time)
+		}
+		out = append(out, event)
+	}
+	return out
+}
+
+// list reads the search's newest requests logged in [from, to), at most
+// size, and whether there were as many hits: then there may be more.
+func (s *traceSearch) list(ctx context.Context, p *tracePlan, auth Credentials, from, to time.Time, size int,
+	warnings *[]string) ([]OverviewEvent, bool, error) {
+	body, err := json.Marshal(traceEventsBody(p.c, s.fields, s.filter(p.c, from, to), size))
+	if err != nil {
+		return nil, false, err
+	}
+	_, resp, err := openSearchSearch(ctx, p.c, auth, s.pass.target(), body)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, s.pass.label())
+	}
+	s.shards(resp, warnings)
+	if resp.Hits == nil {
+		return nil, false, nil
+	}
+	return s.events(p, resp.Hits.Hits, from, to), len(resp.Hits.Hits) >= size, nil
+}
+
+// shards warns, once per search, when shards did not all answer.
+func (s *traceSearch) shards(resp *openSearchSearchResponse, warnings *[]string) {
+	if w := "일부 샤드가 제때 응답하지 않아 " + s.pass.label() + " 결과가 실제보다 적을 수 있습니다"; !resp.shardsComplete() &&
+		!slices.Contains(*warnings, w) {
+		*warnings = append(*warnings, w)
+	}
+}
+
+// page cuts the requests the searches found, newest first, to the plan's
+// limit; full says a search had more. A page never splits the requests
+// logged at one time: it takes all of them in, and the next page starts
+// before that time, so none is listed twice or left out. It returns where
+// the next page starts, nil when every request is listed.
+func (p *tracePlan) page(ctx context.Context, auth Credentials, all []OverviewEvent, full bool,
+	warnings *[]string) ([]OverviewEvent, *time.Time, error) {
+	sortTraceEvents(all)
+	if len(all) == 0 || (len(all) <= p.limit && !full) {
+		return all, nil, nil
+	}
+	cut := all[min(p.limit, len(all))-1].Time
+	page := make([]OverviewEvent, 0, p.limit)
+	for _, e := range all {
+		if e.Time.After(cut) {
+			page = append(page, e)
+		}
+	}
+	for _, s := range p.searches {
+		tied, more, err := s.list(ctx, p, auth, cut, cut.Add(time.Nanosecond), traceTieMax, warnings)
+		if err != nil {
+			return nil, nil, err
+		}
+		if more {
+			*warnings = append(*warnings, fmt.Sprintf("%s에 %s에 기록된 요청이 %d건을 넘어 일부만 보여 줍니다",
+				s.pass.label(), cut.Format(time.RFC3339Nano), traceTieMax))
+		}
+		page = append(page, tied...)
+	}
+	sortTraceEvents(page)
+	return page, &cut, nil
+}
+
+func sortTraceEvents(events []OverviewEvent) {
+	slices.SortStableFunc(events, func(a, b OverviewEvent) int { return b.Time.Compare(a.Time) })
+}
+
+// OpenSearchTrace reads the audit log requests that match one drill-down.
+func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest) (*Trace, error) {
+	plan, err := planTrace(ctx, c, auth, req)
+	if err != nil {
+		return nil, err
+	}
+	c, out, tl := plan.c, plan.out, plan.tl
+	out.Timeline = tl.buckets()
+	tallies := map[string]overviewTally{}
+	var all []OverviewEvent
+	full := false
+	for _, s := range plan.searches {
+		body, err := json.Marshal(traceBody(c, s.fields, s.numericStatus, s.filter(c, out.Start, out.End), tl, s.marks, plan.limit+1))
 		if err != nil {
 			return nil, err
 		}
-		raw, resp, err := openSearchSearch(ctx, c, auth, p.target(), body)
+		raw, resp, err := openSearchSearch(ctx, c, auth, s.pass.target(), body)
 		if err != nil {
-			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, p.label())
+			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, s.pass.label())
 		}
-		if !resp.shardsComplete() {
-			out.Warnings = append(out.Warnings, "일부 샤드가 제때 응답하지 않아 "+p.label()+" 결과가 실제보다 적을 수 있습니다")
-		}
+		s.shards(resp, &out.Warnings)
 		var payload struct {
 			Aggregations struct {
 				overviewAggs
@@ -301,8 +440,12 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 			return nil, fmt.Errorf("%w: 집계 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
 		}
 		a := payload.Aggregations
-		if resp.Hits.Total != nil {
-			out.Total += resp.Hits.Total.Value
+		if resp.Hits != nil {
+			if resp.Hits.Total != nil {
+				out.Total += resp.Hits.Total.Value
+			}
+			full = full || len(resp.Hits.Hits) > plan.limit
+			all = append(all, s.events(plan, resp.Hits.Hits, out.Start, out.End)...)
 		}
 		if a.Timeline != nil {
 			for _, bucket := range a.Timeline.Buckets {
@@ -324,7 +467,7 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 				}
 			}
 		}
-		if marks.run != "" {
+		if s.marks.run != "" {
 			addCount(&out.Artex, a.Artex.count())
 			addCount(&out.Unverified, a.Unverified.count())
 		}
@@ -345,27 +488,78 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 			}
 			tallies[name].add(b)
 		}
-		for _, hit := range resp.Hits.Hits {
-			if event, ok := overviewEvent(c, f, hit); ok {
-				if marks.run != "" {
-					event.Origin = requestOrigin(runs, event.Run, event.Time)
-				}
-				out.Events = append(out.Events, event)
-			}
-		}
 	}
-	out.Approximate = searched > 1
+	out.Approximate = len(plan.searches) > 1
 	for name, dst := range map[string]*[]OverviewTerm{"status": &out.Status, "methods": &out.Methods, "paths": &out.Paths,
 		"sources": &out.Sources, "user_agents": &out.UserAgents, "actions": &out.Actions, "targets": &out.Targets} {
 		if tallies[name] != nil {
 			*dst = tallies[name].top(overviewTopN)
 		}
 	}
-	slices.SortStableFunc(out.Events, func(a, b OverviewEvent) int { return b.Time.Compare(a.Time) })
-	out.Events = out.Events[:min(len(out.Events), limit)]
+	events, next, err := plan.page(ctx, auth, all, full, &out.Warnings)
+	if err != nil {
+		return nil, err
+	}
+	out.Events = events
+	if next != nil && out.Total > len(events) {
+		out.Next = next
+	}
 	return out, nil
 }
 
+// OpenSearchTraceEvents lists the page of a trace's requests that starts
+// at req.Before. The other fields must be the first page's, its window
+// pinned with From and To, so the pages read the same requests.
+func OpenSearchTraceEvents(ctx context.Context, c Config, auth Credentials, req TraceRequest) (*TraceEvents, error) {
+	if req.Before.IsZero() {
+		return nil, fmt.Errorf("%w: 다음 목록의 시작 시각을 주세요", ErrInvalid)
+	}
+	plan, err := planTrace(ctx, c, auth, req)
+	if err != nil {
+		return nil, err
+	}
+	out := &TraceEvents{Events: []OverviewEvent{}, Warnings: plan.out.Warnings}
+	var all []OverviewEvent
+	full := false
+	for _, s := range plan.searches {
+		events, more, err := s.list(ctx, plan, auth, plan.out.Start, req.Before, plan.limit+1, &out.Warnings)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, events...)
+		full = full || more
+	}
+	events, next, err := plan.page(ctx, auth, all, full, &out.Warnings)
+	if err != nil {
+		return nil, err
+	}
+	if events != nil {
+		out.Events = events
+	}
+	out.Next = next
+	return out, nil
+}
+
+// traceEventsBody lists requests, newest first.
+func traceEventsBody(c Config, f OverviewFields, filter []any, size int) map[string]any {
+	source := []string{c.TimestampField}
+	for _, name := range []string{f.Method, f.Path, f.Query, f.Status, f.SourceIP, f.UserAgent, f.Action, f.Run} {
+		if name = strings.TrimSuffix(name, ".keyword"); name != "" && !slices.Contains(source, name) {
+			source = append(source, name)
+		}
+	}
+	return map[string]any{
+		"size":             size,
+		"track_total_hits": false,
+		"timeout":          openSearchSearchTimeout,
+		"sort":             []any{map[string]any{c.TimestampField: map[string]any{"order": "desc", "unmapped_type": "date"}}},
+		"_source":          source,
+		"docvalue_fields":  []any{map[string]any{"field": c.TimestampField, "format": openSearchTimeFormat}},
+		"query":            map[string]any{"bool": map[string]any{"filter": filter}},
+	}
+}
+
+// traceBody lists requests as traceEventsBody does, and counts them all.
 func traceBody(c Config, f OverviewFields, numericStatus bool, filter []any, tl overviewTimeline, m artexMarks, size int) map[string]any {
 	timeline := tl.histogram(c.TimestampField)
 	aggs := map[string]any{"timeline": timeline,
@@ -381,22 +575,10 @@ func traceBody(c Config, f OverviewFields, numericStatus bool, filter []any, tl 
 			aggs[p.name] = overviewTerms(p.field, overviewTopN)
 		}
 	}
-	source := []string{c.TimestampField}
-	for _, name := range []string{f.Method, f.Path, f.Query, f.Status, f.SourceIP, f.UserAgent, f.Action, f.Run} {
-		if name = strings.TrimSuffix(name, ".keyword"); name != "" && !slices.Contains(source, name) {
-			source = append(source, name)
-		}
-	}
-	return map[string]any{
-		"size":             size,
-		"track_total_hits": true,
-		"timeout":          openSearchSearchTimeout,
-		"sort":             []any{map[string]any{c.TimestampField: map[string]any{"order": "desc", "unmapped_type": "date"}}},
-		"_source":          source,
-		"docvalue_fields":  []any{map[string]any{"field": c.TimestampField, "format": openSearchTimeFormat}},
-		"query":            map[string]any{"bool": map[string]any{"filter": filter}},
-		"aggs":             aggs,
-	}
+	body := traceEventsBody(c, f, filter, size)
+	body["track_total_hits"] = true
+	body["aggs"] = aggs
+	return body
 }
 
 func minTime(a, b time.Time) time.Time {

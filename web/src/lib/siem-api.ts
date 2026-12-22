@@ -272,6 +272,9 @@ export interface SiemTrace {
   actions: SiemTerm[];
   targets: SiemTerm[];
   events: SiemEvent[];
+  // Where the page after events starts (traceEvents' before); absent when
+  // events holds every request.
+  next?: string;
   // One link per searched index into OpenSearch Dashboards Discover, with the
   // window and exact values (not the origin); empty without the connection's
   // Dashboards address.
@@ -285,8 +288,16 @@ export interface SiemTraceDiscover {
   url: string;
 }
 
+// A page of a trace's requests after the first. next may lead to an empty
+// page; the trace's total says when every request is listed.
+export interface SiemTraceEvents {
+  events: SiemEvent[];
+  next?: string;
+  warnings: string[];
+}
+
 // The most requests one export lists (the server's TraceExportEvents).
-export const SIEM_TRACE_EXPORT_MAX = 10_000;
+export const SIEM_TRACE_EXPORT_MAX = 100_000;
 export type SiemTraceExportFormat = "csv" | "json";
 
 function siemQuery(range: SiemRange, index: string) {
@@ -308,6 +319,13 @@ export const siemApi = {
     http<void>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes/${id}`, { method: "DELETE" }),
   trace: (sourceId: string, range: SiemRange, index: string, request: SiemTraceRequest) =>
     http<SiemTrace>(`/purple/sources/${encodeURIComponent(sourceId)}/trace?${traceQuery(range, index, request)}`),
+  // The page of a trace's requests that starts at before. request must pin
+  // the trace's window (from and to), so the pages read the same requests.
+  traceEvents: (sourceId: string, range: SiemRange, index: string, request: SiemTraceRequest, before: string) => {
+    const query = traceQuery(range, index, request);
+    query.set("before", before);
+    return http<SiemTraceEvents>(`/purple/sources/${encodeURIComponent(sourceId)}/trace/events?${query}`);
+  },
   // The trace's requests, newest first, up to SIEM_TRACE_EXPORT_MAX.
   exportTrace: (
     sourceId: string,

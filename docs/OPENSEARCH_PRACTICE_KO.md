@@ -103,6 +103,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
   ```bash
   ARTEX_PRACTICE_TRUSTED_PROXIES=gateway ./scripts/local-start.sh
   python3 -I scripts/practice-sectest.py --forwarded-for 198.51.100.7
+  python3 -I scripts/practice-traffic.py     # 출발지 여러 곳의 트래픽(아래 "여러 출발지 트래픽 만들기")
   ./scripts/local-start.sh        # 연습이 끝나면 기본값(아무도 믿지 않음)으로
   ```
 
@@ -122,6 +123,35 @@ python3 -I scripts/practice-sectest.py --forwarded-for 198.51.100.7  # X-Forward
 - 모든 요청의 User-Agent는 `artex-sectest/1.0 (practice; run=<실행 ID>)`입니다. 실행할 때 출력되는 `user_agent:"…"` 검색식을 Discover에 넣으면 그 실행의 요청만 보이고, `user_agent:artex-sectest*`로는 모든 점검 요청이 보입니다.
 - 로그인 우회처럼 요청 본문에 담긴 공격은 프록시가 본문을 기록하지 않으므로 탐지 규칙에 걸리지 않습니다. 쿼리 문자열과 경로에 담긴 공격만 걸립니다.
 - 대상에 닿지 못하면 종료 코드 2로 끝납니다. 그 밖에는 취약점이 있어도 0입니다(점검은 보고서이며 통과·실패 기준이 아닙니다).
+
+### 여러 출발지 트래픽 만들기
+
+호스트에서 보낸 요청은 모두 게이트웨이 주소 하나로 기록되므로, 출발지 상위 목록과 출발지별 이상 징후를 연습할 거리가 없습니다. 트래픽 발생기는 요청마다 `X-Forwarded-For`로 출발지를 정해, 평범한 방문자 여럿과 공격 출발지 네 곳이 섞인 트래픽을 보냅니다. 프록시가 게이트웨이를 믿을 때만 쓸모가 있으므로 위의 **여러 출발지 연습**처럼 켜고 씁니다.
+
+```bash
+ARTEX_PRACTICE_TRUSTED_PROXIES=gateway ./scripts/local-start.sh
+python3 -I scripts/practice-traffic.py                # 3분에 걸쳐 보냄
+python3 -I scripts/practice-traffic.py --minutes 0    # 한꺼번에 보냄(요청 급증도 생길 수 있음)
+python3 -I scripts/practice-traffic.py --visitors 30  # 방문자 출발지 수(기본 10)
+python3 -I scripts/practice-traffic.py --dry-run      # 보내지 않고 출발지·요청 계획만 표로
+./scripts/local-start.sh                              # 연습이 끝나면 기본값으로
+```
+
+| 출발지 | 보내는 요청 | SIEM에서 보이는 것 |
+| --- | --- | --- |
+| 방문자(기본 10곳, 그중 하나는 IPv6) | 상품 검색·리뷰·언어 목록 같은 평범한 탐색 4–12건. 셋 중 하나쯤은 로그인을 한 번 틀림 | 출발지 상위 목록, 출발지 수 |
+| 로그인 대입 | 틀린 비밀번호로 로그인 24회(모두 401) | 이상 징후 **인증 실패 반복**, 탐지 규칙 *Login failure* |
+| 경로 탐색 | `/ftp` 백업 파일, `/encryptionkeys`·`/support/logs`의 없는 파일 등 36곳(4xx 32건) | 이상 징후 **경로 탐색(스캔) 의심**, 탐지 규칙 *FTP directory access*·*Backup or confidential file probe* |
+| sqlmap | 검색어에 SQL 인젝션 10건 | 이상 징후 **공격 도구 User-Agent**, 탐지 규칙 *Scanner user agent* |
+| Nuclei | 관리 설정·`/metrics`·키 파일·경로 이동 시도 10건 | 이상 징후 **공격 도구 User-Agent**, 탐지 규칙 *Scanner user agent*·*Administrative API access*·*Path traversal attempt* |
+
+- 출발지는 실행마다 문서용 예약 대역(`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`)에서 새로 고릅니다. 실제 호스트를 가리키지 않으며, 대시보드 샘플 데이터가 쓰는 주소는 피합니다. `--seed 숫자`를 주면 같은 출발지와 순서를 다시 만듭니다.
+- 이 대역에는 위치 정보가 없어 Dashboards의 **지역·출처** 구역은 계속 샘플 데이터로만 채워집니다.
+- 보내기 전에 요청 하나를 먼저 보내고 감사 로그(`evidence-local/juice-shop-defense/logs/audit.jsonl`)에서 프록시가 그 출발지를 `source_ip`로 적었는지 확인합니다. 믿지 않으면 나머지를 보내지 않고 종료 코드 3으로 끝납니다. 대상에 닿지 못하면 2입니다.
+- 이 기기나 사설망의 대상에만 보냅니다(`--target`이 공인 주소면 거부). 계정을 만들거나 바꾸지 않으며, 상태를 바꾸는 요청은 로그인 시도뿐입니다.
+- 끝나면 출발지별로 보낸 요청 수와 응답 상태를 표로 보여 줍니다. 대상이 예상과 다르게 응답해 이상 징후 기준(인증 실패 20회, 경로 25곳·4xx 20건)에 못 미치면 그렇다고 알려 줍니다.
+- Discover에서는 `peer_ip:*`로 믿는 앞단을 거쳐 들어온 요청만 볼 수 있습니다.
+- 출발지를 실행마다 새로 고르므로 이상 징후 목록에는 **처음 보는 출발지**로 표시됩니다. 같은 이유로 출발지에 건 [무시 규칙](OPENSEARCH_SIEM_GUIDE_KO.md#이상-징후-무시-규칙)은 다음 실행에 적용되지 않습니다(`--seed`로 같은 출발지를 쓰면 적용됨). 공격 도구 신호는 User-Agent가 대상이라 다음 실행에도 적용됩니다.
 
 ## SIEM으로 쓰기: 탐지 규칙과 탐지 결과
 

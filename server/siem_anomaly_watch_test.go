@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -211,8 +212,9 @@ func TestSIEMAnomalyWatchQueuesNewAnomaliesOnce(t *testing.T) {
 		body := hook.body(t, i)
 		texts = append(texts, markdownText(t, body))
 		card, _ := body["actionCard"].(map[string]any)
-		if card == nil || card["singleURL"] != "https://artex.example.com/defensive/siem/" {
-			t.Fatalf("anomaly link = %v", body)
+		// The link opens the connection's overview over the range counted.
+		if want := fmt.Sprintf("https://artex.example.com/defensive/siem/?range=24h&source=%d", source.ID); card == nil || card["singleURL"] != want {
+			t.Fatalf("anomaly link = %v, want %s", body, want)
 		}
 	}
 	all := strings.Join(texts, "\n")
@@ -282,8 +284,10 @@ func TestSIEMDetectionWatchQueuesRulesOnce(t *testing.T) {
 	if strings.Contains(text, "인증 실패") || strings.Contains(text, "Scanner") {
 		t.Fatalf("message holds what the channel did not take:\n%s", text)
 	}
-	if card, _ := body["actionCard"].(map[string]any); card == nil || card["singleURL"] != "https://artex.example.com/defensive/siem/" {
-		t.Fatalf("detection link = %v", body)
+	// The link opens the trace of the rule's requests on that connection.
+	want := fmt.Sprintf("https://artex.example.com/defensive/siem/?range=24h&rule=SQL+injection+attempt&source=%d&trace=1", source.ID)
+	if card, _ := body["actionCard"].(map[string]any); card == nil || card["singleURL"] != want {
+		t.Fatalf("detection link = %v, want %s", body, want)
 	}
 }
 

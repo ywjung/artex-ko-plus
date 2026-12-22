@@ -11,6 +11,7 @@
     "format": "biome format --write",
     "check": "biome check",
     "check:fix": "biome check --write",
+    "test:e2e": "playwright test",
     "prepare": "husky || true",
     "generate:presets": "ts-node -P tsconfig.scripts.json src/scripts/generate-theme-presets.ts",
     "extract:i18n": "ts-node -P tsconfig.scripts.json src/scripts/extract-i18n.ts"
@@ -65,6 +66,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.1",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4.3.2",
     "@types/d3-geo": "^3.1.0",
     "@types/node": "^22.20.0",

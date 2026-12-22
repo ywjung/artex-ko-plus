@@ -237,6 +237,17 @@ cd artex-ko-plus
 
 푸시와 PR마다 도는 CI(`.github/workflows/ci.yml`)는 빈 PostgreSQL을 띄워, DB를 쓰는 시험까지 포함해 Go 시험 전체(`go test ./...`)를 돌립니다. 로컬에서 같은 범위를 돌리려면 버려도 되는 빈 데이터베이스를 `ARTEX_PG_DSN`으로 지정합니다. 시험이 데이터를 만들고 지우므로 앱이 쓰는 데이터베이스를 가리키면 안 됩니다. 지정하지 않으면 DB를 쓰는 시험은 건너뜁니다.
 
+CI는 화면 시험도 돌립니다. `web/e2e/`의 Playwright 시험은 정적 빌드를 띄우고 API 요청에는 시험이 직접 답하므로(가짜 API) 백엔드·DB·OpenSearch 없이 돕니다. 지금은 SIEM 개요의 이상 징후 무시·해제, 탐지 추이 아래 안내, 상세 추적 더 보기, 공유 링크, CSV 내보내기를 확인합니다. 화면이 부르는 API가 늘면 시험이 알려 주도록, 시험이 답하지 않은 요청은 실패로 셉니다.
+
+```sh
+cd web
+npm run build:static
+npx playwright install chromium   # 처음 한 번
+npm run test:e2e
+# 설치된 Google Chrome으로 돌리려면
+PLAYWRIGHT_CHANNEL=chrome npm run test:e2e
+```
+
 화면 상단의 **버전**은 빌드한 소스의 커밋 날짜와 커밋 ID입니다(예: `20261220-381644b`). 커밋하지 않은 변경이 있으면 끝에 `-dirty`가 붙습니다. 서버에 어느 소스가 올라가 있는지 확인할 때 씁니다.
 
 루트의 `docker-compose.yml`과 `install.sh`는 기반 프로젝트의 설치 경로입니다. 이 확장의 로컬 실행 명령은 `./scripts/local-start.sh`입니다.

@@ -1,0 +1,79 @@
+import type { Page } from "@playwright/test";
+
+// A fake ARTEX API for browser tests: the test answers the calls its screen
+// makes, the app shell's own polling is answered here, and any other call is
+// recorded as unexpected (and refused) so a test notices a new dependency.
+
+export interface ApiCall {
+  method: string;
+  path: string; // without /api
+  query: URLSearchParams;
+  body: unknown;
+}
+
+export interface ApiReply {
+  status?: number;
+  json?: unknown;
+  body?: string; // sent as is, with contentType
+  contentType?: string;
+  headers?: Record<string, string>;
+}
+
+export type ApiHandler = (call: ApiCall) => ApiReply | undefined;
+
+// A token shaped like the server's JWT; the app only reads its subject.
+const TOKEN = `e2e.${Buffer.from(JSON.stringify({ sub: "e2e" })).toString("base64url")}.e2e`;
+
+function shell(call: ApiCall): ApiReply | undefined {
+  if (call.method !== "GET") return undefined;
+  switch (call.path) {
+    case "/health":
+      return { json: { ok: true, db: "ok", service: "artex", version: "e2e" } };
+    case "/intercept/pending":
+      return { json: { pending: [] } };
+    case "/update/check":
+      return { json: {} };
+  }
+  return undefined;
+}
+
+export async function fakeApi(page: Page, handle: ApiHandler) {
+  const calls: ApiCall[] = [];
+  const unexpected: string[] = [];
+  await page.addInitScript((token) => window.localStorage.setItem("artex_token", token), TOKEN);
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const raw = request.postData();
+    let body: unknown = raw;
+    try {
+      body = raw ? JSON.parse(raw) : undefined;
+    } catch {
+      // keep the text
+    }
+    const call: ApiCall = {
+      method: request.method(),
+      path: url.pathname.replace(/^\/api/, ""),
+      query: url.searchParams,
+      body,
+    };
+    calls.push(call);
+    const reply = handle(call) ?? shell(call);
+    if (!reply) {
+      unexpected.push(`${call.method} ${call.path}`);
+      await route.fulfill({ status: 404, json: { error: "not faked" } });
+      return;
+    }
+    if (reply.body !== undefined || reply.status === 204) {
+      await route.fulfill({
+        status: reply.status ?? 200,
+        body: reply.body ?? "",
+        contentType: reply.contentType,
+        headers: reply.headers,
+      });
+      return;
+    }
+    await route.fulfill({ status: reply.status ?? 200, json: reply.json ?? {}, headers: reply.headers });
+  });
+  return { calls, unexpected };
+}

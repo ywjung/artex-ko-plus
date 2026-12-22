@@ -86,6 +86,22 @@ jobs:
         run: node --test src/lib/*.test.mjs
       - name: 감사 프록시 테스트
         run: node --test ../scripts/practice-audit-proxy.test.mjs
+      # 정적 빌드를 띄우고 API는 시험이 직접 답한다(web/e2e/fake-api.ts): 백엔드 없이 화면을 돌린다.
+      - name: 정적 빌드
+        run: npm run build:static
+      - name: 브라우저 설치
+        run: npx playwright install --with-deps chromium
+      - name: 화면 시험
+        run: npm run test:e2e
+      - name: 화면 시험 기록
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report
+            web/test-results
+          retention-days: 7
 
   repo:
     runs-on: ubuntu-latest

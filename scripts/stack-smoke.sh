@@ -378,12 +378,24 @@ phase_remote() {
   expect '목록에 없는 주소는 거부' 403 "$code"
 }
 
+# 클러스터가 green 이 될 때까지 기다린다. 복원 뒤 데이터를 다시 읽는 동안뿐 아니라, 플러그인이 제 인덱스를 만드는
+# 순간(예: 경보 플러그인의 .opensearch-alerting-config-lock)에도 잠깐 yellow 라서 한 번만 물으면 어긋날 수 있다.
+wait_green() {
+  tries=0
+  until [ "$(os_query health 2>/dev/null)" = green ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 60 ] || fail "$1: 2분 안에 green 이 되지 않았습니다(지금: $(os_query health 2>/dev/null || true))"
+    sleep 2
+  done
+  pass "$1 (green)"
+}
+
 phase_opensearch() {
   say 'OpenSearch'
   ./scripts/opensearch-start.sh >/dev/null
   expect '계정은 네 개뿐' admin,artex_reader,kibanaserver,practice_writer "$(os_query accounts)"
   expect '기본 비밀번호 로그인은 모두 거부' 401 "$(os_query defaults)"
-  expect '클러스터 상태' green "$(os_query health)"
+  wait_green '클러스터 상태'
   expect 'Dashboards' 401 "$(http "http://127.0.0.1:$dash_port/api/status")"
   # 기대값은 샘플을 만드는 코드에서 받는다. 숫자를 박아 두면 샘플을 고칠 때마다 어긋난다.
   expect '샘플 로그' "$(python3 -I scripts/opensearch-setup.py --sample-count)" "$(os_query count 'practice-sample-*')"
@@ -538,16 +550,6 @@ phase_block() {
   pass "이 단계가 보낸 요청 ${sent}건이 모두 로그에 쌓임"
 }
 
-# 데이터를 다시 읽어 들이는 동안 클러스터는 green 이 아니다. green 이 될 때까지 기다린다.
-wait_green() {
-  tries=0
-  until [ "$(os_query health 2>/dev/null)" = green ]; do
-    tries=$((tries + 1))
-    [ "$tries" -le 60 ] || fail "$1: 2분 안에 클러스터가 green 이 되지 않았습니다(지금: $(os_query health 2>/dev/null || true))"
-    sleep 2
-  done
-}
-
 phase_backup_restore() {
   say '백업과 복원'
   samples=$(os_query count 'practice-sample-*')
@@ -573,10 +575,9 @@ phase_backup_restore() {
     esac
   done
   pass '복원 뒤 인증서 파일을 컨테이너가 읽을 수 있음'
-  wait_green '복원 뒤'
+  wait_green '복원 뒤 클러스터 상태'
   expect '복원 뒤 샘플 로그' "$samples" "$(os_query count 'practice-sample-*')"
   expect '복원 뒤 실제 로그' "$live" "$(os_query count 'practice-juice-shop-*')"
-  expect '복원 뒤 클러스터 상태' green "$(os_query health)"
 }
 
 phase_status() {

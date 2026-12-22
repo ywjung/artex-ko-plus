@@ -897,9 +897,9 @@ export default function SiemOverviewPage() {
           </div>
 
           {detections ? (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
               {/* A third of a narrow window is too little for the rules' names. */}
-              <Card className="gap-3 lg:col-span-2 xl:col-span-1">
+              <Card className="gap-3 lg:col-span-2 2xl:col-span-1">
                 <CardHeader>
                   <CardTitle className="text-sm">{t("detection.rules")}</CardTitle>
                 </CardHeader>
@@ -907,7 +907,7 @@ export default function SiemOverviewPage() {
                   {detections.rules.length === 0 ? (
                     <p className="text-muted-foreground text-xs">{t("detection.none")}</p>
                   ) : (
-                    <ul className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs lg:grid-cols-2 xl:grid-cols-1">
+                    <ul className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs lg:grid-cols-2 2xl:grid-cols-1">
                       {detections.rules.map((rule) => {
                         const muted = ruleMute(mutes, rule.name);
                         return (

@@ -1105,7 +1105,7 @@ test.describe("SIEM 개요", () => {
       });
     const long = page.locator("[data-long-name]");
     expect(await long.count()).toBeGreaterThanOrEqual(3);
-    for (const width of [390, 768, 1024, 1280]) {
+    for (const width of [390, 768, 1024, 1280, 1536]) {
       await page.setViewportSize({ width, height: 800 });
       const cut = await long.evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).length);
       expect(cut, `${width}px`).toBe(0);

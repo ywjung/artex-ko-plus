@@ -258,6 +258,11 @@ func practiceBlockViews(ctx context.Context, pg *db.DB, blocks []*db.PracticeBlo
 // practiceBlockEffectOf reads the address's requests since the block began,
 // in the narrowest range of the trace's that covers them (at most 30 days).
 func practiceBlockEffectOf(ctx context.Context, config securitysource.Config, auth securitysource.Credentials, ip string, since, now time.Time) (*practiceBlockEffect, error) {
+	// The trace reads whole seconds up to now: a block taken up within this
+	// second has nothing it could count yet, and the trace would refuse it.
+	if !since.Before(now.UTC().Truncate(time.Second)) {
+		return &practiceBlockEffect{}, nil
+	}
 	ranges := []struct {
 		name string
 		span time.Duration

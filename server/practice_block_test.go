@@ -270,3 +270,20 @@ func mustSeal(t *testing.T, s *Server) []byte {
 	}
 	return c
 }
+
+// A block the proxy took up within this second has nothing to count yet: the
+// trace reads whole seconds up to now, so asking it would be refused.
+func TestPracticeBlockEffectJustApplied(t *testing.T) {
+	config := securitysource.Config{Type: securitysource.TypeOpenSearch, BaseURL: "https://127.0.0.1:1",
+		Streams: []securitysource.LogStream{{Index: "practice-juice-shop-*", Kind: "audit"}}}
+	now := time.Date(2026, 12, 22, 12, 57, 22, 159e6, time.UTC)
+	effect, err := practiceBlockEffectOf(t.Context(), config, securitysource.Credentials{}, "172.18.0.1", now.Add(-100*time.Millisecond), now)
+	if err != nil || effect == nil || *effect != (practiceBlockEffect{}) {
+		t.Fatalf("effect = %+v, %v", effect, err)
+	}
+	// One applied earlier is asked for (here it cannot reach the cluster).
+	if _, err := practiceBlockEffectOf(t.Context(), config, securitysource.Credentials{}, "172.18.0.1", now.Add(-2*time.Second), now); err == nil ||
+		strings.Contains(err.Error(), "조회 기간 밖") {
+		t.Fatalf("earlier block: %v", err)
+	}
+}

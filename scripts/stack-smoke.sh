@@ -369,12 +369,17 @@ phase_block() {
   pass "게이트웨이 $gateway 를 막도록 승인했고 감사 프록시가 적용함 (차단 $block)"
   expect '막힌 출발지 → 감사 프록시' 403 "$(http "http://127.0.0.1:$audit_port/ftp/legal.md")"
   expect '막힌 출발지 → 시험 대상 포트' 403 "$(http "http://127.0.0.1:$target_port/rest/admin/application-version")"
+  # 막힌 요청이 OpenSearch 에 쌓이기까지 몇십 초 걸린다. 그동안의 실패는 다시 묻고, 끝내 안 되면 마지막 까닭을 알린다.
   tries=0
   while :; do
-    effect=$(app_api block-effect "$block") || fail "차단 효과 확인: $effect"
-    [ "${effect%% *}" -ge 2 ] && break
+    if effect=$(app_api block-effect "$block" 2>&1); then
+      [ "${effect%% *}" -ge 2 ] && break
+      why="막힘 ${effect%% *}건"
+    else
+      why=$effect
+    fi
     tries=$((tries + 1))
-    [ "$tries" -le 30 ] || fail "막힌 요청이 90초 안에 로그로 확인되지 않았습니다(막힘 ${effect%% *}건)"
+    [ "$tries" -le 30 ] || fail "막힌 요청이 90초 안에 로그로 확인되지 않았습니다: $why"
     sleep 3
   done
   expect '차단 뒤 통과한 요청' 0 "${effect#* }"

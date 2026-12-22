@@ -5384,7 +5384,29 @@
       },
       "artexAll": "모두 ARTEX 진단 요청입니다",
       "artexSome": "{total}건 중 {count}건은 ARTEX 진단 요청",
-      "unverified": "확인 안 된 검증 ID {count}건"
+      "unverified": "확인 안 된 검증 ID {count}건",
+      "mute": {
+        "button": "무시",
+        "buttonTitle": "알고 있는 신호로 표시하고, 정한 기간 동안 알리지 않습니다",
+        "title": "이 이상 징후 무시",
+        "description": "{kind} · {subject}. 기간 동안 알림을 보내지 않고, 이 패널에서는 무시 규칙 아래로 옮깁니다.",
+        "days": "기간",
+        "dayOption": "{days}일",
+        "reason": "이유 (선택)",
+        "reasonPlaceholder": "예: 사내 점검 스캐너",
+        "save": "무시",
+        "cancel": "취소",
+        "saved": "{until}까지 무시합니다",
+        "rules": "무시 규칙 {n}개",
+        "matched": "이 기간에 해당하는 이상 징후 {n}건",
+        "rulesHint": "종류와 대상(출발지 IP 또는 User-Agent)이 같은 이상 징후를 기간이 끝날 때까지 알리지 않습니다. 기간이 지나면 규칙은 저절로 없어집니다.",
+        "until": "{until}까지",
+        "noMatch": "이 기간에는 해당하는 이상 징후가 없습니다",
+        "unmute": "해제",
+        "unmuted": "무시 규칙을 해제했습니다",
+        "allMuted": "무시하지 않은 이상 징후가 없습니다",
+        "loadError": "무시 규칙을 읽지 못했습니다: {error}"
+      }
     },
     "trace": {
       "title": "상세 추적",

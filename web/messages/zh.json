@@ -5384,7 +5384,29 @@
       },
       "artexAll": "全部为 ARTEX 诊断请求",
       "artexSome": "{total} 条中有 {count} 条是 ARTEX 诊断请求",
-      "unverified": "未确认的验证 ID {count} 条"
+      "unverified": "未确认的验证 ID {count} 条",
+      "mute": {
+        "button": "忽略",
+        "buttonTitle": "标记为已知信号，在所选期间内不发送通知",
+        "title": "忽略此异常",
+        "description": "{kind} · {subject}。期间内不发送通知，并在本面板中移到忽略规则下。",
+        "days": "期间",
+        "dayOption": "{days} 天",
+        "reason": "原因（可选）",
+        "reasonPlaceholder": "例如：内部巡检扫描器",
+        "save": "忽略",
+        "cancel": "取消",
+        "saved": "忽略至 {until}",
+        "rules": "忽略规则 {n} 条",
+        "matched": "本期间命中的异常 {n} 条",
+        "rulesHint": "类型与对象（来源 IP 或 User-Agent）相同的异常在期间结束前不发送通知。期间结束后规则自动删除。",
+        "until": "至 {until}",
+        "noMatch": "本期间没有命中的异常",
+        "unmute": "解除",
+        "unmuted": "已解除忽略规则",
+        "allMuted": "没有未忽略的异常",
+        "loadError": "无法读取忽略规则：{error}"
+      }
     },
     "trace": {
       "title": "详细追踪",

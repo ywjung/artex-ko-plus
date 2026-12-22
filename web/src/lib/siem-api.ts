@@ -142,6 +142,38 @@ export interface SiemAnomaly {
   new?: boolean; // the subject is not in the baseline's lookback window
 }
 
+// Anomalies with a subject can be muted for a while: not notified, and set
+// apart on the screen (see server/siem_anomaly_mutes.go). Spikes cannot.
+export const SIEM_MUTE_KINDS = [
+  "auth_failures",
+  "path_scan",
+  "attack_tool",
+] as const satisfies readonly SiemAnomalyKind[];
+export const SIEM_MUTE_DAYS = [1, 7, 30, 90] as const;
+
+export interface SiemAnomalyMute {
+  id: number;
+  source_id: number;
+  kind: SiemAnomalyKind;
+  subject: string;
+  reason: string;
+  created_at: string;
+  until: string;
+}
+
+export interface SiemAnomalyMuteRequest {
+  kind: SiemAnomalyKind;
+  subject: string;
+  days: (typeof SIEM_MUTE_DAYS)[number];
+  reason: string;
+}
+
+// The rule that silences an anomaly, if any.
+export function anomalyMute(mutes: readonly SiemAnomalyMute[], a: SiemAnomaly): SiemAnomalyMute | undefined {
+  if (!a.subject) return undefined;
+  return mutes.find((m) => m.kind === a.kind && m.subject === a.subject);
+}
+
 export interface SiemAlerts {
   streams: string[];
   total: number;
@@ -266,6 +298,14 @@ function siemQuery(range: SiemRange, index: string) {
 export const siemApi = {
   overview: (sourceId: string, range: SiemRange, index: string) =>
     http<SiemOverview>(`/purple/sources/${encodeURIComponent(sourceId)}/overview?${siemQuery(range, index)}`),
+  mutes: (sourceId: string) => http<SiemAnomalyMute[]>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes`),
+  mute: (sourceId: string, request: SiemAnomalyMuteRequest) =>
+    http<SiemAnomalyMute>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes`, {
+      method: "POST",
+      body: JSON.stringify(request),
+    }),
+  unmute: (sourceId: string, id: number) =>
+    http<void>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes/${id}`, { method: "DELETE" }),
   trace: (sourceId: string, range: SiemRange, index: string, request: SiemTraceRequest) =>
     http<SiemTrace>(`/purple/sources/${encodeURIComponent(sourceId)}/trace?${traceQuery(range, index, request)}`),
   // The trace's requests, newest first, up to SIEM_TRACE_EXPORT_MAX.

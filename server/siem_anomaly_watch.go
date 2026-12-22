@@ -128,10 +128,18 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 			continue
 		}
 		delete(w.lastErr, source.ID)
+		mutes, err := w.pg.ListSIEMAnomalyMutes(ctx, source.ID)
+		if err != nil {
+			log.Printf("[siem-watch] 연결 %d 무시 규칙 읽기 실패: %v", source.ID, err)
+			continue // left to the next round rather than notifying what an analyst muted
+		}
 		n := 0
 		for _, a := range found {
 			if a.ARTEXOnly() {
 				continue // ARTEX's own diagnosis explains it
+			}
+			if siemMuted(mutes, a) {
+				continue // an analyst marked it as expected
 			}
 			key, snap := siemAnomalyNotice(source.Name, a, interval)
 			ok, err := w.pg.RecordSIEMAnomaly(ctx, source.ID, key, siemAnomalyCooldown, snap)
@@ -150,6 +158,9 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 	}
 	if err := w.pg.PruneSIEMAnomalyNotices(ctx, time.Now().Add(-siemAnomalyNoticeKeep)); err != nil {
 		log.Printf("[siem-watch] 지난 알림 기록 정리 실패: %v", err)
+	}
+	if err := w.pg.PruneSIEMAnomalyMutes(ctx); err != nil {
+		log.Printf("[siem-watch] 끝난 무시 규칙 정리 실패: %v", err)
 	}
 	return queued
 }

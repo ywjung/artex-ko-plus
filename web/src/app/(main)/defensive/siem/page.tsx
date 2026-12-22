@@ -7,6 +7,7 @@ import Link from "next/link";
 import { format } from "date-fns";
 import { RefreshCwIcon, ScanSearchIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 
 import { HelpLink } from "@/components/help-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -20,10 +21,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { type SecuritySource, securityApi, securitySourceType } from "@/lib/security-api";
 import {
+  anomalyMute,
   SIEM_ANOMALY_KINDS,
   SIEM_RANGES,
   type SiemAnomaly,
   type SiemAnomalyKind,
+  type SiemAnomalyMute,
+  type SiemAnomalyMuteRequest,
   type SiemLogs,
   type SiemOverview,
   type SiemRange,
@@ -32,6 +36,7 @@ import {
 import { barWindow, parseSiemLink, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
 import { cn } from "@/lib/utils";
 
+import { canMute, MuteButton, MuteRules, untilLabel } from "./_components/anomaly-mute";
 import {
   addMs,
   count,
@@ -191,27 +196,37 @@ function AnomalyOrigin({ anomaly: a }: { anomaly: SiemAnomaly }) {
 
 // Signals found in the audit logs, strongest first. The checks line says
 // which ones ran, so "none" never hides a check that had no field to read.
+// Muted ones move under their rules.
 function AnomalyCard({
   logs,
   interval,
   lookbackDays,
+  mutes,
+  mutesError,
   onTrace,
+  onMute,
+  onUnmute,
 }: {
   logs: SiemLogs;
   interval: string;
   lookbackDays: number;
+  mutes: SiemAnomalyMute[];
+  mutesError: string;
   onTrace: (a: SiemAnomaly, detail: string) => void;
+  onMute: (request: SiemAnomalyMuteRequest) => Promise<void>;
+  onUnmute: (mute: SiemAnomalyMute) => Promise<void>;
 }) {
   const t = useTranslations("siem");
   const kinds = (list: readonly SiemAnomalyKind[]) => list.map((kind) => t(`anomaly.kind.${kind}`)).join(" · ");
   const skipped = SIEM_ANOMALY_KINDS.filter((kind) => !logs.anomaly_checks.includes(kind));
+  const active = logs.anomalies.filter((a) => !anomalyMute(mutes, a));
   return (
     <Card className="gap-3">
       <CardHeader>
         <CardTitle className="text-sm">
           {t("anomaly.title")}
-          {logs.anomalies.length > 0 ? (
-            <span className="ml-2 font-normal text-muted-foreground tabular-nums">{logs.anomalies.length}</span>
+          {active.length > 0 ? (
+            <span className="ml-2 font-normal text-muted-foreground tabular-nums">{active.length}</span>
           ) : null}
         </CardTitle>
         <CardDescription className="text-xs">{t("anomaly.description")}</CardDescription>
@@ -220,11 +235,13 @@ function AnomalyCard({
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-3">
-        {logs.anomalies.length === 0 ? (
-          <p className="text-muted-foreground text-xs">{t("anomaly.none")}</p>
+        {active.length === 0 ? (
+          <p className="text-muted-foreground text-xs">
+            {logs.anomalies.length > 0 ? t("anomaly.mute.allMuted") : t("anomaly.none")}
+          </p>
         ) : (
           <ul className="divide-y text-xs">
-            {logs.anomalies.map((a) => (
+            {active.map((a) => (
               <li
                 key={`${a.kind}-${a.time ?? ""}-${a.subject ?? ""}`}
                 className="flex items-start gap-2 py-2 first:pt-0 last:pb-0"
@@ -243,6 +260,7 @@ function AnomalyCard({
                   <div className="break-words text-muted-foreground">{anomalyDetail(t, a, interval)}</div>
                   <AnomalyOrigin anomaly={a} />
                 </div>
+                {canMute(a) ? <MuteButton anomaly={a} onMute={onMute} /> : null}
                 <Button
                   variant="ghost"
                   size="sm"
@@ -257,6 +275,15 @@ function AnomalyCard({
             ))}
           </ul>
         )}
+        <MuteRules
+          mutes={mutes}
+          anomalies={logs.anomalies}
+          detail={(a) => anomalyDetail(t, a, interval)}
+          onUnmute={onUnmute}
+        />
+        {mutesError ? (
+          <p className="text-destructive text-xs">{t("anomaly.mute.loadError", { error: mutesError })}</p>
+        ) : null}
         <p className="text-muted-foreground text-xs">
           {t("anomaly.checked", { kinds: kinds(logs.anomaly_checks) })}
           {skipped.length > 0 ? ` · ${t("anomaly.skipped", { kinds: kinds(skipped) })}` : null}
@@ -283,6 +310,9 @@ export default function SiemOverviewPage() {
   const [linked, setLinked] = React.useState(false);
   const [linkError, setLinkError] = React.useState(false);
   const request = React.useRef(0);
+  // The connection's anomaly mute rules; they do not depend on the range.
+  const [mutes, setMutes] = React.useState<SiemAnomalyMute[]>([]);
+  const [mutesError, setMutesError] = React.useState("");
 
   React.useEffect(() => {
     securityApi
@@ -350,6 +380,45 @@ export default function SiemOverviewPage() {
   }, [sourceId, range, index]);
 
   React.useEffect(load, [load]);
+
+  const loadMutes = React.useCallback(() => {
+    if (!sourceId) return;
+    siemApi
+      .mutes(sourceId)
+      .then((list) => {
+        setMutes(list);
+        setMutesError("");
+      })
+      .catch((e) => {
+        setMutes([]);
+        setMutesError(errorText(e));
+      });
+  }, [sourceId]);
+
+  React.useEffect(loadMutes, [loadMutes]);
+
+  const mute = (request: SiemAnomalyMuteRequest) =>
+    siemApi.mute(sourceId, request).then(
+      (saved) => {
+        toast.success(t("anomaly.mute.saved", { until: untilLabel(saved.until) }));
+        loadMutes();
+      },
+      (e) => {
+        toast.error(errorText(e));
+        throw e;
+      },
+    );
+  const unmute = (rule: SiemAnomalyMute) =>
+    siemApi.unmute(sourceId, rule.id).then(
+      () => {
+        toast.success(t("anomaly.mute.unmuted"));
+        loadMutes();
+      },
+      (e) => {
+        toast.error(errorText(e));
+        throw e;
+      },
+    );
 
   const usable = (sources ?? []).filter(eligible);
   const skipped = (sources ?? []).filter((s) => securitySourceType(s.config) === "opensearch" && !eligible(s)).length;
@@ -596,7 +665,11 @@ export default function SiemOverviewPage() {
               logs={logs}
               interval={intervalLabel}
               lookbackDays={lookbackDays}
+              mutes={mutes}
+              mutesError={mutesError}
               onTrace={(a, detail) => startTrace(`${t(`anomaly.kind.${a.kind}`)} · ${detail}`, anomalyTrace(a, bar))}
+              onMute={mute}
+              onUnmute={unmute}
             />
           ) : null}
 

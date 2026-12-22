@@ -1500,6 +1500,19 @@ CREATE TABLE IF NOT EXISTS siem_anomaly_notices (
     PRIMARY KEY (source_id, key)
 );
 
+-- SIEM 이상 징후 무시 규칙. 연결마다 종류와 대상(출발지 IP 또는 User-Agent)이 같은 이상 징후를 until 까지
+-- 알리지 않고, 화면에서는 따로 모아 보여 준다. 알고 있는 스캐너처럼 되풀이되는 신호를 위한 것이다.
+CREATE TABLE IF NOT EXISTS siem_anomaly_mutes (
+    id         BIGSERIAL PRIMARY KEY,
+    source_id  BIGINT NOT NULL REFERENCES security_sources(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    subject    TEXT NOT NULL CHECK (subject <> '' AND octet_length(subject) <= 1024),
+    reason     TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    until      TIMESTAMPTZ NOT NULL,
+    UNIQUE (source_id, kind, subject)
+);
+
 -- Source/retest IDs deliberately have no FK: historical executions must survive
 -- source removal, conversation removal, and task archive compaction/restore.
 CREATE TABLE IF NOT EXISTS finding_defense_executions (

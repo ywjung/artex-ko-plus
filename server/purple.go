@@ -18,6 +18,7 @@ func (s *Server) registerPurple(mux *http.ServeMux) {
 	// The main Handler wraps these routes with requireAuth, like findings.
 	s.registerPurpleExecutions(mux)
 	s.registerSecuritySources(mux)
+	s.registerSIEMAnomalyMutes(mux)
 	s.registerInvestigations(mux)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/defense", s.getFindingDefense)
 	mux.HandleFunc("PUT /api/exploration/findings/{id}/defense", s.saveFindingDefense)

@@ -19,13 +19,15 @@ import (
 func singleMsg() Message {
 	return Message{
 		Items: []Item{{
-			FindingID: 42,
-			Name:      `登录处 "SQL注入" 风险`,
-			VulnClass: "SQL注入",
-			Severity:  "high",
-			Summary:   "参数 id\n未过滤 导致注入",
-			Assets:    []string{"a.example.com", "b.example.com"},
-			DetailURL: "https://artex.local/function/findings/detail?id=42",
+			FindingID:  42,
+			Name:       `登录处 "SQL注入" 风险`,
+			VulnClass:  "SQL注入",
+			Severity:   "high",
+			Summary:    "参数 id\n未过滤 导致注入",
+			Assets:     []string{"a.example.com", "b.example.com"},
+			DetailURL:  "https://artex.local/function/findings/detail?id=42",
+			DetailPath: "/function/findings/detail?id=42",
+			Kind:       EventFindingCreated,
 		}},
 	}
 }
@@ -265,6 +267,11 @@ func TestWebhookDefaultTemplateProducesValidJSON(t *testing.T) {
 		// 数值必须是 JSON 数字而不是字符串（json:"...,string" 之类的写法会踩这坑）。
 		if _, ok := it["finding_id"].(float64); !ok {
 			t.Errorf("finding_id 应为数字，得到 %T", it["finding_id"])
+		}
+		// The receiver can tell the event apart, and has the in-app path
+		// even when public_base_url is not set.
+		if it["kind"] != EventFindingCreated || it["detail_path"] != "/function/findings/detail?id=42" {
+			t.Errorf("kind %v, detail_path %v", it["kind"], it["detail_path"])
 		}
 	})
 	if _, err := (webhookChannel{}).Send(context.Background(), map[string]any{"url": srv.URL}, singleMsg()); err != nil {

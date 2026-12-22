@@ -451,8 +451,11 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 		// the screen that shows it (see siem_anomaly_watch.go).
 		item := notify.Item{Kind: snap.Kind, Name: snap.Name, VulnClass: snap.VulnClass,
 			Severity: snap.Severity, Summary: snap.Summary}
-		if baseURL != "" && strings.HasPrefix(snap.Link, "/") {
-			item.DetailURL = baseURL + snap.Link
+		if strings.HasPrefix(snap.Link, "/") {
+			item.DetailPath = snap.Link
+			if baseURL != "" {
+				item.DetailURL = baseURL + snap.Link
+			}
 		}
 		return item, nil
 	}
@@ -472,11 +475,12 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 		Assets:     assets,
 		FromStatus: snap.FromStatus,
 		ToStatus:   snap.ToStatus,
-	}
-	if baseURL != "" {
 		// 详情页路由见 web/src/app/(main)/function/findings/detail/page.tsx，
 		// 它从 query 参数 id 读取漏洞 id。
-		item.DetailURL = fmt.Sprintf("%s/function/findings/detail?id=%d", baseURL, snap.FindingID)
+		DetailPath: fmt.Sprintf("/function/findings/detail?id=%d", snap.FindingID),
+	}
+	if baseURL != "" {
+		item.DetailURL = baseURL + item.DetailPath
 	}
 	return item, nil
 }

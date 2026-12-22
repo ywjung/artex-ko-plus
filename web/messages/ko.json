@@ -3730,7 +3730,7 @@
         },
         "body_template": {
           "label": "요청 본문 템플릿",
-          "help": "비워 두면 내장 기본 템플릿을 씁니다. 변수: '{{.Title}} {{.Batch}} {{.Count}} {{.HomeURL}} {{.SentAt}}', 그리고 range .Items 아래의 .Name/.VulnClass/.Severity/.Summary/.Assets/.DetailURL/.StatusLabel. 문자열을 넣을 때는 '{{.Xxx}}' 대신 '{{json .Xxx}}'를 쓰세요. 그러지 않으면 제목 안의 따옴표가 JSON을 깨뜨립니다."
+          "help": "비워 두면 내장 기본 템플릿을 씁니다. 기본 템플릿은 항목마다 종류 kind(finding_created·finding_status_changed·siem_anomaly·siem_detection·access_alert·test)와, 링크 기준 주소가 없어도 채워지는 앱 안 경로 detail_path를 함께 보냅니다. 변수: '{{.Title}} {{.Batch}} {{.Count}} {{.HomeURL}} {{.SentAt}}', 그리고 range .Items 아래의 .Kind/.Name/.VulnClass/.Severity/.Summary/.Assets/.DetailURL/.DetailPath/.StatusLabel. 문자열을 넣을 때는 '{{.Xxx}}' 대신 '{{json .Xxx}}'를 쓰세요. 그러지 않으면 제목 안의 따옴표가 JSON을 깨뜨립니다."
         }
       },
       "telegram": {

@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
@@ -33,8 +35,9 @@ const (
 	// siemAnomalyNoticeKeep is how long a notice is kept: past the range and
 	// the cooldown it can match nothing.
 	siemAnomalyNoticeKeep = 48 * time.Hour
-	// siemWatchLink is the screen a notice links to.
-	siemWatchLink = "/defensive/siem/"
+	// siemLinkValueMax is the longest condition value a SIEM screen link keeps
+	// (VALUE_MAX in web/src/lib/siem-link.ts, the trace's own limit).
+	siemLinkValueMax = 1024
 	// siemAnomalyKeyMax is the longest subject kept as is in a notice key;
 	// longer ones (user agents) are hashed.
 	siemAnomalyKeyMax = 200
@@ -175,7 +178,7 @@ func (w *siemAnomalyWatch) queueAnomalies(ctx context.Context, source *db.Securi
 		if siemMuted(mutes, a) {
 			continue // an analyst marked it as expected
 		}
-		key, snap := siemAnomalyNotice(source.Name, a, interval)
+		key, snap := siemAnomalyNotice(source.ID, source.Name, a, interval)
 		ok, err := w.pg.RecordSIEMAnomaly(ctx, source.ID, key, siemAnomalyCooldown, snap)
 		if err != nil {
 			log.Printf("[siem-watch] 연결 %d 이상 징후 알림 기록 실패: %v", source.ID, err)
@@ -197,7 +200,7 @@ func (w *siemAnomalyWatch) queueDetections(ctx context.Context, source *db.Secur
 		if rule.Count == 0 || rule.ARTEXOnly() {
 			continue
 		}
-		key, snap := siemDetectionNotice(source.Name, rule)
+		key, snap := siemDetectionNotice(source.ID, source.Name, rule)
 		ok, err := w.pg.RecordSIEMAnomaly(ctx, source.ID, key, siemDetectionCooldown, snap)
 		if err != nil {
 			log.Printf("[siem-watch] 연결 %d 탐지 알림 기록 실패: %v", source.ID, err)
@@ -248,7 +251,7 @@ func siemWatchWanted(channels []*db.NotificationChannel) (anomalies, detections 
 
 // siemDetectionNotice is one detection rule's dedupe key and notification:
 // how often it matched over the watch range, when last, and from where.
-func siemDetectionNotice(sourceName string, rule securitysource.OverviewRule) (string, notify.Snapshot) {
+func siemDetectionNotice(sourceID int64, sourceName string, rule securitysource.OverviewRule) (string, notify.Snapshot) {
 	name := strings.ToValidUTF8(strings.ReplaceAll(rule.Name, "\x00", ""), "")
 	key := siemDetectionKeyPrefix + name
 	if len(name) > siemAnomalyKeyMax {
@@ -278,8 +281,31 @@ func siemDetectionNotice(sourceName string, rule securitysource.OverviewRule) (s
 		Name:      "탐지 규칙 · " + clipRunes(name, siemAnomalyTitleSubject),
 		Severity:  siemDetectionSeverity(rule.Level),
 		Summary:   sourceName + ": " + detail,
-		Link:      siemWatchLink,
+		Link:      siemWatchLink(sourceID, siemRuleTrace(rule.Name)),
 	}
+}
+
+// siemWatchLink is the SIEM screen a notice links to: its connection over
+// the range the notice counted, and with trace conditions the trace of them.
+func siemWatchLink(sourceID int64, trace url.Values) string {
+	q := url.Values{"source": {strconv.FormatInt(sourceID, 10)}, "range": {siemWatchRange}}
+	if len(trace) > 0 {
+		q.Set("trace", "1")
+		for k, v := range trace {
+			q[k] = v
+		}
+	}
+	return "/defensive/siem/?" + q.Encode()
+}
+
+// siemRuleTrace is the trace of a detection rule's requests, or none for a
+// name a link cannot carry whole (it would open a trace of everything).
+func siemRuleTrace(name string) url.Values {
+	if name == "" || len(name) > siemLinkValueMax || !utf8.ValidString(name) ||
+		strings.ContainsFunc(name, unicode.IsControl) {
+		return nil
+	}
+	return url.Values{"rule": {name}}
 }
 
 // siemDetectionSeverity maps a Sigma level onto the notification severities;
@@ -295,7 +321,7 @@ func siemDetectionSeverity(level string) string {
 
 // siemAnomalyNotice is one anomaly's dedupe key and notification. A spike is
 // keyed by its bucket, the rest by their subject (a source IP or user agent).
-func siemAnomalyNotice(sourceName string, a securitysource.OverviewAnomaly, interval string) (string, notify.Snapshot) {
+func siemAnomalyNotice(sourceID int64, sourceName string, a securitysource.OverviewAnomaly, interval string) (string, notify.Snapshot) {
 	subject := strings.ToValidUTF8(strings.ReplaceAll(a.Subject, "\x00", ""), "")
 	label := siemAnomalyLabels[a.Kind]
 	if label == "" {
@@ -366,7 +392,7 @@ func siemAnomalyNotice(sourceName string, a securitysource.OverviewAnomaly, inte
 		Name:      title,
 		Severity:  a.Severity,
 		Summary:   sourceName + ": " + detail,
-		Link:      siemWatchLink,
+		Link:      siemWatchLink(sourceID, nil),
 	}
 }
 

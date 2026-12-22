@@ -68,7 +68,7 @@ func (a *accessAlerts) allow(key string, now time.Time) bool {
 }
 
 func accessAlertMessage(kind, addr, detail, baseURL string) notify.Message {
-	item := notify.Item{VulnClass: "접속 보안", Assets: []string{addr}}
+	item := notify.Item{Kind: notify.EventAccessAlert, VulnClass: "접속 보안", Assets: []string{addr}, DetailPath: accessAlertPath}
 	switch kind {
 	case accessAlertLocked:
 		item.Name = "로그인 시도 잠금"
@@ -80,10 +80,13 @@ func accessAlertMessage(kind, addr, detail, baseURL string) notify.Message {
 		item.Summary = fmt.Sprintf("%s 에서 원격 접속을 시도해 거부했습니다. 아는 기기라면 시스템 → 접속 허용 IP 에서 허용하세요. 같은 주소는 한 시간에 한 번만 알립니다.", addr)
 	}
 	if baseURL != "" {
-		item.DetailURL = baseURL + "/system/access/"
+		item.DetailURL = baseURL + accessAlertPath
 	}
 	return notify.Message{Items: []notify.Item{item}, HomeURL: baseURL}
 }
+
+// accessAlertPath is the screen an access alert links to: the allow list.
+const accessAlertPath = "/system/access/"
 
 // alertAccess 는 접속 보안 알림을 보낸다. 요청을 처리하는 흐름을 붙잡지 않도록 따로 보낸다.
 func (s *Server) alertAccess(kind, addr, detail string) {
@@ -168,13 +171,15 @@ func (s *Server) remoteAccessTestAlert(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	results := s.deliverAccessAlert(ctx, func(baseURL string) notify.Message {
 		item := notify.Item{
-			Name:      "접속 보안 알림 시험",
-			VulnClass: "접속 보안",
-			Severity:  "low",
-			Summary:   "「접속 허용 IP」 화면에서 보낸 시험 알림입니다. 이 글이 보이면 허용 목록에 없는 주소의 접속 시도와 로그인 잠금도 이 채널로 도착합니다.",
+			Kind:       notify.EventAccessAlert,
+			DetailPath: accessAlertPath,
+			Name:       "접속 보안 알림 시험",
+			VulnClass:  "접속 보안",
+			Severity:   "low",
+			Summary:    "「접속 허용 IP」 화면에서 보낸 시험 알림입니다. 이 글이 보이면 허용 목록에 없는 주소의 접속 시도와 로그인 잠금도 이 채널로 도착합니다.",
 		}
 		if baseURL != "" {
-			item.DetailURL = baseURL + "/system/access/"
+			item.DetailURL = baseURL + accessAlertPath
 		}
 		return notify.Message{Items: []notify.Item{item}, HomeURL: baseURL}
 	})

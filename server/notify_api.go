@@ -471,13 +471,15 @@ func (s *Server) notifyTestChannel(w http.ResponseWriter, r *http.Request) {
 func notifyTestMessage(baseURL string) notify.Message {
 	return notify.Message{
 		Items: []notify.Item{{
-			FindingID: 0,
-			Name:      notifyTestName,
-			VulnClass: notifyTestClass,
-			Severity:  "low",
-			Summary:   notifyTestSummary,
-			Assets:    []string{"artex.example.com"},
-			DetailURL: baseURL,
+			Kind:       notify.EventTest,
+			DetailPath: "/",
+			FindingID:  0,
+			Name:       notifyTestName,
+			VulnClass:  notifyTestClass,
+			Severity:   "low",
+			Summary:    notifyTestSummary,
+			Assets:     []string{"artex.example.com"},
+			DetailURL:  baseURL,
 		}},
 		HomeURL: baseURL,
 	}

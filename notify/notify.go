@@ -32,6 +32,12 @@ const (
 	// log connection's requests, as the SIEM overview counts them per rule. It
 	// names no finding (finding_id 0).
 	EventSIEMDetection = "siem_detection"
+	// EventAccessAlert is a remote-access alert: an address not on the allow
+	// list tried to connect, or logins were locked. It is sent at once and
+	// never stored as an event.
+	EventAccessAlert = "access_alert"
+	// EventTest is a test message sent to check a channel. It is never stored.
+	EventTest = "test"
 )
 
 // IsSIEMEvent reports whether an event kind comes from a log connection

@@ -472,6 +472,7 @@ API Key는 저장 후 다시 표시되지 않으며, 비워 두면 기존 값을
 - **SIEM 이상 징후도 발송**: 켜면 사용 중인 OpenSearch 연결의 이상 징후를 5분마다 확인해 새로 생긴 것을 보냅니다. 기본은 꺼져 있고, 이상 징후에는 최소 심각도만 적용됩니다([이상 징후 알림](OPENSEARCH_SIEM_GUIDE_KO.md#이상-징후-알림)). 알고 있는 출발지·User-Agent는 SIEM 개요의 이상 징후 패널에서 기간을 정해 무시할 수 있습니다([무시 규칙](OPENSEARCH_SIEM_GUIDE_KO.md#이상-징후-무시-규칙)).
 - **SIEM 탐지 결과도 발송**: 켜면 Security Analytics 탐지 규칙에 걸린 요청을 5분마다 확인해, 걸린 규칙마다 최근 24시간의 건수와 출발지를 하루 한 번 보냅니다. 기본은 꺼져 있고, 최소 심각도(규칙 수준)만 적용됩니다. ARTEX 진단 요청만 걸린 규칙은 보내지 않습니다([탐지 결과 알림](OPENSEARCH_SIEM_GUIDE_KO.md#탐지-결과-알림)).
 - **전송 기록** 탭: 보낸 알림과 성공 여부를 확인합니다. 이상 징후 알림에는 **SIEM 이상 징후**, 탐지 결과 알림에는 **SIEM 탐지** 표시가 붙습니다.
+- **범용 Webhook** 채널: 요청 본문 템플릿을 비워 두면 기본 JSON을 보냅니다. 항목마다 알림 종류 `kind`(`finding_created`·`finding_status_changed`·`siem_anomaly`·`siem_detection`·`access_alert`·`test`)와 링크 `detail_url`, 링크 기준 주소가 없어도 채워지는 앱 안 경로 `detail_path`(예: `/function/findings/detail?id=42`)가 들어 있어, 받는 쪽에서 종류별로 나누거나 링크를 직접 만들 수 있습니다.
 
 링크 기준 주소를 다른 사람이 접속할 수 있는 주소로 맞춰야 알림 속 링크가 열립니다.
 

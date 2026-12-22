@@ -15,12 +15,12 @@ func TestSIEMAnomalyNotice(t *testing.T) {
 	at := time.Date(2026, 12, 21, 4, 30, 0, 0, time.UTC)
 	spike := securitysource.OverviewAnomaly{Kind: securitysource.AnomalyRequestSpike, Severity: "high", Time: &at,
 		Count: 1234, Baseline: 12.46}
-	key, snap := siemAnomalyNotice("실습 OpenSearch", spike, "30m")
+	key, snap := siemAnomalyNotice(7, "실습 OpenSearch", spike, "30m")
 	if key != "request_spike:2026-12-21T04:30:00Z" {
 		t.Fatalf("spike key = %q", key)
 	}
 	if snap.Kind != notify.EventSIEMAnomaly || snap.Name != "요청 급증" || snap.Severity != "high" ||
-		snap.Link != "/defensive/siem/" || snap.FindingID != 0 {
+		snap.Link != "/defensive/siem/?range=24h&source=7" || snap.FindingID != 0 {
 		t.Fatalf("spike snapshot = %+v", snap)
 	}
 	if !strings.HasPrefix(snap.Summary, "실습 OpenSearch: ") || !strings.Contains(snap.Summary, "부터 30분 동안 1,234건 · 평소(중앙값) 12.5건") {
@@ -29,7 +29,7 @@ func TestSIEMAnomalyNotice(t *testing.T) {
 
 	auth := securitysource.OverviewAnomaly{Kind: securitysource.AnomalyAuthFailures, Severity: "medium",
 		Subject: "10.0.0.7", Count: 151, Artex: 20, Unverified: 3, New: true}
-	key, snap = siemAnomalyNotice("실습 OpenSearch", auth, "30m")
+	key, snap = siemAnomalyNotice(7, "실습 OpenSearch", auth, "30m")
 	if key != "auth_failures:10.0.0.7" || snap.Name != "인증 실패 반복 · 10.0.0.7" {
 		t.Fatalf("auth key %q, name %q", key, snap.Name)
 	}
@@ -39,7 +39,7 @@ func TestSIEMAnomalyNotice(t *testing.T) {
 
 	scan := securitysource.OverviewAnomaly{Kind: securitysource.AnomalyPathScan, Severity: "high", Subject: "10.0.0.9",
 		Count: 900, Paths: 310, Ratio: 0.873}
-	if _, snap = siemAnomalyNotice("s", scan, "30m"); !strings.Contains(snap.Summary, "경로 310개에 900건 요청, 그중 4xx 87.3%") {
+	if _, snap = siemAnomalyNotice(7, "s", scan, "30m"); !strings.Contains(snap.Summary, "경로 310개에 900건 요청, 그중 4xx 87.3%") {
 		t.Fatalf("scan summary = %q", snap.Summary)
 	}
 
@@ -48,7 +48,7 @@ func TestSIEMAnomalyNotice(t *testing.T) {
 	agent := "sqlmap/1.8\x00 " + strings.Repeat("x", 300)
 	tool := securitysource.OverviewAnomaly{Kind: securitysource.AnomalyAttackTool, Severity: "medium", Subject: agent,
 		Count: 25, Sources: []securitysource.OverviewTerm{{Key: "10.210.1.1", Count: 25}}}
-	key, snap = siemAnomalyNotice("s", tool, "30m")
+	key, snap = siemAnomalyNotice(7, "s", tool, "30m")
 	if !strings.HasPrefix(key, "attack_tool:sha256:") || len(key) != len("attack_tool:sha256:")+64 {
 		t.Fatalf("long subject key = %q", key)
 	}
@@ -56,12 +56,12 @@ func TestSIEMAnomalyNotice(t *testing.T) {
 		!strings.Contains(snap.Summary, "User-Agent sqlmap/1.8 xxx") || !strings.Contains(snap.Summary, "출발지 10.210.1.1 (25)") {
 		t.Fatalf("tool snapshot = %+v", snap)
 	}
-	if again, _ := siemAnomalyNotice("other", tool, "1h"); again != key {
+	if again, _ := siemAnomalyNotice(7, "other", tool, "1h"); again != key {
 		t.Fatal("the key depends on more than the anomaly")
 	}
 	// A user agent the title holds whole is not repeated in the summary.
 	tool.Subject = "sqlmap/1.8#stable (https://sqlmap.org)"
-	if _, snap = siemAnomalyNotice("s", tool, "30m"); snap.Name != "공격 도구 User-Agent · sqlmap/1.8#stable (https://sqlmap.org)" ||
+	if _, snap = siemAnomalyNotice(7, "s", tool, "30m"); snap.Name != "공격 도구 User-Agent · sqlmap/1.8#stable (https://sqlmap.org)" ||
 		snap.Summary != "s: 최근 24시간 동안 25건 · 출발지 10.210.1.1 (25)" {
 		t.Fatalf("short tool notice = %q / %q", snap.Name, snap.Summary)
 	}
@@ -87,12 +87,13 @@ func TestSIEMDetectionNotice(t *testing.T) {
 	last := time.Date(2026, 12, 22, 6, 10, 0, 0, time.UTC)
 	rule := securitysource.OverviewRule{Name: "ARTEX practice - SQL injection attempt", Level: "high", Count: 1234, Last: last,
 		Artex: 2, Unverified: 1, Sources: []securitysource.OverviewTerm{{Key: "10.210.1.1", Count: 1200}, {Key: "10.0.0.7", Count: 34}}}
-	key, snap := siemDetectionNotice("실습 OpenSearch", rule)
+	key, snap := siemDetectionNotice(7, "실습 OpenSearch", rule)
 	if key != "detection:ARTEX practice - SQL injection attempt" {
 		t.Fatalf("key = %q", key)
 	}
 	if snap.Kind != notify.EventSIEMDetection || snap.Name != "탐지 규칙 · ARTEX practice - SQL injection attempt" ||
-		snap.Severity != "high" || snap.VulnClass != "SIEM 탐지" || snap.Link != "/defensive/siem/" || snap.FindingID != 0 {
+		snap.Severity != "high" || snap.VulnClass != "SIEM 탐지" || snap.FindingID != 0 ||
+		snap.Link != "/defensive/siem/?range=24h&rule=ARTEX+practice+-+SQL+injection+attempt&source=7&trace=1" {
 		t.Fatalf("snapshot = %+v", snap)
 	}
 	at := last.In(time.Local).Format("01/02 15:04 MST")
@@ -101,13 +102,20 @@ func TestSIEMDetectionNotice(t *testing.T) {
 		t.Fatalf("summary = %q\nwant %q", snap.Summary, want)
 	}
 	// The key is the rule alone, so a later count or source is the same rule.
-	if again, _ := siemDetectionNotice("other", securitysource.OverviewRule{Name: rule.Name, Level: "high", Count: 1}); again != key {
+	if again, _ := siemDetectionNotice(7, "other", securitysource.OverviewRule{Name: rule.Name, Level: "high", Count: 1}); again != key {
 		t.Fatal("the key depends on more than the rule")
 	}
 	long := securitysource.OverviewRule{Name: strings.Repeat("r", 300) + "\x00", Level: "informational", Count: 1}
-	key, snap = siemDetectionNotice("s", long)
+	key, snap = siemDetectionNotice(7, "s", long)
 	if !strings.HasPrefix(key, "detection:sha256:") || strings.ContainsRune(snap.Name, 0) || !strings.HasSuffix(snap.Name, "…") {
 		t.Fatalf("long rule: key %q, name %q", key, snap.Name)
+	}
+	// A name a link cannot carry whole opens the connection, not a trace of
+	// everything.
+	for _, name := range []string{"bad\x00name", strings.Repeat("r", siemLinkValueMax+1), "bad\xffname"} {
+		if _, snap = siemDetectionNotice(7, "s", securitysource.OverviewRule{Name: name, Count: 1}); snap.Link != "/defensive/siem/?range=24h&source=7" {
+			t.Errorf("rule %.20q: link %q", name, snap.Link)
+		}
 	}
 	for level, want := range map[string]string{"critical": "critical", "High": "high", "medium": "medium", "low": "low", "informational": "info", "": "info"} {
 		if got := siemDetectionSeverity(level); got != want {
@@ -276,5 +284,26 @@ func TestSIEMDetectionWatchQueuesRulesOnce(t *testing.T) {
 	}
 	if card, _ := body["actionCard"].(map[string]any); card == nil || card["singleURL"] != "https://artex.example.com/defensive/siem/" {
 		t.Fatalf("detection link = %v", body)
+	}
+}
+
+// A notice keeps its in-app path whether or not a link base is set, and its
+// link is that path on the base; an access alert says what it is.
+func TestNotifyItemPaths(t *testing.T) {
+	n := &Notifier{}
+	snap := notify.Snapshot{Kind: notify.EventSIEMDetection, Name: "탐지 규칙 · x", Link: "/defensive/siem/?range=24h&source=7"}
+	item, err := n.itemFor(t.Context(), snap, "")
+	if err != nil || item.Kind != notify.EventSIEMDetection || item.DetailPath != snap.Link || item.DetailURL != "" {
+		t.Fatalf("without a base: %+v, %v", item, err)
+	}
+	if item, _ = n.itemFor(t.Context(), snap, "https://artex.example"); item.DetailURL != "https://artex.example"+snap.Link {
+		t.Fatalf("with a base: %+v", item)
+	}
+	msg := accessAlertMessage(accessAlertLocked, "10.0.0.7", "15분", "")
+	if it := msg.Items[0]; it.Kind != notify.EventAccessAlert || it.DetailPath != "/system/access/" || it.DetailURL != "" {
+		t.Fatalf("access alert: %+v", it)
+	}
+	if it := notifyTestMessage("").Items[0]; it.Kind != notify.EventTest || it.DetailPath != "/" {
+		t.Fatalf("test message: %+v", it)
 	}
 }

@@ -28,8 +28,9 @@ type Snapshot struct {
 // Item 是一条待推送的漏洞，供渠道渲染。
 type Item struct {
 	// Kind is the event kind; empty or a finding_* kind is a vulnerability,
-	// EventSIEMAnomaly a SIEM anomaly, EventSIEMDetection a SIEM detection.
-	// It only changes the wording.
+	// EventSIEMAnomaly a SIEM anomaly, EventSIEMDetection a SIEM detection,
+	// EventAccessAlert a remote-access alert, EventTest a channel test. It only
+	// changes the wording, and a webhook's body carries it as is.
 	Kind      string
 	FindingID int64
 	Name      string
@@ -41,6 +42,10 @@ type Item struct {
 	Assets []string
 	// DetailURL 是漏洞详情回链；为空表示未配 public_base_url，渲染时省略。
 	DetailURL string
+	// DetailPath is the in-app path (with its query) DetailURL points at. It is
+	// kept without public_base_url too, so a webhook receiver that knows where
+	// ARTEX runs can build the link itself.
+	DetailPath string
 	// 状态变更事件专用；两项均非空时渲染成「待处理 → 已修复」。
 	FromStatus string
 	ToStatus   string

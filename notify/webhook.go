@@ -42,13 +42,15 @@ const webhookDefaultTemplate = `{
 {{- range $i, $it := .Items}}
 {{- if $i}},{{end}}
     {
+      "kind": {{json $it.Kind}},
       "finding_id": {{$it.FindingID}},
       "name": {{json $it.Name}},
       "vulnclass": {{json $it.VulnClass}},
       "severity": {{json $it.Severity}},
       "summary": {{json $it.Summary}},
       "assets": {{json $it.Assets}},
-      "detail_url": {{json $it.DetailURL}}
+      "detail_url": {{json $it.DetailURL}},
+      "detail_path": {{json $it.DetailPath}}
     }
 {{- end}}
   ]
@@ -67,8 +69,8 @@ type webhookTemplateData struct {
 
 type webhookItem struct {
 	// Kind is the event kind (finding_created, finding_status_changed,
-	// siem_anomaly or siem_detection), so one template can tell vulnerabilities
-	// and SIEM events apart.
+	// siem_anomaly, siem_detection, access_alert or test), so one template can
+	// tell vulnerabilities, SIEM events and the rest apart.
 	Kind          string
 	FindingID     int64
 	Name          string
@@ -78,8 +80,10 @@ type webhookItem struct {
 	Summary       string
 	Assets        []string
 	DetailURL     string
-	FromStatus    string
-	ToStatus      string
+	// DetailPath is DetailURL's in-app path, there without public_base_url too.
+	DetailPath string
+	FromStatus string
+	ToStatus   string
 	// StatusLabel 是状态变更的可读描述，如「待处理 → 已修复」；非状态变更时为空。
 	StatusLabel string
 }
@@ -217,6 +221,7 @@ func newWebhookTemplateData(m Message) webhookTemplateData {
 			Summary:       it.Summary,
 			Assets:        append([]string{}, it.Assets...),
 			DetailURL:     it.DetailURL,
+			DetailPath:    it.DetailPath,
 			FromStatus:    it.FromStatus,
 			ToStatus:      it.ToStatus,
 		}

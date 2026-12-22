@@ -169,7 +169,7 @@ notify_report() {
   python3 -I -c '
 import json, sys
 from urllib.parse import parse_qs, urlsplit
-source, rules, bad = sys.argv[1], set(), []
+source, rules, risks, bad = sys.argv[1], set(), set(), []
 for line in sys.stdin:
     try:
         body = json.loads(line)
@@ -182,11 +182,15 @@ for line in sys.stdin:
             continue
         link = urlsplit(item.get("detail_path") or "")
         query = parse_qs(link.query)
-        if link.path != "/defensive/siem/" or query.get("source") != [source] or query.get("trace") != ["1"] or not query.get("rule"):
+        if link.path != "/defensive/siem/" or query.get("source") != [source] or query.get("trace") != ["1"]:
             bad.append(f"링크 {item.get("detail_path")!r}")
-            continue
-        rules.add(query["rule"][0])
-print(len(rules), "; ".join(sorted(set(bad))) or "-")
+        elif query.get("rule"):
+            rules.add(query["rule"][0])  # 규칙마다 오는 탐지 결과 알림
+        elif query.get("source_ip"):
+            risks.add(query["source_ip"][0])  # 위험 출발지 알림
+        else:
+            bad.append(f"링크 {item.get("detail_path")!r}")
+print(len(rules), len(risks), "; ".join(sorted(set(bad))) or "-")
 ' "$1"
 }
 
@@ -276,7 +280,9 @@ phase_opensearch() {
 
 # SIEM 탐지 결과 알림이 실제로 오는지. 앱에 실습 OpenSearch 를 연결하고, 스택 네트워크에 Webhook 수신기를 띄워
 # 탐지 결과만 받는 채널로 둔 뒤, 앱을 다시 시작해 감시가 30초 뒤에 바로 돌게 한다. opensearch 단계가 규칙마다
-# 탐지 결과를 남겼으므로 규칙마다 알림이 하나씩 와야 한다. 수신기는 앱 이미지의 node 로 띄워 받을 이미지가 없다.
+# 탐지 결과를 남겼으므로 규칙마다 알림이 하나씩 와야 한다. 그 요청을 모두 한 출발지(스택 네트워크 게이트웨이)가
+# 보냈으므로 그 출발지의 위험도는 60점을 넘고, 위험 출발지 알림도 하나 와야 한다. 수신기는 앱 이미지의 node 로
+# 띄워 받을 이미지가 없다.
 phase_notify() {
   say 'SIEM 탐지 알림'
   source_id=$(app_api source) || fail "앱에 실습 OpenSearch 를 연결하지 못했습니다: $source_id"
@@ -311,13 +317,16 @@ phase_notify() {
   while :; do
     report=$(docker logs "$probe" 2>/dev/null | notify_report "$source_id")
     got=${report%% *}
-    [ "${report#* }" = - ] || fail "탐지 결과 알림이 잘못됐습니다: ${report#* }"
-    [ "$got" -ge "$want" ] && break
+    rest=${report#* }
+    risks=${rest%% *}
+    [ "${rest#* }" = - ] || fail "탐지 결과 알림이 잘못됐습니다: ${rest#* }"
+    [ "$got" -ge "$want" ] && [ "$risks" -ge 1 ] && break
     tries=$((tries + 1))
-    [ "$tries" -le 60 ] || fail "탐지 결과 알림이 3분 안에 규칙 $want개 중 $got개만 왔습니다"
+    [ "$tries" -le 60 ] || fail "탐지 결과 알림이 3분 안에 규칙 $want개 중 $got개, 위험 출발지 $risks곳만 왔습니다"
     sleep 3
   done
   pass "규칙마다 탐지 결과 알림이 옴 ($got개, 종류 siem_detection, 규칙 추적 링크)"
+  pass "위험 출발지 알림이 옴 ($risks곳, 출발지 추적 링크)"
   app_api delete-channel "$channel" >/dev/null || true
   docker rm -f "$probe" >/dev/null 2>&1 || true
 }

@@ -3662,7 +3662,7 @@
       "idsHint": "任务/资产留空=不限；填写后要求与漏洞有交集。",
       "onStatusChange": "漏洞处置状态变更时也推送（仅实时模式）",
       "onSIEMAnomaly": "也推送 SIEM 异常迹象",
-      "siemAnomalyHint": "每 5 分钟检查已启用的 OpenSearch 连接，只推送新出现的异常迹象。同一异常 24 小时内不重复推送，严重度升高时再推送一次。异常迹象只受最低级别限制，任务、资产与类型条件只作用于漏洞。",
+      "siemAnomalyHint": "每 5 分钟检查已启用的 OpenSearch 连接，只推送新出现的异常迹象和日志采集中断。同一异常 24 小时内不重复推送，严重度升高时再推送一次。异常迹象只受最低级别限制，任务、资产与类型条件只作用于漏洞。",
       "onSIEMDetection": "也推送 SIEM 检测结果",
       "siemDetectionHint": "每 5 分钟检查已启用的 OpenSearch 连接的 Security Analytics 检测结果，每条命中的检测规则推送最近 24 小时的次数与来源。同一规则 24 小时内不重复推送。只命中 ARTEX 诊断请求的规则不推送。检测结果只受最低级别（规则级别）限制。"
     },
@@ -5678,6 +5678,40 @@
         "cancel": "取消",
         "save": "保存"
       }
+    },
+    "ingest": {
+      "title": "日志采集",
+      "description": "每个数据流最后一次收到数据的时间和平时的节奏。平时一天有 18 小时以上都有数据的数据流，若安静时间超过平时的间隔，就视为中断，并作为 SIEM 异常通过通知发送。",
+      "stoppedCount": "中断 {n}",
+      "failedCount": "读取失败 {n}",
+      "col": {
+        "stream": "数据流",
+        "status": "状态",
+        "last": "最后接收",
+        "rhythm": "接收节奏",
+        "rhythmTitle": "最后接收前 24 小时内有数据的小时数和文档数"
+      },
+      "kind": {
+        "audit": "审计日志",
+        "alert": "告警"
+      },
+      "status": {
+        "receiving": "接收中",
+        "stopped": "中断",
+        "sporadic": "间歇",
+        "empty": "30 天内没有",
+        "error": "读取失败"
+      },
+      "ago": {
+        "minutes": "{n} 分钟前",
+        "hours": "{n} 小时前",
+        "days": "{n} 天前"
+      },
+      "rhythm": "{active}/24 小时 · {count} 条",
+      "watched": "安静超过 {hours} 小时即视为中断",
+      "notWatched": "一天不足 18 小时有数据 · 不判断中断",
+      "emptyHint": "最近 30 天没有文档。请检查索引和数据集名称",
+      "errorHint": "无法查询：{error}"
     }
   },
   "remoteAccessPage": {

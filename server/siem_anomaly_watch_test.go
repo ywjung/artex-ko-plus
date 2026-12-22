@@ -72,7 +72,7 @@ func TestSIEMAnomalyNotice(t *testing.T) {
 // detection rules for one connection, nothing for another test's. calls, when
 // given, counts the queries for that connection.
 func siemFixedOverview(sourceID int64, calls *int, anomalies []securitysource.OverviewAnomaly, rules []securitysource.OverviewRule) siemSourceOverview {
-	return func(_ context.Context, s *db.SecuritySource) (*securitysource.Overview, error) {
+	return func(_ context.Context, s *db.SecuritySource, _ bool) (*securitysource.Overview, error) {
 		if s.ID != sourceID {
 			return &securitysource.Overview{Interval: "30m"}, nil
 		}

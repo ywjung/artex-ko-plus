@@ -51,6 +51,9 @@ const (
 	// siemDetectionKeyPrefix keeps detection notices apart from anomalies,
 	// whose keys start with their kind.
 	siemDetectionKeyPrefix = "detection:"
+	// siemIngestKeyPrefix keeps stopped-stream notices apart from anomalies
+	// and detections.
+	siemIngestKeyPrefix = "ingest:"
 	// siemDetectionSurge is how many times the count last notified a rule
 	// must reach to be notified again within its cooldown: a rule that went
 	// from a few matches to an attack in progress.
@@ -67,15 +70,16 @@ var siemAnomalyLabels = map[string]string{
 }
 
 // siemSourceOverview works out one connection's SIEM overview over the watch
-// range: its anomalies (with the bucket width the spikes were measured in)
-// and its detections per rule.
-type siemSourceOverview func(ctx context.Context, source *db.SecuritySource) (*securitysource.Overview, error)
+// range: its anomalies (with the bucket width the spikes were measured in),
+// its detections per rule and, with ingest, whether each stream still
+// receives data.
+type siemSourceOverview func(ctx context.Context, source *db.SecuritySource, ingest bool) (*securitysource.Overview, error)
 
 // siemAnomalyWatch works out the SIEM overview of every enabled OpenSearch
-// connection on a timer and queues each new anomaly, and each detection rule
-// that matched, as a notification, for the channels that opted in
-// (notify.Filter.OnSIEMAnomaly, OnSIEMDetection). Without such a channel it
-// asks OpenSearch nothing.
+// connection on a timer and queues each new anomaly and stopped stream, and
+// each detection rule that matched, as a notification, for the channels that
+// opted in (notify.Filter.OnSIEMAnomaly, OnSIEMDetection). Without such a
+// channel it asks OpenSearch nothing.
 type siemAnomalyWatch struct {
 	s        *Server
 	pg       *db.DB
@@ -140,7 +144,7 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 		if !securitysource.IsOpenSearch(source.Config) || !source.Enabled || !source.CredentialSet {
 			continue
 		}
-		out, err := w.overview(ctx, source)
+		out, err := w.overview(ctx, source, anomalies)
 		if err != nil {
 			w.failed(source, err)
 			continue
@@ -150,11 +154,14 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 		if anomalies && out.Logs != nil {
 			n += w.queueAnomalies(ctx, source, out.Logs.Anomalies, out.Interval)
 		}
+		if anomalies {
+			n += w.queueIngest(ctx, source, out.Ingest)
+		}
 		if detections && out.Detections != nil {
 			n += w.queueDetections(ctx, source, out.Detections.Rules)
 		}
 		if n > 0 {
-			log.Printf("[siem-watch] 연결 %d(%s): 새 이상 징후·탐지 알림 %d건을 대기열에 넣었습니다", source.ID, source.Name, n)
+			log.Printf("[siem-watch] 연결 %d(%s): 새 이상 징후·수집 멈춤·탐지 알림 %d건을 대기열에 넣었습니다", source.ID, source.Name, n)
 		}
 		queued += n
 	}
@@ -187,6 +194,28 @@ func (w *siemAnomalyWatch) queueAnomalies(ctx context.Context, source *db.Securi
 			Count: a.Count, Snapshot: snap})
 		if err != nil {
 			log.Printf("[siem-watch] 연결 %d 이상 징후 알림 기록 실패: %v", source.ID, err)
+			continue
+		}
+		if ok {
+			n++
+		}
+	}
+	return n
+}
+
+// queueIngest queues a notice for each of a connection's stopped streams and
+// reports how many: one a cooldown for the same stop, again once it turns high.
+func (w *siemAnomalyWatch) queueIngest(ctx context.Context, source *db.SecuritySource, streams []securitysource.OverviewIngest) int {
+	n := 0
+	for _, s := range streams {
+		if s.Status != securitysource.IngestStopped || s.Last == nil {
+			continue
+		}
+		key, snap := siemIngestNotice(source.ID, source.Name, s, time.Now())
+		ok, err := w.pg.RecordSIEMAnomaly(ctx, db.SIEMNotice{SourceID: source.ID, Key: key, Cooldown: siemAnomalyCooldown,
+			Count: s.Count, Snapshot: snap})
+		if err != nil {
+			log.Printf("[siem-watch] 연결 %d 로그 수집 알림 기록 실패: %v", source.ID, err)
 			continue
 		}
 		if ok {
@@ -236,7 +265,7 @@ func (w *siemAnomalyWatch) failed(source *db.SecuritySource, err error) {
 
 // sourceOverview is the SIEM overview the screen shows by default: every
 // stream, ARTEX's own runs told apart.
-func (w *siemAnomalyWatch) sourceOverview(ctx context.Context, source *db.SecuritySource) (*securitysource.Overview, error) {
+func (w *siemAnomalyWatch) sourceOverview(ctx context.Context, source *db.SecuritySource, ingest bool) (*securitysource.Overview, error) {
 	auth, err := w.s.securitySourceCredentials(source)
 	if err != nil {
 		return nil, err
@@ -244,7 +273,7 @@ func (w *siemAnomalyWatch) sourceOverview(ctx context.Context, source *db.Securi
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	return securitysource.OpenSearchOverview(ctx, source.Config, auth,
-		securitysource.OverviewRequest{Range: siemWatchRange, Runs: w.s.siemRuns(ctx)})
+		securitysource.OverviewRequest{Range: siemWatchRange, Runs: w.s.siemRuns(ctx), Ingest: ingest})
 }
 
 // siemWatchWanted reports whether an enabled channel takes SIEM anomalies,
@@ -414,6 +443,50 @@ func siemAnomalyNotice(sourceID int64, sourceName string, a securitysource.Overv
 		Severity:  a.Severity,
 		Summary:   sourceName + ": " + detail,
 		Link:      siemWatchLink(sourceID, nil),
+	}
+}
+
+// siemIngestNotice is a stopped stream's dedupe key and notification. The key
+// holds the stream's latest document, so one stop is one notice a cooldown
+// (again once it turns high), and a stop after data came back is news.
+func siemIngestNotice(sourceID int64, sourceName string, s securitysource.OverviewIngest, now time.Time) (string, notify.Snapshot) {
+	clean := func(v string) string { return strings.ToValidUTF8(strings.ReplaceAll(v, "\x00", ""), "") }
+	stream, name := clean(s.Stream), clean(s.Name())
+	subject := stream
+	if len(subject) > siemAnomalyKeyMax {
+		sum := sha256.Sum256([]byte(subject))
+		subject = "sha256:" + hex.EncodeToString(sum[:])
+	}
+	last := s.Last.UTC()
+	key := siemIngestKeyPrefix + subject + "@" + last.Format(time.RFC3339Nano)
+	detail := fmt.Sprintf("마지막 수신 %s(%s 전) · 평소 24시간 중 %d시간 수신, %s건 · %s 넘게 조용하면 멈춤으로 봅니다",
+		last.In(time.Local).Format("01/02 15:04 MST"), siemElapsed(now.Sub(last)), s.ActiveHours, siemCount(s.Count),
+		siemElapsed(time.Duration(s.QuietMinutes)*time.Minute))
+	if name != stream {
+		detail += " · " + stream
+	}
+	return key, notify.Snapshot{
+		Kind:      notify.EventSIEMAnomaly,
+		VulnClass: "SIEM 로그 수집",
+		Name:      "로그 수집 멈춤 · " + clipRunes(name, siemAnomalyTitleSubject),
+		Severity:  s.Severity,
+		Summary:   sourceName + ": " + detail,
+		Link:      siemWatchLink(sourceID, nil),
+	}
+}
+
+// siemElapsed says a length of time in Korean, to the minute under two days.
+func siemElapsed(d time.Duration) string {
+	d = max(d, 0).Truncate(time.Minute)
+	switch h, m := int(d/time.Hour), int(d%time.Hour/time.Minute); {
+	case h == 0:
+		return fmt.Sprintf("%d분", m)
+	case h >= 48:
+		return fmt.Sprintf("%d일", h/24)
+	case m == 0:
+		return fmt.Sprintf("%d시간", h)
+	default:
+		return fmt.Sprintf("%d시간 %d분", h, m)
 	}
 }
 

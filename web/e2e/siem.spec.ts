@@ -70,6 +70,48 @@ const overview: SiemOverview = {
   approximate: false,
   warnings: [],
   alerts: null,
+  ingest: [
+    {
+      stream: "web-audit",
+      label: "웹 감사",
+      kind: "audit",
+      status: "stopped",
+      severity: "high",
+      last: iso(NOW - 7 * 60 * MIN),
+      active_hours: 24,
+      count: 2400,
+      watched: true,
+      quiet_minutes: 60,
+    },
+    {
+      stream: "waf-alerts · waf.alert",
+      kind: "alert",
+      status: "sporadic",
+      last: iso(NOW - 3 * 24 * 60 * MIN),
+      active_hours: 4,
+      count: 50,
+      watched: false,
+    },
+    {
+      stream: "app-audit",
+      kind: "audit",
+      status: "receiving",
+      last: iso(NOW - 5 * MIN),
+      active_hours: 20,
+      count: 999,
+      watched: true,
+      quiet_minutes: 180,
+    },
+    {
+      stream: "gone-*",
+      kind: "audit",
+      status: "error",
+      active_hours: 0,
+      count: 0,
+      watched: false,
+      error: "인덱스가 없습니다",
+    },
+  ],
   logs: {
     streams: ["web-audit"],
     total: 1820,
@@ -347,6 +389,27 @@ test.describe("SIEM 개요", () => {
     await expect(card.locator("[data-slot=card-title]")).toHaveText("이상 징후3");
     await expect(rows.filter({ hasText: "인증 실패 반복" })).toHaveCount(1);
     expect(api.calls.some((c) => c.method === "DELETE")).toBe(true);
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("스트림마다 마지막 수신 시각을 보이고, 평소보다 오래 조용한 스트림은 멈춤으로 표시한다", async ({ page }) => {
+    const { api } = await open(page);
+    const card = page.getByTestId("siem-ingest");
+    await expect(card.getByText("멈춤 1", { exact: true })).toBeVisible();
+    await expect(card.getByText("읽기 실패 1", { exact: true })).toBeVisible();
+    const row = (name: string) => card.getByRole("row").filter({ hasText: name });
+    await expect(row("웹 감사")).toContainText("멈춤");
+    await expect(row("웹 감사")).toContainText("7시간 전");
+    await expect(row("웹 감사")).toContainText("24/24시간 · 2,400건");
+    await expect(row("웹 감사")).toContainText("1시간 넘게 조용하면 멈춤");
+    await expect(row("웹 감사")).toContainText("감사 로그 · web-audit");
+    await expect(row("waf-alerts")).toContainText("간헐적");
+    await expect(row("waf-alerts")).toContainText("3일 전");
+    await expect(row("waf-alerts")).toContainText("멈춤 판단 안 함");
+    await expect(row("app-audit")).toContainText("수신 중");
+    await expect(row("app-audit")).toContainText("5분 전");
+    await expect(row("app-audit")).toContainText("3시간 넘게 조용하면 멈춤");
+    await expect(row("gone-*")).toContainText("조회하지 못했습니다: 인덱스가 없습니다");
     expect(api.unexpected).toEqual([]);
   });
 

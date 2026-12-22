@@ -42,6 +42,7 @@ import { applySaved, triageRequest, verdictSummary } from "@/lib/siem-triage";
 import { cn } from "@/lib/utils";
 
 import { canMute, MuteButton, MuteRules, untilLabel } from "./_components/anomaly-mute";
+import { IngestCard } from "./_components/ingest";
 import {
   addMs,
   count,
@@ -703,6 +704,8 @@ export default function SiemOverviewPage() {
               {base.requests === 0 ? ` ${t("baseline.noHistory", { days: lookbackDays })}` : null}
             </p>
           ) : null}
+
+          {data.ingest?.length ? <IngestCard streams={data.ingest} now={new Date(data.end).getTime()} /> : null}
 
           {logs ? (
             <AnomalyCard

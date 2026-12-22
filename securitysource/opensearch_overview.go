@@ -75,6 +75,9 @@ type OverviewRequest struct {
 	// Runs, when set, lists ARTEX's verification runs, so that its own
 	// requests can be told apart from everyone else's.
 	Runs VerificationRuns
+	// Ingest also checks whether each stream still receives data (see
+	// opensearch_ingest.go): two more searches per stream.
+	Ingest bool
 }
 
 type OverviewTerm struct {
@@ -244,6 +247,8 @@ type Overview struct {
 	Logs       *OverviewLogs       `json:"logs"`
 	Alerts     *OverviewAlerts     `json:"alerts"`
 	Detections *OverviewDetections `json:"detections"`
+	// Ingest is each stream's ingestion health, when the request asked.
+	Ingest []OverviewIngest `json:"ingest,omitempty"`
 	// Indexes whose fields differ were searched separately and their top
 	// lists and distinct counts added up, so those are approximations.
 	Approximate bool     `json:"approximate"`
@@ -417,10 +422,12 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 	var audit, alerts []*overviewGroup
 	var auditLabels, alertLabels, findingLabels []string
 	var findings []openSearchFindingsPlan
+	var shown []LogStream
 	for _, s := range streams {
 		if req.Index != "" && s.Index != req.Index {
 			continue
 		}
+		shown = append(shown, s)
 		switch {
 		case s.Findings != "":
 			findings = appendFindingsPlan(findings, s, out.Start, out.End)
@@ -455,6 +462,9 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 		if out.Detections != nil {
 			out.Detections.Streams = findingLabels
 		}
+	}
+	if req.Ingest {
+		out.Ingest = overviewIngest(ctx, c, auth, shown, end)
 	}
 	return out, nil
 }

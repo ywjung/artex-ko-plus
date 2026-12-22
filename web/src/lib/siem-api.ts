@@ -273,6 +273,26 @@ export interface SiemTriageSaved extends SiemDetectionTriage {
   source_ip: string;
 }
 
+// One stream's ingestion health (securitysource/opensearch_ingest.go).
+export const SIEM_INGEST_STATUSES = ["receiving", "stopped", "sporadic", "empty", "error"] as const;
+export type SiemIngestStatus = (typeof SIEM_INGEST_STATUSES)[number];
+
+export interface SiemIngest {
+  stream: string;
+  label?: string;
+  kind: "audit" | "alert";
+  status: SiemIngestStatus;
+  severity?: "high" | "medium";
+  last?: string;
+  // Hours of the 24 up to `last` with data, and their documents.
+  active_hours: number;
+  count: number;
+  // A regular stream, called stopped after quiet_minutes of silence.
+  watched: boolean;
+  quiet_minutes?: number;
+  error?: string;
+}
+
 export interface SiemOverview {
   range: SiemRange;
   start: string;
@@ -284,6 +304,7 @@ export interface SiemOverview {
   logs: SiemLogs | null;
   alerts: SiemAlerts | null;
   detections: SiemDetections | null;
+  ingest?: SiemIngest[];
   approximate: boolean;
   warnings: string[];
 }

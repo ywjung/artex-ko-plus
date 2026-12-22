@@ -5523,7 +5523,8 @@
         "matched": "이 기간에 걸린 규칙 {n}개",
         "rulesHint": "이름이 같은 탐지 규칙의 알림을 기간이 끝날 때까지 보내지 않습니다. 탐지 결과는 그대로 셉니다. 기간이 지나면 규칙은 저절로 없어집니다.",
         "noMatch": "이 기간에는 걸리지 않았습니다"
-      }
+      },
+      "ruleVerdicts": "판정 {summary}"
     },
     "list": {
       "status": "상태 코드",
@@ -5606,7 +5607,78 @@
       "newSource": "처음 보는 출발지",
       "newAgent": "처음 보는 User-Agent"
     },
-    "linkMissingSource": "링크에 담긴 로그 연결을 쓸 수 없어 다른 연결을 보여 줍니다. 연결이 꺼져 있거나 인증 정보가 없는지 로그 연결에서 확인합니다."
+    "linkMissingSource": "링크에 담긴 로그 연결을 쓸 수 없어 다른 연결을 보여 줍니다. 연결이 꺼져 있거나 인증 정보가 없는지 로그 연결에서 확인합니다.",
+    "triage": {
+      "title": "탐지 분류",
+      "description": "이 기간의 탐지 결과를 규칙과 출발지별로 묶었습니다. 검토하고 판정을 남기면 처리할 것에서 빠지고, 닫은 뒤 같은 규칙이 그 출발지에서 다시 걸리면 다시 열립니다.",
+      "filter": {
+        "todo": "처리할 것",
+        "done": "닫힘",
+        "all": "전체"
+      },
+      "col": {
+        "rule": "규칙",
+        "source": "출발지",
+        "count": "건수 · 마지막",
+        "last": "마지막",
+        "state": "상태"
+      },
+      "state": {
+        "new": "새 탐지",
+        "in_progress": "검토 중",
+        "closed": "닫힘",
+        "reopened": "다시 탐지됨",
+        "artex": "ARTEX 진단"
+      },
+      "stateTitle": {
+        "artex": "ARTEX가 보낸 진단 요청만 걸렸습니다. 분류하지 않아도 처리할 것에서 빠지며, 다른 요청이 걸리면 새 탐지가 됩니다.",
+        "reopened": "{verdict}(으)로 닫은 뒤 같은 규칙이 이 출발지에서 다시 걸렸습니다",
+        "updated": "{time} 분류"
+      },
+      "verdict": {
+        "true_positive": "실제 공격",
+        "false_positive": "오탐",
+        "benign": "정상 활동",
+        "test": "검증 트래픽"
+      },
+      "noSource": "출발지 없음",
+      "newCount": "새 {n}",
+      "trace": "추적",
+      "traceTitle": "이 규칙이 이 출발지에서 걸린 요청을 상세 추적으로 봅니다",
+      "review": "분류",
+      "reviewTitle": "검토 상태와 판정을 남깁니다",
+      "select": "{rule} · {source} 선택",
+      "selectPage": "이 페이지 모두 선택",
+      "selected": "{n}개 선택함",
+      "reviewSelected": "선택한 것 분류",
+      "clearSelection": "선택 해제",
+      "more": "더 보기 (남은 {n}개)",
+      "empty": {
+        "todo": "처리할 탐지가 없습니다",
+        "done": "닫힌 탐지가 없습니다",
+        "all": "이 기간에 탐지 결과가 없습니다"
+      },
+      "truncated": "묶음이 많아 가장 심각하고 최근인 {n}개만 보입니다. 기간을 좁혀 보세요.",
+      "saved": "{n}개 묶음을 분류했습니다",
+      "dialog": {
+        "title": "탐지 분류",
+        "one": "{rule} · {source} · {count}건 ({first} ~ {last})",
+        "many": "선택한 {n}개 묶음에 같은 분류를 남깁니다",
+        "status": "상태",
+        "statusOption": {
+          "open": "새 탐지로 되돌리기",
+          "in_progress": "검토 중",
+          "closed": "닫기"
+        },
+        "verdict": "판정",
+        "verdictPlaceholder": "판정을 고르세요",
+        "verdictHint": "닫을 때 고릅니다. 탐지 규칙별에 규칙마다 판정 수가 쌓입니다.",
+        "note": "메모",
+        "notePlaceholder": "확인한 내용과 조치 (500자 이내)",
+        "cancel": "취소",
+        "save": "저장"
+      }
+    }
   },
   "remoteAccessPage": {
     "title": "접속 허용 IP",

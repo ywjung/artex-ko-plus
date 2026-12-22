@@ -8,6 +8,9 @@ import type {
   SiemOverview,
   SiemTrace,
   SiemTraceEvents,
+  SiemTriageRequest,
+  SiemTriageSaved,
+  SiemVerdict,
 } from "../src/lib/siem-api";
 import { type ApiCall, fakeApi } from "./fake-api";
 
@@ -128,8 +131,69 @@ const overview: SiemOverview = {
     techniques: [],
     sources: [{ key: "10.0.0.7", count: 3 }],
     recent: [],
+    groups: [
+      {
+        rule: "Scanner user agent",
+        level: "medium",
+        source_ip: "10.0.0.9",
+        count: 4,
+        first: iso(SPIKE - 60 * MIN),
+        last: iso(SPIKE + 2 * MIN),
+        state: "reopened",
+        new: 2,
+        triage: {
+          status: "closed",
+          verdict: "true_positive",
+          note: "차단 요청함",
+          reviewed_through: iso(SPIKE - 30 * MIN),
+          updated_at: iso(SPIKE - 20 * MIN),
+        },
+      },
+      {
+        rule: "Scanner user agent",
+        level: "medium",
+        source_ip: "10.0.0.7",
+        count: 2,
+        first: iso(SPIKE),
+        last: iso(SPIKE + 5 * MIN),
+        unverified: 1,
+        paths: [{ key: "/rest/products/search", count: 2 }],
+        state: "new",
+      },
+      {
+        rule: "Scanner user agent",
+        level: "medium",
+        source_ip: "10.0.0.8",
+        count: 1,
+        first: iso(SPIKE + MIN),
+        last: iso(SPIKE + MIN),
+        artex: 1,
+        state: "artex",
+      },
+    ],
   },
 };
+
+const STATE_OF = { open: "new", in_progress: "in_progress", closed: "closed" } as const;
+
+// The overview as the server answers once reviews are saved: each group takes
+// its review, and a rule counts its closed groups' verdicts.
+function reviewed(reviews: Map<string, SiemTriageSaved>): SiemOverview {
+  const detections = overview.detections;
+  if (!detections || reviews.size === 0) return overview;
+  const groups = detections.groups.map((g) => {
+    const r = reviews.get(g.source_ip);
+    if (!r) return g;
+    const { source_id: _id, rule: _rule, source_ip: _ip, ...triage } = r;
+    return { ...g, state: STATE_OF[r.status], new: 0, triage };
+  });
+  const verdicts: Partial<Record<SiemVerdict, number>> = {};
+  for (const r of reviews.values()) if (r.verdict) verdicts[r.verdict] = (verdicts[r.verdict] ?? 0) + 1;
+  return {
+    ...overview,
+    detections: { ...detections, groups, rules: detections.rules.map((rule) => ({ ...rule, verdicts })) },
+  };
+}
 
 // The spike bar's requests: 150, one every 10 seconds back from its end.
 const TRACE_TOTAL = 150;
@@ -173,12 +237,26 @@ function trace(call: ApiCall, events: SiemEvent[], next?: string): SiemTrace {
   };
 }
 
-// The screen's own calls; mutes is the rule list the fake keeps.
-function siemApi(mutes: SiemAnomalyMute[]) {
+// The screen's own calls; mutes is the rule list the fake keeps, reviews the
+// detection reviews by source address.
+function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>) {
   return (call: ApiCall) => {
     const { method, path } = call;
     if (method === "GET" && path === "/purple/sources") return { json: { sources: [source] } };
-    if (method === "GET" && path === "/purple/sources/1/overview") return { json: overview };
+    if (method === "GET" && path === "/purple/sources/1/overview") return { json: reviewed(reviews) };
+    if (method === "PUT" && path === "/purple/sources/1/triage") {
+      const body = call.body as SiemTriageRequest;
+      const saved = body.groups.map((g) => ({
+        ...g,
+        source_id: 1,
+        status: body.status,
+        ...(body.verdict ? { verdict: body.verdict } : {}),
+        ...(body.note ? { note: body.note } : {}),
+        updated_at: iso(NOW),
+      }));
+      for (const r of saved) reviews.set(r.source_ip, r);
+      return { json: saved };
+    }
     if (method === "GET" && path === "/purple/sources/1/anomaly-mutes") return { json: mutes };
     if (method === "POST" && path === "/purple/sources/1/anomaly-mutes") {
       const body = call.body as { kind: SiemAnomalyMute["kind"]; subject: string; days: number; reason: string };
@@ -222,11 +300,14 @@ function siemApi(mutes: SiemAnomalyMute[]) {
 
 async function open(page: Page, search = "?source=1&range=24h") {
   const mutes: SiemAnomalyMute[] = [];
+  const reviews = new Map<string, SiemTriageSaved>();
   await page.clock.setFixedTime(NOW);
-  const api = await fakeApi(page, siemApi(mutes));
+  const api = await fakeApi(page, siemApi(mutes, reviews));
   await page.goto(`/defensive/siem/${search}`);
-  return { api, mutes };
+  return { api, mutes, reviews };
 }
+
+const triageCard = (page: Page) => page.getByTestId("siem-triage");
 
 const anomalyCard = (page: Page) =>
   page.locator("[data-slot=card]").filter({ has: page.locator("[data-slot=card-title]", { hasText: /^이상 징후/ }) });
@@ -396,6 +477,71 @@ test.describe("SIEM 개요", () => {
     const call = api.calls.find((c) => c.path === "/purple/sources/1/trace/export");
     expect(call?.query.get("format")).toBe("csv");
     expect(call?.query.get("from")).toBe(iso(SPIKE));
+    expect(api.unexpected).toEqual([]);
+  });
+  test("탐지를 분류해 닫으면 처리할 것에서 빠지고, 규칙에 판정 수가 붙는다", async ({ page }) => {
+    const { api } = await open(page);
+    const card = triageCard(page);
+    // The reopened group first, then the new one; ARTEX's own is not to do.
+    await expect(card.locator("[data-slot=card-title]")).toHaveText("탐지 분류2");
+    const rows = card.locator("tbody tr");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText("10.0.0.9");
+    await expect(rows.nth(0)).toContainText("새 2");
+    await expect(rows.nth(0)).toContainText("다시 탐지됨");
+    await expect(rows.nth(1)).toContainText("새 탐지");
+    await expect(rows.nth(1)).toContainText("/rest/products/search");
+
+    await rows.nth(1).getByRole("button", { name: "분류" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Scanner user agent · 10.0.0.7 · 2건");
+    const save = dialog.getByRole("button", { name: "저장" });
+    await expect(save).toBeDisabled(); // closing needs a verdict
+    await dialog.getByLabel("판정").selectOption("false_positive");
+    await dialog.getByLabel("메모").fill(" 사내 점검 스캐너 ");
+    await save.click();
+    await expect(page.getByText("1개 묶음을 분류했습니다")).toBeVisible();
+    expect(api.calls.find((c) => c.method === "PUT")?.body).toEqual({
+      groups: [{ rule: "Scanner user agent", source_ip: "10.0.0.7", reviewed_through: iso(SPIKE + 5 * MIN) }],
+      status: "closed",
+      verdict: "false_positive",
+      note: "사내 점검 스캐너",
+    });
+    await expect(card.locator("[data-slot=card-title]")).toHaveText("탐지 분류1");
+    await expect(rows).toHaveCount(1);
+
+    await card.getByRole("button", { name: /^닫힘/ }).click();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.filter({ hasText: "10.0.0.7" })).toContainText("닫힘 · 오탐");
+    await expect(rows.filter({ hasText: "10.0.0.8" })).toContainText("ARTEX 진단");
+    await expect(rulesCard(page)).toContainText("판정 오탐 1");
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("여러 묶음을 골라 한 번에 분류하고, 묶음의 요청을 추적한다", async ({ page }) => {
+    const { api } = await open(page);
+    const card = triageCard(page);
+    await expect(card.locator("tbody tr")).toHaveCount(2);
+    await card.getByRole("checkbox", { name: "이 페이지 모두 선택" }).click();
+    await expect(card).toContainText("2개 선택함");
+    await card.getByRole("button", { name: "선택한 것 분류" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("선택한 2개 묶음에 같은 분류를 남깁니다");
+    await dialog.getByLabel("상태").selectOption("in_progress");
+    await expect(dialog.getByLabel("판정")).toBeDisabled();
+    await dialog.getByRole("button", { name: "저장" }).click();
+    await expect(page.getByText("2개 묶음을 분류했습니다")).toBeVisible();
+    const body = api.calls.find((c) => c.method === "PUT")?.body as SiemTriageRequest;
+    expect(body.status).toBe("in_progress");
+    expect(body.verdict).toBe("");
+    expect(body.groups.map((g) => g.source_ip)).toEqual(["10.0.0.9", "10.0.0.7"]);
+    await expect(card.locator("tbody tr").filter({ hasText: "검토 중" })).toHaveCount(2);
+
+    await card.locator("tbody tr").filter({ hasText: "10.0.0.9" }).getByRole("button", { name: "추적" }).click();
+    await expect.poll(() => api.calls.some((c) => c.path === "/purple/sources/1/trace")).toBe(true);
+    const call = api.calls.find((c) => c.path === "/purple/sources/1/trace");
+    expect(call?.query.get("rule")).toBe("Scanner user agent");
+    expect(call?.query.get("source_ip")).toBe("10.0.0.9");
     expect(api.unexpected).toEqual([]);
   });
 });

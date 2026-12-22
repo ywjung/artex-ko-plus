@@ -5523,7 +5523,8 @@
         "matched": "此期间命中的规则 {n} 个",
         "rulesHint": "在期限结束前不发送同名检测规则的通知。检测结果仍照常计数。期限过后规则会自动删除。",
         "noMatch": "此期间未命中"
-      }
+      },
+      "ruleVerdicts": "判定 {summary}"
     },
     "list": {
       "status": "状态码",
@@ -5606,7 +5607,78 @@
       "newSource": "首次出现的来源",
       "newAgent": "首次出现的 User-Agent"
     },
-    "linkMissingSource": "无法使用链接中的日志连接，因此显示其他连接。请在日志连接中确认该连接是否已停用或缺少认证信息。"
+    "linkMissingSource": "无法使用链接中的日志连接，因此显示其他连接。请在日志连接中确认该连接是否已停用或缺少认证信息。",
+    "triage": {
+      "title": "检测分类",
+      "description": "按规则和来源对本时段的检测结果分组。审查并留下判定后，它会从待处理中移除；关闭后同一规则再次在该来源命中时会重新打开。",
+      "filter": {
+        "todo": "待处理",
+        "done": "已关闭",
+        "all": "全部"
+      },
+      "col": {
+        "rule": "规则",
+        "source": "来源",
+        "count": "数量 · 最近",
+        "last": "最近",
+        "state": "状态"
+      },
+      "state": {
+        "new": "新检测",
+        "in_progress": "审查中",
+        "closed": "已关闭",
+        "reopened": "再次检测",
+        "artex": "ARTEX 诊断"
+      },
+      "stateTitle": {
+        "artex": "只命中了 ARTEX 发出的诊断请求。不分类也不会出现在待处理中；若有其他请求命中则成为新检测。",
+        "reopened": "以“{verdict}”关闭后，同一规则在该来源再次命中",
+        "updated": "{time} 分类"
+      },
+      "verdict": {
+        "true_positive": "真实攻击",
+        "false_positive": "误报",
+        "benign": "正常活动",
+        "test": "验证流量"
+      },
+      "noSource": "无来源",
+      "newCount": "新 {n}",
+      "trace": "追踪",
+      "traceTitle": "在详细追踪中查看该规则在该来源命中的请求",
+      "review": "分类",
+      "reviewTitle": "记录审查状态和判定",
+      "select": "选择 {rule} · {source}",
+      "selectPage": "选择本页全部",
+      "selected": "已选择 {n} 个",
+      "reviewSelected": "分类所选",
+      "clearSelection": "取消选择",
+      "more": "显示更多（剩余 {n} 个）",
+      "empty": {
+        "todo": "没有待处理的检测",
+        "done": "没有已关闭的检测",
+        "all": "本时段没有检测结果"
+      },
+      "truncated": "分组过多，仅显示最严重且最近的 {n} 个。请缩小时段。",
+      "saved": "已分类 {n} 个分组",
+      "dialog": {
+        "title": "检测分类",
+        "one": "{rule} · {source} · {count} 条（{first} ~ {last}）",
+        "many": "为所选的 {n} 个分组记录相同的分类",
+        "status": "状态",
+        "statusOption": {
+          "open": "恢复为新检测",
+          "in_progress": "审查中",
+          "closed": "关闭"
+        },
+        "verdict": "判定",
+        "verdictPlaceholder": "请选择判定",
+        "verdictHint": "关闭时选择。各规则的判定数会累计在“按检测规则”中。",
+        "note": "备注",
+        "notePlaceholder": "确认的内容和处置（500 字以内）",
+        "cancel": "取消",
+        "save": "保存"
+      }
+    }
   },
   "remoteAccessPage": {
     "title": "访问白名单",

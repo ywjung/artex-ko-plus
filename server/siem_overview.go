@@ -118,6 +118,10 @@ func (s *Server) securitySourceOverview(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	out, err := securitysource.OpenSearchOverview(ctx, config, auth, securitysource.OverviewRequest{Range: query.Get("range"),
 		Index: query.Get("index"), OffsetMinutes: offset, Runs: s.siemRuns(ctx)})
+	if err == nil {
+		id, _ := pathInt(r, "sourceID")
+		s.joinSIEMTriage(ctx, id, out)
+	}
 	writeSIEM(w, out, err)
 }
 

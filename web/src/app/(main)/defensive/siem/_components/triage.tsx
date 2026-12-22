@@ -1,0 +1,379 @@
+"use client";
+
+import * as React from "react";
+
+import { format } from "date-fns";
+import { ListChecksIcon, ScanSearchIcon } from "lucide-react";
+import { useTranslations } from "next-intl";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  SIEM_TRIAGE_STATUSES,
+  SIEM_VERDICTS,
+  type SiemDetectionGroup,
+  type SiemTriageStatus,
+  type SiemVerdict,
+} from "@/lib/siem-api";
+import { TRIAGE_FILTERS, type TriageFilter, triageCounts, triageKey, triageShown } from "@/lib/siem-triage";
+import { cn } from "@/lib/utils";
+
+import { LevelBadge } from "./parts";
+
+// The triage queue (server/siem_triage.go): the range's detections grouped by
+// rule and source address. An analyst marks a group in progress or closes it
+// with a verdict; the rule matching that source after the close reopens it.
+
+const NOTE_MAX = 500;
+const PAGE = 20;
+
+export type TriageSave = (
+  groups: SiemDetectionGroup[],
+  status: SiemTriageStatus,
+  verdict: SiemVerdict | "",
+  note: string,
+) => Promise<void>;
+
+function stamp(time: string) {
+  return format(new Date(time), "MM/dd HH:mm");
+}
+
+export function TriageStateBadge({ group }: { group: SiemDetectionGroup }) {
+  const t = useTranslations("siem.triage");
+  const { state, triage } = group;
+  let label = t(`state.${state}`);
+  if (state === "closed" && triage?.verdict) label = `${label} · ${t(`verdict.${triage.verdict}`)}`;
+  const title = [
+    state === "artex" ? t("stateTitle.artex") : undefined,
+    state === "reopened" && triage?.verdict
+      ? t("stateTitle.reopened", { verdict: t(`verdict.${triage.verdict}`) })
+      : undefined,
+    triage ? t("stateTitle.updated", { time: stamp(triage.updated_at) }) : undefined,
+    triage?.note,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return (
+    <Badge
+      variant={state === "closed" || state === "artex" ? "secondary" : "outline"}
+      title={title || undefined}
+      className={cn(
+        "font-normal",
+        state === "reopened" && "border-red-500/50 text-red-700 dark:text-red-300",
+        state === "new" && "border-amber-500/50 text-amber-700 dark:text-amber-300",
+      )}
+    >
+      {label}
+    </Badge>
+  );
+}
+
+export function TriageCard({
+  groups,
+  truncated,
+  ruleName,
+  onTrace,
+  onSave,
+}: {
+  groups: SiemDetectionGroup[];
+  truncated?: boolean;
+  ruleName: (name: string) => string;
+  onTrace: (group: SiemDetectionGroup) => void;
+  onSave: TriageSave;
+}) {
+  const t = useTranslations("siem.triage");
+  const [filter, setFilter] = React.useState<TriageFilter>("todo");
+  const [limit, setLimit] = React.useState(PAGE);
+  const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
+  const [editing, setEditing] = React.useState<SiemDetectionGroup[] | null>(null);
+  const counts = triageCounts(groups);
+  const shown = groups.filter((g) => triageShown(g, filter));
+  const page = shown.slice(0, limit);
+  // Only what the filter shows stays selected.
+  const picked = shown.filter((g) => selected.has(triageKey(g)));
+  const toggle = (group: SiemDetectionGroup, on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(triageKey(group));
+      else next.delete(triageKey(group));
+      return next;
+    });
+  const allOnPage = page.length > 0 && page.every((g) => selected.has(triageKey(g)));
+
+  return (
+    <Card className="gap-3" data-testid="siem-triage">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <ListChecksIcon className="size-4" />
+          {t("title")}
+          <Badge variant={counts.todo > 0 ? "default" : "secondary"} className="tabular-nums">
+            {counts.todo.toLocaleString()}
+          </Badge>
+        </CardTitle>
+        <CardDescription className="text-xs">{t("description")}</CardDescription>
+        <CardAction className="flex gap-1">
+          {TRIAGE_FILTERS.map((f) => (
+            <Button
+              key={f}
+              size="sm"
+              variant={filter === f ? "secondary" : "ghost"}
+              aria-pressed={filter === f}
+              className="h-7 text-xs"
+              onClick={() => {
+                setFilter(f);
+                setLimit(PAGE);
+              }}
+            >
+              {t(`filter.${f}`)} <span className="tabular-nums">{counts[f].toLocaleString()}</span>
+            </Button>
+          ))}
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {picked.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-xs">
+            <span>{t("selected", { n: picked.length })}</span>
+            <Button size="sm" className="h-7 text-xs" onClick={() => setEditing(picked)}>
+              {t("reviewSelected")}
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setSelected(new Set())}>
+              {t("clearSelection")}
+            </Button>
+          </div>
+        ) : null}
+        {shown.length === 0 ? (
+          <p className="text-muted-foreground text-xs">{t(`empty.${filter}`)}</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-8">
+                  <Checkbox
+                    aria-label={t("selectPage")}
+                    checked={allOnPage}
+                    onCheckedChange={(on) => {
+                      for (const g of page) toggle(g, on === true);
+                    }}
+                  />
+                </TableHead>
+                <TableHead>{t("col.rule")}</TableHead>
+                <TableHead>{t("col.source")}</TableHead>
+                <TableHead className="text-right">{t("col.count")}</TableHead>
+                <TableHead>{t("col.state")}</TableHead>
+                <TableHead className="w-0" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {page.map((group) => {
+                const key = triageKey(group);
+                return (
+                  <TableRow key={key} data-state={selected.has(key) ? "selected" : undefined}>
+                    <TableCell>
+                      <Checkbox
+                        aria-label={t("select", {
+                          rule: ruleName(group.rule),
+                          source: group.source_ip || t("noSource"),
+                        })}
+                        checked={selected.has(key)}
+                        onCheckedChange={(on) => toggle(group, on === true)}
+                      />
+                    </TableCell>
+                    <TableCell className="whitespace-normal text-xs" title={group.rule}>
+                      {/* Table cells ignore max-width; the block inside keeps the column narrow. */}
+                      <div className="w-48 lg:w-64">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <LevelBadge level={group.level} />
+                          <span className="break-words">{ruleName(group.rule)}</span>
+                        </span>
+                        {group.paths?.length ? (
+                          <span className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
+                            {group.paths.map((p) => p.key).join(", ")}
+                          </span>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{group.source_ip || t("noSource")}</TableCell>
+                    <TableCell className="whitespace-nowrap text-right text-xs tabular-nums">
+                      {group.count.toLocaleString()}
+                      {group.new ? (
+                        <span className="ml-1 text-red-700 dark:text-red-300">
+                          {t("newCount", { n: group.new.toLocaleString() })}
+                        </span>
+                      ) : null}
+                      <span className="block text-[11px] text-muted-foreground" title={t("col.last")}>
+                        {stamp(group.last)}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <TriageStateBadge group={group} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-right">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-7"
+                        title={t("traceTitle")}
+                        aria-label={t("trace")}
+                        onClick={() => onTrace(group)}
+                      >
+                        <ScanSearchIcon />
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        title={t("reviewTitle")}
+                        onClick={() => setEditing([group])}
+                      >
+                        {t("review")}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+        {shown.length > page.length ? (
+          <Button variant="ghost" size="sm" className="self-start text-xs" onClick={() => setLimit(limit + PAGE)}>
+            {t("more", { n: (shown.length - page.length).toLocaleString() })}
+          </Button>
+        ) : null}
+        {truncated ? <p className="text-muted-foreground text-xs">{t("truncated", { n: groups.length })}</p> : null}
+      </CardContent>
+      <TriageDialog
+        groups={editing}
+        ruleName={ruleName}
+        onClose={() => setEditing(null)}
+        onSave={(status, verdict, note) =>
+          onSave(editing ?? [], status, verdict, note).then(() => {
+            setEditing(null);
+            setSelected(new Set());
+          })
+        }
+      />
+    </Card>
+  );
+}
+
+function TriageDialog({
+  groups,
+  ruleName,
+  onClose,
+  onSave,
+}: {
+  groups: SiemDetectionGroup[] | null;
+  ruleName: (name: string) => string;
+  onClose: () => void;
+  onSave: (status: SiemTriageStatus, verdict: SiemVerdict | "", note: string) => Promise<void>;
+}) {
+  const t = useTranslations("siem.triage");
+  const [status, setStatus] = React.useState<SiemTriageStatus>("closed");
+  const [verdict, setVerdict] = React.useState<SiemVerdict | "">("");
+  const [note, setNote] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+  const id = React.useId();
+  // A single group starts from its review; several start blank.
+  React.useEffect(() => {
+    if (!groups) return;
+    const review = groups.length === 1 ? groups[0].triage : undefined;
+    setStatus(review?.status ?? "closed");
+    setVerdict(review?.verdict ?? (groups.every((g) => g.state === "artex") ? "test" : ""));
+    setNote(review?.note ?? "");
+  }, [groups]);
+  const one = groups?.length === 1 ? groups[0] : undefined;
+  const save = (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    onSave(status, verdict, note)
+      .catch(() => undefined) // the caller reports it
+      .finally(() => setSaving(false));
+  };
+  return (
+    <Dialog open={groups !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogContent className="sm:max-w-md">
+        <form className="flex flex-col gap-3" onSubmit={save}>
+          <DialogHeader>
+            <DialogTitle>{t("dialog.title")}</DialogTitle>
+            <DialogDescription className="break-words">
+              {one
+                ? t("dialog.one", {
+                    rule: ruleName(one.rule),
+                    source: one.source_ip || t("noSource"),
+                    count: one.count.toLocaleString(),
+                    first: stamp(one.first),
+                    last: stamp(one.last),
+                  })
+                : t("dialog.many", { n: groups === null ? 0 : groups.length })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-1 text-xs">
+            <label htmlFor={`${id}-status`}>{t("dialog.status")}</label>
+            <NativeSelect
+              id={`${id}-status`}
+              size="sm"
+              value={status}
+              onChange={(e) => setStatus(e.target.value as SiemTriageStatus)}
+            >
+              {SIEM_TRIAGE_STATUSES.map((s) => (
+                <NativeSelectOption key={s} value={s}>
+                  {t(`dialog.statusOption.${s}`)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+          <div className="flex flex-col gap-1 text-xs">
+            <label htmlFor={`${id}-verdict`}>{t("dialog.verdict")}</label>
+            <NativeSelect
+              id={`${id}-verdict`}
+              size="sm"
+              value={verdict}
+              disabled={status !== "closed"}
+              onChange={(e) => setVerdict(e.target.value as SiemVerdict | "")}
+            >
+              <NativeSelectOption value="">{t("dialog.verdictPlaceholder")}</NativeSelectOption>
+              {SIEM_VERDICTS.map((v) => (
+                <NativeSelectOption key={v} value={v}>
+                  {t(`verdict.${v}`)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <span className="text-muted-foreground">{t("dialog.verdictHint")}</span>
+          </div>
+          <div className="flex flex-col gap-1 text-xs">
+            <label htmlFor={`${id}-note`}>{t("dialog.note")}</label>
+            <Textarea
+              id={`${id}-note`}
+              className="min-h-20 text-xs"
+              value={note}
+              maxLength={NOTE_MAX}
+              placeholder={t("dialog.notePlaceholder")}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+              {t("dialog.cancel")}
+            </Button>
+            <Button type="submit" size="sm" disabled={saving || (status === "closed" && !verdict)}>
+              {t("dialog.save")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

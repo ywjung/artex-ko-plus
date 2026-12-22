@@ -26,6 +26,7 @@ import {
   SIEM_ANOMALY_KINDS,
   SIEM_MUTE_DETECTION,
   SIEM_RANGES,
+  SIEM_VERDICTS,
   type SiemAnomaly,
   type SiemAnomalyKind,
   type SiemAnomalyMute,
@@ -33,9 +34,11 @@ import {
   type SiemLogs,
   type SiemOverview,
   type SiemRange,
+  type SiemVerdict,
   siemApi,
 } from "@/lib/siem-api";
 import { barWindow, parseSiemLink, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
+import { applySaved, triageRequest, verdictSummary } from "@/lib/siem-triage";
 import { cn } from "@/lib/utils";
 
 import { canMute, MuteButton, MuteRules, untilLabel } from "./_components/anomaly-mute";
@@ -55,6 +58,7 @@ import {
   TopList,
 } from "./_components/parts";
 import { type TraceQuery, TraceSheet } from "./_components/trace-sheet";
+import { TriageCard, type TriageSave } from "./_components/triage";
 
 const SOURCE_KEY = "artex.siem.source";
 const RANGE_KEY = "artex.siem.range";
@@ -443,6 +447,22 @@ export default function SiemOverviewPage() {
       },
     );
 
+  const saveTriage: TriageSave = (groups, status, verdict, note) =>
+    siemApi.triage(sourceId, triageRequest(groups, status, verdict, note)).then(
+      (saved) => {
+        setData((d) =>
+          d?.detections ? { ...d, detections: { ...d.detections, groups: applySaved(d.detections.groups, saved) } } : d,
+        );
+        toast.success(t("triage.saved", { n: saved.length }));
+        // The queue order and each rule's verdict counts come from the server.
+        load();
+      },
+      (e) => {
+        toast.error(errorText(e));
+        throw e;
+      },
+    );
+
   const usable = (sources ?? []).filter(eligible);
   const skipped = (sources ?? []).filter((s) => securitySourceType(s.config) === "opensearch" && !eligible(s)).length;
   const logs = data?.logs ?? null;
@@ -487,6 +507,7 @@ export default function SiemOverviewPage() {
     ...(detections?.recent ?? []).map((finding) => finding.rule),
   ]);
 
+  const verdictLabel = (v: SiemVerdict) => t(`triage.verdict.${v}`);
   const tacticLabel = (key: string) => (TACTICS.includes(key) ? t(`tactic.${key}`) : key);
 
   return (
@@ -696,6 +717,21 @@ export default function SiemOverviewPage() {
             />
           ) : null}
 
+          {detections ? (
+            <TriageCard
+              groups={detections.groups ?? []}
+              truncated={detections.groups_truncated}
+              ruleName={ruleName}
+              onTrace={(g) =>
+                startTrace(
+                  `${t("triage.title")} · ${ruleName(g.rule)} · ${g.source_ip || t("triage.noSource")}`,
+                  g.source_ip ? { rule: g.rule, source_ip: g.source_ip } : { rule: g.rule },
+                )
+              }
+              onSave={saveTriage}
+            />
+          ) : null}
+
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             <Card className="xl:col-span-2">
               <CardHeader>
@@ -789,6 +825,13 @@ export default function SiemOverviewPage() {
                                 {rule.unverified ? (
                                   <span className="text-amber-700 dark:text-amber-300">
                                     {t("detection.ruleUnverified", { n: rule.unverified.toLocaleString() })}
+                                  </span>
+                                ) : null}
+                                {verdictSummary(rule.verdicts, verdictLabel, SIEM_VERDICTS) ? (
+                                  <span>
+                                    {t("detection.ruleVerdicts", {
+                                      summary: verdictSummary(rule.verdicts, verdictLabel, SIEM_VERDICTS),
+                                    })}
                                   </span>
                                 ) : null}
                                 {muted ? (

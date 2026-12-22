@@ -197,6 +197,7 @@ export interface SiemRule {
   artex?: number; // of count, ARTEX's own diagnosis requests
   unverified?: number; // of count, requests with a verification ID ARTEX did not issue
   sources?: SiemTerm[]; // the source IPs it matched most, at most three
+  verdicts?: Partial<Record<SiemVerdict, number>>; // its closed triage groups, over all time
 }
 
 export interface SiemFinding {
@@ -221,6 +222,55 @@ export interface SiemDetections {
   techniques: SiemTerm[];
   sources: SiemTerm[];
   recent: SiemFinding[];
+  groups: SiemDetectionGroup[]; // the triage queue, in queue order
+  groups_truncated?: boolean;
+}
+
+// Detection triage (server/siem_triage.go): an analyst reviews one rule's
+// matches from one source address. The review is kept by ARTEX; matches
+// after the latest one seen reopen a closed group.
+export const SIEM_TRIAGE_STATUSES = ["open", "in_progress", "closed"] as const;
+export type SiemTriageStatus = (typeof SIEM_TRIAGE_STATUSES)[number];
+export const SIEM_VERDICTS = ["true_positive", "false_positive", "benign", "test"] as const;
+export type SiemVerdict = (typeof SIEM_VERDICTS)[number];
+// new and in_progress are the analyst's; reopened when the rule matched after
+// a close; artex when every match was ARTEX's own diagnosis, unreviewed.
+export type SiemTriageState = "new" | "in_progress" | "closed" | "reopened" | "artex";
+
+export interface SiemDetectionTriage {
+  status: SiemTriageStatus;
+  verdict?: SiemVerdict;
+  note?: string;
+  reviewed_through: string;
+  updated_at: string;
+}
+
+export interface SiemDetectionGroup {
+  rule: string;
+  level: string;
+  source_ip: string; // empty for documents without one
+  count: number;
+  first: string;
+  last: string;
+  artex?: number;
+  unverified?: number;
+  paths?: SiemTerm[];
+  state: SiemTriageState;
+  new?: number; // matches after the review's reviewed_through
+  triage?: SiemDetectionTriage;
+}
+
+export interface SiemTriageRequest {
+  groups: { rule: string; source_ip: string; reviewed_through: string }[];
+  status: SiemTriageStatus;
+  verdict: SiemVerdict | "";
+  note: string;
+}
+
+export interface SiemTriageSaved extends SiemDetectionTriage {
+  source_id: number;
+  rule: string;
+  source_ip: string;
 }
 
 export interface SiemOverview {
@@ -331,6 +381,11 @@ export const siemApi = {
     }),
   unmute: (sourceId: string, id: number) =>
     http<void>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes/${id}`, { method: "DELETE" }),
+  triage: (sourceId: string, request: SiemTriageRequest) =>
+    http<SiemTriageSaved[]>(`/purple/sources/${encodeURIComponent(sourceId)}/triage`, {
+      method: "PUT",
+      body: JSON.stringify(request),
+    }),
   trace: (sourceId: string, range: SiemRange, index: string, request: SiemTraceRequest) =>
     http<SiemTrace>(`/purple/sources/${encodeURIComponent(sourceId)}/trace?${traceQuery(range, index, request)}`),
   // The page of a trace's requests that starts at before. request must pin

@@ -307,6 +307,18 @@ func TestOpenSearchOverview(t *testing.T) {
 	if slices.Sort(both); !slices.Equal(both, []string{"SQL injection/high", "Scanner/low"}) {
 		t.Fatalf("a document two rules matched is listed as %v", both)
 	}
+	// The triage queue: one group per rule and source, unreviewed, the most
+	// severe first.
+	var groups []string
+	for _, g := range d.Groups {
+		groups = append(groups, fmt.Sprintf("%s/%s/%s/%d/%s", g.Rule, g.Level, g.SourceIP, g.Count, g.State))
+	}
+	if len(groups) != 3 || d.GroupsTruncated || !strings.HasPrefix(groups[0], "SQL injection/high/") || !strings.HasPrefix(groups[1], "SQL injection/high/") {
+		t.Fatalf("groups = %v", groups)
+	}
+	if slices.Sort(groups); !slices.Equal(groups, []string{"SQL injection/high/10.0.0.7/2/new", "SQL injection/high/10.0.0.8/1/new", "Scanner/low/10.0.0.8/2/new"}) {
+		t.Fatalf("groups = %v", groups)
+	}
 }
 
 // With ARTEX's run records, each rule counts the matches its own diagnosis
@@ -356,6 +368,19 @@ func TestOverviewDetectionsMarkARTEX(t *testing.T) {
 		}
 		if only["SQL injection"] || only["Scanner"] != tc.marking {
 			t.Fatalf("marking %v: ARTEX-only = %v", tc.marking, only)
+		}
+		// A group whose every match ARTEX sent waits as test traffic, after
+		// the ones to review.
+		states := map[string]string{}
+		for _, g := range d.Groups {
+			states[g.Rule+"/"+g.SourceIP] = g.State
+		}
+		want := map[string]string{"SQL injection/10.0.0.7": TriageStateNew, "Scanner/10.0.0.8": TriageStateNew}
+		if tc.marking {
+			want["Scanner/10.0.0.8"] = TriageStateARTEX
+		}
+		if !reflect.DeepEqual(states, want) || d.Groups[len(d.Groups)-1].State != want["Scanner/10.0.0.8"] {
+			t.Fatalf("marking %v: group states = %v, want %v", tc.marking, states, want)
 		}
 	}
 }

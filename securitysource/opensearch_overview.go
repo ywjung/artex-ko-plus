@@ -186,6 +186,9 @@ type OverviewRule struct {
 	Unverified int `json:"unverified,omitempty"`
 	// Sources are the rule's top source addresses.
 	Sources []OverviewTerm `json:"sources,omitempty"`
+	// Verdicts count the rule's closed triage groups by verdict, over all
+	// time; the app fills them in.
+	Verdicts map[string]int `json:"verdicts,omitempty"`
 }
 
 // overviewRuleSources is how many source addresses a rule names.
@@ -223,6 +226,10 @@ type OverviewDetections struct {
 	Techniques []OverviewTerm    `json:"techniques"`
 	Sources    []OverviewTerm    `json:"sources"`
 	Recent     []OverviewFinding `json:"recent"`
+	// Groups are the triage queue: one per rule and source address, the
+	// queue's first overviewTriageGroups when GroupsTruncated.
+	Groups          []OverviewDetectionGroup `json:"groups"`
+	GroupsTruncated bool                     `json:"groups_truncated,omitempty"`
 }
 
 type Overview struct {
@@ -1000,7 +1007,7 @@ func overviewAlertDocs(ctx context.Context, c Config, auth Credentials, groups [
 func overviewDetections(ctx context.Context, c Config, auth Credentials, plans []openSearchFindingsPlan, out *Overview, tl overviewTimeline,
 	runs []VerificationRun, marking bool) *OverviewDetections {
 	d := &OverviewDetections{Timeline: tl.buckets(), Rules: []OverviewRule{}, Levels: []OverviewTerm{}, Tactics: []OverviewTerm{},
-		Techniques: []OverviewTerm{}, Sources: []OverviewTerm{}, Recent: []OverviewFinding{}}
+		Techniques: []OverviewTerm{}, Sources: []OverviewTerm{}, Recent: []OverviewFinding{}, Groups: []OverviewDetectionGroup{}}
 	read := map[string][]openSearchFinding{}
 	budget := overviewFindingsBudget
 	type ruleKey struct{ name, level string }
@@ -1010,6 +1017,7 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 		sources                  overviewTally
 	}
 	rules := map[ruleKey]*ruleStats{}
+	groups := triageGroups{}
 	levels, tactics, techniques, sources := overviewTally{}, overviewTally{}, overviewTally{}, overviewTally{}
 	sourceFields := append([]string{out.Fields.SourceIP}, overviewFieldCandidates.sourceIP...)
 	pathFields := append([]string{out.Fields.Path}, overviewFieldCandidates.path...)
@@ -1085,14 +1093,17 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 				sources[finding.SourceIP]++
 				stats.sources[finding.SourceIP]++
 			}
+			origin := ""
 			if marking {
-				switch requestOrigin(runs, finding.Run, alert.at) {
-				case OriginARTEX:
-					stats.artex++
-				case OriginUnverified:
-					stats.unverified++
-				}
+				origin = requestOrigin(runs, finding.Run, alert.at)
 			}
+			switch origin {
+			case OriginARTEX:
+				stats.artex++
+			case OriginUnverified:
+				stats.unverified++
+			}
+			groups.add(name, level, finding.SourceIP, finding.Path, alert.at, origin)
 			d.Recent = append(d.Recent, finding)
 		}
 	}
@@ -1108,6 +1119,7 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 	d.Tactics, d.Techniques, d.Sources = tactics.top(len(tactics)), techniques.top(overviewTopN), sources.top(overviewTopN)
 	slices.SortStableFunc(d.Recent, func(a, b OverviewFinding) int { return b.Time.Compare(a.Time) })
 	d.Recent = d.Recent[:min(len(d.Recent), overviewRecent)]
+	d.Groups, d.GroupsTruncated = groups.list()
 	if d.Truncated {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("탐지 결과가 조회 한도(%d건)를 넘어 일부만 셌습니다. 기간을 좁혀 보세요", maxOpenSearchFindings))
 	}

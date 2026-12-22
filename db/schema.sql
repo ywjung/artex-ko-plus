@@ -1515,6 +1515,23 @@ CREATE TABLE IF NOT EXISTS siem_anomaly_mutes (
     UNIQUE (source_id, kind, subject)
 );
 
+-- An analyst's review of one detection rule's matches from one source address
+-- on a connection (the SIEM overview's triage queue). reviewed_through is the
+-- latest match seen when saving: later matches reopen a closed group.
+CREATE TABLE IF NOT EXISTS siem_detection_triage (
+    id               BIGSERIAL PRIMARY KEY,
+    source_id        BIGINT NOT NULL REFERENCES security_sources(id) ON DELETE CASCADE,
+    rule             TEXT NOT NULL CHECK (rule <> '' AND octet_length(rule) <= 1024),
+    source_ip        TEXT NOT NULL DEFAULT '' CHECK (octet_length(source_ip) <= 256),
+    status           TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'closed')),
+    verdict          TEXT NOT NULL DEFAULT '' CHECK (verdict IN ('', 'true_positive', 'false_positive', 'benign', 'test')),
+    note             TEXT NOT NULL DEFAULT '',
+    reviewed_through TIMESTAMPTZ NOT NULL,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (source_id, rule, source_ip),
+    CHECK ((status = 'closed') = (verdict <> ''))
+);
+
 -- Source/retest IDs deliberately have no FK: historical executions must survive
 -- source removal, conversation removal, and task archive compaction/restore.
 CREATE TABLE IF NOT EXISTS finding_defense_executions (

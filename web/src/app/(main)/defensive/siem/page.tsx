@@ -25,6 +25,8 @@ import {
   ruleMute,
   SIEM_ANOMALY_KINDS,
   SIEM_MUTE_DETECTION,
+  SIEM_MUTE_KINDS,
+  SIEM_MUTE_RISK,
   SIEM_RANGES,
   SIEM_VERDICTS,
   type SiemAnomaly,
@@ -227,8 +229,8 @@ function AnomalyCard({
   const t = useTranslations("siem");
   const kinds = (list: readonly SiemAnomalyKind[]) => list.map((kind) => t(`anomaly.kind.${kind}`)).join(" · ");
   const skipped = SIEM_ANOMALY_KINDS.filter((kind) => !logs.anomaly_checks.includes(kind));
-  // Detection rule mutes are listed with the rules.
-  const anomalyMutes = mutes.filter((m) => m.kind !== SIEM_MUTE_DETECTION);
+  // Detection rule and risk mutes are listed with the rules and the sources.
+  const anomalyMutes = mutes.filter((m) => (SIEM_MUTE_KINDS as readonly string[]).includes(m.kind));
   const active = logs.anomalies.filter((a) => !anomalyMute(anomalyMutes, a));
   return (
     <Card className="gap-3">
@@ -733,6 +735,9 @@ export default function SiemOverviewPage() {
                   : kind
               }
               onTrace={(a) => startTrace(`${t("attack.title")} · ${a.source_ip}`, { source_ip: a.source_ip })}
+              mutes={mutes.filter((m) => m.kind === SIEM_MUTE_RISK)}
+              onMute={mute}
+              onUnmute={unmute}
             />
           ) : null}
 

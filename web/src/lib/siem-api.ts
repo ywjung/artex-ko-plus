@@ -153,7 +153,9 @@ export const SIEM_MUTE_DAYS = [1, 7, 30, 90] as const;
 // A detection rule is muted by its name under this kind: still counted, only
 // not notified.
 export const SIEM_MUTE_DETECTION = "detection";
-export type SiemMuteKind = SiemAnomalyKind | typeof SIEM_MUTE_DETECTION;
+// A source address's risk notices are muted by the address under this kind.
+export const SIEM_MUTE_RISK = "risk";
+export type SiemMuteKind = SiemAnomalyKind | typeof SIEM_MUTE_DETECTION | typeof SIEM_MUTE_RISK;
 
 export interface SiemAnomalyMute {
   id: number;
@@ -181,6 +183,11 @@ export function anomalyMute(mutes: readonly SiemAnomalyMute[], a: SiemAnomaly): 
 // The rule that silences a detection rule's notices, if any.
 export function ruleMute(mutes: readonly SiemAnomalyMute[], name: string): SiemAnomalyMute | undefined {
   return mutes.find((m) => m.kind === SIEM_MUTE_DETECTION && m.subject === name);
+}
+
+// The rule that silences a source address's risk notices, if any.
+export function riskMute(mutes: readonly SiemAnomalyMute[], ip: string): SiemAnomalyMute | undefined {
+  return mutes.find((m) => m.kind === SIEM_MUTE_RISK && m.subject === ip);
 }
 
 export interface SiemAlerts {
@@ -294,6 +301,19 @@ export interface SiemOutcomes {
 export const SIEM_ATTACK_STAGES = ["success", "attempt", "recon"] as const;
 export type SiemAttackStage = (typeof SIEM_ATTACK_STAGES)[number];
 
+// A source address's risk (securitysource/opensearch_risk.go): points from
+// the rules it hit, the anomalies naming it and suspected successes, summed
+// and capped at 100. High from 60, which is notified; medium from 30.
+export const SIEM_RISK_LEVELS = ["high", "medium", "low"] as const;
+export type SiemRiskLevel = (typeof SIEM_RISK_LEVELS)[number];
+export interface SiemRisk {
+  score: number;
+  level: SiemRiskLevel;
+  detections: number;
+  anomalies: number;
+  success: number;
+}
+
 // How far one source address got: when each stage was first seen (none for a
 // stage only an anomaly shows).
 export interface SiemAttacker {
@@ -309,6 +329,7 @@ export interface SiemAttacker {
   rules: SiemTerm[];
   anomalies?: string[];
   artex?: number;
+  risk: SiemRisk;
 }
 
 // One stream's ingestion health (securitysource/opensearch_ingest.go).

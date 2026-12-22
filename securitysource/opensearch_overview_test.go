@@ -293,12 +293,16 @@ func TestOpenSearchOverview(t *testing.T) {
 	// Each source's progression: 10.0.0.8 scanned (a rule and the path scan
 	// anomaly) before its attack was answered.
 	ptr := func(t time.Time) *time.Time { return &t }
+	// 10.0.0.8 also scanned, so it is riskier: low Scanner twice 5, SQL
+	// injection 30, the path scan 15 and a success 30; 10.0.0.7's two SQL
+	// injections are 30 and a tenth more.
 	attackers := []OverviewAttacker{
-		{SourceIP: "10.0.0.7", Stage: StageSuccess, Level: "high", Attempt: ptr(at), Success: ptr(at), Last: ptr(at.Add(time.Minute)),
-			Detections: 2, Outcomes: OverviewOutcomes{OK: 2, Success: 2}, Rules: []OverviewTerm{{"SQL injection", 2}}},
 		{SourceIP: "10.0.0.8", Stage: StageSuccess, Level: "high", Recon: ptr(at), Attempt: ptr(at), Success: ptr(at), Last: ptr(at),
 			Detections: 3, Outcomes: OverviewOutcomes{OK: 3, Success: 1}, Rules: []OverviewTerm{{"Scanner", 2}, {"SQL injection", 1}},
-			Anomalies: []string{AnomalyPathScan}},
+			Anomalies: []string{AnomalyPathScan}, Risk: OverviewRisk{Score: 80, Level: RiskLevelHigh, Detections: 35, Anomalies: 15, Success: 30}},
+		{SourceIP: "10.0.0.7", Stage: StageSuccess, Level: "high", Attempt: ptr(at), Success: ptr(at), Last: ptr(at.Add(time.Minute)),
+			Detections: 2, Outcomes: OverviewOutcomes{OK: 2, Success: 2}, Rules: []OverviewTerm{{"SQL injection", 2}},
+			Risk: OverviewRisk{Score: 63, Level: RiskLevelHigh, Detections: 33, Success: 30}},
 	}
 	if d.AttackerTotal != 2 || !reflect.DeepEqual(d.Attackers, attackers) {
 		t.Fatalf("attackers = %+v (total %d)", d.Attackers, d.AttackerTotal)

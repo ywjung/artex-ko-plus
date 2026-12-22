@@ -42,7 +42,7 @@ const (
 	outcomeLargeRatio = 2
 	outcomeLargeBytes = 1024
 	outcomeSizePaths  = 20 // paths whose usual size is looked up
-	overviewAttackers = 20 // source addresses listed
+	overviewAttackers = 20 // source addresses listed, the riskiest
 	attackerRules     = 5  // rules named per source address
 )
 
@@ -125,6 +125,8 @@ type OverviewAttacker struct {
 	Anomalies []string `json:"anomalies,omitempty"`
 	// Of Detections, those ARTEX's own diagnosis sent.
 	Artex int `json:"artex,omitempty"`
+	// Risk is how much it all calls for a look (see opensearch_risk.go).
+	Risk OverviewRisk `json:"risk"`
 }
 
 // ARTEXOnly reports an address whose every detection ARTEX's own diagnosis
@@ -270,6 +272,7 @@ func (o *outcomeRecords) attackers(anomalies []OverviewAnomaly) (list []Overview
 	type acc struct {
 		OverviewAttacker
 		rules overviewTally
+		risk  riskTally
 	}
 	by := map[string]*acc{}
 	get := func(ip string) *acc {
@@ -296,6 +299,10 @@ func (o *outcomeRecords) attackers(anomalies []OverviewAnomaly) (list []Overview
 		a.Outcomes.add(r)
 		if r.origin == OriginARTEX {
 			a.Artex++
+		} else {
+			a.risk.rule(r.rule, r.level)
+			a.risk.success = a.risk.success || r.success
+			a.risk.large = a.risk.large || r.large
 		}
 		if slices.Index(findingLevels, r.level) > slices.Index(findingLevels, a.Level) {
 			a.Level = r.level
@@ -338,6 +345,7 @@ func (o *outcomeRecords) attackers(anomalies []OverviewAnomaly) (list []Overview
 			if !slices.Contains(a.Anomalies, an.Kind) {
 				a.Anomalies = append(a.Anomalies, an.Kind)
 			}
+			a.risk.anomalies += riskAnomalyPoints[an.Severity]
 		}
 	}
 	for _, a := range by {
@@ -351,6 +359,7 @@ func (o *outcomeRecords) attackers(anomalies []OverviewAnomaly) (list []Overview
 		case recon:
 			a.Stage = StageRecon
 		}
+		a.Risk = a.risk.risk()
 		list = append(list, a.OverviewAttacker)
 	}
 	slices.SortFunc(list, func(a, b OverviewAttacker) int {
@@ -360,7 +369,8 @@ func (o *outcomeRecords) attackers(anomalies []OverviewAnomaly) (list []Overview
 			}
 			return *x.Last
 		}
-		return cmp.Or(cmp.Compare(slices.Index(attackStages, a.Stage), slices.Index(attackStages, b.Stage)),
+		return cmp.Or(cmp.Compare(b.Risk.Score, a.Risk.Score),
+			cmp.Compare(slices.Index(attackStages, a.Stage), slices.Index(attackStages, b.Stage)),
 			cmp.Compare(boolRank(a.ARTEXOnly()), boolRank(b.ARTEXOnly())),
 			cmp.Compare(slices.Index(findingLevels, b.Level), slices.Index(findingLevels, a.Level)),
 			cmp.Compare(b.Outcomes.Success, a.Outcomes.Success), last(b).Compare(last(a)), cmp.Compare(a.SourceIP, b.SourceIP))

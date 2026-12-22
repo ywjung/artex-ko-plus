@@ -5726,8 +5726,8 @@
       "largeTitle": "其中比同一路径平常的 2xx 响应(中位数)大两倍以上且多出 1KB 以上的响应。数据可能已经外泄。"
     },
     "attack": {
-      "title": "按来源的攻击进展",
-      "description": "显示每个来源走到了侦察 → 攻击尝试 → 成功响应中的哪一步。各阶段为首次出现的时间，成功响应指攻击尝试得到 2xx 响应。",
+      "title": "按来源的风险度",
+      "description": "将每个来源的检测、异常征兆和成功响应换算为分数(0~100)相加并按高低排列，同时显示其在侦察 → 攻击尝试 → 成功响应中走到了哪一步及首次出现时间。60 分起为高风险，并通过开启了 SIEM 检测结果通知的渠道发送。",
       "successCount": "成功响应 {n} 个",
       "col": {
         "source": "来源",
@@ -5745,7 +5745,20 @@
       "traceTitle": "追踪该来源的日志",
       "more": "共 {total} 个，仅显示 {n} 个。",
       "noSize": "日志中没有响应大小字段(response_bytes 等)，无法判断大响应。",
-      "anomalies": "异常征兆：{kinds}"
+      "anomalies": "异常征兆：{kinds}",
+      "riskyCount": "高风险 {n} 个",
+      "risk": "风险 {score}",
+      "riskTitle": "检测 {detections} · 异常征兆 {anomalies} · 成功响应 {success} 分 (合计最多 100 分)",
+      "mute": {
+        "title": "关闭该来源的风险通知",
+        "description": "在设定期间内不发送 {ip} 的高风险来源通知。分数照常计算，检测规则和异常征兆的通知另行发送。",
+        "muted": "通知已关闭至 {until}",
+        "label": "高风险来源 · {ip}",
+        "hit": "本期间风险度 {score}",
+        "matched": "本期间可见的来源 {n} 个",
+        "rulesHint": "只关闭通知，分数和列表不变。到期后会再次通知。",
+        "noMatch": "本期间未出现"
+      }
     }
   },
   "remoteAccessPage": {

@@ -18,15 +18,17 @@ import (
 // Muted anomalies are not notified, and the SIEM screen sets them apart.
 // Spikes are not muted: each is its own time, and is notified once. A
 // detection rule is muted the same way, by its name under siemMuteDetection:
-// it is still counted, only not notified.
+// it is still counted, only not notified; so is a risky source address, by
+// itself under siemMuteRisk.
 
 // siemMuteDetection is the mute kind of a detection rule, the rule's name
 // its subject.
 const siemMuteDetection = "detection"
 
-// siemMuteKinds are the anomaly kinds with a subject to mute, and detection
-// rules.
-var siemMuteKinds = []string{securitysource.AnomalyAuthFailures, securitysource.AnomalyPathScan, securitysource.AnomalyAttackTool, siemMuteDetection}
+// siemMuteKinds are the anomaly kinds with a subject to mute, detection
+// rules, and source addresses' risk notices (siem_risk.go).
+var siemMuteKinds = []string{securitysource.AnomalyAuthFailures, securitysource.AnomalyPathScan, securitysource.AnomalyAttackTool,
+	siemMuteDetection, siemMuteRisk}
 
 // siemMuteDays are the lengths a rule may last.
 var siemMuteDays = []int{1, 7, 30, 90}
@@ -146,7 +148,7 @@ func (s *Server) unmuteSIEMAnomaly(w http.ResponseWriter, r *http.Request) {
 func siemMuteValues(kind, subject string, days int, reason string) (string, string) {
 	switch {
 	case !slices.Contains(siemMuteKinds, kind):
-		return "", "무시할 수 있는 것은 인증 실패 반복·경로 탐색·공격 도구 User-Agent 이상 징후와 탐지 규칙입니다"
+		return "", "무시할 수 있는 것은 인증 실패 반복·경로 탐색·공격 도구 User-Agent 이상 징후, 탐지 규칙과 위험 출발지입니다"
 	case subject == "" || len(subject) > siemMuteSubjectMax || !utf8.ValidString(subject) || strings.IndexFunc(subject, unicode.IsControl) >= 0:
 		return "", "무시할 대상(출발지 IP, User-Agent 또는 탐지 규칙 이름)을 확인해 주세요"
 	case !slices.Contains(siemMuteDays, days):

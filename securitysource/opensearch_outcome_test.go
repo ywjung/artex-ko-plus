@@ -58,11 +58,11 @@ func TestOutcomeAttackers(t *testing.T) {
 	// ARTEX's own diagnosis, answered.
 	add("SQL injection", "high", "10.0.0.4", 4, false, 200, OriginARTEX)
 	attackers, total := o.attackers([]OverviewAnomaly{
-		{Kind: AnomalyPathScan, Subject: "10.0.0.5", Count: 40},
-		{Kind: AnomalyAuthFailures, Subject: "10.0.0.6", Count: 30},
-		{Kind: AnomalyAttackTool, Subject: "sqlmap", Count: 9, Sources: []OverviewTerm{{"10.0.0.1", 9}}},
+		{Kind: AnomalyPathScan, Severity: "medium", Subject: "10.0.0.5", Count: 40},
+		{Kind: AnomalyAuthFailures, Severity: "high", Subject: "10.0.0.6", Count: 30},
+		{Kind: AnomalyAttackTool, Severity: "medium", Subject: "sqlmap", Count: 9, Sources: []OverviewTerm{{"10.0.0.1", 9}}},
 		// ARTEX explains it all: it names nobody.
-		{Kind: AnomalyPathScan, Subject: "10.0.0.7", Count: 25, Artex: 25},
+		{Kind: AnomalyPathScan, Severity: "high", Subject: "10.0.0.7", Count: 25, Artex: 25},
 	})
 	got := map[string]OverviewAttacker{}
 	var order []string
@@ -70,13 +70,16 @@ func TestOutcomeAttackers(t *testing.T) {
 		got[a.SourceIP] = a
 		order = append(order, a.SourceIP)
 	}
-	if total != 6 || !slices.Equal(order, []string{"10.0.0.1", "10.0.0.4", "10.0.0.2", "10.0.0.6", "10.0.0.3", "10.0.0.5"}) {
+	// Riskiest first; at equal risk the further stage, then the more severe.
+	if total != 6 || !slices.Equal(order, []string{"10.0.0.1", "10.0.0.6", "10.0.0.2", "10.0.0.3", "10.0.0.5", "10.0.0.4"}) {
 		t.Fatalf("order = %v (total %d)", order, total)
 	}
 	ptr := func(minute int) *time.Time { t := at.Add(time.Duration(minute) * time.Minute); return &t }
 	want := OverviewAttacker{SourceIP: "10.0.0.1", Stage: StageSuccess, Level: "high", Recon: ptr(0), Attempt: ptr(5), Success: ptr(6),
 		Last: ptr(6), Detections: 3, Outcomes: OverviewOutcomes{OK: 1, Rejected: 1, Error: 1, Success: 1},
-		Rules: []OverviewTerm{{"SQL injection", 2}, {"Scanner", 1}}, Anomalies: []string{AnomalyAttackTool}}
+		Rules: []OverviewTerm{{"SQL injection", 2}, {"Scanner", 1}}, Anomalies: []string{AnomalyAttackTool},
+		// Scanner 15, SQL injection twice 33, the attack tool 15, a success 30.
+		Risk: OverviewRisk{Score: 93, Level: RiskLevelHigh, Detections: 48, Anomalies: 15, Success: 30}}
 	if !reflect.DeepEqual(got["10.0.0.1"], want) {
 		t.Fatalf("10.0.0.1 = %+v\nwant %+v", got["10.0.0.1"], want)
 	}
@@ -86,13 +89,15 @@ func TestOutcomeAttackers(t *testing.T) {
 	if a := got["10.0.0.3"]; a.Stage != StageRecon || a.Attempt != nil || a.Outcomes.Success != 0 {
 		t.Fatalf("10.0.0.3 = %+v", a)
 	}
-	if a := got["10.0.0.4"]; a.Stage != StageSuccess || !a.ARTEXOnly() || a.Artex != 1 {
+	// ARTEX's own diagnosis adds no risk, though it was answered.
+	if a := got["10.0.0.4"]; a.Stage != StageSuccess || !a.ARTEXOnly() || a.Artex != 1 || a.Risk != (OverviewRisk{Level: RiskLevelLow}) {
 		t.Fatalf("10.0.0.4 = %+v", a)
 	}
 	if a := got["10.0.0.5"]; a.Stage != StageRecon || a.Detections != 0 || a.Last != nil || !slices.Equal(a.Anomalies, []string{AnomalyPathScan}) {
 		t.Fatalf("10.0.0.5 = %+v", a)
 	}
-	if a := got["10.0.0.6"]; a.Stage != StageAttempt || a.Attempt != nil {
+	if a := got["10.0.0.6"]; a.Stage != StageAttempt || a.Attempt != nil ||
+		a.Risk != (OverviewRisk{Score: 30, Level: RiskLevelMedium, Anomalies: 30}) {
 		t.Fatalf("10.0.0.6 = %+v", a)
 	}
 }
@@ -199,5 +204,50 @@ func TestOverviewDetectionsSizeFailure(t *testing.T) {
 	d := overviewDetections(t.Context(), c, auth, plans, out, overviewTimeline{start: start, end: end, step: 30 * time.Minute}, nil, false)
 	if d == nil || d.SizeField != "" || len(out.Warnings) != 1 || d.Rules[0].Outcomes != (OverviewOutcomes{OK: 1, Success: 1}) {
 		t.Fatalf("detections %+v, warnings %v", d, out.Warnings)
+	}
+}
+
+func TestRiskRule(t *testing.T) {
+	for _, tc := range []struct {
+		level       string
+		count, want int
+	}{
+		{"high", 1, 30},
+		{"high", 2, 33},
+		{"high", 6, 45},
+		{"high", 600, 45}, // repeats raise a rule's points by half at most
+		{"low", 3, 6},
+		{"critical", 1, 50},
+		{"medium", 0, 0},
+		{"unknown", 3, 0},
+	} {
+		if got := riskRule(tc.level, tc.count); got != tc.want {
+			t.Errorf("riskRule(%s, %d) = %d, want %d", tc.level, tc.count, got, tc.want)
+		}
+	}
+}
+
+func TestRiskTally(t *testing.T) {
+	var r riskTally
+	if got := r.risk(); got != (OverviewRisk{Level: RiskLevelLow}) {
+		t.Fatalf("empty = %+v", got)
+	}
+	r.rule("SQL injection", "high")
+	r.rule("SQL injection", "medium") // one rule at two levels keeps the higher
+	r.success, r.large = true, true
+	if got := r.risk(); got != (OverviewRisk{Score: 83, Level: RiskLevelHigh, Detections: 33, Success: 50}) {
+		t.Fatalf("success = %+v", got)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		r.rule(name, "critical")
+	}
+	r.anomalies = 30
+	if got := r.risk(); got.Score != RiskMax || got.Detections != 183 || got.Anomalies != 30 || got.Success != 50 {
+		t.Fatalf("capped = %+v", got)
+	}
+	medium := riskTally{anomalies: 15}
+	medium.rule("Scanner", "medium")
+	if got := medium.risk(); got != (OverviewRisk{Score: 30, Level: RiskLevelMedium, Detections: 15, Anomalies: 15}) {
+		t.Fatalf("medium = %+v", got)
 	}
 }

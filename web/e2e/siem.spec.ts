@@ -233,6 +233,7 @@ const overview: SiemOverview = {
           { key: "Scanner user agent", count: 3 },
           { key: "SQL injection attempt", count: 2 },
         ],
+        risk: { score: 98, level: "high", detections: 48, anomalies: 0, success: 50 },
       },
       {
         source_ip: "10.0.0.5",
@@ -241,6 +242,7 @@ const overview: SiemOverview = {
         outcomes: {},
         rules: [],
         anomalies: ["path_scan"],
+        risk: { score: 15, level: "low", detections: 0, anomalies: 15, success: 0 },
       },
       {
         source_ip: "10.0.0.8",
@@ -252,6 +254,7 @@ const overview: SiemOverview = {
         outcomes: { rejected: 1 },
         rules: [{ key: "SQL injection attempt", count: 1 }],
         artex: 1,
+        risk: { score: 0, level: "low", detections: 0, anomalies: 0, success: 0 },
       },
     ],
     attacker_total: 4,
@@ -461,6 +464,7 @@ test.describe("SIEM 개요", () => {
   }) => {
     const { api } = await open(page);
     const card = page.getByTestId("siem-attackers");
+    await expect(card.getByText("위험 높음 1곳", { exact: true })).toBeVisible();
     await expect(card.getByText("성공 응답 1곳", { exact: true })).toBeVisible();
     const rows = card.locator("tbody tr");
     await expect(rows).toHaveCount(3);
@@ -470,6 +474,11 @@ test.describe("SIEM 개요", () => {
     await expect(rows.nth(0)).toContainText("응답 2xx 4 · 4xx 1");
     await expect(rows.nth(0)).toContainText("Scanner user agent (3), SQL injection attempt (2)");
     await expect(rows.nth(0)).toContainText("탐지 5건");
+    await expect(rows.nth(0)).toContainText("위험 98");
+    await expect(rows.nth(0).getByText("위험 98")).toHaveAttribute("title", /탐지 48 · 이상 징후 0 · 성공 응답 50점/);
+    // Only a high risk is notified, so only it can be muted.
+    await expect(rows.nth(0).getByRole("button", { name: "무시" })).toHaveCount(1);
+    await expect(rows.nth(1).getByRole("button", { name: "무시" })).toHaveCount(0);
     // A stage only an anomaly shows has no time; the row names the anomaly.
     await expect(rows.nth(1)).toContainText("이상 징후: 경로 탐색(스캔) 의심");
     await expect(rows.nth(1)).not.toContainText("탐지 0건");
@@ -488,6 +497,43 @@ test.describe("SIEM 개요", () => {
       "응답 2xx 2 · 4xx 1",
     );
     await expect(triageCard(page).locator("tbody tr").filter({ hasText: "10.0.0.7" })).toContainText("응답 2xx 2");
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("위험 높은 출발지의 알림을 기간을 정해 끄고, 해제하면 다시 끌 수 있다", async ({ page }) => {
+    const { api } = await open(page);
+    const card = page.getByTestId("siem-attackers");
+    const row = card.locator("tbody tr").filter({ hasText: "10.0.0.7" });
+    await row.getByRole("button", { name: "무시" }).click();
+    const popover = page.locator("[data-slot=popover-content]");
+    await expect(popover).toContainText("이 출발지의 위험 알림 끄기");
+    await expect(popover).toContainText("점수는 그대로 계산하고");
+    await popover.getByLabel("기간").selectOption("7");
+    await popover.getByRole("button", { name: "무시", exact: true }).click();
+
+    await expect(page.getByText("2026-12-28 21:00까지 무시합니다")).toBeVisible();
+    expect(api.calls.find((c) => c.method === "POST")?.body).toEqual({
+      kind: "risk",
+      subject: "10.0.0.7",
+      days: 7,
+      reason: "",
+    });
+    // Still scored and listed, only not notified.
+    await expect(row).toContainText("2026-12-28 21:00까지 알림 꺼 둠");
+    await expect(row).toContainText("위험 98");
+    await expect(row.getByRole("button", { name: "무시" })).toHaveCount(0);
+    // The anomaly and rule panels list their own rules only.
+    await expect(anomalyCard(page).getByRole("button", { name: /무시 규칙/ })).toHaveCount(0);
+    await expect(rulesCard(page).getByRole("button", { name: /무시 규칙/ })).toHaveCount(0);
+    await card.getByRole("button", { name: /무시 규칙 1개/ }).click();
+    await expect(card).toContainText("이 기간에 보이는 출발지 1곳");
+    await expect(card).toContainText("위험 출발지 · 10.0.0.7");
+    await expect(card).toContainText("이 기간 위험도 98");
+    await card.getByRole("button", { name: "해제" }).click();
+
+    await expect(page.getByText("무시 규칙을 해제했습니다")).toBeVisible();
+    await expect(row.getByRole("button", { name: "무시" })).toHaveCount(1);
+    expect(api.calls.some((c) => c.method === "DELETE")).toBe(true);
     expect(api.unexpected).toEqual([]);
   });
 

@@ -13,7 +13,15 @@ test("outcomeParts lists the classes that occurred in a fixed order", () => {
   ]);
 });
 
-const attacker = (over) => ({ source_ip: "10.0.0.1", stage: "recon", detections: 0, outcomes: {}, rules: [], ...over });
+const attacker = (over) => ({
+  source_ip: "10.0.0.1",
+  stage: "recon",
+  detections: 0,
+  outcomes: {},
+  rules: [],
+  risk: { score: 0, level: "low", detections: 0, anomalies: 0, success: 0 },
+  ...over,
+});
 
 test("attackerArtexOnly needs every detection from ARTEX and no anomaly", () => {
   assert.equal(attackerArtexOnly(attacker({ detections: 2, artex: 2 })), true);

@@ -159,9 +159,10 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 		}
 		if detections && out.Detections != nil {
 			n += w.queueDetections(ctx, source, out.Detections.Rules)
+			n += w.queueRisk(ctx, source, out.Detections.Attackers)
 		}
 		if n > 0 {
-			log.Printf("[siem-watch] 연결 %d(%s): 새 이상 징후·수집 멈춤·탐지 알림 %d건을 대기열에 넣었습니다", source.ID, source.Name, n)
+			log.Printf("[siem-watch] 연결 %d(%s): 새 이상 징후·수집 멈춤·탐지·위험 출발지 알림 %d건을 대기열에 넣었습니다", source.ID, source.Name, n)
 		}
 		queued += n
 	}

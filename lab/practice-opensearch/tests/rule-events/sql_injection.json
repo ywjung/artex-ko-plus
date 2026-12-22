@@ -1,5 +1,5 @@
 {
-  "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다. 대소문자를 구분하므로 sqlmap 이 쓰는 대문자 구문도 넣었다. 로그인 email 처럼 프록시가 남기는 본문 필드(body_fields)도 본다.",
+  "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다. 대소문자를 구분하므로 sqlmap 이 쓰는 대문자 구문도 넣었다. 로그인 email 처럼 프록시가 남기는 본문 필드(body_fields)도 본다. 정규화 사본(query_norm·body_fields_norm, 수집 파이프라인이 % 인코딩을 두 번 풀고 소문자로 바꾼 값)에만 걸리는 예도 넣었다. 그런 예는 원래 필드에는 걸리지 않아야 의미가 있다.",
   "live": [
     {
       "path": "/rest/products/search",
@@ -15,6 +15,12 @@
         "password": "not-the-password"
       },
       "status": 401
+    },
+    {
+      "path": "/rest/products/search",
+      "params": {
+        "q": "')) UnIoN SeLeCt id,email,password,'4','5','6','7','8','9' FrOm Users--"
+      }
     }
   ],
   "positive": [
@@ -145,6 +151,46 @@
       "status": 401,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "body_fields": "email=x@y.z' AND 1=2--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=1 UnIoN SeLeCt null,null--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=%27%20UNION%20SELECT%20id%20FROM%20Users--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=1 UNION/**/SELECT/**/name FROM sqlite_master--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/track-order/1",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "id=1 And Sleep(5)"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/rest/user/login",
+      "status": 401,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "email=x@y.z' Or 1=1--"
     }
   ],
   "negative": [
@@ -235,6 +281,38 @@
       "status": 201,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "body_fields": "comment=Great juice, would order by the crate again"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=Rock And Roll"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=Order By Price"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=Unions Selected Juices"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=100% apple"
     }
   ]
 }

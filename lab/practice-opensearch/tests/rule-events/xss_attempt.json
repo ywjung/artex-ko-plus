@@ -1,5 +1,5 @@
 {
-  "note": "쿼리 문자열의 HTML·자바스크립트 주입 구문(반사형 XSS 시도). 피드백 comment 처럼 프록시가 남기는 본문 필드(body_fields)도 본다(저장형 XSS).",
+  "note": "쿼리 문자열의 HTML·자바스크립트 주입 구문(반사형 XSS 시도). 피드백 comment 처럼 프록시가 남기는 본문 필드(body_fields)도 본다(저장형 XSS). 정규화 사본(query_norm·body_fields_norm, 수집 파이프라인이 % 인코딩을 두 번 풀고 소문자로 바꾼 값)에만 걸리는 예도 넣었다. 그런 예는 원래 필드에는 걸리지 않아야 의미가 있다.",
   "live": [
     {
       "path": "/rest/products/search",
@@ -17,6 +17,12 @@
         "captcha": "no"
       },
       "status": 401
+    },
+    {
+      "path": "/rest/products/search",
+      "params": {
+        "q": "<SvG OnLoAd=prompt(1)>"
+      }
     }
   ],
   "positive": [
@@ -59,6 +65,30 @@
       "status": 201,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "body_fields": "comment=nice <script>alert(1)</script>"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=<SvG OnLoAd=prompt(1)>"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=%3CScRiPt%3Eprompt(1)%3C/ScRiPt%3E"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/api/Feedbacks",
+      "status": 201,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "comment=nice <IFRAME SRC=x>"
     }
   ],
   "negative": [
@@ -101,6 +131,14 @@
       "status": 401,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "body_fields": "email=script-kiddie@example.com"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=Svg Icons"
     }
   ]
 }

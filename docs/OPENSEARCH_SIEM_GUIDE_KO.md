@@ -187,7 +187,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/j
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8791/ftp/coupons_2013.md.bak
 ```
 
-쿼리 문자열의 공격 구문(규칙 *SQL injection attempt*·*Cross-site scripting attempt*는 high, *Path traversal attempt*는 medium). `--data-urlencode`가 값을 인코딩하고, 프록시는 디코딩한 값을 `query`에 기록합니다.
+쿼리 문자열의 공격 구문(규칙 *SQL injection attempt*·*Cross-site scripting attempt*는 high, *Path traversal attempt*는 medium). `--data-urlencode`가 값을 인코딩하고, 프록시는 디코딩한 값을 `query`에 기록합니다. OpenSearch의 인제스트 파이프라인은 그 값을 한 번 더 풀고 소문자로 바꾼 사본(`query_norm`)도 남기므로, 대소문자를 섞거나 두 번 인코딩한 요청도 같은 규칙에 걸립니다.
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -G --data-urlencode "q=')) UNION SELECT id,email,password,'4','5','6','7','8','9' FROM Users--" http://127.0.0.1:8791/rest/products/search

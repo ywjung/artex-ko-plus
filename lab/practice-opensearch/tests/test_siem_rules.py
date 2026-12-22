@@ -157,6 +157,9 @@ def evaluate(node, event):
 
 
 def matches(rule, event):
+    """규칙이 OpenSearch 에 들어간 이 이벤트에 걸리는지. 수집 파이프라인이 붙이는 정규화 필드(query_norm 등)를
+    setup 과 같은 방식으로 붙여 본다(live_rules.py 가 실제 파이프라인과 같은지 확인한다)."""
+    event = SETUP.with_normalized(event)
     return any(evaluate(condition.parsed, event) for condition in rule.detection.parsed_condition)
 
 

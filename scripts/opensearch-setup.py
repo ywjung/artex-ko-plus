@@ -220,6 +220,45 @@ def security(node, reader_password, writer_password):
 
 KEYWORD = {"type": "keyword", "ignore_above": 2048}
 
+# 탐지 규칙이 대소문자를 바꾸거나 한 번 더 인코딩하거나 SQL 주석을 끼운 페이로드도 보도록, 수집 파이프라인이
+# 쿼리와 본문 필드의 정규화한 사본을 더한다(원래 필드는 그대로 둔다). 새로 들어오는 로그에만 붙으므로
+# 다시 색인할 필요가 없다. 정규화: % 인코딩을 두 번 풀고(뒤에 16진수 두 자리가 없는 % 는 글자 그대로),
+# 소문자로 바꾸고, /* */ 주석을 공백 하나로, 이어진 공백을 공백 하나로 바꾼다.
+NORMALIZED = {"query": "query_norm", "body_fields": "body_fields_norm"}
+_STRAY_PERCENT = r"%(?![0-9A-Fa-f]{2})"
+
+
+def normalize_processors(source, target):
+    """target 에 source 의 정규화한 사본을 만드는 수집 파이프라인 처리기. normalized() 와 같은 일을 한다."""
+    escape = {"gsub": {"field": target, "pattern": _STRAY_PERCENT, "replacement": "%25", "ignore_missing": True}}
+    decode = {"urldecode": {"field": target, "ignore_missing": True}}
+    return [
+        {"set": {"if": f"ctx.{source} != null", "field": target, "value": "{{{" + source + "}}}"}},
+        escape, decode, escape, decode,
+        {"lowercase": {"field": target, "ignore_missing": True}},
+        {"gsub": {"field": target, "pattern": r"/\*.*?\*/", "replacement": " ", "ignore_missing": True}},
+        {"gsub": {"field": target, "pattern": r"\s+", "replacement": " ", "ignore_missing": True}},
+    ]
+
+
+def normalized(value):
+    """수집 파이프라인(normalize_processors)이 만드는 값. 규칙 검사가 이벤트에 같은 필드를 붙일 때 쓰고,
+    lab/practice-opensearch/tests/live_rules.py 가 실제 파이프라인의 결과와 같은지 확인한다."""
+    for _ in range(2):
+        value = urllib.parse.unquote_plus(re.sub(_STRAY_PERCENT, "%25", value))
+    value = value.lower()
+    value = re.sub(r"/\*.*?\*/", " ", value)
+    return re.sub(r"\s+", " ", value, flags=re.ASCII)
+
+
+def with_normalized(event):
+    """OpenSearch 에 들어간 모양의 이벤트: 감사 프록시가 남긴 이벤트에 수집 파이프라인이 더하는 정규화 필드."""
+    out = dict(event)
+    for source, target in NORMALIZED.items():
+        if isinstance(event.get(source), str):
+            out[target] = normalized(event[source])
+    return out
+
 
 def index_mappings():
     """감사 로그 인덱스(실제·샘플) 매핑. 탐지 규칙이 쓰는 필드는 여기 있어야 한다
@@ -233,6 +272,8 @@ def index_mappings():
             "id": keyword, "target": keyword, "path": keyword, "query": keyword, "method": keyword, "status": {"type": "integer"},
             # 감사 프록시가 정해 둔 JSON 요청(로그인 email, 피드백 comment)에서만 남기는 본문 필드(이름=값&...).
             "body_fields": keyword, "body_too_large": {"type": "boolean"},
+            # 수집 파이프라인이 더하는 정규화 사본(NORMALIZED). 탐지 규칙이 대소문자·인코딩 우회를 볼 때 쓴다.
+            "query_norm": keyword, "body_fields_norm": keyword,
             "action": keyword, "event_kind": keyword, "artex_verification_id": keyword, "source_ip": {"type": "ip"},
             # 감사 프록시가 믿는 앞단을 거친 요청의 앞단 주소, 그리고 요청에 있던 X-Forwarded-For 원문.
             "peer_ip": {"type": "ip"}, "forwarded_for": keyword,
@@ -255,7 +296,7 @@ def templates(node):
             {"date": {"if": "ctx.timestamp != null", "field": "timestamp", "formats": ["ISO8601"], "target_field": "@timestamp"}},
             {"set": {"field": "target", "value": TARGET, "override": False}},
             {"set": {"if": "ctx.event_kind != null", "field": "event.dataset", "value": "juice_shop.{{{event_kind}}}", "override": False}},
-        ],
+        ] + [step for source, target in NORMALIZED.items() for step in normalize_processors(source, target)],
     })
     body = {
         "settings": {"number_of_shards": 1, "number_of_replicas": 0, "default_pipeline": PIPELINE},
@@ -272,7 +313,8 @@ def templates(node):
                                           "plugins.index_state_management.rollover_alias": LIVE_ALIAS}}})
     moved = live_alias(node)
     node.call("PUT", "/practice-juice-shop-*/_mapping",
-              {"properties": {"user_agent": KEYWORD, "query": KEYWORD, "body_fields": KEYWORD}})
+              {"properties": {"user_agent": KEYWORD, "query": KEYWORD, "body_fields": KEYWORD,
+                              **{target: KEYWORD for target in NORMALIZED.values()}}})
     # 지금 쓰는 인덱스에도 새 필드의 형식을 둔다. 이미 다른 형식으로 쌓인 인덱스가 있으면 그 인덱스는
     # 그대로 두고, 다음 롤오버로 생기는 인덱스부터 맞는 형식이 된다.
     status, _ = node.call("PUT", "/practice-juice-shop-*/_mapping",

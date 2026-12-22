@@ -1,11 +1,19 @@
 {
-  "note": "쿼리 문자열의 경로 탐색·로컬 파일 포함 구문. 경로 자체의 ../ 는 프록시가 정규화하므로 쿼리에서만 찾는다.",
-  "live": {
-    "path": "/",
-    "params": {
-      "file": "../../../../etc/passwd"
+  "note": "쿼리 문자열의 경로 탐색·로컬 파일 포함 구문. 경로 자체의 ../ 는 프록시가 정규화하므로 쿼리에서만 찾는다. 정규화 사본(query_norm·body_fields_norm, 수집 파이프라인이 % 인코딩을 두 번 풀고 소문자로 바꾼 값)에만 걸리는 예도 넣었다. 그런 예는 원래 필드에는 걸리지 않아야 의미가 있다.",
+  "live": [
+    {
+      "path": "/",
+      "params": {
+        "file": "../../../../etc/passwd"
+      }
+    },
+    {
+      "path": "/",
+      "params": {
+        "file": "..%2F..%2F..%2F..%2Fetc%2Fpasswd"
+      }
     }
-  },
+  ],
   "positive": [
     {
       "event_kind": "audit",
@@ -38,6 +46,22 @@
       "status": 200,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "query": "file=C:\\Windows\\win.ini"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "file=..%2F..%2Fetc%2Fpasswd"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "file=%2E%2E/%2E%2E/ETC/PASSWD"
     }
   ],
   "negative": [
@@ -64,6 +88,14 @@
       "status": 200,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "query": "file=report.pdf"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=Etc. Passwords"
     }
   ]
 }

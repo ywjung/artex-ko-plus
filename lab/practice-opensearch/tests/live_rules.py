@@ -5,8 +5,12 @@
 요청을 하나씩 정해 두고 두 곳에서 쓴다.
 
   test_siem_rules.py      요청을 감사 프록시가 남길 이벤트로 바꿔, 그 규칙에 걸리는지 확인한다.
-  scripts/stack-smoke.sh  이 파일을 실행해 요청을 감사 프록시로 실제로 보내고, 탐지기가 규칙마다
-                          탐지 결과를 남기는지 확인한다.
+  scripts/stack-smoke.sh  이 파일을 실행해 요청을 감사 프록시로 실제로 보내고, 요청마다 그 요청이 남긴
+                          로그에 탐지기가 그 규칙의 탐지 결과를 남기는지 확인한다. 그래서 정규화 사본
+                          (query_norm 등)에만 걸리는 요청을 live 에 넣으면 그 경로가 따로 확인된다.
+
+보내기 전에, 규칙 검사가 이벤트에 붙이는 정규화 필드(setup 의 normalized)가 실제 수집 파이프라인이
+만드는 값과 같은지 예시 이벤트(rule-events 의 값 전부)로 확인한다.
 
 live 의 모양(요청 하나, 또는 그 목록):
   method      GET(기본) 또는 POST
@@ -108,23 +112,72 @@ def send(audit_port, live):
         return err.code
 
 
-def opensearch_node(os_port, secrets):
-    """setup 의 OpenSearch 클라이언트(이 기기에서 만든 CA 와 노드 인증서 고정)를 관리자 계정으로 쓴다.
-    비밀번호는 파일에서 읽어 이 프로세스 안에서만 쓴다."""
+def load_setup():
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("opensearch_setup", ROOT / "scripts" / "opensearch-setup.py")
     setup = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(setup)
+    return setup
+
+
+def opensearch_node(setup, os_port, secrets):
+    """setup 의 OpenSearch 클라이언트(이 기기에서 만든 CA 와 노드 인증서 고정)를 관리자 계정으로 쓴다.
+    비밀번호는 파일에서 읽어 이 프로세스 안에서만 쓴다."""
     password = setup.env_file(secrets / "compose.env")["PRACTICE_OS_ADMIN_PASSWORD"]
     return setup.Node("127.0.0.1", os_port, secrets / "tls", "admin", password)
 
 
+def example_events():
+    """rule-events 의 예시 이벤트 전부와 live 요청이 남길 이벤트."""
+    events = []
+    for path in sorted(EVENTS_DIR.glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        events += data.get("positive", []) + data.get("negative", [])
+    return events + [audit_event(live) for lives in live_requests().values() for live in lives]
+
+
+def check_pipeline(setup, node):
+    """실제 수집 파이프라인이 만드는 정규화 필드가 setup.normalized() 와 같은지. 다르면 그 목록."""
+    events = [event for event in example_events() if any(source in event for source in setup.NORMALIZED)]
+    _, out = node.call("POST", f"/_ingest/pipeline/{setup.PIPELINE}/_simulate",
+                       {"docs": [{"_source": event} for event in events]})
+    wrong = []
+    for event, result in zip(events, out["docs"]):
+        stored = result.get("doc", {}).get("_source", {})
+        for source, target in setup.NORMALIZED.items():
+            if source in event and stored.get(target) != setup.normalized(event[source]):
+                wrong.append(f"{source}={event[source]!r}: 파이프라인 {stored.get(target)!r}, "
+                             f"규칙 검사 {setup.normalized(event[source])!r}")
+    return wrong
+
+
+def logged_ids(node, setup, event, start_ms):
+    """이 요청이 남긴 로그 문서의 _id 들(start_ms 뒤, 같은 메서드·경로·User-Agent·쿼리·본문 필드)."""
+    terms = [{"term": {field: event[field]}} for field in ("event_kind", "method", "path", "user_agent", "query", "body_fields")
+             if field in event]
+    _, out = node.call("POST", f"/{setup.LIVE_ALIAS}/_search", {
+        "size": 20, "_source": False, "query": {"bool": {"filter": terms + [
+            {"range": {"@timestamp": {"gte": start_ms, "format": "epoch_millis"}}}]}}})
+    return {hit["_id"] for hit in out["hits"]["hits"]}
+
+
 def findings_since(node, start_ms):
-    """start_ms 뒤에 나온 탐지 결과의 규칙 이름들."""
+    """start_ms 뒤에 나온 탐지 결과마다 (규칙 이름들, 관련 문서 _id 들)."""
     end_ms = int(time.time() * 1000) + 60_000
     _, payload = node.call("GET", f"/_plugins/_security_analytics/findings/_search?detectorType={LOG_TYPE}"
-                                  f"&sortOrder=asc&size=200&startTime={start_ms}&endTime={end_ms}")
-    return {query["name"] for finding in payload.get("findings", []) for query in finding.get("queries", [])}
+                                  f"&sortOrder=asc&size=1000&startTime={start_ms}&endTime={end_ms}")
+    return [({query["name"] for query in finding.get("queries", [])},
+             set(finding.get("related_doc_ids", [])) | {doc.get("id") for doc in finding.get("document_list", [])})
+            for finding in payload.get("findings", [])]
+
+
+def describe(live):
+    text = f"{live.get('method', 'GET')} {live['path']}"
+    if live.get("params"):
+        text += "?" + "&".join(f"{name}={value}" for name, value in live["params"].items())
+    if live.get("json"):
+        text += " (본문)"
+    return text
 
 
 def main():
@@ -135,11 +188,15 @@ def main():
     parser.add_argument("--timeout", type=int, default=240, help="탐지 결과를 기다릴 최대 초 (기본 240)")
     args = parser.parse_args()
 
-    node = opensearch_node(args.os_port, args.secrets)
+    setup = load_setup()
+    node = opensearch_node(setup, args.os_port, args.secrets)
     titles = {path.stem: rule_title(path) for path in rule_files()}
     requests = live_requests()
     if missing := sorted(set(titles) - set(requests)):
         sys.exit(f"live 요청이 없는 규칙: {', '.join(missing)}")
+    if wrong := check_pipeline(setup, node):
+        sys.exit("수집 파이프라인의 정규화가 규칙 검사(opensearch-setup.py normalized)와 다릅니다:\n  " + "\n  ".join(wrong))
+    print("수집 파이프라인의 정규화가 규칙 검사와 같습니다")
     # 탐지 결과의 시각은 탐지기가 돈 시각이다. 보내기 조금 전부터 본다.
     start_ms = int(time.time() * 1000) - 5_000
     for name, lives in requests.items():
@@ -148,16 +205,22 @@ def main():
             if "status" in live and status != live["status"]:
                 sys.exit(f"{name}: {live['path']} 에 시험 대상이 {live['status']} 대신 {status} 를 돌려줬습니다. "
                          "규칙에 걸리지 않을 수 있습니다")
-    # 탐지기는 1분마다 돈다.
+    # 탐지기는 1분마다 돈다. 요청마다 그 요청의 로그에 그 규칙의 탐지 결과가 있어야 한다.
+    pending = [(name, live) for name, lives in requests.items() for live in lives]
     deadline = time.monotonic() + args.timeout
     while True:
-        seen = findings_since(node, start_ms)
-        quiet = sorted(name for name, title in titles.items() if title not in seen)
-        if not quiet:
-            print(f"규칙 {len(titles)}개 모두 탐지 결과를 남겼습니다")
+        found = findings_since(node, start_ms)
+        pending = [(name, live) for name, live in pending
+                   if not any(titles[name] in rules and docs & logged_ids(node, setup, audit_event(live), start_ms)
+                              for rules, docs in found)]
+        if not pending:
+            total = sum(len(lives) for lives in requests.values())
+            print(f"규칙 {len(titles)}개, 요청 {total}개 모두 그 요청의 로그에 탐지 결과를 남겼습니다")
             return
         if time.monotonic() >= deadline:
-            print(f"{args.timeout}초 안에 탐지 결과를 남기지 않은 규칙: {', '.join(quiet)}", file=sys.stderr)
+            print(f"{args.timeout}초 안에 탐지 결과가 없는 요청:", file=sys.stderr)
+            for name, live in pending:
+                print(f"  {name}: {describe(live)}", file=sys.stderr)
             sys.exit(1)
         time.sleep(10)
 

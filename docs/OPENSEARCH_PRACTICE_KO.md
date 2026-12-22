@@ -28,7 +28,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 - 관리자·조회·수집기 비밀번호를 만들어 `.local-runtime/practice-opensearch/`에 보관합니다. 이미 있으면 그대로 씁니다.
 - OpenSearch가 쓸 인증서(루트 CA, 노드 인증서, 관리용 클라이언트 인증서)를 이 기기에서 만들어 `.local-runtime/practice-opensearch/tls/`에 둡니다. 이미 있으면 그대로 씁니다. OpenSearch 이미지에 든 데모 인증서와 데모 계정은 쓰지 않습니다.
-- OpenSearch를 띄우고 조회 전용 계정 `artex_reader`, 수집기 계정 `practice_writer`, 인덱스 템플릿과 인제스트 파이프라인을 적용합니다.
+- OpenSearch를 띄우고 조회 전용 계정 `artex_reader`, 수집기 계정 `practice_writer`, 인덱스 템플릿과 인제스트 파이프라인을 적용합니다. 인제스트 파이프라인은 쿼리 문자열과 본문 필드의 정규화한 사본(`query_norm`, `body_fields_norm`)도 더합니다(아래 [SIEM으로 쓰기](#siem으로-쓰기-탐지-규칙과-탐지-결과)). 원래 필드는 그대로 두고 새로 들어오는 로그에만 붙으므로 다시 색인하지 않습니다.
 - 샘플 인덱스를 현재 시각 기준으로 다시 만듭니다.
 - 노드가 하나이므로 인덱스의 복제본 수를 0으로 맞춥니다. 복제본을 둘 곳이 없으면 클러스터가 계속 yellow로 남아 실제 문제와 구분되지 않기 때문입니다.
 - 요청 로그 별칭 `practice-juice-shop`과 그 쓰기 인덱스(`practice-juice-shop-<날짜>-000001`)를 만듭니다. 수집기는 이 별칭으로 쓰고, 정책 `artex-live-rollover`가 하루마다 새 쓰기 인덱스(`…-000002`, `…-000003`)로 넘깁니다. 예전 버전이 날짜마다 만든 인덱스(`practice-juice-shop-<날짜>`)는 별칭에 남아 그대로 검색됩니다.
@@ -170,7 +170,9 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 | FTP directory access (`ftp_directory_access.yml`) | low | `/ftp` 경로 |
 | Login failure (`login_failure.yml`) | low | `/rest/user/login` 응답 401 |
 
-쿼리 문자열 규칙 셋은 대소문자를 구분하는 부분 문자열 일치입니다. 그래서 SQL 인젝션 규칙은 키워드를 소문자와 대문자로 모두 적습니다(sqlmap은 대문자로 씁니다). `ORDER BY`와 `(SELECT`는 소문자로 쓰면 평범한 검색어와 구별되지 않아 대문자만 봅니다. `Union Select`처럼 섞어 쓴 구문은 걸리지 않습니다. 경로의 `../`는 프록시가 URL을 정규화하면서 사라지므로 경로 탐색은 쿼리 문자열에서만 찾습니다. 요청 본문은 프록시가 남기는 필드(로그인 `email`, 피드백 `comment`)만 보고, 그 밖의 본문에 담긴 공격은 걸리지 않습니다.
+쿼리 문자열 규칙 셋은 부분 문자열 일치입니다. 원래 필드(`query`, `body_fields`)는 대소문자를 구분하므로 SQL 인젝션 규칙은 키워드를 소문자와 대문자로 모두 적습니다(sqlmap은 대문자로 씁니다). 여기에 더해 세 규칙은 인제스트 파이프라인이 만든 정규화 사본(`query_norm`, `body_fields_norm`)을 소문자 키워드로 봅니다. 정규화는 `%` 인코딩을 두 번 풀고(뒤에 16진수 두 자리가 없는 `%`는 글자 그대로 둡니다), 소문자로 바꾸고, `/* */` 주석과 이어진 공백을 공백 하나로 바꿉니다. 그래서 `Union Select`처럼 섞어 쓴 구문, 한 번 더 인코딩한 `%2527`·`..%252F`, `UNION/**/SELECT`처럼 주석으로 가른 구문도 걸립니다. `ORDER BY`와 `(SELECT`는 소문자로 쓰면 평범한 검색어와 구별되지 않아 원래 필드에서 대문자만 봅니다. 부분 문자열 일치라서 `union selected`처럼 키워드를 품은 평범한 말에도 걸릴 수 있습니다.
+
+sqlmap 실습 요청 10개 가운데 둘은 일부러 걸리지 않게 둡니다. 첫 요청 `q=apple`은 sqlmap이 비교 기준으로 보내는 평범한 검색어이고, `q=apple'`은 따옴표 하나로 오류를 떠보는 요청인데 `o'connor` 같은 이름과 구별되지 않습니다(예시 이벤트의 `negative`에 있습니다). 경로의 `../`는 프록시가 URL을 정규화하면서 사라지므로 경로 탐색은 쿼리 문자열에서만 찾습니다. 요청 본문은 프록시가 남기는 필드(로그인 `email`, 피드백 `comment`)만 보고, 그 밖의 본문에 담긴 공격은 걸리지 않습니다.
 
 규칙 값에는 공백을 쓰지 않고, 그 자리에 아무 한 글자와 맞는 `?`를 씁니다(`union?select`, `Fuzz?Faster?U?Fool`). Security Analytics는 값의 공백을 `_ws_`로 바꿔 저장하는데, `query`·`user_agent` 같은 keyword 필드에서는 이것을 공백으로 되돌리지 않습니다. 그래서 공백이 든 패턴은 탐지기에서 아무 요청에도 걸리지 않습니다(2.19.9에서 확인). 예전 규칙에서는 `UNION SELECT`·`' or '`가 든 요청과 ffuf의 기본 User-Agent가 탐지되지 않았습니다. `?`는 공백 아닌 글자와도 맞으므로, `'?or?`는 `'World`처럼 따옴표 뒤 한 글자 다음에 `or`가 오는 값에도 걸립니다. 규칙 검사(`lab/practice-opensearch/tests/run.sh`)는 공백이 든 규칙 값을 실패로 처리합니다.
 
@@ -197,16 +199,16 @@ lab/practice-opensearch/tests/run.sh
 | --- | --- |
 | 형식 | 파일마다 Sigma 규칙이 하나이고 id·제목이 겹치지 않는다. 제목은 `ARTEX practice - `로 시작하고, 수준과 ATT&CK 전술·기법 태그가 하나씩 있다. 대시보드의 ATT&CK 구역이 읽는 값과 같다 |
 | 필드 | 규칙이 쓰는 필드가 인덱스 매핑에 있다. 문자열 조건은 keyword 필드에, 숫자 조건은 숫자 필드에 건다. 문자열 값에 공백이 없다 |
-| 예시 이벤트 | `lab/practice-opensearch/tests/rule-events/<규칙 파일 이름>.json`의 `positive`는 모두 걸리고 `negative`는 하나도 걸리지 않는다 |
-| 실제로 보낼 요청 | 같은 파일의 `live`(규칙마다 실제로 보낼 요청 하나)를 감사 프록시가 남길 이벤트로 바꾸면 그 규칙에 걸린다 |
+| 예시 이벤트 | `lab/practice-opensearch/tests/rule-events/<규칙 파일 이름>.json`의 `positive`는 모두 걸리고 `negative`는 하나도 걸리지 않는다. 이벤트에는 인제스트 파이프라인과 같은 방식으로 정규화 필드를 붙여 본다(`opensearch-setup.py`의 `normalized()`) |
+| 실제로 보낼 요청 | 같은 파일의 `live`(규칙마다 실제로 보낼 요청)를 감사 프록시가 남길 이벤트로 바꾸면 그 규칙에 걸린다 |
 | 샘플 데이터 | `scripts/opensearch-setup.py`가 넣는 샘플 요청 가운데 규칙마다 한 건 이상 걸린다 |
 
 - 규칙을 새로 만들면 같은 이름의 예시 이벤트 파일을 함께 만들고, 걸려야 할 요청과 비슷하지만 걸리면 안 되는 요청을 넣습니다. 감사 프록시가 적는 모양(디코딩한 쿼리 문자열, 민감한 값은 `***`)으로 씁니다.
-- 같은 파일의 `live`에는 그 규칙에 걸려야 할 요청 하나를 적습니다(`method`·`path`·`params`·`json`·`user_agent`·`status`, 형식은 `tests/live_rules.py` 머리말). 규칙이 공백 자리에 `?`를 쓰면 `live`는 공백이 든 값을 보내, 탐지기가 그 패턴을 실제로 맞추는지 확인하게 합니다.
+- 같은 파일의 `live`에는 그 규칙에 걸려야 할 요청을 적습니다(하나 또는 목록, `method`·`path`·`params`·`json`·`user_agent`·`status`, 형식은 `tests/live_rules.py` 머리말). 규칙이 공백 자리에 `?`를 쓰면 `live`는 공백이 든 값을 보내, 탐지기가 그 패턴을 실제로 맞추는지 확인하게 합니다. 정규화 사본에만 걸리는 요청(섞어 쓴 대소문자, 한 번 더 인코딩한 값)도 하나씩 넣어 그 경로를 따로 확인합니다.
 - 샘플 데이터에 걸리는 요청이 없으면 `opensearch-setup.py`의 `sample_events()`에 한 줄을 더합니다. 그래야 처음 설치한 대시보드의 규칙·ATT&CK 패널이 비지 않습니다.
-- 비교는 대소문자를 구분합니다. OpenSearch의 keyword 필드가 그렇게 비교하기 때문입니다.
-- 스택 통합 시험(`scripts/stack-smoke.sh`, CI의 `stack.yml`)은 실제 OpenSearch에서 규칙 파일이 모두 Security Analytics에 올라갔는지, 대시보드가 쓰는 규칙 검색식이 샘플에서 한 건 이상 걸리는지도 확인합니다. 또 규칙마다 `live` 요청을 감사 프록시로 실제로 보내, 탐지기가 4분 안에 규칙마다 탐지 결과를 남기는지 봅니다. 이어서 그 스택의 ARTEX 앱에 실습 OpenSearch를 연결하고, 스택 네트워크에 띄운 시험용 Webhook 수신기를 탐지 결과만 받는 채널로 둔 뒤, 규칙마다 [탐지 결과 알림](OPENSEARCH_SIEM_GUIDE_KO.md#탐지-결과-알림)이 3분 안에 오는지(종류 `siem_detection`, 그 규칙의 상세 추적을 여는 `detail_path`) 확인합니다. 이 시험은 CI가 따로 띄운 스택에서만 돌고, 쓰던 설치의 연결·채널은 건드리지 않습니다. 위 검사는 pySigma로 판정하므로, Security Analytics가 규칙을 다르게 해석해 실제로는 걸리지 않는 경우(공백이 든 패턴처럼)는 이 시험에서만 드러납니다.
-- 쓰던 설치에서 같은 확인을 손으로 하려면 다음을 실행합니다. 규칙마다 요청을 하나씩 보내므로 실습 로그와 탐지 결과에 8건쯤 더해집니다.
+- 비교는 대소문자를 구분합니다. OpenSearch의 keyword 필드가 그렇게 비교하기 때문입니다. 대소문자와 상관없이 보려면 정규화 사본(`query_norm`, `body_fields_norm`)에 소문자 값을 겁니다.
+- 스택 통합 시험(`scripts/stack-smoke.sh`, CI의 `stack.yml`)은 실제 OpenSearch에서 규칙 파일이 모두 Security Analytics에 올라갔는지, 대시보드가 쓰는 규칙 검색식이 샘플에서 한 건 이상 걸리는지도 확인합니다. 또 보내기 전에 인제스트 파이프라인이 예시 이벤트의 값으로 만드는 정규화 사본이 규칙 검사의 `normalized()`와 같은지 확인하고, `live` 요청을 감사 프록시로 실제로 보내 요청마다 그 요청이 남긴 로그에 탐지기가 4분 안에 그 규칙의 탐지 결과를 남기는지 봅니다. 이어서 그 스택의 ARTEX 앱에 실습 OpenSearch를 연결하고, 스택 네트워크에 띄운 시험용 Webhook 수신기를 탐지 결과만 받는 채널로 둔 뒤, 규칙마다 [탐지 결과 알림](OPENSEARCH_SIEM_GUIDE_KO.md#탐지-결과-알림)이 3분 안에 오는지(종류 `siem_detection`, 그 규칙의 상세 추적을 여는 `detail_path`) 확인합니다. 이 시험은 CI가 따로 띄운 스택에서만 돌고, 쓰던 설치의 연결·채널은 건드리지 않습니다. 위 검사는 pySigma로 판정하므로, Security Analytics가 규칙을 다르게 해석해 실제로는 걸리지 않는 경우(공백이 든 패턴처럼)는 이 시험에서만 드러납니다.
+- 쓰던 설치에서 같은 확인을 손으로 하려면 다음을 실행합니다. `live` 요청을 모두 보내므로 실습 로그와 탐지 결과에 13건쯤 더해집니다.
 
   ```bash
   python3 -I lab/practice-opensearch/tests/live_rules.py --secrets .local-runtime/practice-opensearch

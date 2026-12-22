@@ -5882,7 +5882,8 @@
       "span": {
         "under": "1분 미만",
         "minutes": "{n}분",
-        "hours": "{n}시간"
+        "hours": "{n}시간",
+        "days": "{n}일"
       },
       "state": {
         "new": "새 사건",
@@ -5904,6 +5905,17 @@
       "paths": "많이 걸린 경로:",
       "anomalies": "이 출발지의 이상 징후(기간 전체): {kinds}",
       "note": "메모:",
+      "handling": {
+        "started": "처리 시작까지 {span}",
+        "closed": "종료까지 {span}",
+        "title": "첫 탐지부터 잰 시간입니다. 처리 시작은 처음 조사 중이나 종료로 바꾼 때입니다"
+      },
+      "history": "처리 기록",
+      "change": {
+        "open": "새 사건으로 되돌림",
+        "in_progress": "조사 중",
+        "closed": "종료"
+      },
       "review": "사건 분류",
       "trace": "추적",
       "traceTitle": "이 사건 동안 이 출발지가 보낸 요청을 모두 추적합니다",

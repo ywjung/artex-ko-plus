@@ -182,3 +182,46 @@ func TestIncidentReviews(t *testing.T) {
 		t.Error("a closed incident came before an open one")
 	}
 }
+
+func TestIncidentHandling(t *testing.T) {
+	change := func(start, through int, status string, saved int) IncidentChange {
+		return IncidentChange{StartedAt: minute(start), ReviewedThrough: minute(through), Status: status, At: minute(saved)}
+	}
+	at := func(m int) *time.Time { t := minute(m); return &t }
+	for name, tc := range map[string]struct {
+		state   string
+		changes []IncidentChange
+		kept    int
+		want    *IncidentHandling
+	}{
+		"nobody looked": {state: TriageStateNew},
+		"taken up then closed": {TriageStateClosed, []IncidentChange{change(100, 140, TriageInProgress, 150), change(100, 140, TriageClosed, 200)},
+			2, &IncidentHandling{Detected: minute(100), Started: at(150), Closed: at(200)}},
+		"closed at once": {TriageStateClosed, []IncidentChange{change(100, 140, TriageClosed, 200)},
+			1, &IncidentHandling{Detected: minute(100), Started: at(200), Closed: at(200)}},
+		// Editing the note of a closed incident does not close it later.
+		"note edited": {TriageStateClosed, []IncidentChange{change(100, 140, TriageClosed, 200), change(100, 140, TriageClosed, 900)},
+			2, &IncidentHandling{Detected: minute(100), Started: at(200), Closed: at(200)}},
+		"went on and closed again": {TriageStateClosed, []IncidentChange{change(100, 130, TriageClosed, 135), change(100, 140, TriageClosed, 210)},
+			2, &IncidentHandling{Detected: minute(100), Started: at(135), Closed: at(210)}},
+		"went on": {TriageStateReopened, []IncidentChange{change(100, 130, TriageClosed, 135)},
+			1, &IncidentHandling{Detected: minute(100), Started: at(135)}},
+		"put back": {TriageStateNew, []IncidentChange{change(100, 140, TriageOpen, 150)}, 1, &IncidentHandling{Detected: minute(100)}},
+		// The range cut the incident's start off; the review remembers it.
+		"began before the range": {TriageStateInProgress, []IncidentChange{change(20, 60, TriageInProgress, 65)},
+			1, &IncidentHandling{Detected: minute(20), Started: at(65)}},
+		"another incident": {TriageStateNew, []IncidentChange{change(0, 40, TriageClosed, 45), change(200, 210, TriageClosed, 215)}, 0, nil},
+	} {
+		i := OverviewIncident{Start: minute(100), End: minute(140), State: tc.state}
+		i.ApplyHistory(tc.changes)
+		if len(i.History) != tc.kept || !reflect.DeepEqual(i.Handling, tc.want) {
+			t.Errorf("%s: %d changes, %+v, want %d, %+v", name, len(i.History), i.Handling, tc.kept, tc.want)
+		}
+	}
+	// Closed by its triage groups: when is known, who took it up is not.
+	i := OverviewIncident{Start: minute(100), End: minute(140), State: TriageStateClosed, ByGroups: true,
+		Review: &IncidentReview{DetectionTriage: DetectionTriage{UpdatedAt: minute(170)}}}
+	if i.ApplyHistory(nil); !reflect.DeepEqual(i.Handling, &IncidentHandling{Detected: minute(100), Closed: at(170)}) {
+		t.Errorf("by groups: %+v", i.Handling)
+	}
+}

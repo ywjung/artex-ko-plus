@@ -34,9 +34,9 @@ func scanSIEMIncidentReview(row interface{ Scan(...any) error }) (*SIEMIncidentR
 }
 
 // SaveSIEMIncidentReview sets an incident's review, replacing the earlier
-// ones about the same incident and covering what they covered, and sets the
-// same review on the incident's groups in the triage queue, in one
-// transaction. rules are the incident's, each with its latest match there; a
+// ones about the same incident and covering what they covered, adds it to the
+// incident's history, and sets the same review on the incident's groups in the
+// triage queue, in one transaction. rules are the incident's, each with its latest match there; a
 // group already reviewed past it is a later incident's and is left alone.
 // Callers check the values, as for SaveSIEMTriage.
 func (d *DB) SaveSIEMIncidentReview(ctx context.Context, in SIEMIncidentReview, rules []SIEMTriageGroup) (*SIEMIncidentReview, error) {
@@ -83,6 +83,11 @@ VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+siemIncidentReviewColumns,
 	if err != nil {
 		return nil, err
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO siem_incident_history(source_id, source_ip, started_at, reviewed_through, status, verdict, note, changed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		out.SourceID, out.SourceIP, out.StartedAt, out.ReviewedThrough, out.Status, out.Verdict, out.Note, out.UpdatedAt); err != nil {
+		return nil, err
+	}
 	for _, g := range rules {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO siem_detection_triage(source_id, rule, source_ip, status, verdict, note, reviewed_through)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -99,8 +104,20 @@ WHERE siem_detection_triage.reviewed_through <= EXCLUDED.reviewed_through`,
 // ListSIEMIncidentReviews returns a connection's reviews of incidents that
 // went on past since, the latest first.
 func (d *DB) ListSIEMIncidentReviews(ctx context.Context, sourceID int64, since time.Time) ([]*SIEMIncidentReview, error) {
-	rows, err := d.QueryContext(ctx, `SELECT `+siemIncidentReviewColumns+` FROM siem_incident_reviews
+	return d.listSIEMIncidentReviews(ctx, `SELECT `+siemIncidentReviewColumns+` FROM siem_incident_reviews
 WHERE source_id = $1 AND reviewed_through > $2 ORDER BY reviewed_through DESC, id DESC`, sourceID, since)
+}
+
+// ListSIEMIncidentHistory returns every save of a connection's reviews of
+// incidents that went on past since, in the order they were saved; UpdatedAt
+// is when.
+func (d *DB) ListSIEMIncidentHistory(ctx context.Context, sourceID int64, since time.Time) ([]*SIEMIncidentReview, error) {
+	return d.listSIEMIncidentReviews(ctx, `SELECT source_id, source_ip, started_at, reviewed_through, status, verdict, note, changed_at
+FROM siem_incident_history WHERE source_id = $1 AND reviewed_through > $2 ORDER BY changed_at, id`, sourceID, since)
+}
+
+func (d *DB) listSIEMIncidentReviews(ctx context.Context, query string, args ...any) ([]*SIEMIncidentReview, error) {
+	rows, err := d.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

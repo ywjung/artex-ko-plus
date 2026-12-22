@@ -47,9 +47,11 @@ const STATE = { open: "new", in_progress: "in_progress", closed: "closed" } as c
 
 // The incidents with one's saved review applied, until the view is reloaded.
 export function applyIncident(incidents: readonly SiemIncident[], key: string, saved: SiemIncidentSaved) {
-  const { source_id: _id, source_ip: _ip, ...review } = saved;
+  const { source_id: _id, source_ip: _ip, history, handling, ...review } = saved;
   return incidents.map((i) =>
-    incidentKey(i) === key ? { ...i, review, state: STATE[saved.status], new: 0, by_groups: false } : i,
+    incidentKey(i) === key
+      ? { ...i, review, state: STATE[saved.status], new: 0, by_groups: false, history, handling }
+      : i,
   );
 }
 
@@ -69,10 +71,12 @@ export function incidentBar(incident: SiemIncident, from: string, to: string, sl
   return { left: Math.min(((Date.parse(from) - start) / span) * 100, 100 - width), width };
 }
 
-// How long a span took, for the reader: minutes, or hours from 90 minutes.
-export function spanParts(from: string, to: string): { unit: "under" | "minutes" | "hours"; n: number } {
+// How long a span took, for the reader: minutes, hours from 90 minutes, or
+// days from 48 hours.
+export function spanParts(from: string, to: string): { unit: "under" | "minutes" | "hours" | "days"; n: number } {
   const minutes = (Date.parse(to) - Date.parse(from)) / 60_000;
   if (minutes < 1) return { unit: "under", n: 1 };
   if (minutes < 90) return { unit: "minutes", n: Math.round(minutes) };
-  return { unit: "hours", n: Math.round(minutes / 6) / 10 };
+  if (minutes < 48 * 60) return { unit: "hours", n: Math.round(minutes / 6) / 10 };
+  return { unit: "days", n: Math.round(minutes / 144) / 10 };
 }

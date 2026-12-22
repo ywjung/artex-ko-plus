@@ -234,17 +234,24 @@ elif what == "siem":
         need(one["total"] > 0, f"규칙 추적이 비었습니다: {rule['rule']}")
     print(f"추적: 사건의 요청 {trace['total']}건, 규칙 {len(incident['rules'])}개마다 걸린 요청, 내보내기 {export['exported']}건")
 
-    # 사건을 오탐으로 종료하면 사건과 그 묶음이 닫히고, 규칙마다 규칙 검사에 넣을 예시가 나와야 한다.
-    status, out = call("PUT", f"{base}/incidents", {"source_ip": incident["source_ip"], "start": incident["start"], "end": incident["end"],
-        "rules": [{"rule": r["rule"], "last": r["last"]} for r in incident["rules"]],
-        "status": "closed", "verdict": "false_positive", "note": "통합 시험"})
-    need(status == 200, f"사건 분류 저장 실패 {status}: {out}")
+    # 사건을 오탐으로 종료하면 사건과 그 묶음이 닫히고, 규칙마다 규칙 검사에 넣을 예시가 나와야 한다. 그전에 조사 중으로
+    # 바꾼 것도 처리 기록에 남아야 한다.
+    for state, verdict in (("in_progress", ""), ("closed", "false_positive")):
+        status, out = call("PUT", f"{base}/incidents", {"source_ip": incident["source_ip"], "start": incident["start"], "end": incident["end"],
+            "rules": [{"rule": r["rule"], "last": r["last"]} for r in incident["rules"]],
+            "status": state, "verdict": verdict, "note": "통합 시험"})
+        need(status == 200, f"사건 분류 저장 실패 {status}: {out}")
     found = get("/overview", range="24h", tz=540)["detections"]
     closed = next((i for i in found["incidents"] if i["source_ip"] == incident["source_ip"] and i["start"] == incident["start"]), {})
     groups = {g["rule"]: g["state"] for g in found["groups"] if g["source_ip"] == incident["source_ip"]}
     need(closed.get("state") == "closed" and closed["review"]["verdict"] == "false_positive" and set(groups.values()) == {"closed"},
          f"종료한 사건의 상태 {closed.get('state')}, 탐지 분류 {groups}")
     print(f"사건 분류: 종료하면 사건과 묶음 {len(groups)}개가 닫힘")
+    history, handling = [h["status"] for h in closed.get("history", [])], closed.get("handling", {})
+    need(history == ["in_progress", "closed"] and handling.get("detected") == incident["start"]
+         and handling.get("started") == closed["history"][0]["at"] and handling.get("closed") == closed["history"][1]["at"],
+         f"처리 기록 {history}, 대응 시간 {handling}")
+    print("처리 기록: 조사 중과 종료가 차례로 남고, 처리 시작과 종료 시각이 맞음")
     for rule in incident["rules"]:
         examples = get("/rule-examples", rule=rule["rule"], range="24h")
         need(examples["examples"] and examples["requests"] > 0, f"오탐 예시가 없습니다: {rule['rule']}")
@@ -256,7 +263,8 @@ elif what == "siem":
         with opener.open(req, timeout=100) as res:
             text = res.read().decode()
         missing = [r["rule"] for r in incident["rules"] if r["rule"] not in text]
-        need(text.lower().startswith(mark) and "실습 OpenSearch" in text and incident["source_ip"] in text and not missing,
+        need(text.lower().startswith(mark) and "실습 OpenSearch" in text and incident["source_ip"] in text
+             and "첫 탐지 → 종료" in text and not missing,
              f"보고서({kind})에 없는 것: 규칙 {missing}, 앞부분 {text[:80]!r}")
     print("기간 보고서: Markdown 과 인쇄용 HTML")
 PY
@@ -286,7 +294,7 @@ for line in sys.stdin:
             bad.append(f"링크 {item.get("detail_path")!r}")
         elif item["kind"] == "siem_incident":
             if query.get("source_ip") and query.get("from") and item.get("name", "").startswith("공격 연쇄"):
-                chains.append(query["source_ip"][0])  # 같은 사건으로 두 번 오면 안 된다
+                chains.append((query["source_ip"][0], item["name"] + " (" + item.get("summary", "") + ")"))
             else:
                 bad.append(f"사건 알림 {item.get("name")!r} {item.get("detail_path")!r}")
         elif query.get("rule"):
@@ -295,6 +303,9 @@ for line in sys.stdin:
             risks.add(query["source_ip"][0])  # 위험 출발지 알림
         else:
             bad.append(f"링크 {item.get("detail_path")!r}")
+addresses = [ip for ip, _ in chains]
+if len(set(addresses)) < len(addresses):  # 한 출발지의 사건은 하나뿐이라, 두 번 오면 안 된다
+    bad.append("공격 연쇄 알림이 두 번 옴: " + " / ".join(text for _, text in chains))
 print(len(rules), len(risks), len(chains), "; ".join(sorted(set(bad))) or "-")
 ' "$1"
 }
@@ -428,8 +439,7 @@ phase_notify() {
     rest=${rest#* }
     chains=${rest%% *}
     [ "${rest#* }" = - ] || fail "SIEM 알림이 잘못됐습니다: ${rest#* }"
-    [ "$chains" -le 1 ] || fail "공격 연쇄 알림이 사건 하나에 $chains번 왔습니다"
-    [ "$got" -ge "$want" ] && [ "$risks" -ge 1 ] && [ "$chains" -eq 1 ] && break
+    [ "$got" -ge "$want" ] && [ "$risks" -ge 1 ] && [ "$chains" -ge 1 ] && break
     tries=$((tries + 1))
     [ "$tries" -le 60 ] || fail "탐지 결과 알림이 3분 안에 규칙 $want개 중 $got개, 위험 출발지 $risks곳, 공격 연쇄 $chains건만 왔습니다"
     sleep 3

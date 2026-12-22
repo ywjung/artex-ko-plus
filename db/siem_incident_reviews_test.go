@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,13 +76,48 @@ func TestSIEMIncidentReviews(t *testing.T) {
 	if list, err := d.ListSIEMIncidentReviews(t.Context(), source.ID, at(80)); err != nil || len(list) != 1 || list[0].Verdict != "test" {
 		t.Fatalf("since = %+v, %v", list, err)
 	}
+	// Every save stays in the history, in order, also of the reviews replaced.
+	saves := func() string {
+		t.Helper()
+		list, err := d.ListSIEMIncidentHistory(t.Context(), source.ID, at(-60))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, h := range list {
+			out = append(out, fmt.Sprintf("%s %d-%d %s/%s", h.SourceIP[7:], int(h.StartedAt.Sub(base).Minutes()),
+				int(h.ReviewedThrough.Sub(base).Minutes()), h.Status, h.Verdict))
+		}
+		return strings.Join(out, ", ")
+	}
+	const kept = "7 0-30 closed/true_positive, 7 0-80 in_progress/, 7 140-150 closed/test, 8 20-80 closed/benign, 7 0-80 closed/false_positive"
+	if got := saves(); got != kept {
+		t.Fatalf("history = %s\nwant %s", got, kept)
+	}
+	if list, err := d.ListSIEMIncidentHistory(t.Context(), source.ID, at(80)); err != nil || len(list) != 1 || list[0].Verdict != "test" ||
+		list[0].Note != "메모" || list[0].UpdatedAt.IsZero() {
+		t.Fatalf("history since = %+v, %v", list, err)
+	}
+	// Opening the database again adds what is left of reviews saved before the
+	// history was kept, once.
+	if _, err := d.Exec(`DELETE FROM siem_incident_history WHERE source_id = $1 AND source_ip = '10.0.0.8'`, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := d.Exec(schemaSQL); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := saves(); got != kept {
+		t.Fatalf("history after the schema ran again = %s\nwant %s", got, kept)
+	}
 	// A refused save changes nothing, its groups included.
 	if _, err := d.SaveSIEMIncidentReview(t.Context(), SIEMIncidentReview{SourceID: source.ID, SourceIP: "10.0.0.7", StartedAt: at(0),
 		ReviewedThrough: at(80), Status: "closed"}, nil); err == nil {
 		t.Error("closed without a verdict")
 	}
-	if list, err := d.ListSIEMIncidentReviews(t.Context(), source.ID, at(-60)); err != nil || len(list) != 3 {
-		t.Fatalf("after a refused save = %+v, %v", list, err)
+	if list, err := d.ListSIEMIncidentReviews(t.Context(), source.ID, at(-60)); err != nil || len(list) != 3 || saves() != kept {
+		t.Fatalf("after a refused save = %+v, %v, %s", list, err, saves())
 	}
 	if _, err := d.SaveSIEMIncidentReview(t.Context(), SIEMIncidentReview{SourceID: 999_999_999, SourceIP: "x", StartedAt: at(0), ReviewedThrough: at(1),
 		Status: "open"}, nil); !errors.Is(err, ErrSecuritySourceNotFound) {
@@ -91,5 +128,8 @@ func TestSIEMIncidentReviews(t *testing.T) {
 	}
 	if list, err := d.ListSIEMIncidentReviews(t.Context(), source.ID, at(-60)); err != nil || len(list) != 0 {
 		t.Fatalf("after deleting the connection: %+v, %v", list, err)
+	}
+	if got := saves(); got != "" {
+		t.Fatalf("history after deleting the connection: %s", got)
 	}
 }

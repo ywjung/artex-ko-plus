@@ -53,6 +53,26 @@ type IncidentReview struct {
 	DetectionTriage
 }
 
+// IncidentChange is one save of an incident's review, kept by the app. It
+// covered the incident from StartedAt through ReviewedThrough.
+type IncidentChange struct {
+	StartedAt       time.Time `json:"-"`
+	ReviewedThrough time.Time `json:"-"`
+	Status          string    `json:"status"`
+	Verdict         string    `json:"verdict,omitempty"`
+	Note            string    `json:"note,omitempty"`
+	At              time.Time `json:"at"`
+}
+
+// IncidentHandling is when an incident was first detected, when an analyst
+// first took it up (put it in progress or closed it) and, when it is closed
+// now, when it was. Started is unknown for one closed by its triage groups.
+type IncidentHandling struct {
+	Detected time.Time  `json:"detected"`
+	Started  *time.Time `json:"started,omitempty"`
+	Closed   *time.Time `json:"closed,omitempty"`
+}
+
 // OverviewIncident is one incident in the range.
 type OverviewIncident struct {
 	SourceIP string    `json:"source_ip"`
@@ -88,6 +108,10 @@ type OverviewIncident struct {
 	// ByGroups: nobody reviewed the incident itself, but every rule's group
 	// in the triage queue was closed after it.
 	ByGroups bool `json:"by_groups,omitempty"`
+	// History is every save of its review, in order; Handling what it comes
+	// to. Neither is set while nobody has reviewed it.
+	History  []IncidentChange  `json:"history,omitempty"`
+	Handling *IncidentHandling `json:"handling,omitempty"`
 
 	times []time.Time // of its detections, in order
 }
@@ -155,6 +179,44 @@ func (i *OverviewIncident) applyGroups(others []IncidentReview, group func(rule 
 		}
 	}
 	i.State, i.Review, i.ByGroups = TriageStateClosed, &review, true
+}
+
+// ApplyHistory sets the incident's history and handling from its address's
+// changes, given in the order they were saved. It goes by the state, so
+// ApplyReviews comes first.
+func (i *OverviewIncident) ApplyHistory(changes []IncidentChange) {
+	i.History, i.Handling = nil, nil
+	handling := IncidentHandling{Detected: i.Start}
+	var closed *time.Time
+	for _, c := range changes {
+		if !SameIncident(i.Start, i.End, c.StartedAt, c.ReviewedThrough) {
+			continue
+		}
+		if c.StartedAt.Before(handling.Detected) {
+			handling.Detected = c.StartedAt // the range cut its start off
+		}
+		if handling.Started == nil && c.Status != TriageOpen {
+			handling.Started = &c.At
+		}
+		// A save that keeps it closed over the same detections only edits the
+		// verdict or note; one that covers later detections closes it again.
+		if c.Status == TriageClosed {
+			if last := len(i.History) - 1; last < 0 || i.History[last].Status != TriageClosed ||
+				c.ReviewedThrough.After(i.History[last].ReviewedThrough) {
+				closed = &c.At
+			}
+		}
+		i.History = append(i.History, c)
+	}
+	if i.ByGroups && i.Review != nil {
+		closed = &i.Review.UpdatedAt
+	}
+	if i.State == TriageStateClosed {
+		handling.Closed = closed
+	}
+	if len(i.History) > 0 || handling.Closed != nil {
+		i.Handling = &handling
+	}
 }
 
 // SortIncidents puts the incidents in the order to look at them: closed ones

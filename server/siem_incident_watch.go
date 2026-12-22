@@ -51,7 +51,7 @@ func (w *siemAnomalyWatch) queueIncidents(ctx context.Context, source *db.Securi
 		log.Printf("[siem-watch] 연결 %d 탐지 분류 읽기 실패: %v", source.ID, err)
 		return 0
 	}
-	applySIEMIncidents(out.Detections, reviews, triage)
+	applySIEMIncidents(out.Detections, reviews, triage, nil)
 	return w.notifyIncidents(ctx, source, out.Detections.Incidents)
 }
 

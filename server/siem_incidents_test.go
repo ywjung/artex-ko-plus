@@ -91,6 +91,22 @@ func TestSIEMIncident(t *testing.T) {
 	if want := "10.0.0.8/new/false 10.0.0.7/new/false 10.0.0.7/closed/false"; strings.Join(got, " ") != want || len(out.Warnings) != 0 {
 		t.Fatalf("joined = %v, warnings %v", got, out.Warnings)
 	}
+	// The save and the overview both tell when it was closed.
+	var handled struct {
+		History  []securitysource.IncidentChange  `json:"history"`
+		Handling *securitysource.IncidentHandling `json:"handling"`
+	}
+	if err := json.Unmarshal(r.Body.Bytes(), &handled); err != nil || len(handled.History) != 1 || handled.History[0].Verdict != "test" ||
+		handled.History[0].Note != "점검" || handled.Handling == nil || !handled.Handling.Detected.Equal(start) ||
+		handled.Handling.Closed == nil || !handled.Handling.Closed.Equal(saved.UpdatedAt) {
+		t.Fatalf("saved handling = %s", r.Body)
+	}
+	for _, i := range out.Detections.Incidents {
+		closed := i.State == securitysource.TriageStateClosed
+		if (i.Handling != nil) != closed || closed && (!i.Handling.Closed.Equal(saved.UpdatedAt) || len(i.History) != 1) {
+			t.Fatalf("%s from %s: handling %+v, history %+v", i.SourceIP, i.Start, i.Handling, i.History)
+		}
+	}
 	if r := f.request("PUT", base, `{"source_ip":"10.0.0.7"}`); r.Code != 400 {
 		t.Fatalf("no times: %d %s", r.Code, r.Body)
 	}

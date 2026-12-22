@@ -269,6 +269,7 @@ func (r *siemReport) document() *report.Document {
 		"성공 응답은 정찰이 아닌 중간 등급 이상의 공격 시도가 2xx로 응답받은 수입니다. 침해가 확정됐다는 뜻은 아닙니다.",
 		"공격 연쇄는 정찰, 공격 시도, 성공 응답이 30분 안에 차례로 이어진 사건입니다.",
 		"위험도는 탐지·이상 징후·성공 응답을 더한 0~100점이고, 60점부터 높음입니다.",
+		"대응 시간은 ARTEX에 사건 분류를 저장한 시각으로 잽니다. 처리 시작은 처음 조사 중이나 종료로 바꾼 때이고, 다시 이어져 또 종료했으면 마지막 종료까지입니다. 탐지 분류의 묶음만 모두 닫은 사건은 마지막 묶음을 닫은 때를 종료로 봅니다.",
 		"로그와 탐지 결과는 보관 기간이 지나면 지워집니다. 지난 기간의 보고서는 그때 남아 있는 로그로만 만듭니다.",
 	}
 	if o.Approximate {
@@ -526,12 +527,87 @@ func (r *siemReport) incidents(doc *report.Document, d *securitysource.OverviewD
 			note = cmp.Or(review.Note, "-")
 		}
 		rows = append(rows, []string{r.at(i.Start) + " ~ " + r.at(i.End), i.SourceIP, stage, siemCount(i.Risk.Score), siemCount(i.Count),
-			siemReportSuccess(i.Outcomes), siemReportTerms(rules), siemReportState(siemIncidentStateLabels, i.State, review), note})
+			siemReportSuccess(i.Outcomes), siemReportTerms(rules), siemReportState(siemIncidentStateLabels, i.State, review),
+			siemReportHandling(i.Handling), note})
 	}
 	doc.Table([]report.Column{{Name: "시간"}, {Name: "출발지"}, {Name: "진행"}, {Name: "위험도", Right: true}, {Name: "탐지", Right: true},
-		{Name: "성공 응답", Right: true}, {Name: "규칙"}, {Name: "상태"}, {Name: "메모"}}, rows)
+		{Name: "성공 응답", Right: true}, {Name: "규칙"}, {Name: "상태"}, {Name: "첫 탐지부터"}, {Name: "메모"}}, rows)
 	if d.IncidentTotal > len(d.Incidents) {
 		doc.Para(fmt.Sprintf("사건 %s건 중 먼저 볼 %s건만 적었습니다.", siemCount(d.IncidentTotal), siemCount(len(d.Incidents))))
+	}
+	r.handling(doc, d.Incidents)
+}
+
+// siemReportHandling is how long after an incident's first detection an
+// analyst took it up and closed it.
+func siemReportHandling(h *securitysource.IncidentHandling) string {
+	parts := []string{}
+	if h != nil && h.Started != nil && (h.Closed == nil || h.Closed.After(*h.Started)) {
+		parts = append(parts, "처리 시작 "+siemReportElapsed(h.Started.Sub(h.Detected)))
+	}
+	if h != nil && h.Closed != nil {
+		parts = append(parts, "종료 "+siemReportElapsed(h.Closed.Sub(h.Detected)))
+	}
+	return cmp.Or(strings.Join(parts, " · "), "-")
+}
+
+func siemReportElapsed(d time.Duration) string {
+	if d < time.Minute {
+		return "1분 미만"
+	}
+	return siemElapsed(d)
+}
+
+// handling is how long the incidents listed took to be taken up and closed,
+// and how long the oldest still open has waited. The median rather than the
+// mean: one incident left over a holiday would hide how the rest went.
+func (r *siemReport) handling(doc *report.Document, incidents []securitysource.OverviewIncident) {
+	var started, closed, chains []time.Duration
+	open, oldest := 0, r.generatedAt
+	for _, i := range incidents {
+		detected := i.Start
+		if h := i.Handling; h != nil {
+			detected = h.Detected
+			if h.Started != nil {
+				started = append(started, h.Started.Sub(detected))
+			}
+			if h.Closed != nil {
+				closed = append(closed, h.Closed.Sub(detected))
+				if i.Chain != nil {
+					chains = append(chains, h.Closed.Sub(detected))
+				}
+			}
+		}
+		if i.State != securitysource.TriageStateClosed {
+			open++
+			if detected.Before(oldest) {
+				oldest = detected
+			}
+		}
+	}
+	doc.Subsection("대응 시간")
+	if len(started)+len(closed) == 0 {
+		doc.Para("처리를 시작하거나 종료한 사건이 없어 계산하지 않았습니다.")
+	} else {
+		rows := [][]string{}
+		for _, row := range []struct {
+			name string
+			took []time.Duration
+		}{{"첫 탐지 → 처리 시작", started}, {"첫 탐지 → 종료", closed}, {"그중 공격 연쇄 → 종료", chains}} {
+			if len(row.took) == 0 {
+				rows = append(rows, []string{row.name, "0", "-", "-"})
+				continue
+			}
+			slices.Sort(row.took)
+			n := len(row.took)
+			median := (row.took[(n-1)/2] + row.took[n/2]) / 2
+			rows = append(rows, []string{row.name, siemCount(n), siemReportElapsed(median), siemReportElapsed(row.took[n-1])})
+		}
+		doc.Table([]report.Column{{Name: "구간"}, {Name: "사건", Right: true}, {Name: "중앙값", Right: true}, {Name: "가장 긴 것", Right: true}}, rows)
+	}
+	if open > 0 {
+		doc.Para(fmt.Sprintf("종료하지 않은 사건 %s건 중 가장 오래된 것은 첫 탐지 뒤 %s 지났습니다.", siemCount(open),
+			siemReportElapsed(r.generatedAt.Sub(oldest))))
 	}
 }
 

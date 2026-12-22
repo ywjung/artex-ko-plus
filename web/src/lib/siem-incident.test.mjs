@@ -50,12 +50,23 @@ test("a save names each rule's last match, and a verdict only when closing", () 
 
 test("a saved review applies to its incident only", () => {
   const list = [incident({ new: 2, by_groups: true }), incident({ start: "2026-12-21T03:00:00Z" })];
-  const saved = { source_id: 1, source_ip: "10.0.0.7", status: "closed", verdict: "benign", started_at: "x" };
+  const history = [{ status: "closed", verdict: "benign", at: "y" }];
+  const handling = { detected: "x", started: "y", closed: "y" };
+  const saved = {
+    source_id: 1,
+    source_ip: "10.0.0.7",
+    status: "closed",
+    verdict: "benign",
+    started_at: "x",
+    history,
+    handling,
+  };
   const [first, second] = applyIncident(list, incidentKey(list[0]), saved);
   assert.equal(first.state, "closed");
   assert.equal(first.new, 0);
   assert.equal(first.by_groups, false);
   assert.deepEqual(first.review, { status: "closed", verdict: "benign", started_at: "x" });
+  assert.deepEqual([first.history, first.handling], [history, handling]);
   assert.equal(second, list[1]);
 });
 
@@ -70,9 +81,11 @@ test("bars stay inside the incident", () => {
   assert.deepEqual(incidentBar(incident({ end: i.start }), i.start, i.start), { left: 0, width: 100 });
 });
 
-test("spans read in minutes, then hours", () => {
+test("spans read in minutes, then hours, then days", () => {
   const at = (seconds) => new Date(Date.parse("2026-12-22T03:00:00Z") + seconds * 1000).toISOString();
   assert.deepEqual(spanParts(at(0), at(59)), { unit: "under", n: 1 });
   assert.deepEqual(spanParts(at(0), at(300)), { unit: "minutes", n: 5 });
   assert.deepEqual(spanParts(at(0), at(9000)), { unit: "hours", n: 2.5 });
+  assert.deepEqual(spanParts(at(0), at(48 * 3600 - 60)), { unit: "hours", n: 48 });
+  assert.deepEqual(spanParts(at(0), at(60 * 3600)), { unit: "days", n: 2.5 });
 });

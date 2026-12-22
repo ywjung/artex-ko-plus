@@ -141,6 +141,51 @@ function RuleTimeline({
   );
 }
 
+// How long the incident took to be taken up and closed, from its first
+// detection; closing it at once is one step.
+function handlingText(
+  t: ReturnType<typeof useTranslations<"siem.incident">>,
+  span: (from: string, to: string) => string,
+  handling: SiemIncident["handling"],
+) {
+  if (!handling) return "";
+  const { detected, started, closed } = handling;
+  return [
+    started && started !== closed ? t("handling.started", { span: span(detected, started) }) : undefined,
+    closed ? t("handling.closed", { span: span(detected, closed) }) : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// Every save of the incident's review, the latest first.
+function ReviewHistory({ incident }: { incident: SiemIncident }) {
+  const t = useTranslations("siem.incident");
+  const tt = useTranslations("siem.triage");
+  if (!incident.history?.length) return null;
+  return (
+    <div className="text-[11px]">
+      <p className="text-muted-foreground">{t("history")}</p>
+      <ol className="mt-1 space-y-1" aria-label={t("history")}>
+        {incident.history.toReversed().map((change) => (
+          <li key={change.at} className="flex flex-wrap gap-x-2">
+            <time dateTime={change.at} className="text-muted-foreground tabular-nums">
+              {format(new Date(change.at), "MM/dd HH:mm")}
+            </time>
+            <span>
+              {t(`change.${change.status}`)}
+              {change.verdict ? ` · ${tt(`verdict.${change.verdict}`)}` : null}
+            </span>
+            {change.note ? (
+              <span className="min-w-0 whitespace-pre-wrap break-words text-muted-foreground">{change.note}</span>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 export function IncidentCard({
   incidents,
   total,
@@ -232,6 +277,7 @@ export function IncidentCard({
             const expanded = open.has(key);
             const blocked = blocking ? practiceBlockFor(blocking.blocks, i.source_ip) : undefined;
             const named = anomalies(i.source_ip);
+            const took = handlingText(t, span, i.handling);
             return (
               <li
                 key={key}
@@ -318,6 +364,7 @@ export function IncidentCard({
                     {named.length ? (
                       <p className="text-[11px] text-muted-foreground">{t("anomalies", { kinds: named.join(", ") })}</p>
                     ) : null}
+                    <ReviewHistory incident={i} />
                   </div>
                 ) : (
                   <p
@@ -327,6 +374,11 @@ export function IncidentCard({
                     {i.rules.map((r) => `${ruleName(r.rule)} (${r.count.toLocaleString()})`).join(" → ")}
                   </p>
                 )}
+                {took ? (
+                  <p className="pl-6 text-[11px] text-muted-foreground" title={t("handling.title")}>
+                    {took}
+                  </p>
+                ) : null}
                 {i.review?.note ? (
                   <p className="whitespace-pre-wrap break-words pl-6 text-[11px]">
                     <span className="text-muted-foreground">{t("note")}</span> {i.review.note}

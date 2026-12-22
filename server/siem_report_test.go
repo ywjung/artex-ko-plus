@@ -103,7 +103,8 @@ func TestSIEMReport(t *testing.T) {
 		// Days are the viewer's, each listed even with nothing in it.
 		"| 2026-12-14 | 150 | 10 | 0 | 6 | 4 |\n| 2026-12-15 | 7 | 0 | 0 | 0 | 0 |\n| 2026-12-16 | 0 |",
 		"| 2026-12-20 | 0 | 0 | 0 | 0 | 0 |\n\n## 사건\n",
-		"| 2026-12-14 03:00 ~ 2026-12-14 04:00 | 10.0.0.7 | 성공 응답 · 공격 연쇄 | 98 | 3 | 2 (큰 응답 1) | ARTEX practice - SQL injection attempt (3) | 새 사건 | - |\n",
+		"| 2026-12-14 03:00 ~ 2026-12-14 04:00 | 10.0.0.7 | 성공 응답 · 공격 연쇄 | 98 | 3 | 2 (큰 응답 1) | ARTEX practice - SQL injection attempt (3) | 새 사건 | - | - |\n",
+		"처리를 시작하거나 종료한 사건이 없어 계산하지 않았습니다.\n\n종료하지 않은 사건 1건 중 가장 오래된 것은 첫 탐지 뒤 6일 지났습니다.",
 		"| ARTEX practice - SQL injection attempt | 높음 | 3 | 1 | 2xx 2 · 4xx 1 | 2 (큰 응답 1) | 10.0.0.7 (3) | 2026-12-14 04:00 |\n",
 		"| 새 탐지 | 1 | 3 |\n| 닫힘 · 오탐 | 1 | 2 |\n| ARTEX 진단 | 1 | 1 |\n",
 		"| 2026-12-16 02:00 | Scanner | 10.0.0.8 | 2 | 닫힘 · 오탐 | 검색어에 \\| 가 들어감 |\n",
@@ -131,6 +132,47 @@ func TestSIEMReport(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Log(got)
+	}
+}
+
+func TestSIEMReportHandling(t *testing.T) {
+	r := siemReportFixture()
+	d := r.overview.Detections
+	base := d.Incidents[0]
+	add := func(state string, chain bool, started, closed time.Duration) {
+		i := base
+		i.State, i.Handling = state, &securitysource.IncidentHandling{Detected: i.Start}
+		if !chain {
+			i.Chain = nil
+		}
+		at := func(d time.Duration) *time.Time { t := i.Start.Add(d); return &t }
+		if started > 0 {
+			i.Handling.Started = at(started)
+		}
+		if closed > 0 {
+			i.Handling.Closed = at(closed)
+		}
+		d.Incidents = append(d.Incidents, i)
+	}
+	const minute = time.Minute
+	add(securitysource.TriageStateClosed, true, 12*minute, 65*minute)
+	add(securitysource.TriageStateClosed, false, 30*time.Second, 30*time.Second)
+	add(securitysource.TriageStateClosed, false, 0, 73*time.Hour) // by its triage groups
+	add(securitysource.TriageStateInProgress, false, 30*minute, 0)
+	got := r.document().Markdown()
+	for _, want := range []string{
+		"| 새 사건 | - | - |\n", "| 종료 | 처리 시작 12분 · 종료 1시간 5분 | - |\n", "| 종료 | 종료 1분 미만 | - |\n",
+		"| 종료 | 종료 3일 | - |\n", "| 조사 중 | 처리 시작 30분 | - |\n",
+		"| 첫 탐지 → 처리 시작 | 3 | 12분 | 30분 |\n| 첫 탐지 → 종료 | 3 | 1시간 5분 | 3일 |\n| 그중 공격 연쇄 → 종료 | 1 | 1시간 5분 | 1시간 5분 |\n",
+		"종료하지 않은 사건 2건 중 가장 오래된 것은 첫 탐지 뒤 6일 지났습니다.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	d.Incidents = d.Incidents[1:3]
+	if got := r.document().Markdown(); !strings.Contains(got, "| 첫 탐지 → 종료 | 2 | 32분 | 1시간 5분 |") || strings.Contains(got, "종료하지 않은 사건 0건") {
+		t.Errorf("an even number, none open:\n%s", got)
 	}
 }
 

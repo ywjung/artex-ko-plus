@@ -454,6 +454,22 @@ export interface SiemIncidentReview extends SiemDetectionTriage {
   started_at: string;
 }
 
+// One save of an incident's review; every one is kept.
+export interface SiemIncidentChange {
+  status: SiemTriageStatus;
+  verdict?: SiemVerdict;
+  note?: string;
+  at: string;
+}
+
+// When an incident was first detected, first taken up (put in progress or
+// closed) and, when closed now, closed.
+export interface SiemIncidentHandling {
+  detected: string;
+  started?: string;
+  closed?: string;
+}
+
 export interface SiemIncident {
   source_ip: string;
   start: string;
@@ -477,6 +493,8 @@ export interface SiemIncident {
   new?: number; // detections after the review's reviewed_through
   review?: SiemIncidentReview;
   by_groups?: boolean; // closed because every rule's triage group was
+  history?: SiemIncidentChange[]; // every save of its review, in order
+  handling?: SiemIncidentHandling; // none while nobody has reviewed it
 }
 
 export interface SiemIncidentRequest {
@@ -494,6 +512,8 @@ export type SiemReportFormat = "md" | "html"; // html is laid out for printing
 export interface SiemIncidentSaved extends SiemIncidentReview {
   source_id: number;
   source_ip: string;
+  history?: SiemIncidentChange[];
+  handling?: SiemIncidentHandling;
 }
 
 // One stream's ingestion health (securitysource/opensearch_ingest.go).

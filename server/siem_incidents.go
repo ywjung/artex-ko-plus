@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"time"
 
@@ -66,7 +67,26 @@ func (s *Server) saveSIEMIncident(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "사건 분류를 저장하지 못했습니다")
 		return
 	}
-	writeJSON(w, http.StatusOK, saved)
+	// What the screen shows of the incident until it reads the overview again.
+	out := siemIncidentSaved{SIEMIncidentReview: saved}
+	history, err := pg.ListSIEMIncidentHistory(r.Context(), id, in.Start.Add(-securitysource.IncidentGap))
+	if err != nil {
+		log.Printf("[siem] 사건 처리 기록을 읽지 못했습니다: %v", err)
+	} else {
+		incident := securitysource.OverviewIncident{Start: in.Start, End: in.End, State: securitysource.TriageStateNew}
+		if saved.Status == securitysource.TriageClosed {
+			incident.State = securitysource.TriageStateClosed
+		}
+		incident.ApplyHistory(siemIncidentChanges(history)[saved.SourceIP])
+		out.History, out.Handling = incident.History, incident.Handling
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type siemIncidentSaved struct {
+	*db.SIEMIncidentReview
+	History  []securitysource.IncidentChange  `json:"history,omitempty"`
+	Handling *securitysource.IncidentHandling `json:"handling,omitempty"`
 }
 
 // siemIncidentValues checks a save and returns the review and the triage
@@ -116,10 +136,25 @@ func (s *Server) joinSIEMIncidents(ctx context.Context, sourceID int64, out *sec
 	if err != nil {
 		return // joinSIEMTriage has already said so
 	}
-	applySIEMIncidents(out.Detections, reviews, triage)
+	history, err := pg.ListSIEMIncidentHistory(ctx, sourceID, out.Start.Add(-securitysource.IncidentGap))
+	if err != nil {
+		out.Warnings = append(out.Warnings, "사건 처리 기록을 읽지 못해 대응 시간을 보여 주지 못합니다")
+	}
+	applySIEMIncidents(out.Detections, reviews, triage, history)
 }
 
-func applySIEMIncidents(d *securitysource.OverviewDetections, reviews []*db.SIEMIncidentReview, triage []*db.SIEMDetectionTriage) {
+// siemIncidentChanges sorts the saves by source address, in the order given.
+func siemIncidentChanges(history []*db.SIEMIncidentReview) map[string][]securitysource.IncidentChange {
+	out := map[string][]securitysource.IncidentChange{}
+	for _, h := range history {
+		out[h.SourceIP] = append(out[h.SourceIP], securitysource.IncidentChange{StartedAt: h.StartedAt, ReviewedThrough: h.ReviewedThrough,
+			Status: h.Status, Verdict: h.Verdict, Note: h.Note, At: h.UpdatedAt})
+	}
+	return out
+}
+
+func applySIEMIncidents(d *securitysource.OverviewDetections, reviews []*db.SIEMIncidentReview, triage []*db.SIEMDetectionTriage,
+	history []*db.SIEMIncidentReview) {
 	byAddress := map[string][]securitysource.IncidentReview{}
 	for _, r := range reviews {
 		byAddress[r.SourceIP] = append(byAddress[r.SourceIP], securitysource.IncidentReview{StartedAt: r.StartedAt,
@@ -130,11 +165,13 @@ func applySIEMIncidents(d *securitysource.OverviewDetections, reviews []*db.SIEM
 	for _, t := range triage {
 		groups[[2]string{t.Rule, t.SourceIP}] = detectionTriage(t)
 	}
+	changes := siemIncidentChanges(history)
 	for i := range d.Incidents {
 		incident := &d.Incidents[i]
 		incident.ApplyReviews(byAddress[incident.SourceIP], func(rule string) *securitysource.DetectionTriage {
 			return groups[[2]string{rule, incident.SourceIP}]
 		})
+		incident.ApplyHistory(changes[incident.SourceIP])
 	}
 	securitysource.SortIncidents(d.Incidents)
 }

@@ -5882,7 +5882,8 @@
       "span": {
         "under": "不到 1 分钟",
         "minutes": "{n} 分钟",
-        "hours": "{n} 小时"
+        "hours": "{n} 小时",
+        "days": "{n} 天"
       },
       "state": {
         "new": "新事件",
@@ -5904,6 +5905,17 @@
       "paths": "命中较多的路径：",
       "anomalies": "该来源的异常征兆(整个时段)：{kinds}",
       "note": "备注：",
+      "handling": {
+        "started": "开始处理用时 {span}",
+        "closed": "关闭用时 {span}",
+        "title": "从首次检测算起。开始处理指首次改为调查中或已关闭的时间"
+      },
+      "history": "处理记录",
+      "change": {
+        "open": "恢复为新事件",
+        "in_progress": "调查中",
+        "closed": "已关闭"
+      },
       "review": "事件分类",
       "trace": "追踪",
       "traceTitle": "追踪该来源在此事件期间发送的全部请求",

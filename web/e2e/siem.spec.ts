@@ -6,6 +6,7 @@ import type {
   SiemBucket,
   SiemEvent,
   SiemIncidentRequest,
+  SiemIncidentSaved,
   SiemOverview,
   SiemPracticeBlock,
   SiemPracticeBlockRequest,
@@ -335,6 +336,8 @@ const overview: SiemOverview = {
           reviewed_through: iso(START + 10 * MIN),
           updated_at: iso(START + 30 * MIN),
         },
+        // Closed by its groups: when is known, who took it up is not.
+        handling: { detected: iso(START + 10 * MIN), closed: iso(START + 30 * MIN) },
       },
     ],
     incident_total: 2,
@@ -435,7 +438,17 @@ function trace(call: ApiCall, events: SiemEvent[], next?: string): SiemTrace {
 
 // The screen's own calls; mutes is the rule list the fake keeps, reviews the
 // detection reviews by source address, blocks the practice proxy's blocks.
+function withIncident(o: SiemOverview, saved?: SiemIncidentSaved): SiemOverview {
+  if (!saved || !o.detections?.incidents) return o;
+  const { source_id: _id, source_ip, history, handling, ...review } = saved;
+  const incidents = o.detections.incidents.map((i) =>
+    i.source_ip === source_ip ? { ...i, state: STATE_OF[saved.status], new: 0, review, history, handling } : i,
+  );
+  return { ...o, detections: { ...o.detections, incidents } };
+}
+
 function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>, blocks: SiemPracticeBlocks) {
+  let incident: SiemIncidentSaved | undefined;
   return (call: ApiCall) => {
     const { method, path } = call;
     if (method === "GET" && path === "/purple/practice-blocks") return { json: blocks };
@@ -462,7 +475,9 @@ function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>
       return { json: { block: {} } };
     }
     if (method === "GET" && path === "/purple/sources") return { json: { sources: [source] } };
-    if (method === "GET" && path === "/purple/sources/1/overview") return { json: reviewed(reviews) };
+    if (method === "GET" && path === "/purple/sources/1/overview") {
+      return { json: withIncident(reviewed(reviews), incident) };
+    }
     if (method === "PUT" && path === "/purple/sources/1/triage") {
       const body = call.body as SiemTriageRequest;
       const saved = body.groups.map((g) => ({
@@ -501,7 +516,22 @@ function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>
     }
     if (method === "PUT" && path === "/purple/sources/1/incidents") {
       const { start, end, rules: _rules, ...body } = call.body as SiemIncidentRequest;
-      return { json: { ...body, source_id: 1, started_at: start, reviewed_through: end, updated_at: iso(NOW) } };
+      const { status, note } = body;
+      const verdict = body.verdict || undefined;
+      incident = {
+        ...body,
+        verdict,
+        source_id: 1,
+        started_at: start,
+        reviewed_through: end,
+        updated_at: iso(NOW),
+        history: [
+          { status: "in_progress", note: "확인 중", at: iso(SPIKE + 15 * MIN) },
+          { status, verdict, note, at: iso(NOW) },
+        ],
+        handling: { detected: start, started: iso(SPIKE + 15 * MIN), closed: iso(NOW) },
+      };
+      return { json: incident };
     }
     if (method === "GET" && path === "/purple/sources/1/anomaly-mutes") return { json: mutes };
     if (method === "POST" && path === "/purple/sources/1/anomaly-mutes") {
@@ -723,6 +753,7 @@ test.describe("SIEM 개요", () => {
     await expect(rows.first()).toContainText("종료 · 정상 활동");
     await expect(rows.first().getByText("종료 · 정상 활동")).toHaveAttribute("title", /탐지 분류 묶음을 모두 닫아/);
     await expect(rows.first()).toContainText("기간 앞에서 이어질 수 있음");
+    await expect(rows.first().getByText("종료까지 20분", { exact: true })).toBeVisible();
     await card.getByRole("button", { name: /^처리할 것/ }).click();
 
     await rows.first().getByRole("button", { name: "사건 분류" }).click();
@@ -748,6 +779,17 @@ test.describe("SIEM 개요", () => {
       verdict: "true_positive",
       note: "계정 점검함",
     });
+    // Closed, it says how long that took and keeps what was saved before.
+    await card.getByRole("button", { name: /^닫힘/ }).click();
+    const closed = rows.filter({ hasText: "10.0.0.7" });
+    await expect(closed).toContainText(/처리 시작까지 15분 · 종료까지 [\d.]+(분|시간)/);
+    await closed.getByRole("button", { name: "자세히" }).click();
+    const history = closed.getByRole("list", { name: "처리 기록" }).getByRole("listitem");
+    await expect(history).toHaveCount(2);
+    await expect(history.first()).toContainText("종료 · 실제 공격");
+    await expect(history.first()).toContainText("계정 점검함");
+    await expect(history.last()).toContainText("조사 중");
+    await expect(history.last()).toContainText("확인 중");
     expect(api.unexpected).toEqual([]);
   });
 

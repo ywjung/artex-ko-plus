@@ -1569,6 +1569,31 @@ CREATE TABLE IF NOT EXISTS siem_incident_reviews (
 CREATE INDEX IF NOT EXISTS siem_incident_reviews_address
     ON siem_incident_reviews(source_id, source_ip, reviewed_through);
 
+-- Every save of an incident's review, kept when the review itself is replaced:
+-- when the work on it began, when it was closed and what was said. changed_at
+-- is the save's time, the review's updated_at. A row is matched to its
+-- incident by its times, as a review is.
+CREATE TABLE IF NOT EXISTS siem_incident_history (
+    id               BIGSERIAL PRIMARY KEY,
+    source_id        BIGINT NOT NULL REFERENCES security_sources(id) ON DELETE CASCADE,
+    source_ip        TEXT NOT NULL CHECK (source_ip <> '' AND octet_length(source_ip) <= 256),
+    started_at       TIMESTAMPTZ NOT NULL,
+    reviewed_through TIMESTAMPTZ NOT NULL,
+    status           TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'closed')),
+    verdict          TEXT NOT NULL DEFAULT '',
+    note             TEXT NOT NULL DEFAULT '',
+    changed_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (started_at <= reviewed_through)
+);
+CREATE INDEX IF NOT EXISTS siem_incident_history_reviewed
+    ON siem_incident_history(source_id, reviewed_through);
+-- Reviews saved before the history was kept: what is left of them is the last save.
+INSERT INTO siem_incident_history(source_id, source_ip, started_at, reviewed_through, status, verdict, note, changed_at)
+SELECT r.source_id, r.source_ip, r.started_at, r.reviewed_through, r.status, r.verdict, r.note, r.updated_at
+FROM siem_incident_reviews r
+WHERE NOT EXISTS (SELECT 1 FROM siem_incident_history h
+    WHERE h.source_id = r.source_id AND h.source_ip = r.source_ip AND h.changed_at = r.updated_at);
+
 -- Source/retest IDs deliberately have no FK: historical executions must survive
 -- source removal, conversation removal, and task archive compaction/restore.
 CREATE TABLE IF NOT EXISTS finding_defense_executions (

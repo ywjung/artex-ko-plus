@@ -365,6 +365,7 @@ phase_block() {
   gateway=$(curl --noproxy '*' -s --max-time 5 "http://127.0.0.1:$audit_port/__artex_health" |
     python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("gateway", ""))') || gateway=
   [ -n "$gateway" ] || fail '감사 프록시가 차단 목록을 읽지 않거나 게이트웨이를 알리지 않습니다'
+  logged=$(os_query count 'practice-juice-shop-*')
   block=$(app_api block "$gateway") || fail "출발지 차단: $block"
   pass "게이트웨이 $gateway 를 막도록 승인했고 감사 프록시가 적용함 (차단 $block)"
   expect '막힌 출발지 → 감사 프록시' 403 "$(http "http://127.0.0.1:$audit_port/ftp/legal.md")"
@@ -385,13 +386,26 @@ phase_block() {
   expect '차단 뒤 통과한 요청' 0 "${effect#* }"
   pass "로그로 차단 확인 (막힘 ${effect%% *}건)"
   expect '차단 해제' 200 "$(app_api unblock "$block")"
+  sent=2 # 위에서 막힌 요청 둘. 프록시가 답한 요청은 막혔든 통했든 한 건씩 로그에 남는다.
   tries=0
-  until [ "$(http "http://127.0.0.1:$audit_port/ftp/legal.md")" = 200 ]; do
+  while :; do
+    code=$(http "http://127.0.0.1:$audit_port/ftp/legal.md")
+    [ "$code" = 000 ] || sent=$((sent + 1))
+    [ "$code" = 200 ] && break
     tries=$((tries + 1))
-    [ "$tries" -le 10 ] || fail '해제한 출발지가 10초 안에 다시 통하지 않습니다'
+    [ "$tries" -le 10 ] || fail "해제한 출발지가 10초 안에 다시 통하지 않습니다(마지막 응답 $code)"
     sleep 1
   done
   pass '해제한 출발지가 다시 통함'
+  # 다음 단계(백업과 복원)는 시작할 때 센 로그 수를 복원 뒤와 견준다. 이 단계가 보낸 요청이 아직 수집 중이면
+  # 그 사이에 늘어나므로, 모두 OpenSearch 에 쌓일 때까지 기다린다.
+  tries=0
+  until [ "$(os_query count 'practice-juice-shop-*')" -ge $((logged + sent)) ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 30 ] || fail "이 단계가 보낸 요청 ${sent}건이 60초 안에 모두 OpenSearch 에 쌓이지 않았습니다"
+    sleep 2
+  done
+  pass "이 단계가 보낸 요청 ${sent}건이 모두 로그에 쌓임"
 }
 
 # 데이터를 다시 읽어 들이는 동안 클러스터는 green 이 아니다. green 이 될 때까지 기다린다.

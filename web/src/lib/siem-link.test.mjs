@@ -102,3 +102,10 @@ test("a hunt link carries its scope and clips a long question", () => {
   assert.equal(params.get("end"), "2026-12-22T03:01:00.000Z");
   assert.equal(params.has("path"), false);
 });
+
+test("a notice's report is read, and is not part of the view", () => {
+  const link = parseSiemLink("?source=1&report=12");
+  assert.deepEqual(link, { source: "1", report: "12" });
+  assert.equal(siemLinkSearch(link), "source=1");
+  assert.equal(parseSiemLink("?source=1&report=1e3").report, undefined);
+});

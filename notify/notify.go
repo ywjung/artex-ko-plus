@@ -36,6 +36,10 @@ const (
 	// connection, notified when it becomes an attack chain or goes on after an
 	// analyst closed it. It names no finding (finding_id 0).
 	EventSIEMIncident = "siem_incident"
+	// EventSIEMReport is a weekly or monthly SIEM report that was made on its
+	// own and is ready to open. It names no finding (finding_id 0) and is news
+	// rather than a risk: its severity is "info".
+	EventSIEMReport = "siem_report"
 	// EventAccessAlert is a remote-access alert: an address not on the allow
 	// list tried to connect, or logins were locked. It is sent at once and
 	// never stored as an event.
@@ -45,9 +49,9 @@ const (
 )
 
 // IsSIEMEvent reports whether an event kind comes from a log connection
-// (an anomaly, a detection or an incident) rather than a vulnerability.
+// (an anomaly, a detection, an incident or a report) rather than a vulnerability.
 func IsSIEMEvent(kind string) bool {
-	return kind == EventSIEMAnomaly || kind == EventSIEMDetection || kind == EventSIEMIncident
+	return kind == EventSIEMAnomaly || kind == EventSIEMDetection || kind == EventSIEMIncident || kind == EventSIEMReport
 }
 
 // InitKind 是 config 里为空的 kind 的兜底值。
@@ -77,6 +81,8 @@ func SeverityLabel(severity string) string {
 		return "🟡 중간"
 	case "low":
 		return "🔵 낮음"
+	case "info":
+		return "📄 안내"
 	default:
 		return severity
 	}

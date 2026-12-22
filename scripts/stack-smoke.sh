@@ -112,7 +112,7 @@ elif what in ("rules", "quiet-rules"):
 PY
 }
 
-# 앱 API 를 부른다. 토큰은 이 설치의 서명 키(.local-runtime/jwt.key)로 2분짜리를 만들어 프로세스 안에서만 쓴다
+# 앱 API 를 부른다. 토큰은 이 설치의 서명 키(.local-runtime/jwt.key)로 5분짜리를 만들어 프로세스 안에서만 쓴다
 # (lab/purple/control.py 와 같은 방식). 비밀번호 파일도 프로세스 안에서만 읽는다.
 app_api() {
   python3 -I - "$app_port" "$secrets" "$@" <<'PY'
@@ -123,7 +123,7 @@ port, sec, what = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
 key = Path(".local-runtime/jwt.key").read_bytes().strip()
 enc = lambda b: base64.urlsafe_b64encode(b).decode().rstrip("=")
 now = int(time.time())
-msg = enc(b'{"alg":"HS256","typ":"JWT"}') + "." + enc(json.dumps({"sub": "ARTEX", "iat": now, "exp": now + 120}).encode())
+msg = enc(b'{"alg":"HS256","typ":"JWT"}') + "." + enc(json.dumps({"sub": "ARTEX", "iat": now, "exp": now + 300}).encode())
 token = msg + "." + enc(hmac.new(key, msg.encode(), hashlib.sha256).digest())
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def call(method, path, body=None):
@@ -267,6 +267,27 @@ elif what == "siem":
              and "첫 탐지 → 종료" in text and not missing,
              f"보고서({kind})에 없는 것: 규칙 {missing}, 앞부분 {text[:80]!r}")
     print("기간 보고서: Markdown 과 인쇄용 HTML")
+
+    # 자동 보고서를 켜면 지난주와 지난달의 보고서가 바로 만들어져 남아야 한다. 새 스택이라 그 기간의 로그는 없다.
+    def schedule(on):
+        status, out = call("PUT", f"{base}/reports/schedule", {"weekly": on, "monthly": on, "tz": 540})
+        need(status == 200, f"자동 보고서 설정 실패 {status}: {out}")
+    need(get("/reports")["reports"] == [], "켜지 않은 자동 보고서가 있습니다")
+    schedule(True)
+    until = time.monotonic() + 120
+    while len(kept := get("/reports")["reports"]) < 2:
+        need(time.monotonic() < until, f"자동 보고서가 2분 안에 만들어지지 않음: {get('/reports')}")
+        time.sleep(2)
+    need([r["kind"] for r in kept] == ["weekly", "monthly"], f"자동 보고서 {kept}")
+    for report, title in zip(kept, ("# SIEM 주간 보고서", "# SIEM 월간 보고서")):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{base}/reports/{report['id']}?format=md", headers={"Authorization": "Bearer " + token})
+        with opener.open(req, timeout=30) as res:
+            text = res.read().decode()
+        need(text.startswith(title + "\n") and "실습 OpenSearch" in text, f"자동 보고서의 앞부분 {text[:80]!r}")
+        status, out = call("DELETE", f"{base}/reports/{report['id']}")
+        need(status == 204, f"자동 보고서 삭제 {status}: {out}")
+    schedule(False)
+    print("자동 보고서: 켜면 지난주와 지난달 보고서가 만들어져 남음")
 PY
 }
 

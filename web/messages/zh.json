@@ -3578,7 +3578,8 @@
       "statusChange": "接收状态变更",
       "siemAnomaly": "接收 SIEM 异常迹象",
       "siemDetection": "接收 SIEM 检测结果",
-      "siemIncident": "接收 SIEM 事件"
+      "siemIncident": "接收 SIEM 事件",
+      "siemReport": "接收 SIEM 报告"
     },
     "toast": {
       "loadConfigFailed": "读取推送配置失败：{msg}",
@@ -3667,7 +3668,9 @@
       "onSIEMDetection": "也推送 SIEM 检测结果",
       "siemDetectionHint": "每 5 分钟检查已启用的 OpenSearch 连接的 Security Analytics 检测结果，每条命中的检测规则推送最近 24 小时的次数与来源。同一规则 24 小时内不重复推送。只命中 ARTEX 诊断请求的规则不推送。检测结果只受最低级别（规则级别）限制。",
       "onSIEMIncident": "同时推送 SIEM 攻击链与重新活动的事件",
-      "siemIncidentHint": "每 5 分钟检查已启用的 OpenSearch 连接的事件：侦察 → 攻击尝试 → 成功响应在 30 分钟内相连的攻击链，每个事件推送一次；已关闭的事件出现新检测时，每次关闭后推送一次。已关闭事件的攻击链和已静音风险通知的来源不推送。只受最低级别限制：攻击链为高，重新活动的事件取命中规则的最高级别。"
+      "siemIncidentHint": "每 5 分钟检查已启用的 OpenSearch 连接的事件：侦察 → 攻击尝试 → 成功响应在 30 分钟内相连的攻击链，每个事件推送一次；已关闭的事件出现新检测时，每次关闭后推送一次。已关闭事件的攻击链和已静音风险通知的来源不推送。只受最低级别限制：攻击链为高，重新活动的事件取命中规则的最高级别。",
+      "onSIEMReport": "SIEM 自动报告就绪时推送",
+      "siemReportHint": "在 SIEM 概览的“报告”中开启每周或每月生成的连接，其报告生成后推送周期、待处理事项和链接。不附带报告文件，不受最低级别限制。"
     },
     "severityOpt": {
       "all": "不限",
@@ -3689,7 +3692,8 @@
       "all": "全部漏洞",
       "siemAnomaly": "含 SIEM 异常迹象",
       "siemDetection": "含 SIEM 检测结果",
-      "siemIncident": "含 SIEM 事件"
+      "siemIncident": "含 SIEM 事件",
+      "siemReport": "含 SIEM 报告"
     },
     "field": {
       "dingtalk": {
@@ -3797,7 +3801,8 @@
       "resend": "重发",
       "siemAnomaly": "SIEM 异常迹象",
       "siemDetection": "SIEM 检测",
-      "siemIncident": "SIEM 事件"
+      "siemIncident": "SIEM 事件",
+      "siemReport": "SIEM 报告"
     },
     "unit": {
       "sec": "{n} 秒",
@@ -5952,7 +5957,32 @@
       "untilNow": "截至现在的 {range}",
       "print": "打印 · 存为 PDF",
       "markdown": "下载 Markdown",
-      "done": "报告已下载"
+      "done": "报告已下载",
+      "auto": {
+        "title": "自动报告",
+        "description": "开启后，每周（周一至周日）和每月（1 日至月末）结束 1 小时后生成报告并保存在此处。日志删除后仍会保留。",
+        "make": {
+          "weekly": "每周生成",
+          "monthly": "每月生成"
+        },
+        "next": "下一份报告：{time}",
+        "making": "正在生成上一周期的报告",
+        "failed": "生成失败，每小时重试一次。{error}",
+        "kept": "已保存的报告",
+        "name": {
+          "weekly": "周报 {first} ~ {last}",
+          "monthly": "月报 {first} ~ {last}"
+        },
+        "new": "新报告",
+        "unread": "新 {n}",
+        "unreadTitle": "{n} 份自动报告尚未打开",
+        "confirm": "删除后不会重新生成",
+        "delete": "删除",
+        "cancel": "取消",
+        "deleteOf": "删除 {name}",
+        "printOf": "打印 {name} · 另存为 PDF",
+        "markdownOf": "下载 {name} Markdown"
+      }
     }
   },
   "remoteAccessPage": {

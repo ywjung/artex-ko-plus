@@ -490,6 +490,7 @@ func TestOpenSearchOverviewPartial(t *testing.T) {
 
 func TestOpenSearchOverviewInvalid(t *testing.T) {
 	c := Config{Type: TypeOpenSearch, BaseURL: "https://search.example.test:9200", Streams: []LogStream{{Index: "web", Kind: "audit"}}}
+	day := func(n int) time.Time { return time.Date(2026, 11, 1+n, 0, 0, 0, 0, time.UTC) }
 	for name, tc := range map[string]struct {
 		c   Config
 		req OverviewRequest
@@ -498,6 +499,8 @@ func TestOpenSearchOverviewInvalid(t *testing.T) {
 		"range":         {c, OverviewRequest{Range: "90d"}},
 		"offset":        {c, OverviewRequest{OffsetMinutes: 15 * 60}},
 		"unsaved index": {c, OverviewRequest{Index: "other"}},
+		"too long":      {c, OverviewRequest{Range: "30d", Now: day(32), Start: day(0)}},
+		"ends first":    {c, OverviewRequest{Range: "30d", Now: day(0), Start: day(1)}},
 		"bad config":    {Config{Type: TypeOpenSearch, BaseURL: "https://search.example.test:9200", Streams: []LogStream{{Index: "a,b", Kind: "audit"}}}, OverviewRequest{}},
 	} {
 		if _, err := OpenSearchOverview(t.Context(), tc.c, Credentials{}, tc.req); !errors.Is(err, ErrInvalid) {

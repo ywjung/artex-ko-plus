@@ -145,7 +145,7 @@ func markdownBatchIntro(m Message, items []Item, total int) string {
 		counts[it.Severity]++
 	}
 	var parts []string
-	for _, sev := range []string{"critical", "high", "medium", "low"} {
+	for _, sev := range []string{"critical", "high", "medium", "low", "info"} {
 		if n := counts[sev]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d", SeverityLabel(sev), n))
 		}

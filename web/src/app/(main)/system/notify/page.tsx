@@ -110,6 +110,7 @@ export default function NotifyPage() {
       onSIEMAnomaly: f.on_siem_anomaly ?? false,
       onSIEMDetection: f.on_siem_detection ?? false,
       onSIEMIncident: f.on_siem_incident ?? false,
+      onSIEMReport: f.on_siem_report ?? false,
     });
     setOpen(true);
   }
@@ -170,6 +171,7 @@ export default function NotifyPage() {
       on_siem_anomaly: form.onSIEMAnomaly,
       on_siem_detection: form.onSIEMDetection,
       on_siem_incident: form.onSIEMIncident,
+      on_siem_report: form.onSIEMReport,
     };
   }
 
@@ -614,6 +616,17 @@ export default function NotifyPage() {
                       {t("filter.onSIEMIncident")}
                     </div>
                     <p className="text-muted-foreground text-xs">{t("filter.siemIncidentHint")}</p>
+                  </div>
+                  <div className="grid gap-1">
+                    <div className="flex items-center gap-2 text-sm">
+                      <Switch
+                        checked={form.onSIEMReport}
+                        onCheckedChange={(v) => setF({ onSIEMReport: v })}
+                        aria-label={t("aria.siemReport")}
+                      />
+                      {t("filter.onSIEMReport")}
+                    </div>
+                    <p className="text-muted-foreground text-xs">{t("filter.siemReportHint")}</p>
                   </div>
                 </div>
               </div>

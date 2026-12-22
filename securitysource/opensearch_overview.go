@@ -26,6 +26,8 @@ const (
 	overviewRecent    = 20
 	overviewRuns      = 10
 	overviewMaxOffset = 14 * 60
+	// The longest view, a calendar month.
+	overviewMaxSpan = 31 * 24 * time.Hour
 	// Raw findings pages read for one overview, across log types.
 	overviewFindingsBudget = 4 * maxResponseBytes
 )
@@ -72,6 +74,9 @@ type OverviewRequest struct {
 	// buckets start on the viewer's own hour and day boundaries.
 	OffsetMinutes int
 	Now           time.Time // zero means the current time
+	// Start, when set, begins the view there instead of the range's length
+	// before Now, for a calendar month; the range still sets its buckets.
+	Start time.Time
 	// Runs, when set, lists ARTEX's verification runs, so that its own
 	// requests can be told apart from everyone else's.
 	Runs VerificationRuns
@@ -429,6 +434,12 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 	end := now.UTC().Truncate(time.Second)
 	out := &Overview{Range: req.Range, Start: end.Add(-span.span), End: end, Interval: span.fixed, Index: req.Index,
 		Fields: OverviewFields{Timestamp: c.TimestampField, Dataset: c.SourcetypeField}, Warnings: []string{}}
+	if !req.Start.IsZero() {
+		out.Start = req.Start.UTC().Truncate(time.Second)
+		if length := out.End.Sub(out.Start); length <= 0 || length > overviewMaxSpan {
+			return nil, fmt.Errorf("%w: 기간은 31일까지 볼 수 있습니다", ErrInvalid)
+		}
+	}
 	streams := EffectiveStreams(c)
 	for _, s := range streams {
 		if !slices.Contains(out.Indexes, s.Index) {

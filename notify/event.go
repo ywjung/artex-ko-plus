@@ -29,9 +29,9 @@ type Snapshot struct {
 type Item struct {
 	// Kind is the event kind; empty or a finding_* kind is a vulnerability,
 	// EventSIEMAnomaly a SIEM anomaly, EventSIEMDetection a SIEM detection,
-	// EventSIEMIncident a SIEM incident, EventAccessAlert a remote-access alert,
-	// EventTest a channel test. It only changes the wording, and a webhook's
-	// body carries it as is.
+	// EventSIEMIncident a SIEM incident, EventSIEMReport a SIEM report,
+	// EventAccessAlert a remote-access alert, EventTest a channel test. It only
+	// changes the wording, and a webhook's body carries it as is.
 	Kind      string
 	FindingID int64
 	Name      string
@@ -53,10 +53,11 @@ type Item struct {
 }
 
 // itemNoun names what a message's items are, for its headline: vulnerabilities,
-// SIEM anomalies, SIEM detections, SIEM incidents, or, in a digest holding
+// SIEM anomalies, SIEM detections, SIEM incidents, SIEM reports, or, in a digest holding
 // several kinds, SIEM events (all from log connections) or security events.
 func itemNoun(items []Item) string {
-	nouns := map[string]string{EventSIEMAnomaly: "SIEM 이상 징후", EventSIEMDetection: "SIEM 탐지", EventSIEMIncident: "SIEM 사건"}
+	nouns := map[string]string{EventSIEMAnomaly: "SIEM 이상 징후", EventSIEMDetection: "SIEM 탐지", EventSIEMIncident: "SIEM 사건",
+		EventSIEMReport: "SIEM 보고서"}
 	count, siem := map[string]int{}, 0
 	for _, it := range items {
 		count[it.Kind]++

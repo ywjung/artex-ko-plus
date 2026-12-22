@@ -454,6 +454,32 @@ export interface SiemIncidentReview extends SiemDetectionTriage {
   started_at: string;
 }
 
+// A report made on its own (server/siem_report_auto.go) and kept: a week from
+// Monday or a calendar month, by the days of the UTC offset tz in minutes east.
+export interface SiemKeptReport {
+  id: number;
+  kind: "weekly" | "monthly";
+  start: string;
+  end: string;
+  tz: number;
+  created_at: string;
+  opened_at?: string; // none while nobody has opened it
+}
+
+// Whether they are made. A next time that has passed says one is being made.
+export interface SiemReportSchedule {
+  weekly: boolean;
+  monthly: boolean;
+  next_weekly?: string;
+  next_monthly?: string;
+  error?: string; // why the last one could not be made
+}
+
+export interface SiemReports {
+  schedule: SiemReportSchedule;
+  reports: SiemKeptReport[]; // the latest first
+}
+
 // One save of an incident's review; every one is kept.
 export interface SiemIncidentChange {
   status: SiemTriageStatus;
@@ -671,6 +697,18 @@ export const siemApi = {
     if (until) query.set("until", until);
     return http<Blob>(`/purple/sources/${encodeURIComponent(sourceId)}/report?${query}`, undefined, "blob");
   },
+  // The weekly and monthly reports made on their own, and whether they are.
+  reports: (sourceId: string) => http<SiemReports>(`/purple/sources/${encodeURIComponent(sourceId)}/reports`),
+  // Their weeks and months follow this viewer's day.
+  scheduleReports: (sourceId: string, weekly: boolean, monthly: boolean) =>
+    http<SiemReportSchedule>(`/purple/sources/${encodeURIComponent(sourceId)}/reports/schedule`, {
+      method: "PUT",
+      body: JSON.stringify({ weekly, monthly, tz: -new Date().getTimezoneOffset() }),
+    }),
+  openReport: (sourceId: string, id: number, format: SiemReportFormat) =>
+    http<Blob>(`/purple/sources/${encodeURIComponent(sourceId)}/reports/${id}?format=${format}`, undefined, "blob"),
+  deleteReport: (sourceId: string, id: number) =>
+    http<void>(`/purple/sources/${encodeURIComponent(sourceId)}/reports/${id}`, { method: "DELETE" }),
   // Also sets the incident's groups in the triage queue.
   reviewIncident: (sourceId: string, request: SiemIncidentRequest) =>
     http<SiemIncidentSaved>(`/purple/sources/${encodeURIComponent(sourceId)}/incidents`, {

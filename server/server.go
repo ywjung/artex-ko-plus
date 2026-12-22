@@ -223,6 +223,9 @@ type Server struct {
 	audit accessLog
 	// tokenGen 은 지금 통하는 token 세대다(auth_sessions.go).
 	tokenGen tokenGeneration
+
+	// siemReports 는 주간·월간 SIEM 보고서를 만들어 보관한다(siem_report_auto.go).
+	siemReports *siemReportMaker
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -258,6 +261,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
+	s.siemReports = newSIEMReportMaker(s)
 	s.initSideQuestions()
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
 	// 之后每次保存策略再推一次（saveLLMRetryPolicy）。
@@ -357,6 +361,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			// SIEM 이상 징후를 주기적으로 계산해 알림 대기열에 넣는다. 받기로 한 채널이 없으면
 			// OpenSearch 에 묻지 않는다(siem_anomaly_watch.go).
 			s.goTracked(func(c context.Context) { newSIEMAnomalyWatch(s).Run(c) })
+			// 자동 보고서를 켠 연결의 지난 주·지난 달 SIEM 보고서를 만들어 보관한다(siem_report_auto.go).
+			s.goTracked(func(c context.Context) { s.siemReports.Run(c) })
 		} else {
 			// 핵심 기능(취약점 IM 알림 전송)을 끄는 분기라 시작 로그를 남긴다. 이 변수는
 			// 통합 테스트 전용이므로, 운영에서 켜져 있으면 실수나 환경 상속을 의심할 단서가 된다.

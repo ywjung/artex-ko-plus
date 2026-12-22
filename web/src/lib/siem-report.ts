@@ -1,7 +1,7 @@
 // Pure helpers for the SIEM period report (server/siem_report.go).
 
 // Types only, so the node tests can load this file on its own.
-import type { SiemRange } from "@/lib/siem-api";
+import type { SiemKeptReport, SiemRange, SiemReportSchedule } from "@/lib/siem-api";
 
 export const SIEM_REPORT_RANGES = ["24h", "7d", "30d"] as const satisfies readonly SiemRange[];
 export type SiemReportRange = (typeof SIEM_REPORT_RANGES)[number];
@@ -35,4 +35,19 @@ export function reportPeriod(
     first: dayOf(new Date(year, month - 1, date + 1 - DAYS[range])),
     last: day,
   };
+}
+
+// A kept report's first and last day, in the time zone it was made for.
+export function keptPeriod(report: Pick<SiemKeptReport, "start" | "end" | "tz">) {
+  const day = (at: number) => new Date(at + report.tz * 60_000).toISOString().slice(0, 10);
+  return { first: day(Date.parse(report.start)), last: day(Date.parse(report.end) - 1000) };
+}
+
+// The next report's time, or "now" while one is being made; undefined when
+// none is made on its own.
+export function nextReport(schedule: SiemReportSchedule, now: number): Date | "now" | undefined {
+  const times = [schedule.next_weekly, schedule.next_monthly].flatMap((at) => (at ? [Date.parse(at)] : []));
+  if (times.length === 0) return undefined;
+  const next = Math.min(...times);
+  return next <= now ? "now" : new Date(next);
 }

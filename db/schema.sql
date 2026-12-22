@@ -1515,6 +1515,38 @@ CREATE TABLE IF NOT EXISTS siem_anomaly_mutes (
     UNIQUE (source_id, kind, subject)
 );
 
+-- SIEM reports made for a connection on their own (server/siem_report_auto.go):
+-- whether to make them, in whose day, and up to when each kind has been made.
+-- error is why the last try failed, empty once it works. Nothing is made for
+-- a connection without a row.
+CREATE TABLE IF NOT EXISTS siem_report_schedules (
+    source_id       BIGINT PRIMARY KEY REFERENCES security_sources(id) ON DELETE CASCADE,
+    weekly          BOOLEAN NOT NULL DEFAULT FALSE,
+    monthly         BOOLEAN NOT NULL DEFAULT FALSE,
+    tz_offset       INT NOT NULL DEFAULT 0 CHECK (tz_offset BETWEEN -840 AND 840),
+    weekly_through  TIMESTAMPTZ,
+    monthly_through TIMESTAMPTZ,
+    error           TEXT NOT NULL DEFAULT '',
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- The reports themselves, kept as written: the logs they were made from are
+-- deleted in time. opened_at is when someone first opened one.
+CREATE TABLE IF NOT EXISTS siem_reports (
+    id         BIGSERIAL PRIMARY KEY,
+    source_id  BIGINT NOT NULL REFERENCES security_sources(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL CHECK (kind IN ('weekly', 'monthly')),
+    starts_at  TIMESTAMPTZ NOT NULL,
+    ends_at    TIMESTAMPTZ NOT NULL,
+    tz_offset  INT NOT NULL,
+    markdown   TEXT NOT NULL,
+    html       TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    opened_at  TIMESTAMPTZ,
+    UNIQUE (source_id, kind, ends_at),
+    CHECK (starts_at < ends_at)
+);
+
 -- 실습 감사 프록시에서 막기로 승인한 출발지 주소(server/practice_block.go). 승인하면 앱이 차단 목록 파일을
 -- 다시 쓰고, 프록시가 그 파일을 읽어 그 주소의 요청을 대상에 넘기지 않고 403 으로 돌려보낸다. applied_at 은
 -- 프록시가 그 차단을 처음 적용했다고 알린 시각이다. 끝난(until) 것과 해제한(revoked_at) 것은 기록으로 남고,

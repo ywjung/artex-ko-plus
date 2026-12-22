@@ -63,7 +63,7 @@ func htmlBatchIntro(m Message) string {
 		counts[it.Severity]++
 	}
 	var parts []string
-	for _, sev := range []string{"critical", "high", "medium", "low"} {
+	for _, sev := range []string{"critical", "high", "medium", "low", "info"} {
 		if n := counts[sev]; n > 0 {
 			parts = append(parts, fmt.Sprintf(`<span style="color:%s;font-weight:600;">%s %d</span>`,
 				htmlSeverityColor(sev), htmlEscape(SeverityLabel(sev)), n))

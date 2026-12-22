@@ -67,6 +67,23 @@ func TestMatchSIEMIncident(t *testing.T) {
 	}
 }
 
+func TestMatchSIEMReport(t *testing.T) {
+	report := Snapshot{Kind: EventSIEMReport, Severity: "info", Name: "주간 보고서"}
+	if Match(Filter{}, report) || Match(Filter{OnSIEMAnomaly: true, OnSIEMDetection: true, OnSIEMIncident: true}, report) {
+		t.Fatal("a channel that did not ask for reports takes them")
+	}
+	// A report has no severity to hold it back by.
+	if !Match(Filter{OnSIEMReport: true, MinSeverity: "critical", TaskIDs: []int64{7}}, report) || !IsSIEMEvent(EventSIEMReport) {
+		t.Fatal("a channel that asked for reports misses them")
+	}
+	if Match(Filter{OnSIEMReport: true}, Snapshot{Kind: EventSIEMIncident, Severity: "high"}) {
+		t.Fatal("asking for reports brings incidents")
+	}
+	if got := SeverityLabel("info"); got != "📄 안내" {
+		t.Fatalf("label = %q", got)
+	}
+}
+
 func TestSIEMAnomalyWording(t *testing.T) {
 	anomaly := Item{Kind: EventSIEMAnomaly, Name: "인증 실패 반복", Severity: "high", Summary: "10.0.0.7에 401·403 응답 151회"}
 	finding := Item{Kind: EventFindingCreated, Name: "SQL Injection", Severity: "critical"}

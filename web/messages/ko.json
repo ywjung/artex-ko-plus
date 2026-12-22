@@ -3578,7 +3578,8 @@
       "statusChange": "상태 변경 수신",
       "siemAnomaly": "SIEM 이상 징후 수신",
       "siemDetection": "SIEM 탐지 결과 수신",
-      "siemIncident": "SIEM 사건 수신"
+      "siemIncident": "SIEM 사건 수신",
+      "siemReport": "SIEM 보고서 수신"
     },
     "toast": {
       "loadConfigFailed": "알림 설정을 불러오지 못했습니다: {msg}",
@@ -3667,7 +3668,9 @@
       "onSIEMDetection": "SIEM 탐지 결과도 발송",
       "siemDetectionHint": "사용 중인 OpenSearch 연결의 Security Analytics 탐지 결과를 5분마다 확인해, 걸린 탐지 규칙마다 최근 24시간의 건수·출발지를 보냅니다. 같은 규칙은 24시간 안에 다시 보내지 않습니다. ARTEX 진단 요청만 걸린 규칙은 보내지 않습니다. 탐지 결과에는 최소 심각도(규칙 수준)만 적용됩니다.",
       "onSIEMIncident": "SIEM 공격 연쇄·다시 이어진 사건도 발송",
-      "siemIncidentHint": "사용 중인 OpenSearch 연결의 사건을 5분마다 확인해, 정찰 → 공격 시도 → 성공 응답이 30분 안에 이어진 공격 연쇄를 사건마다 한 번, 종료한 사건에 새 탐지가 붙으면 종료할 때마다 한 번 보냅니다. 종료한 사건의 공격 연쇄와 위험 출발지 알림을 끈 출발지는 보내지 않습니다. 최소 심각도만 적용되며, 공격 연쇄는 높음, 다시 이어진 사건은 걸린 규칙 중 가장 높은 수준입니다."
+      "siemIncidentHint": "사용 중인 OpenSearch 연결의 사건을 5분마다 확인해, 정찰 → 공격 시도 → 성공 응답이 30분 안에 이어진 공격 연쇄를 사건마다 한 번, 종료한 사건에 새 탐지가 붙으면 종료할 때마다 한 번 보냅니다. 종료한 사건의 공격 연쇄와 위험 출발지 알림을 끈 출발지는 보내지 않습니다. 최소 심각도만 적용되며, 공격 연쇄는 높음, 다시 이어진 사건은 걸린 규칙 중 가장 높은 수준입니다.",
+      "onSIEMReport": "SIEM 자동 보고서가 준비되면 발송",
+      "siemReportHint": "SIEM 개요의 보고서에서 매주·매월 만들기를 켠 연결의 보고서가 만들어지면, 기간과 남은 할 일을 링크와 함께 보냅니다. 보고서 파일은 붙이지 않습니다. 최소 심각도와 관계없이 보냅니다."
     },
     "severityOpt": {
       "all": "제한 없음",
@@ -3689,7 +3692,8 @@
       "all": "모든 취약점",
       "siemAnomaly": "SIEM 이상 징후 포함",
       "siemDetection": "SIEM 탐지 결과 포함",
-      "siemIncident": "SIEM 사건 포함"
+      "siemIncident": "SIEM 사건 포함",
+      "siemReport": "SIEM 보고서 포함"
     },
     "field": {
       "dingtalk": {
@@ -3797,7 +3801,8 @@
       "resend": "재발송",
       "siemAnomaly": "SIEM 이상 징후",
       "siemDetection": "SIEM 탐지",
-      "siemIncident": "SIEM 사건"
+      "siemIncident": "SIEM 사건",
+      "siemReport": "SIEM 보고서"
     },
     "unit": {
       "sec": "{n}초",
@@ -5952,7 +5957,32 @@
       "untilNow": "지금까지 {range}",
       "print": "인쇄 · PDF 저장",
       "markdown": "Markdown 받기",
-      "done": "보고서를 내려받았습니다"
+      "done": "보고서를 내려받았습니다",
+      "auto": {
+        "title": "자동 보고서",
+        "description": "켜면 끝난 주(월~일)와 달(1일~말일)의 보고서를 끝나고 1시간 뒤에 만들어 여기에 보관합니다. 로그가 지워진 뒤에도 남습니다.",
+        "make": {
+          "weekly": "매주 만들기",
+          "monthly": "매월 만들기"
+        },
+        "next": "다음 보고서: {time}",
+        "making": "지난 기간의 보고서를 만드는 중입니다",
+        "failed": "만들지 못해 한 시간마다 다시 시도합니다. {error}",
+        "kept": "보관한 보고서",
+        "name": {
+          "weekly": "주간 {first} ~ {last}",
+          "monthly": "월간 {first} ~ {last}"
+        },
+        "new": "새 보고서",
+        "unread": "새 {n}",
+        "unreadTitle": "아직 열지 않은 자동 보고서 {n}개",
+        "confirm": "지우면 다시 만들지 않습니다",
+        "delete": "지우기",
+        "cancel": "취소",
+        "deleteOf": "{name} 지우기",
+        "printOf": "{name} 인쇄 · PDF 저장",
+        "markdownOf": "{name} Markdown 받기"
+      }
     }
   },
   "remoteAccessPage": {

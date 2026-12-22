@@ -336,6 +336,8 @@ export default function SiemOverviewPage() {
   // The address holds the view once the one it was opened with is applied.
   const [linked, setLinked] = React.useState(false);
   const [linkError, setLinkError] = React.useState(false);
+  // The kept report a notice's link asked for.
+  const [report, setReport] = React.useState<number>();
   const request = React.useRef(0);
   // The connection's anomaly mute rules; they do not depend on the range.
   const [mutes, setMutes] = React.useState<SiemAnomalyMute[]>([]);
@@ -365,6 +367,7 @@ export default function SiemOverviewPage() {
         if (shared) {
           setIndex(link.index ?? "");
           if (link.trace) setTrace([link.trace]);
+          if (link.report) setReport(Number(link.report));
         }
         setLinked(true);
       })
@@ -680,7 +683,7 @@ export default function SiemOverviewPage() {
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
             {t("refresh")}
           </Button>
-          <ReportButton sourceId={sourceId} range={range} index={index} />
+          <ReportButton sourceId={sourceId} range={range} index={index} shown={report} />
           {loadedAt ? (
             <span className="mb-1.5 text-muted-foreground text-xs">
               {t("loadedAt", { time: format(loadedAt, "HH:mm:ss") })}

@@ -77,6 +77,7 @@ type siemReportBlock struct {
 
 type siemReport struct {
 	source      string // the connection's name
+	label       string // what the period is called; empty names its length
 	generatedAt time.Time
 	zone        *time.Location
 	overview    *securitysource.Overview
@@ -131,33 +132,53 @@ func (s *Server) securitySourceReport(w http.ResponseWriter, r *http.Request) {
 		sourceError(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-	defer cancel()
-	overview, err := securitysource.OpenSearchOverview(ctx, config, auth, securitysource.OverviewRequest{Range: period, Now: until,
-		Index: query.Get("index"), OffsetMinutes: offset, Runs: s.siemRuns(ctx), Ingest: true, Coverage: true})
+	source.Config = config
+	out, err := s.readSIEMReport(r.Context(), source, auth, securitysource.OverviewRequest{Range: period, Now: until,
+		Index: query.Get("index"), OffsetMinutes: offset})
 	if err != nil {
 		writeSIEM(w, nil, err)
 		return
 	}
-	s.joinSIEMTriage(ctx, id, overview)
-	s.joinSIEMIncidents(ctx, id, overview)
-	out := siemReport{source: source.Name, generatedAt: now, zone: siemZone(offset), overview: overview}
-	out.blocks, out.blockTotal, out.blocksErr = siemReportBlocksOf(ctx, s.m.pg, id, config, auth, overview.Start, overview.End)
+	doc := out.document()
+	body := doc.Markdown()
+	if format == "html" {
+		body = doc.HTML()
+	}
+	writeSIEMReport(w, format, body, out.overview.Start, out.overview.End, out.zone)
+}
+
+// readSIEMReport reads what a report of the period req gives says.
+func (s *Server) readSIEMReport(ctx context.Context, source *db.SecuritySource, auth securitysource.Credentials,
+	req securitysource.OverviewRequest) (*siemReport, error) {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	req.Runs, req.Ingest, req.Coverage = s.siemRuns(ctx), true, true
+	overview, err := securitysource.OpenSearchOverview(ctx, source.Config, auth, req)
+	if err != nil {
+		return nil, err
+	}
+	s.joinSIEMTriage(ctx, source.ID, overview)
+	s.joinSIEMIncidents(ctx, source.ID, overview)
+	out := &siemReport{source: source.Name, generatedAt: time.Now(), zone: siemZone(req.OffsetMinutes), overview: overview}
+	out.blocks, out.blockTotal, out.blocksErr = siemReportBlocksOf(ctx, s.m.pg, source.ID, source.Config, auth, overview.Start, overview.End)
 	if out.blocksErr != nil {
 		log.Printf("[siem] report: reading the practice blocks: %v", out.blocksErr)
 	}
+	return out, nil
+}
 
-	doc := out.document()
-	body, contentType := doc.Markdown(), "text/markdown; charset=utf-8"
+// writeSIEMReport sends a report's document, md or html, as a download.
+func writeSIEMReport(w http.ResponseWriter, format, body string, start, end time.Time, zone *time.Location) {
+	contentType := "text/markdown; charset=utf-8"
 	if format == "html" {
-		body, contentType = doc.HTML(), "text/html; charset=utf-8"
+		contentType = "text/html; charset=utf-8"
 	}
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Type", contentType)
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Disposition", `attachment; filename="siem-report-`+overview.Start.In(out.zone).Format("20060102")+"-"+
-		overview.End.In(out.zone).Add(-time.Second).Format("20060102")+"."+format+`"`)
+	h.Set("Content-Disposition", `attachment; filename="siem-report-`+start.In(zone).Format("20060102")+"-"+
+		end.In(zone).Add(-time.Second).Format("20060102")+"."+format+`"`)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(body))
 }
@@ -210,10 +231,10 @@ func (r *siemReport) atOrDash(t *time.Time) string {
 // rather than being left out, so that a gap is never taken for "none".
 func (r *siemReport) document() *report.Document {
 	o := r.overview
-	doc := &report.Document{Title: "SIEM 기간 보고서"}
+	doc := &report.Document{Title: "SIEM " + cmp.Or(r.label, "기간") + " 보고서"}
 	index := cmp.Or(o.Index, "전체")
 	doc.List(
-		fmt.Sprintf("기간: %s ~ %s (%s, %s)", r.at(o.Start), r.at(o.End), siemReportRanges[o.Range], r.zone),
+		fmt.Sprintf("기간: %s ~ %s (%s, %s)", r.at(o.Start), r.at(o.End), cmp.Or(r.label, siemReportRanges[o.Range]), r.zone),
 		"로그 연결: "+r.source,
 		"인덱스: "+index,
 		fmt.Sprintf("만든 시각: %s (분류 상태는 이 시각 기준)", r.at(r.generatedAt)),

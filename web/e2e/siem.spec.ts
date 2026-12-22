@@ -11,6 +11,7 @@ import type {
   SiemPracticeBlock,
   SiemPracticeBlockRequest,
   SiemPracticeBlocks,
+  SiemReports,
   SiemTrace,
   SiemTraceEvents,
   SiemTriageRequest,
@@ -449,6 +450,7 @@ function withIncident(o: SiemOverview, saved?: SiemIncidentSaved): SiemOverview 
 
 function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>, blocks: SiemPracticeBlocks) {
   let incident: SiemIncidentSaved | undefined;
+  const kept: SiemReports = { schedule: { weekly: false, monthly: false }, reports: [] };
   return (call: ApiCall) => {
     const { method, path } = call;
     if (method === "GET" && path === "/purple/practice-blocks") return { json: blocks };
@@ -513,6 +515,36 @@ function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>
         body: html ? "<!DOCTYPE html><title>r</title><h1>SIEM 기간 보고서</h1>" : "# SIEM 기간 보고서\n",
         contentType: html ? "text/html; charset=utf-8" : "text/markdown; charset=utf-8",
       };
+    }
+    if (method === "GET" && path === "/purple/sources/1/reports") {
+      const now = { json: structuredClone(kept) };
+      // Switched on, last week's report is ready by the next look.
+      if (kept.schedule.weekly && kept.reports.length === 0) {
+        kept.schedule.next_weekly = iso(Date.UTC(2026, 11, 27, 16));
+        kept.reports.push({
+          id: 12,
+          kind: "weekly",
+          start: iso(Date.UTC(2026, 11, 13, 15)),
+          end: iso(Date.UTC(2026, 11, 20, 15)),
+          tz: 540,
+          created_at: iso(NOW),
+        });
+      }
+      return now;
+    }
+    if (method === "PUT" && path === "/purple/sources/1/reports/schedule") {
+      const { weekly, monthly } = call.body as { weekly: boolean; monthly: boolean };
+      kept.schedule = { weekly, monthly, next_weekly: weekly ? iso(NOW - 60 * MIN) : undefined };
+      return { json: kept.schedule };
+    }
+    if (method === "GET" && path === "/purple/sources/1/reports/12") {
+      kept.reports[0].opened_at = iso(NOW);
+      return { body: "# SIEM 주간 보고서\n", contentType: "text/markdown; charset=utf-8" };
+    }
+    if (method === "DELETE" && path === "/purple/sources/1/reports/12") {
+      kept.reports = [];
+      kept.schedule = { weekly: false, monthly: false };
+      return { status: 204 };
     }
     if (method === "PUT" && path === "/purple/sources/1/incidents") {
       const { start, end, rules: _rules, ...body } = call.body as SiemIncidentRequest;
@@ -739,6 +771,47 @@ test.describe("SIEM 개요", () => {
     const printed = api.calls.filter((c) => c.path === "/purple/sources/1/report")[1];
     expect(printed.query.get("format")).toBe("html");
     expect(printed.query.has("until")).toBe(false);
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("자동 보고서를 켜면 지난주 보고서를 보관하고, 열기 전까지 새 것으로 알리며, 지울 수 있다", async ({ page }) => {
+    // A notice's link opens the list.
+    const { api } = await open(page, "?source=1&range=24h&report=12");
+    const popover = page.locator("[data-slot=popover-content][data-state=open]");
+    const auto = popover.getByRole("region", { name: "자동 보고서" });
+    const weekly = auto.getByRole("switch", { name: "매주 만들기" });
+    // Nothing is made until someone asks for it.
+    await expect(weekly).not.toBeChecked();
+    await expect(auto.getByRole("switch", { name: "매월 만들기" })).not.toBeChecked();
+    expect(new URL(page.url()).searchParams.has("report")).toBe(false);
+
+    await weekly.click();
+    await expect(auto).toContainText("지난 기간의 보고서를 만드는 중입니다");
+    expect(api.calls.find((c) => c.path.endsWith("/reports/schedule"))?.body).toEqual({
+      weekly: true,
+      monthly: false,
+      tz: 540,
+    });
+    const row = auto.getByRole("list", { name: "보관한 보고서" }).getByRole("listitem");
+    // The screen looks again by itself while one is being made.
+    await expect(row).toContainText("주간 2026-12-14 ~ 2026-12-20", { timeout: 10_000 });
+    await expect(row).toContainText("새 보고서");
+    await expect(auto).toContainText("다음 보고서: 2026-12-28 01:00");
+    const button = page.getByRole("button", { name: /^보고서/ });
+    await expect(button).toContainText("새 1");
+
+    const download = page.waitForEvent("download");
+    await row.getByRole("button", { name: /Markdown 받기$/ }).click();
+    expect((await download).suggestedFilename()).toBe("siem-report-2026-12-20-7d.md");
+    await expect(row).not.toContainText("새 보고서");
+    await expect(button).not.toContainText("새 1");
+
+    // Deleting asks first.
+    await row.getByRole("button", { name: /지우기$/ }).click();
+    await expect(row).toContainText("지우면 다시 만들지 않습니다");
+    expect(api.calls.some((c) => c.method === "DELETE")).toBe(false);
+    await row.getByRole("button", { name: /지우기$/ }).click();
+    await expect(row).toHaveCount(0);
     expect(api.unexpected).toEqual([]);
   });
 

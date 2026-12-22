@@ -9,6 +9,7 @@ export interface SiemLink {
   range?: SiemRange;
   index?: string;
   trace?: SiemTraceRequest; // present when a trace is open, even with no condition
+  report?: string; // a kept report to show, from its notice; not part of the view
 }
 
 const VALUE_KEYS = ["source_ip", "user_agent", "path", "rule"] as const;
@@ -54,6 +55,8 @@ export function parseSiemLink(search: string): SiemLink {
   if (known(RANGE_MS, range)) link.range = range;
   const index = params.get("index");
   if (index && index.length <= 255) link.index = index;
+  const report = params.get("report");
+  if (report && /^\d{1,15}$/.test(report)) link.report = report;
   if (params.get("trace") !== "1") return link;
   const trace: SiemTraceRequest = {};
   for (const key of VALUE_KEYS) {

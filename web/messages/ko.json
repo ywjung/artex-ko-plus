@@ -5712,6 +5712,40 @@
       "notWatched": "하루 18시간 미만 수신 · 멈춤 판단 안 함",
       "emptyHint": "최근 30일 동안 문서가 없습니다. 인덱스와 데이터셋 이름을 확인하세요",
       "errorHint": "조회하지 못했습니다: {error}"
+    },
+    "outcome": {
+      "prefix": "응답",
+      "ok": "2xx {n}",
+      "rejected": "4xx {n}",
+      "error": "5xx {n}",
+      "blocked": "차단 {n}",
+      "other": "기타 {n}",
+      "success": "성공 응답 {n}",
+      "large": "큰 응답 {n}",
+      "successTitle": "공격 시도(정찰 제외, 중간 등급 이상)가 2xx 로 응답받은 건수입니다. 공격이 통했을 수 있으니 먼저 확인하세요.",
+      "largeTitle": "그중 같은 경로의 평소 2xx 응답(중앙값)보다 두 배 넘게, 1KB 넘게 큰 응답입니다. 데이터가 나갔을 수 있습니다."
+    },
+    "attack": {
+      "title": "출발지별 공격 진행",
+      "description": "출발지마다 정찰 → 공격 시도 → 성공 응답 중 어디까지 갔는지 보여 줍니다. 각 단계는 처음 본 시각이고, 성공 응답은 공격 시도가 2xx 로 응답받은 경우입니다.",
+      "successCount": "성공 응답 {n}곳",
+      "col": {
+        "source": "출발지",
+        "progress": "진행 단계"
+      },
+      "stage": {
+        "recon": "정찰",
+        "attempt": "공격 시도",
+        "success": "성공 응답"
+      },
+      "byAnomaly": "이상 징후",
+      "count": "탐지 {n}건",
+      "artex": "ARTEX 진단",
+      "trace": "추적",
+      "traceTitle": "이 출발지의 로그를 추적합니다",
+      "more": "{total}곳 중 {n}곳만 보입니다.",
+      "noSize": "로그에 응답 크기 필드(response_bytes 등)가 없어 큰 응답은 가리지 못했습니다.",
+      "anomalies": "이상 징후: {kinds}"
     }
   },
   "remoteAccessPage": {

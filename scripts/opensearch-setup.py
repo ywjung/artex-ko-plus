@@ -270,6 +270,8 @@ def index_mappings():
             "@timestamp": {"type": "date"}, "timestamp": {"type": "date"}, "received_at": {"type": "date"},
             "event": {"properties": {"dataset": {"type": "keyword"}}},
             "id": keyword, "target": keyword, "path": keyword, "query": keyword, "method": keyword, "status": {"type": "integer"},
+            # 감사 프록시가 넘겨준 응답 본문 크기. 상태 코드와 함께 공격이 거부됐는지 데이터를 받아 갔는지 가른다.
+            "response_bytes": {"type": "long"},
             # 감사 프록시가 정해 둔 JSON 요청(로그인 email, 피드백 comment)에서만 남기는 본문 필드(이름=값&...).
             "body_fields": keyword, "body_too_large": {"type": "boolean"},
             # 수집 파이프라인이 더하는 정규화 사본(NORMALIZED). 탐지 규칙이 대소문자·인코딩 우회를 볼 때 쓴다.
@@ -313,7 +315,7 @@ def templates(node):
                                           "plugins.index_state_management.rollover_alias": LIVE_ALIAS}}})
     moved = live_alias(node)
     node.call("PUT", "/practice-juice-shop-*/_mapping",
-              {"properties": {"user_agent": KEYWORD, "query": KEYWORD, "body_fields": KEYWORD,
+              {"properties": {"user_agent": KEYWORD, "query": KEYWORD, "body_fields": KEYWORD, "response_bytes": {"type": "long"},
                               **{target: KEYWORD for target in NORMALIZED.values()}}})
     # 지금 쓰는 인덱스에도 새 필드의 형식을 둔다. 이미 다른 형식으로 쌓인 인덱스가 있으면 그 인덱스는
     # 그대로 두고, 다음 롤오버로 생기는 인덱스부터 맞는 형식이 된다.

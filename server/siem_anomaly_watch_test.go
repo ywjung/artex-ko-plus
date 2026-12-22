@@ -87,7 +87,8 @@ func siemFixedOverview(sourceID int64, calls *int, anomalies []securitysource.Ov
 func TestSIEMDetectionNotice(t *testing.T) {
 	last := time.Date(2026, 12, 22, 6, 10, 0, 0, time.UTC)
 	rule := securitysource.OverviewRule{Name: "ARTEX practice - SQL injection attempt", Level: "high", Count: 1234, Last: last,
-		Artex: 2, Unverified: 1, Sources: []securitysource.OverviewTerm{{Key: "10.210.1.1", Count: 1200}, {Key: "10.0.0.7", Count: 34}}}
+		Artex: 2, Unverified: 1, Sources: []securitysource.OverviewTerm{{Key: "10.210.1.1", Count: 1200}, {Key: "10.0.0.7", Count: 34}},
+		Outcomes: securitysource.OverviewOutcomes{OK: 1100, Rejected: 134, Success: 1100, Large: 3}}
 	key, snap := siemDetectionNotice(7, "실습 OpenSearch", rule)
 	if key != "detection:ARTEX practice - SQL injection attempt" {
 		t.Fatalf("key = %q", key)
@@ -99,8 +100,14 @@ func TestSIEMDetectionNotice(t *testing.T) {
 	}
 	at := last.In(time.Local).Format("01/02 15:04 MST")
 	if want := "실습 OpenSearch: 최근 24시간 동안 1,234건 · 마지막 " + at +
-		" · 출발지 10.210.1.1 (1,200), 10.0.0.7 (34) · 그중 ARTEX 진단 2건 · 확인 안 된 검증 ID 1건"; snap.Summary != want {
+		" · 출발지 10.210.1.1 (1,200), 10.0.0.7 (34) · 그중 ARTEX 진단 2건 · 확인 안 된 검증 ID 1건" +
+		" · 성공 응답(2xx) 1,100건, 그중 평소보다 큰 응답 3건"; snap.Summary != want {
 		t.Fatalf("summary = %q\nwant %q", snap.Summary, want)
+	}
+	// Without a suspected success the summary says nothing of responses.
+	if _, plain := siemDetectionNotice(7, "s", securitysource.OverviewRule{Name: "r", Count: 2,
+		Outcomes: securitysource.OverviewOutcomes{Rejected: 2}}); strings.Contains(plain.Summary, "응답") {
+		t.Fatalf("summary = %q", plain.Summary)
 	}
 	// The key is the rule alone, so a later count or source is the same rule.
 	if again, _ := siemDetectionNotice(7, "other", securitysource.OverviewRule{Name: rule.Name, Level: "high", Count: 1}); again != key {

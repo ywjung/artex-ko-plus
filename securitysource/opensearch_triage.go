@@ -65,6 +65,9 @@ type OverviewDetectionGroup struct {
 	// reopened a closed group, or arrived while it was in progress.
 	New    int              `json:"new,omitempty"`
 	Triage *DetectionTriage `json:"triage,omitempty"`
+	// Outcomes count how its requests were answered; a group with a
+	// suspected success comes first within its state.
+	Outcomes OverviewOutcomes `json:"outcomes"`
 
 	times []time.Time
 }
@@ -115,7 +118,8 @@ func SortTriageGroups(groups []OverviewDetectionGroup) {
 }
 
 func compareGroups(a, b OverviewDetectionGroup) int {
-	return cmp.Or(cmp.Compare(slices.Index(findingLevels, b.Level), slices.Index(findingLevels, a.Level)),
+	return cmp.Or(cmp.Compare(boolRank(a.Outcomes.Success == 0), boolRank(b.Outcomes.Success == 0)),
+		cmp.Compare(slices.Index(findingLevels, b.Level), slices.Index(findingLevels, a.Level)),
 		b.Last.Compare(a.Last), cmp.Compare(a.Rule, b.Rule), cmp.Compare(a.SourceIP, b.SourceIP))
 }
 

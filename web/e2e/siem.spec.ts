@@ -166,6 +166,7 @@ const overview: SiemOverview = {
         artex: 1,
         unverified: 1,
         sources: [{ key: "10.0.0.7", count: 3 }],
+        outcomes: { ok: 2, rejected: 1 },
       },
     ],
     levels: [{ key: "medium", count: 3 }],
@@ -201,6 +202,7 @@ const overview: SiemOverview = {
         unverified: 1,
         paths: [{ key: "/rest/products/search", count: 2 }],
         state: "new",
+        outcomes: { ok: 2 },
       },
       {
         rule: "Scanner user agent",
@@ -213,6 +215,47 @@ const overview: SiemOverview = {
         state: "artex",
       },
     ],
+    // 10.0.0.7 scanned, then its injection was answered 2xx with far more
+    // than the path usually returns; 10.0.0.5 only scanned paths (an anomaly,
+    // no detection); 10.0.0.8 is ARTEX's own diagnosis.
+    attackers: [
+      {
+        source_ip: "10.0.0.7",
+        stage: "success",
+        level: "high",
+        recon: iso(SPIKE),
+        attempt: iso(SPIKE + 2 * MIN),
+        success: iso(SPIKE + 3 * MIN),
+        last: iso(SPIKE + 5 * MIN),
+        detections: 5,
+        outcomes: { ok: 4, rejected: 1, success: 2, large: 1 },
+        rules: [
+          { key: "Scanner user agent", count: 3 },
+          { key: "SQL injection attempt", count: 2 },
+        ],
+      },
+      {
+        source_ip: "10.0.0.5",
+        stage: "recon",
+        detections: 0,
+        outcomes: {},
+        rules: [],
+        anomalies: ["path_scan"],
+      },
+      {
+        source_ip: "10.0.0.8",
+        stage: "attempt",
+        level: "high",
+        attempt: iso(SPIKE + MIN),
+        last: iso(SPIKE + MIN),
+        detections: 1,
+        outcomes: { rejected: 1 },
+        rules: [{ key: "SQL injection attempt", count: 1 }],
+        artex: 1,
+      },
+    ],
+    attacker_total: 4,
+    size_field: "response_bytes",
   },
 };
 
@@ -410,6 +453,41 @@ test.describe("SIEM 개요", () => {
     await expect(row("app-audit")).toContainText("5분 전");
     await expect(row("app-audit")).toContainText("3시간 넘게 조용하면 멈춤");
     await expect(row("gone-*")).toContainText("조회하지 못했습니다: 인덱스가 없습니다");
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("출발지마다 정찰·공격 시도·성공 응답 중 어디까지 갔는지 보이고, 누르면 그 출발지를 추적한다", async ({
+    page,
+  }) => {
+    const { api } = await open(page);
+    const card = page.getByTestId("siem-attackers");
+    await expect(card.getByText("성공 응답 1곳", { exact: true })).toBeVisible();
+    const rows = card.locator("tbody tr");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toHaveAttribute("data-stage", "success");
+    await expect(rows.nth(0)).toContainText("10.0.0.7");
+    await expect(rows.nth(0)).toContainText("성공 응답 2 · 큰 응답 1");
+    await expect(rows.nth(0)).toContainText("응답 2xx 4 · 4xx 1");
+    await expect(rows.nth(0)).toContainText("Scanner user agent (3), SQL injection attempt (2)");
+    await expect(rows.nth(0)).toContainText("탐지 5건");
+    // A stage only an anomaly shows has no time; the row names the anomaly.
+    await expect(rows.nth(1)).toContainText("이상 징후: 경로 탐색(스캔) 의심");
+    await expect(rows.nth(1)).not.toContainText("탐지 0건");
+    await expect(rows.nth(2)).toContainText("ARTEX 진단");
+    await expect(card).toContainText("4곳 중 3곳만 보입니다.");
+    await expect(card).not.toContainText("응답 크기 필드");
+
+    await rows.nth(0).getByRole("button", { name: "추적" }).click();
+    await expect.poll(() => api.calls.some((c) => c.path === "/purple/sources/1/trace")).toBe(true);
+    const call = api.calls.find((c) => c.path === "/purple/sources/1/trace");
+    expect(call?.query.get("source_ip")).toBe("10.0.0.7");
+    expect(call?.query.get("rule")).toBeNull();
+    // The rule and the triage group say how their requests were answered.
+    await page.keyboard.press("Escape");
+    await expect(rulesCard(page).getByRole("button", { name: /Scanner user agent/ })).toContainText(
+      "응답 2xx 2 · 4xx 1",
+    );
+    await expect(triageCard(page).locator("tbody tr").filter({ hasText: "10.0.0.7" })).toContainText("응답 2xx 2");
     expect(api.unexpected).toEqual([]);
   });
 

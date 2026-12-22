@@ -198,6 +198,7 @@ export interface SiemRule {
   unverified?: number; // of count, requests with a verification ID ARTEX did not issue
   sources?: SiemTerm[]; // the source IPs it matched most, at most three
   verdicts?: Partial<Record<SiemVerdict, number>>; // its closed triage groups, over all time
+  outcomes?: SiemOutcomes; // how its matched requests were answered
 }
 
 export interface SiemFinding {
@@ -224,6 +225,9 @@ export interface SiemDetections {
   recent: SiemFinding[];
   groups: SiemDetectionGroup[]; // the triage queue, in queue order
   groups_truncated?: boolean;
+  attackers?: SiemAttacker[]; // source addresses by how far they got, the first of attacker_total
+  attacker_total?: number;
+  size_field?: string; // the response size field 2xx answers were compared by
 }
 
 // Detection triage (server/siem_triage.go): an analyst reviews one rule's
@@ -258,6 +262,7 @@ export interface SiemDetectionGroup {
   state: SiemTriageState;
   new?: number; // matches after the review's reviewed_through
   triage?: SiemDetectionTriage;
+  outcomes?: SiemOutcomes;
 }
 
 export interface SiemTriageRequest {
@@ -271,6 +276,39 @@ export interface SiemTriageSaved extends SiemDetectionTriage {
   source_id: number;
   rule: string;
   source_ip: string;
+}
+
+// How matched requests were answered (securitysource/opensearch_outcome.go).
+// success counts the 2xx answers to attack attempts of medium level or above;
+// large, of them, those far larger than the path's usual answer.
+export interface SiemOutcomes {
+  ok?: number;
+  blocked?: number;
+  rejected?: number;
+  error?: number;
+  other?: number;
+  success?: number;
+  large?: number;
+}
+
+export const SIEM_ATTACK_STAGES = ["success", "attempt", "recon"] as const;
+export type SiemAttackStage = (typeof SIEM_ATTACK_STAGES)[number];
+
+// How far one source address got: when each stage was first seen (none for a
+// stage only an anomaly shows).
+export interface SiemAttacker {
+  source_ip: string;
+  stage: SiemAttackStage;
+  level?: string;
+  recon?: string;
+  attempt?: string;
+  success?: string;
+  last?: string;
+  detections: number;
+  outcomes: SiemOutcomes;
+  rules: SiemTerm[];
+  anomalies?: string[];
+  artex?: number;
 }
 
 // One stream's ingestion health (securitysource/opensearch_ingest.go).

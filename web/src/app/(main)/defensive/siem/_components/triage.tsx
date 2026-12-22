@@ -31,6 +31,7 @@ import {
 import { TRIAGE_FILTERS, type TriageFilter, triageCounts, triageKey, triageShown } from "@/lib/siem-triage";
 import { cn } from "@/lib/utils";
 
+import { OutcomeLine, SuccessBadge } from "./outcome";
 import { LevelBadge } from "./parts";
 
 // The triage queue (server/siem_triage.go): the range's detections grouped by
@@ -203,6 +204,10 @@ export function TriageCard({
                             {group.paths.map((p) => p.key).join(", ")}
                           </span>
                         ) : null}
+                        <span className="mt-0.5 flex flex-wrap items-center gap-1">
+                          <SuccessBadge outcomes={group.outcomes} />
+                          <OutcomeLine outcomes={group.outcomes} />
+                        </span>
                       </div>
                     </TableCell>
                     <TableCell className="font-mono text-xs">{group.source_ip || t("noSource")}</TableCell>

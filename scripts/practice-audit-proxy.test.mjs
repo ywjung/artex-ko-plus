@@ -148,6 +148,8 @@ test('forwards binary request and response streams without recording bodies or c
   assert.equal(response.headers['x-local'], undefined);
   assert.equal(response.headers['x-origin'], 'keep');
   assert.equal(/secret-cookie|secret-token|authorization|cookie/.test(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8')), false);
+  // The response body's size is recorded, never its content.
+  assert.equal(rows(f.dir, 'audit.jsonl')[0].response_bytes, payload.length);
 });
 
 test('an upstream 403 means this proxy forwarded, never proves a security block', async (t) => {
@@ -155,6 +157,7 @@ test('an upstream 403 means this proxy forwarded, never proves a security block'
   assert.equal((await request(f.port, '/ftp')).status, 403);
   const audit = rows(f.dir, 'audit.jsonl')[0];
   assert.equal(audit.status, 403);
+  assert.equal(audit.response_bytes, 'origin refused'.length);
   assert.equal(audit.action, 'allowed');
   assert.equal(audit.control_scope, 'practice-forwarding-proxy');
 });
@@ -165,6 +168,7 @@ test('upstream disconnect is unknown while actual matching request still trigger
   const audit = rows(f.dir, 'audit.jsonl')[0];
   assert.equal(audit.action, 'unknown');
   assert.equal(audit.status, null);
+  assert.equal(audit.response_bytes, undefined);
   assert.equal(audit.observed_from, 'proxy_error');
   assert.equal(audit.transport_error, 'upstream_connection_error');
   assert.equal(rows(f.dir, 'alerts.jsonl')[0].action, 'unknown');

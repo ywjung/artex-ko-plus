@@ -5712,6 +5712,40 @@
       "notWatched": "一天不足 18 小时有数据 · 不判断中断",
       "emptyHint": "最近 30 天没有文档。请检查索引和数据集名称",
       "errorHint": "无法查询：{error}"
+    },
+    "outcome": {
+      "prefix": "响应",
+      "ok": "2xx {n}",
+      "rejected": "4xx {n}",
+      "error": "5xx {n}",
+      "blocked": "拦截 {n}",
+      "other": "其他 {n}",
+      "success": "成功响应 {n}",
+      "large": "大响应 {n}",
+      "successTitle": "攻击尝试(不含侦察、中等级及以上)得到 2xx 响应的数量。攻击可能已经得手，请优先确认。",
+      "largeTitle": "其中比同一路径平常的 2xx 响应(中位数)大两倍以上且多出 1KB 以上的响应。数据可能已经外泄。"
+    },
+    "attack": {
+      "title": "按来源的攻击进展",
+      "description": "显示每个来源走到了侦察 → 攻击尝试 → 成功响应中的哪一步。各阶段为首次出现的时间，成功响应指攻击尝试得到 2xx 响应。",
+      "successCount": "成功响应 {n} 个",
+      "col": {
+        "source": "来源",
+        "progress": "进展阶段"
+      },
+      "stage": {
+        "recon": "侦察",
+        "attempt": "攻击尝试",
+        "success": "成功响应"
+      },
+      "byAnomaly": "异常征兆",
+      "count": "检测 {n} 条",
+      "artex": "ARTEX 诊断",
+      "trace": "追踪",
+      "traceTitle": "追踪该来源的日志",
+      "more": "共 {total} 个，仅显示 {n} 个。",
+      "noSize": "日志中没有响应大小字段(response_bytes 等)，无法判断大响应。",
+      "anomalies": "异常征兆：{kinds}"
     }
   },
   "remoteAccessPage": {

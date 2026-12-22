@@ -319,6 +319,9 @@ export function createPracticeProxy({
     let recorded = false;
     let upstreamComplete = false;
     let upstreamStatus = null;
+    // Bytes of the upstream's response body passed on: with the status, how
+    // the SIEM tells a refused attack from one answered with data.
+    let responseBytes = 0;
     let transportError = null;
     let shortBody = null;
     let outgoing;
@@ -336,7 +339,8 @@ export function createPracticeProxy({
         ...fields,
         ...(body ? { body_fields: body.slice(0, 2048) } : {}),
         ...(bodyNames && bodySize > BODY_LIMIT ? { body_too_large: true } : {}),
-        status: upstreamStatus, action: forwarded ? 'allowed' : 'unknown',
+        status: upstreamStatus, ...(upstreamStatus === null ? {} : { response_bytes: responseBytes }),
+        action: forwarded ? 'allowed' : 'unknown',
         ...(transportError ? { transport_error: transportError } : {}),
         ...(shortBody ?? {}),
       };
@@ -383,7 +387,7 @@ export function createPracticeProxy({
       upstreamStatus = response.statusCode;
       const declared = Number(response.headers['content-length']);
       let received = 0;
-      response.on('data', (chunk) => { received += chunk.length; });
+      response.on('data', (chunk) => { received += chunk.length; responseBytes = received; });
       response.once('end', () => { upstreamComplete = response.complete; });
       response.once('error', () => {
         // The upstream closed after sending fewer bytes than it announced. That is

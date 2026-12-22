@@ -281,11 +281,27 @@ func TestOpenSearchOverview(t *testing.T) {
 	if d.Total != 5 || d.Truncated || d.Missing != 1 {
 		t.Fatalf("detections = %+v", d)
 	}
+	// Every request was answered 200: an attack's answer is a suspected
+	// success, reconnaissance's is not. No document has a size field.
 	sqli := OverviewRule{Name: "SQL injection", Level: "high", Count: 3, Last: at.Add(time.Minute),
-		Sources: []OverviewTerm{{"10.0.0.7", 2}, {"10.0.0.8", 1}}}
-	scanner := OverviewRule{Name: "Scanner", Level: "low", Count: 2, Last: at, Sources: []OverviewTerm{{"10.0.0.8", 2}}}
-	if len(d.Rules) != 2 || !reflect.DeepEqual(d.Rules[0], sqli) || !reflect.DeepEqual(d.Rules[1], scanner) {
-		t.Fatalf("rules = %+v", d.Rules)
+		Sources: []OverviewTerm{{"10.0.0.7", 2}, {"10.0.0.8", 1}}, Outcomes: OverviewOutcomes{OK: 3, Success: 3}}
+	scanner := OverviewRule{Name: "Scanner", Level: "low", Count: 2, Last: at, Sources: []OverviewTerm{{"10.0.0.8", 2}},
+		Outcomes: OverviewOutcomes{OK: 2}}
+	if len(d.Rules) != 2 || !reflect.DeepEqual(d.Rules[0], sqli) || !reflect.DeepEqual(d.Rules[1], scanner) || d.SizeField != "" {
+		t.Fatalf("rules = %+v, size field %q", d.Rules, d.SizeField)
+	}
+	// Each source's progression: 10.0.0.8 scanned (a rule and the path scan
+	// anomaly) before its attack was answered.
+	ptr := func(t time.Time) *time.Time { return &t }
+	attackers := []OverviewAttacker{
+		{SourceIP: "10.0.0.7", Stage: StageSuccess, Level: "high", Attempt: ptr(at), Success: ptr(at), Last: ptr(at.Add(time.Minute)),
+			Detections: 2, Outcomes: OverviewOutcomes{OK: 2, Success: 2}, Rules: []OverviewTerm{{"SQL injection", 2}}},
+		{SourceIP: "10.0.0.8", Stage: StageSuccess, Level: "high", Recon: ptr(at), Attempt: ptr(at), Success: ptr(at), Last: ptr(at),
+			Detections: 3, Outcomes: OverviewOutcomes{OK: 3, Success: 1}, Rules: []OverviewTerm{{"Scanner", 2}, {"SQL injection", 1}},
+			Anomalies: []string{AnomalyPathScan}},
+	}
+	if d.AttackerTotal != 2 || !reflect.DeepEqual(d.Attackers, attackers) {
+		t.Fatalf("attackers = %+v (total %d)", d.Attackers, d.AttackerTotal)
 	}
 	if !slices.Equal(d.Tactics, []OverviewTerm{{"initial_access", 3}, {"reconnaissance", 2}}) ||
 		!slices.Equal(d.Techniques, []OverviewTerm{{"T1190", 3}, {"T1595.002", 2}}) ||

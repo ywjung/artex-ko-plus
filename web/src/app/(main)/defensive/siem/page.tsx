@@ -43,6 +43,7 @@ import { cn } from "@/lib/utils";
 
 import { canMute, MuteButton, MuteRules, untilLabel } from "./_components/anomaly-mute";
 import { IngestCard } from "./_components/ingest";
+import { AttackerCard, OutcomeLine, SuccessBadge } from "./_components/outcome";
 import {
   addMs,
   count,
@@ -720,6 +721,21 @@ export default function SiemOverviewPage() {
             />
           ) : null}
 
+          {detections?.attackers?.length ? (
+            <AttackerCard
+              attackers={detections.attackers}
+              total={detections.attacker_total ?? detections.attackers.length}
+              sizeField={detections.size_field}
+              ruleName={ruleName}
+              anomalyName={(kind) =>
+                (SIEM_ANOMALY_KINDS as readonly string[]).includes(kind)
+                  ? t(`anomaly.kind.${kind as SiemAnomalyKind}`)
+                  : kind
+              }
+              onTrace={(a) => startTrace(`${t("attack.title")} · ${a.source_ip}`, { source_ip: a.source_ip })}
+            />
+          ) : null}
+
           {detections ? (
             <TriageCard
               groups={detections.groups ?? []}
@@ -830,6 +846,8 @@ export default function SiemOverviewPage() {
                                     {t("detection.ruleUnverified", { n: rule.unverified.toLocaleString() })}
                                   </span>
                                 ) : null}
+                                <OutcomeLine outcomes={rule.outcomes} />
+                                <SuccessBadge outcomes={rule.outcomes} />
                                 {verdictSummary(rule.verdicts, verdictLabel, SIEM_VERDICTS) ? (
                                   <span>
                                     {t("detection.ruleVerdicts", {

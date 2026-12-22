@@ -192,6 +192,8 @@ type OverviewRule struct {
 	// Verdicts count the rule's closed triage groups by verdict, over all
 	// time; the app fills them in.
 	Verdicts map[string]int `json:"verdicts,omitempty"`
+	// Outcomes count how its matched requests were answered.
+	Outcomes OverviewOutcomes `json:"outcomes"`
 }
 
 // overviewRuleSources is how many source addresses a rule names.
@@ -233,6 +235,15 @@ type OverviewDetections struct {
 	// queue's first overviewTriageGroups when GroupsTruncated.
 	Groups          []OverviewDetectionGroup `json:"groups"`
 	GroupsTruncated bool                     `json:"groups_truncated,omitempty"`
+	// Attackers are the source addresses by how far they got, the first
+	// overviewAttackers of AttackerTotal (see opensearch_outcome.go).
+	Attackers     []OverviewAttacker `json:"attackers"`
+	AttackerTotal int                `json:"attacker_total"`
+	// SizeField is the response size field 2xx answers were compared by;
+	// empty when the documents have none or the comparison failed.
+	SizeField string `json:"size_field,omitempty"`
+
+	records *outcomeRecords
 }
 
 type Overview struct {
@@ -461,6 +472,11 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 		out.Detections = overviewDetections(ctx, c, auth, findings, out, tl, runs, marking)
 		if out.Detections != nil {
 			out.Detections.Streams = findingLabels
+			var anomalies []OverviewAnomaly
+			if out.Logs != nil {
+				anomalies = out.Logs.Anomalies
+			}
+			out.Detections.Attackers, out.Detections.AttackerTotal = out.Detections.records.attackers(anomalies)
 		}
 	}
 	if req.Ingest {
@@ -1017,7 +1033,8 @@ func overviewAlertDocs(ctx context.Context, c Config, auth Credentials, groups [
 func overviewDetections(ctx context.Context, c Config, auth Credentials, plans []openSearchFindingsPlan, out *Overview, tl overviewTimeline,
 	runs []VerificationRun, marking bool) *OverviewDetections {
 	d := &OverviewDetections{Timeline: tl.buckets(), Rules: []OverviewRule{}, Levels: []OverviewTerm{}, Tactics: []OverviewTerm{},
-		Techniques: []OverviewTerm{}, Sources: []OverviewTerm{}, Recent: []OverviewFinding{}, Groups: []OverviewDetectionGroup{}}
+		Techniques: []OverviewTerm{}, Sources: []OverviewTerm{}, Recent: []OverviewFinding{}, Groups: []OverviewDetectionGroup{},
+		Attackers: []OverviewAttacker{}, records: &outcomeRecords{}}
 	read := map[string][]openSearchFinding{}
 	budget := overviewFindingsBudget
 	type ruleKey struct{ name, level string }
@@ -1025,6 +1042,7 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 		count, artex, unverified int
 		last                     time.Time
 		sources                  overviewTally
+		outcomes                 OverviewOutcomes
 	}
 	rules := map[ruleKey]*ruleStats{}
 	groups := triageGroups{}
@@ -1114,12 +1132,29 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 				stats.unverified++
 			}
 			groups.add(name, level, finding.SourceIP, finding.Path, alert.at, origin)
+			recon := slices.ContainsFunc(tags[ruleID], func(tag string) bool { return strings.EqualFold(tag, "attack.reconnaissance") })
+			d.records.add(alert.doc, out.Fields, name, level, finding.SourceIP, finding.Path, origin, alert.at, recon)
 			d.Recent = append(d.Recent, finding)
 		}
 	}
+	// With the requests classed, the successes are compared with their
+	// paths' usual answers, then counted per rule and group.
+	if paths := d.records.successPaths(); len(paths) > 0 && out.Fields.Path != "" && d.records.statusField != "" {
+		medians, err := overviewPathSizes(ctx, c, auth, plans, out, out.Fields.Path, d.records.statusField, d.records.sizeField, paths)
+		if err != nil {
+			out.Warnings = append(out.Warnings, "탐지된 요청의 응답 크기를 경로의 평소 크기와 비교하지 못했습니다: "+err.Error())
+		} else {
+			d.records.markLarge(medians)
+			d.SizeField = d.records.sizeField
+		}
+	}
+	for _, r := range d.records.list {
+		rules[ruleKey{r.rule, r.level}].outcomes.add(r)
+		groups[[2]string{r.rule, r.sourceIP}].Outcomes.add(r)
+	}
 	for key, stats := range rules {
 		d.Rules = append(d.Rules, OverviewRule{Name: key.name, Level: key.level, Count: stats.count, Last: stats.last,
-			Artex: stats.artex, Unverified: stats.unverified, Sources: stats.sources.top(overviewRuleSources)})
+			Artex: stats.artex, Unverified: stats.unverified, Sources: stats.sources.top(overviewRuleSources), Outcomes: stats.outcomes})
 	}
 	slices.SortFunc(d.Rules, func(a, b OverviewRule) int {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Level, b.Level))

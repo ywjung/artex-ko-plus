@@ -316,6 +316,14 @@ func siemDetectionNotice(sourceID int64, sourceName string, rule securitysource.
 	if rule.Unverified > 0 {
 		detail += fmt.Sprintf(" · 확인 안 된 검증 ID %s건", siemCount(rule.Unverified))
 	}
+	// Attempts the target answered 2xx may have worked: the reader checks
+	// these first.
+	if o := rule.Outcomes; o.Success > 0 {
+		detail += fmt.Sprintf(" · 성공 응답(2xx) %s건", siemCount(o.Success))
+		if o.Large > 0 {
+			detail += fmt.Sprintf(", 그중 평소보다 큰 응답 %s건", siemCount(o.Large))
+		}
+	}
 	return key, notify.Snapshot{
 		Kind:      notify.EventSIEMDetection,
 		VulnClass: "SIEM 탐지",

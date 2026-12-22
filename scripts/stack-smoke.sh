@@ -368,7 +368,8 @@ phase_block() {
   logged=$(os_query count 'practice-juice-shop-*')
   block=$(app_api block "$gateway") || fail "출발지 차단: $block"
   pass "게이트웨이 $gateway 를 막도록 승인했고 감사 프록시가 적용함 (차단 $block)"
-  expect '막힌 출발지 → 감사 프록시' 403 "$(http "http://127.0.0.1:$audit_port/ftp/legal.md")"
+  # /ftp 요청은 프록시 경보(juice_shop.alert)도 한 건 더 남기므로, 이 단계는 요청마다 로그가 한 건인 경로만 쓴다.
+  expect '막힌 출발지 → 감사 프록시' 403 "$(http "http://127.0.0.1:$audit_port/rest/admin/application-version")"
   expect '막힌 출발지 → 시험 대상 포트' 403 "$(http "http://127.0.0.1:$target_port/rest/admin/application-version")"
   # 막힌 요청이 OpenSearch 에 쌓이기까지 몇십 초 걸린다. 그동안의 실패는 다시 묻고, 끝내 안 되면 마지막 까닭을 알린다.
   tries=0
@@ -386,10 +387,10 @@ phase_block() {
   expect '차단 뒤 통과한 요청' 0 "${effect#* }"
   pass "로그로 차단 확인 (막힘 ${effect%% *}건)"
   expect '차단 해제' 200 "$(app_api unblock "$block")"
-  sent=2 # 위에서 막힌 요청 둘. 프록시가 답한 요청은 막혔든 통했든 한 건씩 로그에 남는다.
+  sent=2 # 위에서 막힌 요청 둘. 프록시가 답한 요청은 막혔든 통했든 감사 로그에 한 건씩 남는다.
   tries=0
   while :; do
-    code=$(http "http://127.0.0.1:$audit_port/ftp/legal.md")
+    code=$(http "http://127.0.0.1:$audit_port/rest/admin/application-version")
     [ "$code" = 000 ] || sent=$((sent + 1))
     [ "$code" = 200 ] && break
     tries=$((tries + 1))

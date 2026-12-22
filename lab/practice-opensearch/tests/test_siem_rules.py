@@ -11,6 +11,8 @@ scripts/opensearch-setup.py 는 이 규칙을 Security Analytics(SA)에 올리�
                   않아 실제 탐지기에서 그 패턴이 아무 문서와도 맞지 않는다(OpenSearch 2.19 에서
                   확인). 공백 자리에는 한 글자 와일드카드 ? 를 쓴다.
   3. 예시 이벤트  rule-events/<규칙>.json 의 positive 는 모두 걸리고 negative 는 하나도 걸리지 않는다.
+                  live(실제로 보낼 요청)는 규칙마다 있고, 감사 프록시가 남길 이벤트로 바꾸면 그 규칙에
+                  걸린다. 스택 통합 시험이 이 요청을 실제로 보내 탐지기에서 걸리는지 본다(live_rules.py).
   4. 샘플 데이터  setup 이 넣는 샘플 요청 가운데 규칙마다 한 건 이상 걸린다. 그래야 처음 설치한
                   대시보드의 규칙·ATT&CK 패널이 비지 않는다.
 
@@ -42,6 +44,8 @@ from sigma.conditions import (
 )
 from sigma.rule import SigmaRule
 from sigma.types import SigmaNumber, SigmaString, SpecialChars
+
+import live_rules
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -262,6 +266,20 @@ class RuleEvents(unittest.TestCase):
             for event in events:
                 with self.subTest(rule=name, event=event):
                     self.assertTrue(matches(rule, event), "걸려야 할 이벤트가 걸리지 않았습니다")
+
+    def test_every_rule_has_a_live_request(self):
+        rules = {path.stem for path in rule_files()}
+        self.assertEqual(sorted(rules - set(live_rules.live_requests())), [],
+                         "실제로 보낼 요청(rule-events/<규칙>.json 의 live)이 없는 규칙")
+
+    def test_live_requests_match_their_rule(self):
+        titles = {path.stem: live_rules.rule_title(path) for path in rule_files()}
+        for name, live in live_rules.live_requests().items():
+            with self.subTest(rule=name, live=live):
+                self.assertIn(name, RULES)
+                self.assertEqual(titles[name], RULES[name].title, "live_rules 가 읽은 제목이 규칙과 다릅니다")
+                self.assertTrue(matches(RULES[name], live_rules.audit_event(live)),
+                                "live 요청을 감사 프록시가 남길 이벤트로 바꾸면 규칙에 걸려야 합니다")
 
     def test_negative_events_do_not_match(self):
         for name, rule, events in self.examples("negative"):

@@ -196,14 +196,21 @@ lab/practice-opensearch/tests/run.sh
 | 검사 | 확인하는 것 |
 | --- | --- |
 | 형식 | 파일마다 Sigma 규칙이 하나이고 id·제목이 겹치지 않는다. 제목은 `ARTEX practice - `로 시작하고, 수준과 ATT&CK 전술·기법 태그가 하나씩 있다. 대시보드의 ATT&CK 구역이 읽는 값과 같다 |
-| 필드 | 규칙이 쓰는 필드가 인덱스 매핑에 있다. 문자열 조건은 keyword 필드에, 숫자 조건은 숫자 필드에 건다 |
+| 필드 | 규칙이 쓰는 필드가 인덱스 매핑에 있다. 문자열 조건은 keyword 필드에, 숫자 조건은 숫자 필드에 건다. 문자열 값에 공백이 없다 |
 | 예시 이벤트 | `lab/practice-opensearch/tests/rule-events/<규칙 파일 이름>.json`의 `positive`는 모두 걸리고 `negative`는 하나도 걸리지 않는다 |
+| 실제로 보낼 요청 | 같은 파일의 `live`(규칙마다 실제로 보낼 요청 하나)를 감사 프록시가 남길 이벤트로 바꾸면 그 규칙에 걸린다 |
 | 샘플 데이터 | `scripts/opensearch-setup.py`가 넣는 샘플 요청 가운데 규칙마다 한 건 이상 걸린다 |
 
 - 규칙을 새로 만들면 같은 이름의 예시 이벤트 파일을 함께 만들고, 걸려야 할 요청과 비슷하지만 걸리면 안 되는 요청을 넣습니다. 감사 프록시가 적는 모양(디코딩한 쿼리 문자열, 민감한 값은 `***`)으로 씁니다.
+- 같은 파일의 `live`에는 그 규칙에 걸려야 할 요청 하나를 적습니다(`method`·`path`·`params`·`json`·`user_agent`·`status`, 형식은 `tests/live_rules.py` 머리말). 규칙이 공백 자리에 `?`를 쓰면 `live`는 공백이 든 값을 보내, 탐지기가 그 패턴을 실제로 맞추는지 확인하게 합니다.
 - 샘플 데이터에 걸리는 요청이 없으면 `opensearch-setup.py`의 `sample_events()`에 한 줄을 더합니다. 그래야 처음 설치한 대시보드의 규칙·ATT&CK 패널이 비지 않습니다.
 - 비교는 대소문자를 구분합니다. OpenSearch의 keyword 필드가 그렇게 비교하기 때문입니다.
-- 스택 통합 시험(`scripts/stack-smoke.sh`, CI의 `stack.yml`)은 실제 OpenSearch에서 규칙 파일이 모두 Security Analytics에 올라갔는지, 대시보드가 쓰는 규칙 검색식이 샘플에서 한 건 이상 걸리는지도 확인합니다.
+- 스택 통합 시험(`scripts/stack-smoke.sh`, CI의 `stack.yml`)은 실제 OpenSearch에서 규칙 파일이 모두 Security Analytics에 올라갔는지, 대시보드가 쓰는 규칙 검색식이 샘플에서 한 건 이상 걸리는지도 확인합니다. 또 규칙마다 `live` 요청을 감사 프록시로 실제로 보내, 탐지기가 4분 안에 규칙마다 탐지 결과를 남기는지 봅니다. 위 검사는 pySigma로 판정하므로, Security Analytics가 규칙을 다르게 해석해 실제로는 걸리지 않는 경우(공백이 든 패턴처럼)는 이 시험에서만 드러납니다.
+- 쓰던 설치에서 같은 확인을 손으로 하려면 다음을 실행합니다. 규칙마다 요청을 하나씩 보내므로 실습 로그와 탐지 결과에 8건쯤 더해집니다.
+
+  ```bash
+  python3 -I lab/practice-opensearch/tests/live_rules.py --secrets .local-runtime/practice-opensearch
+  ```
 
 ## SIEM으로 쓰기: 진단 실행 검증과 규칙 평가
 

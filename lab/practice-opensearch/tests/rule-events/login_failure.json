@@ -1,5 +1,14 @@
 {
   "note": "로그인 API 가 401 을 돌려준 요청. 성공한 로그인과 다른 경로의 401 은 아니다.",
+  "live": {
+    "method": "POST",
+    "path": "/rest/user/login",
+    "json": {
+      "email": "rule-check@practice.invalid",
+      "password": "not-the-password"
+    },
+    "status": 401
+  },
   "positive": [
     {
       "event_kind": "audit",

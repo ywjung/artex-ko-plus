@@ -1,5 +1,10 @@
 {
   "note": "알려진 스캐너의 기본 User-Agent. 비교는 대소문자를 구분한다(OpenSearch keyword 필드).",
+  "live": {
+    "path": "/",
+    "user_agent": "Fuzz Faster U Fool v2.1.0",
+    "status": 200
+  },
   "positive": [
     {
       "event_kind": "audit",

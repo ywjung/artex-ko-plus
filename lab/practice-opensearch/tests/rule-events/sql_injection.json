@@ -1,5 +1,11 @@
 {
   "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다.",
+  "live": {
+    "path": "/rest/products/search",
+    "params": {
+      "q": "')) UNION SELECT id,email,password,'4','5','6','7','8','9' FROM Users--"
+    }
+  },
   "positive": [
     {
       "event_kind": "audit",

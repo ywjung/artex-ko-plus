@@ -1,5 +1,11 @@
 {
   "note": "쿼리 문자열의 HTML·자바스크립트 주입 구문(반사형 XSS 시도).",
+  "live": {
+    "path": "/rest/products/search",
+    "params": {
+      "q": "<img src=x>"
+    }
+  },
   "positive": [
     {
       "event_kind": "audit",

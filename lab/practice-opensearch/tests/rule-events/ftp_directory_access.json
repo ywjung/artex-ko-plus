@@ -1,5 +1,9 @@
 {
   "note": "/ftp 디렉터리와 그 아래 파일 요청. 같은 요청의 경보(alert) 문서는 세지 않는다.",
+  "live": {
+    "path": "/ftp/legal.md",
+    "status": 200
+  },
   "positive": [
     {
       "event_kind": "audit",

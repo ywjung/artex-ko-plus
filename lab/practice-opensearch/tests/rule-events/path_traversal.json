@@ -1,5 +1,11 @@
 {
   "note": "쿼리 문자열의 경로 탐색·로컬 파일 포함 구문. 경로 자체의 ../ 는 프록시가 정규화하므로 쿼리에서만 찾는다.",
+  "live": {
+    "path": "/",
+    "params": {
+      "file": "../../../../etc/passwd"
+    }
+  },
   "positive": [
     {
       "event_kind": "audit",

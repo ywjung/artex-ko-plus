@@ -91,8 +91,6 @@ elif what == "count":
     print(call(f"/{sys.argv[4]}/_count")[1].get("count", "?"))
 elif what == "health":
     print(call("/_cluster/health")[1].get("status", "?"))
-elif what == "findings":
-    print(call("/_plugins/_security_analytics/findings/_search?detectorType=artex_web&size=1")[1].get("total_findings", "?"))
 elif what == "write-index":
     found = call("/_alias/practice-juice-shop")[1]
     print(",".join(name for name, info in found.items() if info["aliases"]["practice-juice-shop"].get("is_write_index")) or "없음")
@@ -179,9 +177,8 @@ phase_opensearch() {
     practice-juice-shop-20??.??.??-0?????) pass "요청 로그 별칭에 쓰기 인덱스가 있음" ;;
     *) fail "요청 로그 별칭 practice-juice-shop 에 쓰기 인덱스가 없습니다($(os_query write-index))" ;;
   esac
-  # 프록시를 지난 요청이 로그 수집기를 거쳐 OpenSearch 에 쌓이고, 탐지기가 그 요청을 탐지하는지.
+  # 프록시를 지난 요청이 로그 수집기를 거쳐 OpenSearch 에 쌓이는지.
   before=$(os_query count 'practice-juice-shop-*')
-  findings=$(os_query findings)
   http "http://127.0.0.1:$audit_port/ftp/legal.md" >/dev/null
   tries=0
   until [ "$(os_query count 'practice-juice-shop-*')" -gt "$before" ]; do
@@ -190,14 +187,12 @@ phase_opensearch() {
     sleep 2
   done
   pass '요청이 OpenSearch 에 쌓임'
-  # 탐지기는 1분마다 돈다. /ftp 요청은 규칙 "FTP directory access" 에 걸린다.
-  tries=0
-  until [ "$(os_query findings)" -gt "$findings" ]; do
-    tries=$((tries + 1))
-    [ "$tries" -le 36 ] || fail '보낸 /ftp 요청이 3분 안에 탐지 결과가 되지 않았습니다'
-    sleep 5
-  done
-  pass '요청이 탐지 결과가 됨'
+  # 규칙마다 걸려야 할 요청(rule-events/<규칙>.json 의 live)을 프록시로 보내, 탐지기가 규칙마다 탐지 결과를
+  # 남기는지 본다(탐지기는 1분마다 돈다). pySigma 로 판정하는 규칙 검사는 SA 가 규칙을 다르게 해석해
+  # 실제로는 걸리지 않는 경우(예: 공백이 든 패턴)를 잡지 못한다.
+  quiet '규칙마다 실제 탐지' python3 -I lab/practice-opensearch/tests/live_rules.py \
+    --audit-port "$audit_port" --os-port "$os_port" --secrets "$secrets" --timeout 240
+  pass "규칙마다 요청이 탐지 결과가 됨 ($(os_query rules)개)"
 }
 
 # 데이터를 다시 읽어 들이는 동안 클러스터는 green 이 아니다. green 이 될 때까지 기다린다.

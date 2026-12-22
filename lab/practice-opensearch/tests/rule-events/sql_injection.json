@@ -1,11 +1,22 @@
 {
-  "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다. 대소문자를 구분하므로 sqlmap 이 쓰는 대문자 구문도 넣었다.",
-  "live": {
-    "path": "/rest/products/search",
-    "params": {
-      "q": "')) UNION SELECT id,email,password,'4','5','6','7','8','9' FROM Users--"
+  "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다. 대소문자를 구분하므로 sqlmap 이 쓰는 대문자 구문도 넣었다. 로그인 email 처럼 프록시가 남기는 본문 필드(body_fields)도 본다.",
+  "live": [
+    {
+      "path": "/rest/products/search",
+      "params": {
+        "q": "')) UNION SELECT id,email,password,'4','5','6','7','8','9' FROM Users--"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/rest/user/login",
+      "json": {
+        "email": "rule-check@practice.invalid' AND 1=2--",
+        "password": "not-the-password"
+      },
+      "status": 401
     }
-  },
+  ],
   "positive": [
     {
       "event_kind": "audit",
@@ -110,6 +121,30 @@
       "status": 500,
       "user_agent": "sqlmap/1.8.11#stable (https://sqlmap.org)",
       "query": "q=1 UNION ALL SELECT NULL,NULL,NULL--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/rest/user/login",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "email=' or 1=1--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/rest/user/login",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "email=admin@juice-sh.op'--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/rest/user/login",
+      "status": 401,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "email=x@y.z' AND 1=2--"
     }
   ],
   "negative": [
@@ -176,6 +211,30 @@
       "status": 500,
       "user_agent": "sqlmap/1.8.11#stable (https://sqlmap.org)",
       "query": "q=apple'"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/rest/user/login",
+      "status": 401,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "email=jim@juice-sh.op"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/rest/user/login",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "email=o'connor@example.com"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/api/Feedbacks",
+      "status": 201,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "comment=Great juice, would order by the crate again"
     }
   ]
 }

@@ -231,6 +231,8 @@ def index_mappings():
             "@timestamp": {"type": "date"}, "timestamp": {"type": "date"}, "received_at": {"type": "date"},
             "event": {"properties": {"dataset": {"type": "keyword"}}},
             "id": keyword, "target": keyword, "path": keyword, "query": keyword, "method": keyword, "status": {"type": "integer"},
+            # 감사 프록시가 정해 둔 JSON 요청(로그인 email, 피드백 comment)에서만 남기는 본문 필드(이름=값&...).
+            "body_fields": keyword, "body_too_large": {"type": "boolean"},
             "action": keyword, "event_kind": keyword, "artex_verification_id": keyword, "source_ip": {"type": "ip"},
             # 감사 프록시가 믿는 앞단을 거친 요청의 앞단 주소, 그리고 요청에 있던 X-Forwarded-For 원문.
             "peer_ip": {"type": "ip"}, "forwarded_for": keyword,
@@ -269,7 +271,8 @@ def templates(node):
         "template": {**body, "settings": {**body["settings"],
                                           "plugins.index_state_management.rollover_alias": LIVE_ALIAS}}})
     moved = live_alias(node)
-    node.call("PUT", "/practice-juice-shop-*/_mapping", {"properties": {"user_agent": KEYWORD, "query": KEYWORD}})
+    node.call("PUT", "/practice-juice-shop-*/_mapping",
+              {"properties": {"user_agent": KEYWORD, "query": KEYWORD, "body_fields": KEYWORD}})
     # 지금 쓰는 인덱스에도 새 필드의 형식을 둔다. 이미 다른 형식으로 쌓인 인덱스가 있으면 그 인덱스는
     # 그대로 두고, 다음 롤오버로 생기는 인덱스부터 맞는 형식이 된다.
     status, _ = node.call("PUT", "/practice-juice-shop-*/_mapping",
@@ -718,6 +721,8 @@ def siem_objects(pattern, sample_pattern, rules, attack):
                 "indexRefName": "kibanaSavedObjectMeta.searchSourceJSON.index"})}}}
 
     request_columns = ["method", "path", "status", "action", "source_ip", "user_agent", "artex_verification_id"]
+    # 의심 요청은 규칙이 본 값(쿼리 문자열, 로그인 email 같은 본문 필드)도 보여 준다. 조건에 맞은 부분이 강조된다.
+    suspicious_columns = ["method", "path", "query", "body_fields", "status", "source_ip", "user_agent"]
     rows = [  # each row: (height, [(object, width, show panel title)])
         (8, [(text("header", SIEM_HEADER), 48, False)]),
         (6, [(tile("requests", "전체 요청", count(), (audit, "kuery")), 8, False),
@@ -804,7 +809,7 @@ def siem_objects(pattern, sample_pattern, rules, attack):
                    query="event_kind:audit and artex_verification_id:*"), 28, True)]),
 
         (5, [(section("events", "최근 이벤트", "행을 펼치면 원본 로그 전체를 볼 수 있습니다."), 48, False)]),
-        (16, [(search("suspicious", "최근 의심 요청 (탐지 규칙 조건 일치)", suspicious, "lucene", request_columns), 48, True)]),
+        (16, [(search("suspicious", "최근 의심 요청 (탐지 규칙 조건 일치)", suspicious, "lucene", suspicious_columns), 48, True)]),
         (14, [(search("proxy-alerts", "최근 프록시 경보", "event_kind:alert", "kuery", ["rule_id", "severity", "path", "status", "source_ip", "message"]), 24, True),
               (search("errors", "최근 오류 응답 (4xx·5xx)", "event_kind:audit and status >= 400", "kuery", ["method", "path", "status", "source_ip", "user_agent"]), 24, True)]),
     ]

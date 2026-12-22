@@ -8,11 +8,12 @@
   scripts/stack-smoke.sh  이 파일을 실행해 요청을 감사 프록시로 실제로 보내고, 탐지기가 규칙마다
                           탐지 결과를 남기는지 확인한다.
 
-live 의 모양:
+live 의 모양(요청 하나, 또는 그 목록):
   method      GET(기본) 또는 POST
   path        요청 경로
   params      쿼리 매개변수 {이름: 값}. 값은 디코딩된 그대로 적는다(프록시가 그렇게 기록한다).
-  json        POST 본문(JSON)
+  json        POST 본문(JSON). 프록시는 BODY_FIELDS 에 있는 요청의 이름 붙은 필드만
+              body_fields 로 남긴다(이름=값 을 & 로 잇는다).
   user_agent  User-Agent(기본 USER_AGENT)
   status      시험 대상이 돌려줄 상태 코드. 적으면 실제 응답과 비교하고, 이벤트에도 쓴다(기본 200).
 규칙이 공백 자리에 ? 를 쓰면 live 는 공백이 든 값을 보낸다(UNION SELECT, ffuf 의 User-Agent). 그래야
@@ -26,6 +27,7 @@ SA 가 그 패턴을 실제로 맞추는지 확인된다.
 import argparse
 import importlib.util
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -39,6 +41,17 @@ RULES_DIR = HERE.parent / "siem-rules"
 EVENTS_DIR = HERE / "rule-events"
 LOG_TYPE = "artex_web"
 USER_AGENT = "artex-rule-check/1.0 (practice)"
+PROXY = ROOT / "scripts" / "practice-audit-proxy.mjs"
+
+
+def body_fields():
+    """{"메서드 경로": [필드 이름, ...]}. 감사 프록시가 본문에서 남기는 필드로, 프록시 소스의 BODY_FIELDS 를 읽는다."""
+    source = PROXY.read_text(encoding="utf-8")
+    block = re.search(r"export const BODY_FIELDS = new Map\(\[(.*?)\]\);", source, re.S)
+    entries = re.findall(r"\[\s*'([A-Z]+ /[^']*)'\s*,\s*\[([^\]]*)\]\s*\]", block.group(1) if block else "")
+    if not entries:
+        raise RuntimeError(f"{PROXY} 에서 BODY_FIELDS 를 읽지 못했습니다")
+    return {route: re.findall(r"'([^']+)'", names) for route, names in entries}
 
 
 def rule_files():
@@ -52,14 +65,14 @@ def rule_title(path):
 
 
 def live_requests():
-    """{규칙 파일 이름(확장자 제외): live}. live 가 없는 규칙은 빠진다(검사가 실패로 알린다)."""
+    """{규칙 파일 이름(확장자 제외): [live, ...]}. live 가 없는 규칙은 빠진다(검사가 실패로 알린다)."""
     found = {}
     for path in rule_files():
         events = EVENTS_DIR / f"{path.stem}.json"
         if events.exists():
             live = json.loads(events.read_text(encoding="utf-8")).get("live")
             if live:
-                found[path.stem] = live
+                found[path.stem] = live if isinstance(live, list) else [live]
     return found
 
 
@@ -69,6 +82,11 @@ def audit_event(live):
              "status": live.get("status", 200), "user_agent": live.get("user_agent", USER_AGENT)}
     if live.get("params"):
         event["query"] = "&".join(f"{name}={value}" for name, value in live["params"].items())
+    names = body_fields().get(f"{event['method']} {live['path'].rstrip('/')}", [])
+    fields = [f"{name}={live['json'][name]}" for name in names
+              if isinstance(live.get("json", {}).get(name), (str, int, float))]
+    if fields:
+        event["body_fields"] = "&".join(fields)
     return event
 
 
@@ -124,10 +142,12 @@ def main():
         sys.exit(f"live 요청이 없는 규칙: {', '.join(missing)}")
     # 탐지 결과의 시각은 탐지기가 돈 시각이다. 보내기 조금 전부터 본다.
     start_ms = int(time.time() * 1000) - 5_000
-    for name, live in requests.items():
-        status = send(args.audit_port, live)
-        if "status" in live and status != live["status"]:
-            sys.exit(f"{name}: 시험 대상이 {live['status']} 대신 {status} 를 돌려줬습니다. 규칙에 걸리지 않을 수 있습니다")
+    for name, lives in requests.items():
+        for live in lives:
+            status = send(args.audit_port, live)
+            if "status" in live and status != live["status"]:
+                sys.exit(f"{name}: {live['path']} 에 시험 대상이 {live['status']} 대신 {status} 를 돌려줬습니다. "
+                         "규칙에 걸리지 않을 수 있습니다")
     # 탐지기는 1분마다 돈다.
     deadline = time.monotonic() + args.timeout
     while True:

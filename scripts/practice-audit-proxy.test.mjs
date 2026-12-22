@@ -74,6 +74,36 @@ test('query string is recorded (attack payload kept) with sensitive parameter va
   assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('do-not-log-token'), false);
 });
 
+test('named fields of a login or feedback JSON body are recorded; the password and other bodies are not', async (t) => {
+  const bodies = [];
+  const f = await fixture(t, (req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => { bodies.push(Buffer.concat(chunks).toString()); res.end('ok'); });
+  });
+  const json = { 'content-type': 'application/json' };
+  const login = JSON.stringify({ email: "' or 1=1--", password: 'do-not-log-password' });
+  await request(f.port, '/rest/user/login', { method: 'POST', headers: json, chunks: [login.slice(0, 10), login.slice(10)] });
+  // The Juice Shop UI posts feedback with a trailing slash.
+  const feedback = JSON.stringify({ comment: '<iframe src="javascript:alert(`xss`)">', rating: 1, captcha: '12' });
+  await request(f.port, '/api/Feedbacks/', { method: 'POST', headers: { 'content-type': 'application/json; charset=utf-8' }, chunks: [feedback] });
+  await request(f.port, '/rest/user/login', { method: 'POST', headers: { 'content-type': 'text/plain' }, chunks: [login] });
+  await request(f.port, '/rest/user/login', { method: 'POST', headers: json, chunks: ['{"email": "broken'] });
+  await request(f.port, '/api/Users', { method: 'POST', headers: json, chunks: [JSON.stringify({ email: 'x@y.z', password: 'do-not-log-password' })] });
+  const large = JSON.stringify({ email: 'a@b.c', padding: 'x'.repeat(20 * 1024) });
+  await request(f.port, '/rest/user/login', { method: 'POST', headers: json, chunks: [large] });
+  const audit = rows(f.dir, 'audit.jsonl');
+  assert.equal(audit.length, 6);
+  assert.equal(audit[0].body_fields, "email=' or 1=1--");
+  assert.equal(audit[1].body_fields, 'comment=<iframe src="javascript:alert(`xss`)">');
+  assert.deepEqual(audit.slice(2).map((row) => row.body_fields), [undefined, undefined, undefined, undefined]);
+  assert.equal(audit[5].body_too_large, true);
+  assert.equal(audit[0].body_too_large, undefined);
+  assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('do-not-log-password'), false);
+  // The body is passed on unchanged whether or not its fields are recorded.
+  assert.deepEqual(bodies, [login, feedback, login, '{"email": "broken', JSON.stringify({ email: 'x@y.z', password: 'do-not-log-password' }), large]);
+});
+
 test('health is not audit evidence; invalid and duplicate UUID headers cannot acquire correlation', async (t) => {
   const seen = [];
   const f = await fixture(t, (req, res) => { seen.push(req.headers['x-artex-verification-id']); res.end(); });

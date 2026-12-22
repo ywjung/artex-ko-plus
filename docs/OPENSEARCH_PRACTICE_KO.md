@@ -84,7 +84,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 실습 대상 Juice Shop과 그 앞의 감사 프록시는 스택과 함께 기본으로 뜹니다. 따로 켤 것이 없습니다. ARTEX가 `http://juice-shop:3000`으로 보내는 요청은 항상 감사 프록시 → Juice Shop 경로로 갑니다. 호스트에서 직접 요청을 보내 보려면 `http://127.0.0.1:8791`(감사 프록시)을 사용합니다. 이후 ARTEX의 진단·방어 검증 요청이 `evidence-local/juice-shop-defense/logs`에 기록되고, 수집기가 몇 초 안에 `practice-juice-shop-YYYY.MM.dd`로 보냅니다. 인제스트 파이프라인이 `@timestamp`, `target`(`juice-shop:3000`), `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
 
-프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(출발지 주소, 아래 참고), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 쿼리 문자열은 `query`에 기록하되, 이름에 token·password·secret·key·session·jwt·code 등이 들어간 파라미터의 값은 `***`로 가립니다(`token=***&q=hello`). 공격 구문이 담기는 `q=` 같은 값은 그대로 남습니다. 요청 본문은 기록하지 않습니다.
+프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(출발지 주소, 아래 참고), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 쿼리 문자열은 `query`에 기록하되, 이름에 token·password·secret·key·session·jwt·code 등이 들어간 파라미터의 값은 `***`로 가립니다(`token=***&q=hello`). 공격 구문이 담기는 `q=` 같은 값은 그대로 남습니다. 요청 본문은 기록하지 않습니다. 다만 공격이 본문에 담기는 두 요청은 정해 둔 필드 하나만 `body_fields`에 `이름=값` 꼴로 남깁니다. 로그인(`POST /rest/user/login`)은 `email`(SQL 인젝션 로그인 우회), 피드백(`POST /api/Feedbacks`)은 `comment`(저장형 XSS)입니다. 비밀번호와 그 밖의 필드는 남지 않습니다. JSON이 아니거나 16KiB가 넘는 본문은 필드를 읽지 않고, 넘는 경우 `body_too_large: true`만 적습니다. 남길 요청과 필드는 `scripts/practice-audit-proxy.mjs`의 `BODY_FIELDS`에 있습니다.
 
 ### 출발지 주소와 X-Forwarded-For
 
@@ -121,7 +121,7 @@ python3 -I scripts/practice-sectest.py --forwarded-for 198.51.100.7  # X-Forward
 
 - 점검 항목은 SQL 인젝션 로그인 우회, SQL 오류 노출, `/ftp` 노출, 관리 설정 노출, `/metrics` 노출, 보안 헤더, 검색어 반사(XSS), 로그인 실패 만들기(5회)입니다. 읽기 위주이고 계정을 만들거나 바꾸지 않습니다. 일부러 취약하게 만든 실습 대상에만 쓰세요.
 - 모든 요청의 User-Agent는 `artex-sectest/1.0 (practice; run=<실행 ID>)`입니다. 실행할 때 출력되는 `user_agent:"…"` 검색식을 Discover에 넣으면 그 실행의 요청만 보이고, `user_agent:artex-sectest*`로는 모든 점검 요청이 보입니다.
-- 로그인 우회처럼 요청 본문에 담긴 공격은 프록시가 본문을 기록하지 않으므로 탐지 규칙에 걸리지 않습니다. 쿼리 문자열과 경로에 담긴 공격만 걸립니다.
+- SQL 인젝션 로그인 우회는 프록시가 남기는 로그인 `email`(`body_fields`)로 규칙 *SQL injection attempt*에 걸립니다. SQL 오류 노출 점검의 따옴표 하나(`'`)는 걸리지 않습니다.
 - 대상에 닿지 못하면 종료 코드 2로 끝납니다. 그 밖에는 취약점이 있어도 0입니다(점검은 보고서이며 통과·실패 기준이 아닙니다).
 
 ### 여러 출발지 트래픽 만들기
@@ -161,8 +161,8 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 
 | 규칙 (파일) | 수준 | 조건 |
 | --- | --- | --- |
-| SQL injection attempt (`sql_injection.yml`) | high | 쿼리 문자열에 `' or `·`union select`·`AND 1=`·`ORDER BY`·`sleep(` 같은 SQL 인젝션 구문 |
-| Cross-site scripting attempt (`xss_attempt.yml`) | high | 쿼리 문자열에 `<script`·`onerror=`·`javascript:` 같은 스크립트 삽입 구문 |
+| SQL injection attempt (`sql_injection.yml`) | high | 쿼리 문자열이나 본문 필드(로그인 `email`)에 `' or `·`union select`·`AND 1=`·`ORDER BY`·`sleep(` 같은 SQL 인젝션 구문 |
+| Cross-site scripting attempt (`xss_attempt.yml`) | high | 쿼리 문자열이나 본문 필드(피드백 `comment`)에 `<script`·`onerror=`·`javascript:` 같은 스크립트 삽입 구문 |
 | Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.pyc`·`.sql`로 끝나거나 `%00` 포함 |
 | Path traversal attempt (`path_traversal.yml`) | medium | 쿼리 문자열에 `../`·`etc/passwd`·`php://` 같은 경로 탐색 구문 |
 | Administrative API access (`admin_api_access.yml`) | medium | `/rest/admin/`·`/api/Users` 경로 |
@@ -170,7 +170,7 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 | FTP directory access (`ftp_directory_access.yml`) | low | `/ftp` 경로 |
 | Login failure (`login_failure.yml`) | low | `/rest/user/login` 응답 401 |
 
-쿼리 문자열 규칙 셋은 대소문자를 구분하는 부분 문자열 일치입니다. 그래서 SQL 인젝션 규칙은 키워드를 소문자와 대문자로 모두 적습니다(sqlmap은 대문자로 씁니다). `ORDER BY`와 `(SELECT`는 소문자로 쓰면 평범한 검색어와 구별되지 않아 대문자만 봅니다. `Union Select`처럼 섞어 쓴 구문은 걸리지 않습니다. 경로의 `../`는 프록시가 URL을 정규화하면서 사라지므로 경로 탐색은 쿼리 문자열에서만 찾습니다. 로그인 API처럼 요청 본문에 담긴 공격은 본문을 기록하지 않아 이 규칙들에 걸리지 않습니다.
+쿼리 문자열 규칙 셋은 대소문자를 구분하는 부분 문자열 일치입니다. 그래서 SQL 인젝션 규칙은 키워드를 소문자와 대문자로 모두 적습니다(sqlmap은 대문자로 씁니다). `ORDER BY`와 `(SELECT`는 소문자로 쓰면 평범한 검색어와 구별되지 않아 대문자만 봅니다. `Union Select`처럼 섞어 쓴 구문은 걸리지 않습니다. 경로의 `../`는 프록시가 URL을 정규화하면서 사라지므로 경로 탐색은 쿼리 문자열에서만 찾습니다. 요청 본문은 프록시가 남기는 필드(로그인 `email`, 피드백 `comment`)만 보고, 그 밖의 본문에 담긴 공격은 걸리지 않습니다.
 
 규칙 값에는 공백을 쓰지 않고, 그 자리에 아무 한 글자와 맞는 `?`를 씁니다(`union?select`, `Fuzz?Faster?U?Fool`). Security Analytics는 값의 공백을 `_ws_`로 바꿔 저장하는데, `query`·`user_agent` 같은 keyword 필드에서는 이것을 공백으로 되돌리지 않습니다. 그래서 공백이 든 패턴은 탐지기에서 아무 요청에도 걸리지 않습니다(2.19.9에서 확인). 예전 규칙에서는 `UNION SELECT`·`' or '`가 든 요청과 ffuf의 기본 User-Agent가 탐지되지 않았습니다. `?`는 공백 아닌 글자와도 맞으므로, `'?or?`는 `'World`처럼 따옴표 뒤 한 글자 다음에 `or`가 오는 값에도 걸립니다. 규칙 검사(`lab/practice-opensearch/tests/run.sh`)는 공백이 든 규칙 값을 실패로 처리합니다.
 

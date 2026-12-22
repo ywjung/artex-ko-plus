@@ -1,6 +1,6 @@
 title: ARTEX practice - SQL injection attempt
 id: 4207a513-2cc9-48bc-a260-e0458cef3bfb
-description: A request carried SQL-injection syntax in its query string. The audit proxy records the query with sensitive parameter values redacted, so payloads in q=/search=/id= stay visible. Matching is substring-based like the other practice rules; a body-only injection (e.g. the login API) is not seen here. A ? in a pattern stands for any one character where a space would be, because Security Analytics never matches a space on a keyword field.
+description: A request carried SQL-injection syntax in its query string or in a recorded body field (the login email). The audit proxy records the query with sensitive parameter values redacted, so payloads in q=/search=/id= stay visible, and of request bodies only the named fields of a few JSON requests (body_fields). Matching is substring-based like the other practice rules. A ? in a pattern stands for any one character where a space would be, because Security Analytics never matches a space on a keyword field.
 status: experimental
 author: ARTEX practice lab
 date: 2026/12/21
@@ -14,7 +14,7 @@ detection:
     # Matching is case-sensitive, so each keyword is listed lowercase and uppercase
     # (tools such as sqlmap write SQL uppercase). ORDER BY and (SELECT are listed
     # uppercase only: lowercase they read like ordinary search text.
-    query|contains:
+    query|contains: &sql_injection
       - "'?or?"
       - "'?OR?"
       - "'?and?"
@@ -39,7 +39,9 @@ detection:
       - "INFORMATION_SCHEMA"
       - "'?--"
       - "'--"
-  condition: selection_kind and selection_query
+  selection_body:
+    body_fields|contains: *sql_injection
+  condition: selection_kind and (selection_query or selection_body)
 level: high
 tags:
   - attack.initial_access

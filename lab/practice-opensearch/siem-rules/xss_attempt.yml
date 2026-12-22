@@ -1,6 +1,6 @@
 title: ARTEX practice - Cross-site scripting attempt
 id: f441e8c8-83b0-4062-969b-d21b38c94bf2
-description: A request carried HTML or JavaScript injection syntax in its query string, a reflected-XSS probe. The audit proxy records the query (sensitive values redacted), so the payload is visible here. Matching is substring-based; no pattern contains a space, which Security Analytics never matches on a keyword field.
+description: A request carried HTML or JavaScript injection syntax in its query string (a reflected-XSS probe) or in a recorded body field (a feedback comment, a stored-XSS attempt). The audit proxy records the query (sensitive values redacted) and the named fields of a few JSON request bodies (body_fields), so the payload is visible here. Matching is substring-based; no pattern contains a space, which Security Analytics never matches on a keyword field.
 status: experimental
 author: ARTEX practice lab
 date: 2026/12/21
@@ -10,7 +10,7 @@ detection:
   selection_kind:
     event_kind: audit
   selection_query:
-    query|contains:
+    query|contains: &xss
       - "<script"
       - "</script"
       - "javascript:"
@@ -22,7 +22,9 @@ detection:
       - "<img"
       - "alert("
       - "document.cookie"
-  condition: selection_kind and selection_query
+  selection_body:
+    body_fields|contains: *xss
+  condition: selection_kind and (selection_query or selection_body)
 level: high
 tags:
   - attack.initial_access

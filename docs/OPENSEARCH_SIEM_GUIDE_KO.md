@@ -194,6 +194,13 @@ curl -s -o /dev/null -w '%{http_code}\n' -G --data-urlencode 'q=<script>alert(1)
 curl -s -o /dev/null -w '%{http_code}\n' -G --data-urlencode 'file=../../../../etc/passwd' http://127.0.0.1:8791/
 ```
 
+본문에 담긴 공격(규칙 *SQL injection attempt*·*Cross-site scripting attempt*, high). 프록시는 로그인의 `email`과 피드백의 `comment`만 `body_fields`에 남기고, 비밀번호는 남기지 않습니다. 첫 요청은 `AND 1=2`로 아무 계정과도 맞지 않아 401이 나오고, 둘째 요청은 CAPTCHA가 틀려 401이 나오며 피드백은 저장되지 않습니다.
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' --data "{\"email\":\"nobody@practice.invalid' AND 1=2--\",\"password\":\"wrong\"}" http://127.0.0.1:8791/rest/user/login
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' --data '{"comment":"<iframe src=\"javascript:alert(`xss`)\">","rating":1,"captchaId":-1,"captcha":"no"}' http://127.0.0.1:8791/api/Feedbacks/
+```
+
 ## 4단계. SIEM 대시보드로 모니터링
 
 모니터링 화면은 두 가지입니다. 패널이 모두 들어 있는 **OpenSearch Dashboards**와, 로그인 없이 ARTEX에서 바로 보는 **앱 안의 SIEM 개요**([아래](#앱-안의-siem-개요))입니다. 이 단계는 Dashboards부터 설명합니다.
@@ -317,7 +324,7 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 | --- | --- | --- |
 | ① | 진단 요청과 그 밖의 요청 | 보라색은 ARTEX 실행 UUID가 붙은 요청입니다. 나머지는 그 밖의 요청입니다 |
 | ② | 진단 실행별 요청 | 실행 UUID별 요청 수, 경로 수, 첫 요청·마지막 요청 시각입니다. 7단계 방어 검증의 실행과 대조합니다 |
-| ③ | 최근 의심 요청 | 규칙 조건에 맞는 요청의 원본 로그입니다. 노란 표시는 조건에 맞은 부분이고, 행 왼쪽의 `>`를 누르면 로그 전체가 펼쳐집니다 |
+| ③ | 최근 의심 요청 | 규칙 조건에 맞는 요청의 원본 로그입니다. 쿼리 문자열(`query`)과 프록시가 남긴 본문 필드(`body_fields`) 열이 있고, 노란 표시는 조건에 맞은 부분입니다. 행 왼쪽의 `>`를 누르면 로그 전체가 펼쳐집니다 |
 
 그 아래에는 **최근 프록시 경보**와 **최근 오류 응답 (4xx·5xx)** 목록이 있습니다.
 

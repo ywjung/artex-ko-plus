@@ -20,6 +20,7 @@ PYSIGMA_VERSION="${PYSIGMA_VERSION:-2.0.0}"
 docker run --rm \
   -v "$REPO/lab/practice-opensearch:/repo/lab/practice-opensearch:ro" \
   -v "$REPO/scripts/opensearch-setup.py:/repo/scripts/opensearch-setup.py:ro" \
+  -v "$REPO/scripts/practice-audit-proxy.mjs:/repo/scripts/practice-audit-proxy.mjs:ro" \
   -e PYTHONDONTWRITEBYTECODE=1 \
   -e PYSIGMA_VERSION="$PYSIGMA_VERSION" \
   "$PYTHON_IMAGE" sh -c '

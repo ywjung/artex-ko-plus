@@ -267,6 +267,11 @@ class RuleEvents(unittest.TestCase):
                 with self.subTest(rule=name, event=event):
                     self.assertTrue(matches(rule, event), "걸려야 할 이벤트가 걸리지 않았습니다")
 
+    def test_body_fields_are_read_from_the_proxy(self):
+        fields = live_rules.body_fields()
+        self.assertEqual(fields.get("POST /rest/user/login"), ["email"])
+        self.assertNotIn("password", [name for names in fields.values() for name in names])
+
     def test_every_rule_has_a_live_request(self):
         rules = {path.stem for path in rule_files()}
         self.assertEqual(sorted(rules - set(live_rules.live_requests())), [],
@@ -274,12 +279,13 @@ class RuleEvents(unittest.TestCase):
 
     def test_live_requests_match_their_rule(self):
         titles = {path.stem: live_rules.rule_title(path) for path in rule_files()}
-        for name, live in live_rules.live_requests().items():
-            with self.subTest(rule=name, live=live):
-                self.assertIn(name, RULES)
-                self.assertEqual(titles[name], RULES[name].title, "live_rules 가 읽은 제목이 규칙과 다릅니다")
-                self.assertTrue(matches(RULES[name], live_rules.audit_event(live)),
-                                "live 요청을 감사 프록시가 남길 이벤트로 바꾸면 규칙에 걸려야 합니다")
+        for name, lives in live_rules.live_requests().items():
+            for live in lives:
+                with self.subTest(rule=name, live=live):
+                    self.assertIn(name, RULES)
+                    self.assertEqual(titles[name], RULES[name].title, "live_rules 가 읽은 제목이 규칙과 다릅니다")
+                    self.assertTrue(matches(RULES[name], live_rules.audit_event(live)),
+                                    "live 요청을 감사 프록시가 남길 이벤트로 바꾸면 규칙에 걸려야 합니다")
 
     def test_negative_events_do_not_match(self):
         for name, rule, events in self.examples("negative"):

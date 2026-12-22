@@ -154,6 +154,34 @@ function sanitizeQuery(search) {
   return parts.join('&');
 }
 
+// Request bodies are not recorded, except the named fields of these JSON requests,
+// where well-known attacks on the practice target travel: SQL injection in the
+// login email and script in a feedback comment. Only the named fields are kept,
+// as name=value joined by & like the query string, so the password and the rest
+// of the body never reach the journal. A body over BODY_LIMIT is not read.
+export const BODY_FIELDS = new Map([
+  ['POST /rest/user/login', ['email']],
+  ['POST /api/Feedbacks', ['comment']],
+]);
+const BODY_LIMIT = 16 * 1024;
+
+function bodyFieldNames(method, path) {
+  return BODY_FIELDS.get(`${method} ${path.replace(/\/+$/, '')}`) ?? null;
+}
+
+function bodyFields(names, contentType, raw) {
+  if (!/^application\/json\b/i.test(contentType ?? '')) return null;
+  let body;
+  try { body = JSON.parse(raw.toString('utf8')); } catch { return null; }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const parts = [];
+  for (const name of names) {
+    const value = body[name];
+    if (typeof value === 'string' || typeof value === 'number') parts.push(`${name}=${printable(String(value), 512)[0]}`);
+  }
+  return parts.length ? parts.join('&') : null;
+}
+
 function requestPath(target) {
   if (!target?.startsWith('/')) return { path: '', invalid_path: true, matches: false };
   try {
@@ -279,6 +307,15 @@ export function createPracticeProxy({
     const match = path.matches;
     delete path.matches;
     const fields = { ...correlation(req), ...requester(req, trusted), method: req.method, ...path };
+    const bodyNames = path.invalid_path ? null : bodyFieldNames(req.method, path.path);
+    const bodyChunks = [];
+    let bodySize = 0;
+    if (bodyNames) {
+      req.on('data', (chunk) => {
+        bodySize += chunk.length;
+        if (bodySize <= BODY_LIMIT) bodyChunks.push(chunk);
+      });
+    }
     let recorded = false;
     let upstreamComplete = false;
     let upstreamStatus = null;
@@ -290,11 +327,16 @@ export function createPracticeProxy({
       if (recorded) return;
       recorded = true;
       const forwarded = upstreamComplete && res.writableFinished && transportError === null;
+      const body = bodyNames && bodySize > 0 && bodySize <= BODY_LIMIT
+        ? bodyFields(bodyNames, req.headers['content-type'], Buffer.concat(bodyChunks)) : null;
       const audit = {
         id: randomUUID(), timestamp: new Date().toISOString(), received_at: receivedAt,
         instance_id: instanceId, event_kind: 'audit', control_scope: CONTROL_SCOPE,
         observed_from: forwarded ? 'proxy_response' : 'proxy_error',
-        ...fields, status: upstreamStatus, action: forwarded ? 'allowed' : 'unknown',
+        ...fields,
+        ...(body ? { body_fields: body.slice(0, 2048) } : {}),
+        ...(bodyNames && bodySize > BODY_LIMIT ? { body_too_large: true } : {}),
+        status: upstreamStatus, action: forwarded ? 'allowed' : 'unknown',
         ...(transportError ? { transport_error: transportError } : {}),
         ...(shortBody ?? {}),
       };

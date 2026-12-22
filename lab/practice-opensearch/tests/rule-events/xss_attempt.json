@@ -1,11 +1,24 @@
 {
-  "note": "쿼리 문자열의 HTML·자바스크립트 주입 구문(반사형 XSS 시도).",
-  "live": {
-    "path": "/rest/products/search",
-    "params": {
-      "q": "<img src=x>"
+  "note": "쿼리 문자열의 HTML·자바스크립트 주입 구문(반사형 XSS 시도). 피드백 comment 처럼 프록시가 남기는 본문 필드(body_fields)도 본다(저장형 XSS).",
+  "live": [
+    {
+      "path": "/rest/products/search",
+      "params": {
+        "q": "<img src=x>"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/Feedbacks",
+      "json": {
+        "comment": "rule check <iframe src=\"javascript:alert(`xss`)\"> (practice)",
+        "rating": 1,
+        "captchaId": -1,
+        "captcha": "no"
+      },
+      "status": 401
     }
-  },
+  ],
   "positive": [
     {
       "event_kind": "audit",
@@ -30,6 +43,22 @@
       "status": 200,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "query": "q=<img src=x onerror=alert(1)>"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/api/Feedbacks",
+      "status": 201,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "comment=<iframe src=\"javascript:alert(`xss`)\">"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/api/Feedbacks",
+      "status": 201,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "comment=nice <script>alert(1)</script>"
     }
   ],
   "negative": [
@@ -56,6 +85,22 @@
       "status": 200,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "query": "q=1<2"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/api/Feedbacks",
+      "status": 201,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "comment=Loved the image of the apple juice, 5 stars"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/rest/user/login",
+      "status": 401,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "email=script-kiddie@example.com"
     }
   ]
 }

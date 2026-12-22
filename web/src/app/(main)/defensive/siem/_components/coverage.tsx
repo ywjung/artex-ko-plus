@@ -1,0 +1,182 @@
+"use client";
+
+import { ActivityIcon, CircleDashedIcon, LayoutGridIcon, type LucideIcon, ShieldCheckIcon } from "lucide-react";
+import { useTranslations } from "next-intl";
+
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  SIEM_COVERAGE_STATUSES,
+  type SiemCoverage,
+  type SiemCoverageRule,
+  type SiemCoverageStatus,
+  type SiemCoverageTechnique,
+} from "@/lib/siem-api";
+import { coverageColumns, coverageCounts, techniqueURL } from "@/lib/siem-coverage";
+import { cn } from "@/lib/utils";
+
+// MITRE ATT&CK coverage of the detectors' rules, and how far each technique
+// is proven (securitysource/opensearch_coverage.go).
+
+const STATUS_TONE: Record<SiemCoverageStatus, string> = {
+  validated: "border-emerald-600/60 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200",
+  detected: "border-sky-600/60 bg-sky-500/10 text-sky-800 dark:text-sky-200",
+  rule: "border-dashed text-muted-foreground",
+};
+
+// The status is told by the icon and its label as well as the color.
+const STATUS_ICON: Record<SiemCoverageStatus, LucideIcon> = {
+  validated: ShieldCheckIcon,
+  detected: ActivityIcon,
+  rule: CircleDashedIcon,
+};
+
+function hits(rules: SiemCoverageRule[]) {
+  return rules.reduce((sum, r) => sum + (r.count ?? 0), 0);
+}
+
+function TechniqueChip({
+  technique,
+  ruleName,
+  levelLabel,
+}: {
+  technique: SiemCoverageTechnique;
+  ruleName: (name: string) => string;
+  levelLabel: (level: string) => string;
+}) {
+  const t = useTranslations("siem.coverage");
+  const Icon = STATUS_ICON[technique.status] ?? CircleDashedIcon;
+  const n = hits(technique.rules);
+  const title = [
+    `${technique.id} · ${t(`status.${technique.status}`)}: ${t(`legend.${technique.status}`)}`,
+    ...technique.rules.map((r) => {
+      const level = r.level ? ` (${levelLabel(r.level)})` : "";
+      let result = t("noHits");
+      if (r.artex) {
+        result = t("hitsArtex", { n: (r.count ?? 0).toLocaleString(), artex: r.artex.toLocaleString() });
+      } else if (r.count) {
+        result = t("hits", { n: r.count.toLocaleString() });
+      }
+      return `· ${ruleName(r.name)}${level}: ${result}`;
+    }),
+  ].join("\n");
+  const className = cn(
+    "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px] tabular-nums",
+    STATUS_TONE[technique.status],
+  );
+  const body = (
+    <>
+      <Icon className="size-3 shrink-0" aria-hidden />
+      {technique.id}
+      {n > 0 ? <span className="font-sans opacity-80">{n.toLocaleString()}</span> : null}
+      <span className="sr-only">{t(`status.${technique.status}`)}</span>
+    </>
+  );
+  const url = techniqueURL(technique.id);
+  return url ? (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      title={title}
+      data-status={technique.status}
+      className={cn(className, "hover:underline")}
+    >
+      {body}
+    </a>
+  ) : (
+    <span title={title} data-status={technique.status} className={className}>
+      {body}
+    </span>
+  );
+}
+
+export function CoverageCard({
+  coverage,
+  ruleName,
+  tacticLabel,
+  levelLabel,
+}: {
+  coverage: SiemCoverage;
+  ruleName: (name: string) => string;
+  tacticLabel: (tactic: string) => string;
+  levelLabel: (level: string) => string;
+}) {
+  const t = useTranslations("siem.coverage");
+  const columns = coverageColumns(coverage.techniques);
+  const counts = coverageCounts(coverage.techniques);
+  return (
+    <Card className="gap-3" data-testid="siem-coverage">
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+          <LayoutGridIcon className="size-4" />
+          {t("title")}
+          {SIEM_COVERAGE_STATUSES.map((status) =>
+            counts[status] > 0 ? (
+              <Badge key={status} variant="outline" className={cn("font-normal", STATUS_TONE[status])}>
+                {t(`count.${status}`, { n: counts[status] })}
+              </Badge>
+            ) : null,
+          )}
+        </CardTitle>
+        <CardDescription className="text-xs">
+          {t(coverage.read ? "description" : "descriptionFired", {
+            detectors: coverage.detectors,
+            rules: coverage.rules,
+          })}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {coverage.note ? (
+          <p role="note" className="text-amber-700 text-xs dark:text-amber-300">
+            {coverage.note}
+          </p>
+        ) : null}
+        {columns.length === 0 ? (
+          <p className="text-muted-foreground text-xs">{t("none")}</p>
+        ) : (
+          <div className="space-y-1.5">
+            {columns.map((column) => (
+              <div
+                key={column.tactic}
+                data-tactic={column.tactic}
+                className="grid grid-cols-[6.5rem_1fr] items-start gap-2"
+              >
+                <div className="pt-0.5 text-muted-foreground text-xs">
+                  {column.tactic ? tacticLabel(column.tactic) : t("noTactic")}
+                </div>
+                <ul className="flex flex-wrap gap-1.5">
+                  {column.techniques.map((technique) => (
+                    <li key={technique.id}>
+                      <TechniqueChip technique={technique} ruleName={ruleName} levelLabel={levelLabel} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+          {SIEM_COVERAGE_STATUSES.map((status) => {
+            const Icon = STATUS_ICON[status];
+            return (
+              <li key={status} className="flex items-center gap-1">
+                <Icon className="size-3" aria-hidden />
+                <span className="font-medium">{t(`status.${status}`)}</span>
+                {t(`legend.${status}`)}
+              </li>
+            );
+          })}
+        </ul>
+        {coverage.untagged.length > 0 ? (
+          <p className="text-[11px] text-muted-foreground">
+            {t("untagged", {
+              n: coverage.untagged.length,
+              rules: coverage.untagged.map((r) => ruleName(r.name)).join(", "),
+            })}
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}

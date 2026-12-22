@@ -389,6 +389,11 @@ func TestOverviewDetectionsMarkARTEX(t *testing.T) {
 		if only["SQL injection"] || only["Scanner"] != tc.marking {
 			t.Fatalf("marking %v: ARTEX-only = %v", tc.marking, only)
 		}
+		// Coverage counts each rule's matches by its id, and ARTEX's apart.
+		if f := d.fired["rule-Scanner"]; f == nil || f.Count != 1 || f.Artex != tc.want["Scanner"][0] || f.Name != "Scanner" ||
+			d.fired["rule-SQL injection"].Count != 2 {
+			t.Fatalf("marking %v: fired = %+v", tc.marking, d.fired)
+		}
 		// A group whose every match ARTEX sent waits as test traffic, after
 		// the ones to review.
 		states := map[string]string{}

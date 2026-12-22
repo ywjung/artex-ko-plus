@@ -235,6 +235,40 @@ export interface SiemDetections {
   attackers?: SiemAttacker[]; // source addresses by how far they got, the first of attacker_total
   attacker_total?: number;
   size_field?: string; // the response size field 2xx answers were compared by
+  coverage?: SiemCoverage; // the detectors' rules by ATT&CK technique
+}
+
+// ATT&CK coverage (securitysource/opensearch_coverage.go): how far each
+// technique the rules name is proven, strongest first. validated: ARTEX's own
+// diagnosis set off one of its rules in the range; detected: one of its rules
+// matched in the range; rule: it has rules, none matched.
+export const SIEM_COVERAGE_STATUSES = ["validated", "detected", "rule"] as const;
+export type SiemCoverageStatus = (typeof SIEM_COVERAGE_STATUSES)[number];
+
+export interface SiemCoverageRule {
+  id: string;
+  name: string;
+  level?: string;
+  count?: number; // matches in the range
+  artex?: number; // of them, ARTEX's own diagnosis requests
+}
+
+export interface SiemCoverageTechnique {
+  id: string; // T1190, T1595.002
+  tactics: string[]; // as its rules tag them, in ATT&CK order
+  status: SiemCoverageStatus;
+  rules: SiemCoverageRule[];
+}
+
+export interface SiemCoverage {
+  detectors: number; // enabled detectors read
+  rules: number;
+  // Whether the rules' definitions were read; without them only the rules
+  // that matched in the range are placed, and note says why.
+  read: boolean;
+  note?: string;
+  techniques: SiemCoverageTechnique[]; // in ATT&CK order
+  untagged: SiemCoverageRule[]; // rules that name no technique
 }
 
 // Detection triage (server/siem_triage.go): an analyst reviews one rule's

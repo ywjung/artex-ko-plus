@@ -31,7 +31,7 @@ export const SERIES = {
   detections: { light: "#f47230", dark: "#e76624" },
 };
 
-const LEVELS = ["critical", "high", "medium", "low", "informational"];
+export const LEVELS = ["critical", "high", "medium", "low", "informational"];
 const LEVEL_BADGE: Record<string, "destructive" | "outline" | "secondary"> = {
   critical: "destructive",
   high: "destructive",

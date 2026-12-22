@@ -5759,6 +5759,32 @@
         "rulesHint": "알림만 끕니다. 점수와 목록은 그대로입니다. 끝나는 시각이 지나면 다시 알립니다.",
         "noMatch": "이 기간에는 보이지 않음"
       }
+    },
+    "coverage": {
+      "title": "MITRE ATT&CK 커버리지",
+      "description": "켜진 탐지기 {detectors}개의 규칙 {rules}개가 다루는 기법을 전술별로 보이고, 이 기간에 실제로 걸렸는지, ARTEX 진단 공격으로 검증됐는지 표시합니다. 기법을 누르면 MITRE ATT&CK 설명이 열립니다.",
+      "descriptionFired": "켜진 탐지기 {detectors}개의 규칙 정의를 읽지 못해, 이 기간에 걸린 규칙 {rules}개가 다루는 기법만 전술별로 보이고 ARTEX 진단 공격으로 검증됐는지 표시합니다. 기법을 누르면 MITRE ATT&CK 설명이 열립니다.",
+      "count": {
+        "validated": "ARTEX 검증 {n}",
+        "detected": "탐지됨 {n}",
+        "rule": "규칙만 {n}"
+      },
+      "status": {
+        "validated": "ARTEX 검증",
+        "detected": "탐지됨",
+        "rule": "규칙만"
+      },
+      "legend": {
+        "validated": "ARTEX 진단 공격이 이 기법의 규칙에 걸림",
+        "detected": "이 기간에 규칙이 걸렸지만 ARTEX 검증은 아직",
+        "rule": "규칙은 있지만 이 기간에 걸리지 않음"
+      },
+      "hits": "{n}건",
+      "hitsArtex": "{n}건, 그중 ARTEX 진단 {artex}건",
+      "noHits": "이 기간 0건",
+      "noTactic": "전술 없음",
+      "none": "기법을 표시한 규칙이 없습니다.",
+      "untagged": "기법 표시가 없는 규칙 {n}개: {rules}"
     }
   },
   "remoteAccessPage": {

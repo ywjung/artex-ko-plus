@@ -78,6 +78,9 @@ type OverviewRequest struct {
 	// Ingest also checks whether each stream still receives data (see
 	// opensearch_ingest.go): two more searches per stream.
 	Ingest bool
+	// Coverage also places the detectors' rules by ATT&CK technique (see
+	// opensearch_coverage.go): a detector search and a rule search or two.
+	Coverage bool
 }
 
 type OverviewTerm struct {
@@ -242,8 +245,11 @@ type OverviewDetections struct {
 	// SizeField is the response size field 2xx answers were compared by;
 	// empty when the documents have none or the comparison failed.
 	SizeField string `json:"size_field,omitempty"`
+	// Coverage is the rules by technique, when asked for.
+	Coverage *OverviewCoverage `json:"coverage,omitempty"`
 
 	records *outcomeRecords
+	fired   map[string]*firedRule // by rule id
 }
 
 type Overview struct {
@@ -477,6 +483,15 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 				anomalies = out.Logs.Anomalies
 			}
 			out.Detections.Attackers, out.Detections.AttackerTotal = out.Detections.records.attackers(anomalies)
+			if req.Coverage {
+				var types []string
+				for _, plan := range findings {
+					if !slices.Contains(types, plan.LogType) {
+						types = append(types, plan.LogType)
+					}
+				}
+				out.Detections.Coverage = overviewCoverage(ctx, c, auth, types, out.Detections.fired)
+			}
 		}
 	}
 	if req.Ingest {
@@ -1034,7 +1049,7 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 	runs []VerificationRun, marking bool) *OverviewDetections {
 	d := &OverviewDetections{Timeline: tl.buckets(), Rules: []OverviewRule{}, Levels: []OverviewTerm{}, Tactics: []OverviewTerm{},
 		Techniques: []OverviewTerm{}, Sources: []OverviewTerm{}, Recent: []OverviewFinding{}, Groups: []OverviewDetectionGroup{},
-		Attackers: []OverviewAttacker{}, records: &outcomeRecords{}}
+		Attackers: []OverviewAttacker{}, records: &outcomeRecords{}, fired: map[string]*firedRule{}}
 	read := map[string][]openSearchFinding{}
 	budget := overviewFindingsBudget
 	type ruleKey struct{ name, level string }
@@ -1132,6 +1147,7 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 				stats.unverified++
 			}
 			groups.add(name, level, finding.SourceIP, finding.Path, alert.at, origin)
+			coverageFired(d.fired, ruleID, name, level, tags[ruleID], origin == OriginARTEX)
 			recon := slices.ContainsFunc(tags[ruleID], func(tag string) bool { return strings.EqualFold(tag, "attack.reconnaissance") })
 			d.records.add(alert.doc, out.Fields, name, level, finding.SourceIP, finding.Path, origin, alert.at, recon)
 			d.Recent = append(d.Recent, finding)

@@ -5759,6 +5759,32 @@
         "rulesHint": "只关闭通知，分数和列表不变。到期后会再次通知。",
         "noMatch": "本期间未出现"
       }
+    },
+    "coverage": {
+      "title": "MITRE ATT&CK 覆盖",
+      "description": "按战术显示已启用的 {detectors} 个检测器中 {rules} 条规则覆盖的技术，并标出本期间是否实际触发、是否经 ARTEX 诊断攻击验证。点击技术可打开 MITRE ATT&CK 说明。",
+      "descriptionFired": "未能读取已启用的 {detectors} 个检测器的规则定义，因此仅按战术显示本期间触发的 {rules} 条规则覆盖的技术，并标出是否经 ARTEX 诊断攻击验证。点击技术可打开 MITRE ATT&CK 说明。",
+      "count": {
+        "validated": "ARTEX 已验证 {n}",
+        "detected": "已检测 {n}",
+        "rule": "仅有规则 {n}"
+      },
+      "status": {
+        "validated": "ARTEX 已验证",
+        "detected": "已检测",
+        "rule": "仅有规则"
+      },
+      "legend": {
+        "validated": "ARTEX 诊断攻击触发了该技术的规则",
+        "detected": "本期间规则已触发，尚未经 ARTEX 验证",
+        "rule": "有规则但本期间未触发"
+      },
+      "hits": "{n} 条",
+      "hitsArtex": "{n} 条，其中 ARTEX 诊断 {artex} 条",
+      "noHits": "本期间 0 条",
+      "noTactic": "无战术",
+      "none": "没有标注技术的规则。",
+      "untagged": "未标注技术的规则 {n} 条：{rules}"
     }
   },
   "remoteAccessPage": {

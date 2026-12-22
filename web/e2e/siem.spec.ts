@@ -259,6 +259,34 @@ const overview: SiemOverview = {
     ],
     attacker_total: 4,
     size_field: "response_bytes",
+    // ARTEX's diagnosis set off the scanner rule; the injection rule matched
+    // others only; the traversal rule never matched in the range.
+    coverage: {
+      detectors: 1,
+      rules: 4,
+      read: true,
+      techniques: [
+        {
+          id: "T1595.002",
+          tactics: ["reconnaissance"],
+          status: "validated",
+          rules: [{ id: "r1", name: "Scanner user agent", level: "medium", count: 3, artex: 1 }],
+        },
+        {
+          id: "T1190",
+          tactics: ["initial_access"],
+          status: "detected",
+          rules: [{ id: "r2", name: "SQL injection attempt", level: "high", count: 2 }],
+        },
+        {
+          id: "T1083",
+          tactics: ["discovery"],
+          status: "rule",
+          rules: [{ id: "r3", name: "Path traversal attempt", level: "medium" }],
+        },
+      ],
+      untagged: [{ id: "r4", name: "Odd header", level: "low" }],
+    },
   },
 };
 
@@ -497,6 +525,35 @@ test.describe("SIEM 개요", () => {
       "응답 2xx 2 · 4xx 1",
     );
     await expect(triageCard(page).locator("tbody tr").filter({ hasText: "10.0.0.7" })).toContainText("응답 2xx 2");
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("탐지 규칙이 다루는 ATT&CK 기법을 전술별로 보이고, 걸렸는지와 ARTEX로 검증됐는지 가른다", async ({ page }) => {
+    const { api } = await open(page);
+    const card = page.getByTestId("siem-coverage");
+    await expect(card).toContainText("켜진 탐지기 1개의 규칙 4개");
+    for (const badge of ["ARTEX 검증 1", "탐지됨 1", "규칙만 1"]) {
+      await expect(card.getByText(badge, { exact: true })).toBeVisible();
+    }
+    // In matrix order, each technique under its tactic, linked to ATT&CK.
+    await expect(card.locator("[data-tactic]")).toHaveCount(3);
+    await expect(card.locator("[data-tactic]").first()).toHaveAttribute("data-tactic", "reconnaissance");
+    const recon = card.locator('[data-tactic="reconnaissance"]');
+    await expect(recon).toContainText("정찰");
+    const scanner = recon.getByRole("link", { name: /T1595\.002/ });
+    await expect(scanner).toHaveAttribute("data-status", "validated");
+    await expect(scanner).toHaveAttribute("href", "https://attack.mitre.org/techniques/T1595/002/");
+    await expect(scanner).toHaveAttribute("target", "_blank");
+    await expect(scanner).toHaveAttribute("title", /Scanner user agent \(중간\): 3건, 그중 ARTEX 진단 1건/);
+    await expect(card.locator('[data-tactic="initial_access"]').getByRole("link", { name: /T1190/ })).toHaveAttribute(
+      "data-status",
+      "detected",
+    );
+    const traversal = card.locator('[data-tactic="discovery"]').getByRole("link", { name: /T1083/ });
+    await expect(traversal).toHaveAttribute("data-status", "rule");
+    await expect(traversal).toHaveAttribute("title", /Path traversal attempt \(중간\): 이 기간 0건/);
+    await expect(card).toContainText("기법 표시가 없는 규칙 1개: Odd header");
+    await expect(card.getByRole("note")).toHaveCount(0);
     expect(api.unexpected).toEqual([]);
   });
 

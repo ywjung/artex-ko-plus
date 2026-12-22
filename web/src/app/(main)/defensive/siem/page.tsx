@@ -39,11 +39,13 @@ import {
   type SiemVerdict,
   siemApi,
 } from "@/lib/siem-api";
+import { SIEM_TACTICS } from "@/lib/siem-coverage";
 import { barWindow, parseSiemLink, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
 import { applySaved, triageRequest, verdictSummary } from "@/lib/siem-triage";
 import { cn } from "@/lib/utils";
 
 import { canMute, MuteButton, MuteRules, untilLabel } from "./_components/anomaly-mute";
+import { CoverageCard } from "./_components/coverage";
 import { IngestCard } from "./_components/ingest";
 import { AttackerCard, OutcomeLine, SuccessBadge } from "./_components/outcome";
 import {
@@ -52,6 +54,7 @@ import {
   emptyText,
   errorText,
   intervalMs,
+  LEVELS,
   LevelBadge,
   OriginBadge,
   requestConfig,
@@ -66,23 +69,6 @@ import { TriageCard, type TriageSave } from "./_components/triage";
 
 const SOURCE_KEY = "artex.siem.source";
 const RANGE_KEY = "artex.siem.range";
-
-const TACTICS = [
-  "reconnaissance",
-  "resource_development",
-  "initial_access",
-  "execution",
-  "persistence",
-  "privilege_escalation",
-  "defense_evasion",
-  "credential_access",
-  "discovery",
-  "lateral_movement",
-  "collection",
-  "command_and_control",
-  "exfiltration",
-  "impact",
-];
 
 function eligible(source: SecuritySource) {
   return securitySourceType(source.config) === "opensearch" && source.enabled && source.credential_set;
@@ -512,7 +498,8 @@ export default function SiemOverviewPage() {
   ]);
 
   const verdictLabel = (v: SiemVerdict) => t(`triage.verdict.${v}`);
-  const tacticLabel = (key: string) => (TACTICS.includes(key) ? t(`tactic.${key}`) : key);
+  const tacticLabel = (key: string) => (SIEM_TACTICS.includes(key) ? t(`tactic.${key}`) : key);
+  const levelLabel = (level: string) => (LEVELS.includes(level) ? t(`level.${level}`) : level);
 
   return (
     <main className="flex flex-col gap-4 p-4 md:p-6">
@@ -916,6 +903,15 @@ export default function SiemOverviewPage() {
                 onSelect={(value) => startTrace(t("detection.sources"), { source_ip: value })}
               />
             </div>
+          ) : null}
+
+          {detections?.coverage ? (
+            <CoverageCard
+              coverage={detections.coverage}
+              ruleName={ruleName}
+              tacticLabel={tacticLabel}
+              levelLabel={levelLabel}
+            />
           ) : null}
 
           {logs ? (

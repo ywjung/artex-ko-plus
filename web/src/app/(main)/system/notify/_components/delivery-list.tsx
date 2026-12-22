@@ -145,6 +145,11 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
                           {t("delivery.siemAnomaly")}
                         </Badge>
                       )}
+                      {d.event_kind === "siem_detection" && (
+                        <Badge variant="outline" className="shrink-0">
+                          {t("delivery.siemDetection")}
+                        </Badge>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell className="text-sm">{d.channel_name}</TableCell>

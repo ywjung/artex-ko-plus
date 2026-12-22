@@ -11,14 +11,18 @@ import (
 	"github.com/Autumn-27/artex/notify"
 )
 
-// RecordSIEMAnomaly queues the notification for one SIEM anomaly, unless the
-// same anomaly (a connection and a key naming its kind and subject) was
-// queued within cooldown at the same or a higher severity. Growing from
+// RecordSIEMAnomaly queues the notification for one SIEM anomaly or detection
+// rule (snap.Kind; an anomaly when empty), unless the same one (a connection
+// and a key naming its kind and subject) was queued within cooldown at the
+// same or a higher severity. Growing from
 // medium to high is news, and a channel that only takes high ones would
 // otherwise never hear of it. The notice and the event are written in one
 // transaction: an event that fails to save leaves no notice behind to silence
 // the next try. It reports whether the event was queued.
 func (d *DB) RecordSIEMAnomaly(ctx context.Context, sourceID int64, key string, cooldown time.Duration, snap notify.Snapshot) (bool, error) {
+	if snap.Kind == "" {
+		snap.Kind = notify.EventSIEMAnomaly
+	}
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		return false, fmt.Errorf("SIEM 이상 징후 알림 직렬화 실패: %w", err)
@@ -42,7 +46,7 @@ RETURNING true`, sourceID, key, notify.SeverityRank(snap.Severity), cooldown.Sec
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_events(kind, finding_id, snapshot) VALUES($1, 0, $2)`,
-		notify.EventSIEMAnomaly, string(raw)); err != nil {
+		snap.Kind, string(raw)); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

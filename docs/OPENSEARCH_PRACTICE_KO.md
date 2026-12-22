@@ -281,6 +281,6 @@ ARTEX에서도 **Defensive → SIEM 개요**로 같은 연결의 요약·추이�
 - 예전 버전에서 만든 노드·관리 인증서에는 키 식별자(SKI·AKI)가 없습니다. OpenSearch·Dashboards·로그 수집기·ARTEX 앱은 그대로 쓸 수 있지만, Python 3.13 이상의 기본 TLS 검사(`ssl.create_default_context()`, 예: `scripts/stack-smoke.sh`)는 이런 인증서를 거부합니다. 그런 도구를 이 설치에 쓰려면 위 명령으로 인증서를 새로 만들고 지문을 고칩니다.
 - **데모 인증서로 쓰던 설치에서 올라온 경우**: 예전에는 OpenSearch 이미지의 데모 인증서와 데모 계정(`kibanaro`, `logstash`, `readall`, `snapshotrestore`, `anomalyadmin`, 비밀번호는 계정 이름과 같음)을 그대로 썼습니다. 데모 인증서는 개인 키가 공개되어 있어, 포트에 닿기만 하면 누구나 최고 관리자가 될 수 있습니다. 새 버전의 `./scripts/local-start.sh`는 이런 설치의 OpenSearch를 건드리지 않고 알리기만 합니다. `./scripts/opensearch-start.sh`를 한 번 실행하면 데이터는 그대로 두고 인증서를 바꾸며 데모 계정을 지웁니다. 그다음 위와 같이 로그 연결의 지문을 고칩니다.
 - `artex_reader`는 `practice-*` 인덱스와 Security Analytics 탐지 결과만 읽을 수 있습니다. **인덱스 찾기**를 위해 모든 인덱스의 이름 조회만 허용했으므로 목록에 `security-auditlog-*` 같은 이름이 보일 수 있지만 내용은 읽을 수 없습니다.
-- 탐지 규칙은 실습용 예시입니다. 탐지기 경보에는 알림 채널을 연결하지 않았습니다.
+- 탐지 규칙은 실습용 예시입니다. OpenSearch 탐지기 경보(Alerting)에는 알림 채널을 연결하지 않았습니다. 탐지 결과를 메신저로 받으려면 ARTEX의 **시스템 → 알림 발송**에서 채널의 **SIEM 탐지 결과도 발송**을 켭니다([탐지 결과 알림](OPENSEARCH_SIEM_GUIDE_KO.md#탐지-결과-알림)).
 - 샘플 이벤트는 기능 확인용이며 실제 공격 기록이 아닙니다. 조사 결과에서도 `sample: true`와 `practice.sample.*` 데이터셋으로 구분됩니다.
 - 비밀번호와 인증서 파일은 `.local-runtime/practice-opensearch/`에만 있으며 저장소에 커밋하지 않습니다.

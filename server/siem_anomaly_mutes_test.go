@@ -97,15 +97,10 @@ func TestSIEMAnomalyMutes(t *testing.T) {
 	}
 
 	w := newSIEMAnomalyWatch(f.s)
-	w.anomalies = func(_ context.Context, s *db.SecuritySource) ([]securitysource.OverviewAnomaly, string, error) {
-		if s.ID != source.ID {
-			return nil, "30m", nil // another test's connection
-		}
-		return []securitysource.OverviewAnomaly{
-			{Kind: securitysource.AnomalyAuthFailures, Severity: "high", Subject: "10.0.0.7", Count: 151},
-			{Kind: securitysource.AnomalyPathScan, Severity: "medium", Subject: "10.0.0.7", Count: 300, Paths: 40, Ratio: 0.9},
-		}, "30m", nil
-	}
+	w.overview = siemFixedOverview(source.ID, nil, []securitysource.OverviewAnomaly{
+		{Kind: securitysource.AnomalyAuthFailures, Severity: "high", Subject: "10.0.0.7", Count: 151},
+		{Kind: securitysource.AnomalyPathScan, Severity: "medium", Subject: "10.0.0.7", Count: 300, Paths: 40, Ratio: 0.9},
+	}, nil)
 	if n := w.step(t.Context()); n != 1 {
 		t.Fatalf("queued %d, want only the unmuted path scan", n)
 	}

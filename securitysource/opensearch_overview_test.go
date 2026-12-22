@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -280,7 +281,10 @@ func TestOpenSearchOverview(t *testing.T) {
 	if d.Total != 5 || d.Truncated || d.Missing != 1 {
 		t.Fatalf("detections = %+v", d)
 	}
-	if d.Rules[0] != (OverviewRule{"SQL injection", "high", 3}) || d.Rules[1] != (OverviewRule{"Scanner", "low", 2}) || len(d.Rules) != 2 {
+	sqli := OverviewRule{Name: "SQL injection", Level: "high", Count: 3, Last: at.Add(time.Minute),
+		Sources: []OverviewTerm{{"10.0.0.7", 2}, {"10.0.0.8", 1}}}
+	scanner := OverviewRule{Name: "Scanner", Level: "low", Count: 2, Last: at, Sources: []OverviewTerm{{"10.0.0.8", 2}}}
+	if len(d.Rules) != 2 || !reflect.DeepEqual(d.Rules[0], sqli) || !reflect.DeepEqual(d.Rules[1], scanner) {
 		t.Fatalf("rules = %+v", d.Rules)
 	}
 	if !slices.Equal(d.Tactics, []OverviewTerm{{"initial_access", 3}, {"reconnaissance", 2}}) ||
@@ -302,6 +306,57 @@ func TestOpenSearchOverview(t *testing.T) {
 	}
 	if slices.Sort(both); !slices.Equal(both, []string{"SQL injection/high", "Scanner/low"}) {
 		t.Fatalf("a document two rules matched is listed as %v", both)
+	}
+}
+
+// With ARTEX's run records, each rule counts the matches its own diagnosis
+// sent: run-1 was ARTEX's until 30 seconds past at, so a2 (a minute past)
+// carries an ID ARTEX did not issue then.
+func TestOverviewDetectionsMarkARTEX(t *testing.T) {
+	at := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	start, end := at.Add(-time.Hour), at.Add(time.Hour)
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/_plugins/_security_analytics/findings/_search" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(osFindings(
+			overviewFinding("f1", at.Add(time.Minute), "SQL injection", []string{"high"},
+				overviewFindingDoc("logs-web-1", "a1", at, "10.0.0.7", "/s"),
+				overviewFindingDoc("logs-web-1", "a2", at.Add(time.Minute), "10.0.0.7", "/s")),
+			overviewFinding("f2", at.Add(time.Minute), "Scanner", []string{"low"},
+				overviewFindingDoc("logs-web-1", "a3", at, "10.0.0.8", "/")),
+		))
+	})
+	c, err := validateOpenSearch(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans := appendFindingsPlan(nil, LogStream{Index: "logs-web-*", Kind: "alert", Findings: "artex_web"}, start, end)
+	out := &Overview{Start: start, End: end, Fields: OverviewFields{SourceIP: "source_ip", Path: "path", Run: "artex_verification_id"}}
+	tl := overviewTimeline{start: start, end: end, step: 30 * time.Minute}
+	runs := []VerificationRun{{ID: "run-1", Start: at, End: at.Add(30 * time.Second)}}
+	for _, tc := range []struct {
+		marking bool
+		want    map[string][2]int
+	}{
+		{true, map[string][2]int{"SQL injection": {1, 1}, "Scanner": {1, 0}}},
+		{false, map[string][2]int{"SQL injection": {0, 0}, "Scanner": {0, 0}}},
+	} {
+		d := overviewDetections(t.Context(), c, auth, plans, out, tl, runs, tc.marking)
+		got := map[string][2]int{}
+		only := map[string]bool{}
+		for _, rule := range d.Rules {
+			got[rule.Name] = [2]int{rule.Artex, rule.Unverified}
+			only[rule.Name] = rule.ARTEXOnly()
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("marking %v: rule origins = %v, want %v", tc.marking, got, tc.want)
+		}
+		if only["SQL injection"] || only["Scanner"] != tc.marking {
+			t.Fatalf("marking %v: ARTEX-only = %v", tc.marking, only)
+		}
 	}
 }
 

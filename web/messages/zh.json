@@ -3576,7 +3576,8 @@
       "enable": "启用",
       "delete": "删除",
       "statusChange": "接收状态变更",
-      "siemAnomaly": "接收 SIEM 异常迹象"
+      "siemAnomaly": "接收 SIEM 异常迹象",
+      "siemDetection": "接收 SIEM 检测结果"
     },
     "toast": {
       "loadConfigFailed": "读取推送配置失败：{msg}",
@@ -3661,7 +3662,9 @@
       "idsHint": "任务/资产留空=不限；填写后要求与漏洞有交集。",
       "onStatusChange": "漏洞处置状态变更时也推送（仅实时模式）",
       "onSIEMAnomaly": "也推送 SIEM 异常迹象",
-      "siemAnomalyHint": "每 5 分钟检查已启用的 OpenSearch 连接，只推送新出现的异常迹象。同一异常 24 小时内不重复推送，严重度升高时再推送一次。异常迹象只受最低级别限制，任务、资产与类型条件只作用于漏洞。"
+      "siemAnomalyHint": "每 5 分钟检查已启用的 OpenSearch 连接，只推送新出现的异常迹象。同一异常 24 小时内不重复推送，严重度升高时再推送一次。异常迹象只受最低级别限制，任务、资产与类型条件只作用于漏洞。",
+      "onSIEMDetection": "也推送 SIEM 检测结果",
+      "siemDetectionHint": "每 5 分钟检查已启用的 OpenSearch 连接的 Security Analytics 检测结果，每条命中的检测规则推送最近 24 小时的次数与来源。同一规则 24 小时内不重复推送。只命中 ARTEX 诊断请求的规则不推送。检测结果只受最低级别（规则级别）限制。"
     },
     "severityOpt": {
       "all": "不限",
@@ -3681,7 +3684,8 @@
       "assetCount": "{n} 个资产",
       "statusChange": "含状态变更",
       "all": "全部漏洞",
-      "siemAnomaly": "含 SIEM 异常迹象"
+      "siemAnomaly": "含 SIEM 异常迹象",
+      "siemDetection": "含 SIEM 检测结果"
     },
     "field": {
       "dingtalk": {
@@ -3787,7 +3791,8 @@
       "noTitle": "（无标题）",
       "statusChanged": "状态变更",
       "resend": "重发",
-      "siemAnomaly": "SIEM 异常迹象"
+      "siemAnomaly": "SIEM 异常迹象",
+      "siemDetection": "SIEM 检测"
     },
     "unit": {
       "sec": "{n} 秒",

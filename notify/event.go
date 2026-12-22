@@ -20,15 +20,16 @@ type Snapshot struct {
 	// 仅 kind=finding_status_changed 时非空。
 	FromStatus string `json:"from_status,omitempty"`
 	ToStatus   string `json:"to_status,omitempty"`
-	// Only for kind=siem_anomaly: the app path the item links to (it starts
-	// with "/" and is joined to public_base_url).
+	// Only for kind=siem_anomaly and siem_detection: the app path the item
+	// links to (it starts with "/" and is joined to public_base_url).
 	Link string `json:"link,omitempty"`
 }
 
 // Item 是一条待推送的漏洞，供渠道渲染。
 type Item struct {
 	// Kind is the event kind; empty or a finding_* kind is a vulnerability,
-	// EventSIEMAnomaly a SIEM anomaly. It only changes the wording.
+	// EventSIEMAnomaly a SIEM anomaly, EventSIEMDetection a SIEM detection.
+	// It only changes the wording.
 	Kind      string
 	FindingID int64
 	Name      string
@@ -45,23 +46,28 @@ type Item struct {
 	ToStatus   string
 }
 
-// IsSIEMAnomaly reports whether the item is a SIEM anomaly, not a vulnerability.
-func (i Item) IsSIEMAnomaly() bool { return i.Kind == EventSIEMAnomaly }
-
 // itemNoun names what a message's items are, for its headline: vulnerabilities,
-// SIEM anomalies, or, in a digest holding both, security events.
+// SIEM anomalies, SIEM detections, or, in a digest holding several kinds,
+// SIEM events (anomalies and detections) or security events.
 func itemNoun(items []Item) string {
-	anomalies := 0
+	anomalies, detections := 0, 0
 	for _, it := range items {
-		if it.IsSIEMAnomaly() {
+		switch it.Kind {
+		case EventSIEMAnomaly:
 			anomalies++
+		case EventSIEMDetection:
+			detections++
 		}
 	}
 	switch {
-	case anomalies == 0:
+	case anomalies+detections == 0:
 		return "취약점"
 	case anomalies == len(items):
 		return "SIEM 이상 징후"
+	case detections == len(items):
+		return "SIEM 탐지"
+	case anomalies+detections == len(items):
+		return "SIEM 이벤트"
 	default:
 		return "보안 이벤트"
 	}

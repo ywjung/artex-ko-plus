@@ -961,6 +961,7 @@ export interface NotificationFilter {
   vulnclass_exclude?: string[]; // 命中任一关键词即排除（排除优先于包含）
   on_status_change?: boolean; // 是否也接收漏洞处置状态变更事件
   on_siem_anomaly?: boolean; // SIEM 이상 징후도 받을지. 이상 징후에는 min_severity 만 적용된다
+  on_siem_detection?: boolean; // SIEM 탐지 결과(규칙별)도 받을지. min_severity 만 적용된다
 }
 
 // NotificationChannel 是一个渠道实例。config 的字段随 kind 而异，
@@ -1008,7 +1009,7 @@ export interface NotificationMeta {
 export interface NotificationDelivery {
   id: number;
   finding_id: string;
-  event_kind: string; // finding_created | finding_status_changed | siem_anomaly
+  event_kind: string; // finding_created | finding_status_changed | siem_anomaly | siem_detection
   channel_id: number;
   channel_name: string;
   channel_kind: string;

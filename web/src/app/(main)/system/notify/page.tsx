@@ -108,6 +108,7 @@ export default function NotifyPage() {
       assetIDsText: (f.asset_ids ?? []).join(","),
       onStatusChange: f.on_status_change ?? false,
       onSIEMAnomaly: f.on_siem_anomaly ?? false,
+      onSIEMDetection: f.on_siem_detection ?? false,
     });
     setOpen(true);
   }
@@ -166,6 +167,7 @@ export default function NotifyPage() {
       asset_ids: parseIDs(form.assetIDsText),
       on_status_change: form.onStatusChange,
       on_siem_anomaly: form.onSIEMAnomaly,
+      on_siem_detection: form.onSIEMDetection,
     };
   }
 
@@ -588,6 +590,17 @@ export default function NotifyPage() {
                       {t("filter.onSIEMAnomaly")}
                     </div>
                     <p className="text-muted-foreground text-xs">{t("filter.siemAnomalyHint")}</p>
+                  </div>
+                  <div className="grid gap-1">
+                    <div className="flex items-center gap-2 text-sm">
+                      <Switch
+                        checked={form.onSIEMDetection}
+                        onCheckedChange={(v) => setF({ onSIEMDetection: v })}
+                        aria-label={t("aria.siemDetection")}
+                      />
+                      {t("filter.onSIEMDetection")}
+                    </div>
+                    <p className="text-muted-foreground text-xs">{t("filter.siemDetectionHint")}</p>
                   </div>
                 </div>
               </div>

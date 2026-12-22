@@ -178,6 +178,22 @@ type OverviewRule struct {
 	Name  string `json:"name"`
 	Level string `json:"level"`
 	Count int    `json:"count"`
+	// Last is the time of the rule's latest matched request in the range.
+	Last time.Time `json:"last"`
+	// Artex and Unverified count the matched requests ARTEX's own diagnosis
+	// sent and those with an unverified verification ID, as for anomalies.
+	Artex      int `json:"artex,omitempty"`
+	Unverified int `json:"unverified,omitempty"`
+	// Sources are the rule's top source addresses.
+	Sources []OverviewTerm `json:"sources,omitempty"`
+}
+
+// overviewRuleSources is how many source addresses a rule names.
+const overviewRuleSources = 3
+
+// ARTEXOnly reports a rule whose every match ARTEX's own diagnosis sent.
+func (r OverviewRule) ARTEXOnly() bool {
+	return r.Artex > 0 && r.Artex >= r.Count
 }
 
 type OverviewFinding struct {
@@ -410,8 +426,12 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 			alertLabels = append(alertLabels, streamLabel(s))
 		}
 	}
+	var runs []VerificationRun
+	marking := false
+	if len(audit) > 0 || len(findings) > 0 {
+		runs, marking = loadRuns(req.Runs, out.Start, out.End, &out.Warnings)
+	}
 	if len(audit) > 0 {
-		runs, marking := loadRuns(req.Runs, out.Start, out.End, &out.Warnings)
 		if out.Logs, err = overviewLogs(ctx, c, auth, audit, out, tl, runs, marking); err != nil {
 			return nil, err
 		}
@@ -424,7 +444,7 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 		}
 	}
 	if len(findings) > 0 {
-		out.Detections = overviewDetections(ctx, c, auth, findings, out, tl)
+		out.Detections = overviewDetections(ctx, c, auth, findings, out, tl, runs, marking)
 		if out.Detections != nil {
 			out.Detections.Streams = findingLabels
 		}
@@ -974,13 +994,22 @@ func overviewAlertDocs(ctx context.Context, c Config, auth Credentials, groups [
 // overviewDetections reads Security Analytics findings and counts one entry
 // per rule and matched document, at the document's time (the attack), within
 // the window. A failure only empties this part: the plugin may be missing.
-func overviewDetections(ctx context.Context, c Config, auth Credentials, plans []openSearchFindingsPlan, out *Overview, tl overviewTimeline) *OverviewDetections {
+//
+// Each rule also gets its latest match, its top sources and, with marking, how
+// many of its matches ARTEX's own diagnosis sent (runs, as for the logs).
+func overviewDetections(ctx context.Context, c Config, auth Credentials, plans []openSearchFindingsPlan, out *Overview, tl overviewTimeline,
+	runs []VerificationRun, marking bool) *OverviewDetections {
 	d := &OverviewDetections{Timeline: tl.buckets(), Rules: []OverviewRule{}, Levels: []OverviewTerm{}, Tactics: []OverviewTerm{},
 		Techniques: []OverviewTerm{}, Sources: []OverviewTerm{}, Recent: []OverviewFinding{}}
 	read := map[string][]openSearchFinding{}
 	budget := overviewFindingsBudget
 	type ruleKey struct{ name, level string }
-	rules := map[ruleKey]int{}
+	type ruleStats struct {
+		count, artex, unverified int
+		last                     time.Time
+		sources                  overviewTally
+	}
+	rules := map[ruleKey]*ruleStats{}
 	levels, tactics, techniques, sources := overviewTally{}, overviewTally{}, overviewTally{}, overviewTally{}
 	sourceFields := append([]string{out.Fields.SourceIP}, overviewFieldCandidates.sourceIP...)
 	pathFields := append([]string{out.Fields.Path}, overviewFieldCandidates.path...)
@@ -1017,7 +1046,15 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 			level, _ := alert.doc["severity"].(string)
 			ruleID, _ := alert.doc["rule_id"].(string)
 			d.Total++
-			rules[ruleKey{name, level}]++
+			stats := rules[ruleKey{name, level}]
+			if stats == nil {
+				stats = &ruleStats{sources: overviewTally{}}
+				rules[ruleKey{name, level}] = stats
+			}
+			stats.count++
+			if alert.at.After(stats.last) {
+				stats.last = alert.at
+			}
 			levels[level]++
 			for _, tag := range tags[ruleID] {
 				tag = strings.ToLower(tag)
@@ -1046,12 +1083,22 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 			}
 			if finding.SourceIP != "" {
 				sources[finding.SourceIP]++
+				stats.sources[finding.SourceIP]++
+			}
+			if marking {
+				switch requestOrigin(runs, finding.Run, alert.at) {
+				case OriginARTEX:
+					stats.artex++
+				case OriginUnverified:
+					stats.unverified++
+				}
 			}
 			d.Recent = append(d.Recent, finding)
 		}
 	}
-	for key, count := range rules {
-		d.Rules = append(d.Rules, OverviewRule{Name: key.name, Level: key.level, Count: count})
+	for key, stats := range rules {
+		d.Rules = append(d.Rules, OverviewRule{Name: key.name, Level: key.level, Count: stats.count, Last: stats.last,
+			Artex: stats.artex, Unverified: stats.unverified, Sources: stats.sources.top(overviewRuleSources)})
 	}
 	slices.SortFunc(d.Rules, func(a, b OverviewRule) int {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Level, b.Level))

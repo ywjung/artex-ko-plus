@@ -446,9 +446,9 @@ func (n *Notifier) renderBatch(ctx context.Context, deliveries []*db.Notificatio
 
 // itemFor 把事件快照渲染成待推送条目，顺带解析资产名与详情回链。
 func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL string) (notify.Item, error) {
-	if snap.Kind == notify.EventSIEMAnomaly {
-		// A SIEM anomaly names no finding or asset; it links to the screen
-		// that shows it (see siem_anomaly_watch.go).
+	if notify.IsSIEMEvent(snap.Kind) {
+		// A SIEM anomaly or detection names no finding or asset; it links to
+		// the screen that shows it (see siem_anomaly_watch.go).
 		item := notify.Item{Kind: snap.Kind, Name: snap.Name, VulnClass: snap.VulnClass,
 			Severity: snap.Severity, Summary: snap.Summary}
 		if baseURL != "" && strings.HasPrefix(snap.Link, "/") {

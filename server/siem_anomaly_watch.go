@@ -40,6 +40,14 @@ const (
 	siemAnomalyKeyMax = 200
 	// siemAnomalyTitleSubject caps the subject in a notice's title.
 	siemAnomalyTitleSubject = 80
+	// siemDetectionCooldown is how long one detection rule stays quiet on a
+	// connection once notified. Like an anomaly's, it spans the whole range:
+	// a rule that keeps matching is one notice a day with its count, not one
+	// per request.
+	siemDetectionCooldown = 24 * time.Hour
+	// siemDetectionKeyPrefix keeps detection notices apart from anomalies,
+	// whose keys start with their kind.
+	siemDetectionKeyPrefix = "detection:"
 )
 
 // siemAnomalyLabels are the anomaly kinds' names, as the SIEM screen gives them.
@@ -51,18 +59,20 @@ var siemAnomalyLabels = map[string]string{
 	securitysource.AnomalyAttackTool:   "공격 도구 User-Agent",
 }
 
-// siemSourceAnomalies works out one connection's anomalies over the watch
-// range, with the bucket width the spikes were measured in.
-type siemSourceAnomalies func(ctx context.Context, source *db.SecuritySource) ([]securitysource.OverviewAnomaly, string, error)
+// siemSourceOverview works out one connection's SIEM overview over the watch
+// range: its anomalies (with the bucket width the spikes were measured in)
+// and its detections per rule.
+type siemSourceOverview func(ctx context.Context, source *db.SecuritySource) (*securitysource.Overview, error)
 
-// siemAnomalyWatch works out the SIEM anomalies of every enabled OpenSearch
-// connection on a timer and queues each new one as a notification, for the
-// channels that opted in (notify.Filter.OnSIEMAnomaly). Without such a channel
-// it asks OpenSearch nothing.
+// siemAnomalyWatch works out the SIEM overview of every enabled OpenSearch
+// connection on a timer and queues each new anomaly, and each detection rule
+// that matched, as a notification, for the channels that opted in
+// (notify.Filter.OnSIEMAnomaly, OnSIEMDetection). Without such a channel it
+// asks OpenSearch nothing.
 type siemAnomalyWatch struct {
-	s         *Server
-	pg        *db.DB
-	anomalies siemSourceAnomalies
+	s        *Server
+	pg       *db.DB
+	overview siemSourceOverview
 	// lastErr keeps each connection's last error, so that one which stays
 	// unreachable is logged once and not every few minutes.
 	lastErr map[int64]string
@@ -70,7 +80,7 @@ type siemAnomalyWatch struct {
 
 func newSIEMAnomalyWatch(s *Server) *siemAnomalyWatch {
 	w := &siemAnomalyWatch{s: s, pg: s.m.pg, lastErr: map[int64]string{}}
-	w.anomalies = w.overviewAnomalies
+	w.overview = w.sourceOverview
 	return w
 }
 
@@ -109,7 +119,8 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 		log.Printf("[siem-watch] 알림 채널 읽기 실패: %v", err)
 		return 0
 	}
-	if !siemWatchWanted(channels) {
+	anomalies, detections := siemWatchWanted(channels)
+	if !anomalies && !detections {
 		return 0
 	}
 	sources, err := w.pg.ListSecuritySources(ctx)
@@ -122,37 +133,21 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 		if !securitysource.IsOpenSearch(source.Config) || !source.Enabled || !source.CredentialSet {
 			continue
 		}
-		found, interval, err := w.anomalies(ctx, source)
+		out, err := w.overview(ctx, source)
 		if err != nil {
 			w.failed(source, err)
 			continue
 		}
 		delete(w.lastErr, source.ID)
-		mutes, err := w.pg.ListSIEMAnomalyMutes(ctx, source.ID)
-		if err != nil {
-			log.Printf("[siem-watch] 연결 %d 무시 규칙 읽기 실패: %v", source.ID, err)
-			continue // left to the next round rather than notifying what an analyst muted
-		}
 		n := 0
-		for _, a := range found {
-			if a.ARTEXOnly() {
-				continue // ARTEX's own diagnosis explains it
-			}
-			if siemMuted(mutes, a) {
-				continue // an analyst marked it as expected
-			}
-			key, snap := siemAnomalyNotice(source.Name, a, interval)
-			ok, err := w.pg.RecordSIEMAnomaly(ctx, source.ID, key, siemAnomalyCooldown, snap)
-			if err != nil {
-				log.Printf("[siem-watch] 연결 %d 이상 징후 알림 기록 실패: %v", source.ID, err)
-				continue
-			}
-			if ok {
-				n++
-			}
+		if anomalies && out.Logs != nil {
+			n += w.queueAnomalies(ctx, source, out.Logs.Anomalies, out.Interval)
+		}
+		if detections && out.Detections != nil {
+			n += w.queueDetections(ctx, source, out.Detections.Rules)
 		}
 		if n > 0 {
-			log.Printf("[siem-watch] 연결 %d(%s): 새 이상 징후 %d건을 알림 대기열에 넣었습니다", source.ID, source.Name, n)
+			log.Printf("[siem-watch] 연결 %d(%s): 새 이상 징후·탐지 알림 %d건을 대기열에 넣었습니다", source.ID, source.Name, n)
 		}
 		queued += n
 	}
@@ -165,43 +160,137 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 	return queued
 }
 
+// queueAnomalies queues a connection's new anomalies and reports how many.
+func (w *siemAnomalyWatch) queueAnomalies(ctx context.Context, source *db.SecuritySource, found []securitysource.OverviewAnomaly, interval string) int {
+	mutes, err := w.pg.ListSIEMAnomalyMutes(ctx, source.ID)
+	if err != nil {
+		log.Printf("[siem-watch] 연결 %d 무시 규칙 읽기 실패: %v", source.ID, err)
+		return 0 // left to the next round rather than notifying what an analyst muted
+	}
+	n := 0
+	for _, a := range found {
+		if a.ARTEXOnly() {
+			continue // ARTEX's own diagnosis explains it
+		}
+		if siemMuted(mutes, a) {
+			continue // an analyst marked it as expected
+		}
+		key, snap := siemAnomalyNotice(source.Name, a, interval)
+		ok, err := w.pg.RecordSIEMAnomaly(ctx, source.ID, key, siemAnomalyCooldown, snap)
+		if err != nil {
+			log.Printf("[siem-watch] 연결 %d 이상 징후 알림 기록 실패: %v", source.ID, err)
+			continue
+		}
+		if ok {
+			n++
+		}
+	}
+	return n
+}
+
+// queueDetections queues, for each detection rule that matched on a
+// connection, one notice a cooldown, and reports how many. A rule whose every
+// match ARTEX's own diagnosis sent is left out, as such anomalies are.
+func (w *siemAnomalyWatch) queueDetections(ctx context.Context, source *db.SecuritySource, rules []securitysource.OverviewRule) int {
+	n := 0
+	for _, rule := range rules {
+		if rule.Count == 0 || rule.ARTEXOnly() {
+			continue
+		}
+		key, snap := siemDetectionNotice(source.Name, rule)
+		ok, err := w.pg.RecordSIEMAnomaly(ctx, source.ID, key, siemDetectionCooldown, snap)
+		if err != nil {
+			log.Printf("[siem-watch] 연결 %d 탐지 알림 기록 실패: %v", source.ID, err)
+			continue
+		}
+		if ok {
+			n++
+		}
+	}
+	return n
+}
+
 func (w *siemAnomalyWatch) failed(source *db.SecuritySource, err error) {
 	msg := err.Error()
 	if w.lastErr[source.ID] == msg {
 		return
 	}
 	w.lastErr[source.ID] = msg
-	log.Printf("[siem-watch] 연결 %d(%s) 이상 징후 계산 실패(같은 오류는 다시 기록하지 않습니다): %v", source.ID, source.Name, err)
+	log.Printf("[siem-watch] 연결 %d(%s) 이상 징후·탐지 결과 계산 실패(같은 오류는 다시 기록하지 않습니다): %v", source.ID, source.Name, err)
 }
 
-// overviewAnomalies is the anomalies the SIEM overview finds, the same way
-// the screen does: every stream, ARTEX's own runs told apart.
-func (w *siemAnomalyWatch) overviewAnomalies(ctx context.Context, source *db.SecuritySource) ([]securitysource.OverviewAnomaly, string, error) {
+// sourceOverview is the SIEM overview the screen shows by default: every
+// stream, ARTEX's own runs told apart.
+func (w *siemAnomalyWatch) sourceOverview(ctx context.Context, source *db.SecuritySource) (*securitysource.Overview, error) {
 	auth, err := w.s.securitySourceCredentials(source)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	out, err := securitysource.OpenSearchOverview(ctx, source.Config, auth,
+	return securitysource.OpenSearchOverview(ctx, source.Config, auth,
 		securitysource.OverviewRequest{Range: siemWatchRange, Runs: w.s.siemRuns(ctx)})
-	if err != nil {
-		return nil, "", err
-	}
-	if out.Logs == nil {
-		return nil, out.Interval, nil
-	}
-	return out.Logs.Anomalies, out.Interval, nil
 }
 
-// siemWatchWanted reports whether an enabled channel takes SIEM anomalies.
-func siemWatchWanted(channels []*db.NotificationChannel) bool {
+// siemWatchWanted reports whether an enabled channel takes SIEM anomalies,
+// and whether one takes SIEM detections.
+func siemWatchWanted(channels []*db.NotificationChannel) (anomalies, detections bool) {
 	for _, ch := range channels {
-		if ch.IsEnabled() && notify.ParseFilter(ch.Filter).OnSIEMAnomaly {
-			return true
+		if !ch.IsEnabled() {
+			continue
 		}
+		f := notify.ParseFilter(ch.Filter)
+		anomalies = anomalies || f.OnSIEMAnomaly
+		detections = detections || f.OnSIEMDetection
 	}
-	return false
+	return anomalies, detections
+}
+
+// siemDetectionNotice is one detection rule's dedupe key and notification:
+// how often it matched over the watch range, when last, and from where.
+func siemDetectionNotice(sourceName string, rule securitysource.OverviewRule) (string, notify.Snapshot) {
+	name := strings.ToValidUTF8(strings.ReplaceAll(rule.Name, "\x00", ""), "")
+	key := siemDetectionKeyPrefix + name
+	if len(name) > siemAnomalyKeyMax {
+		sum := sha256.Sum256([]byte(name))
+		key = siemDetectionKeyPrefix + "sha256:" + hex.EncodeToString(sum[:])
+	}
+	detail := fmt.Sprintf("최근 %s 동안 %s건", siemDuration(siemWatchRange), siemCount(rule.Count))
+	if !rule.Last.IsZero() {
+		detail += " · 마지막 " + rule.Last.In(time.Local).Format("01/02 15:04 MST")
+	}
+	if len(rule.Sources) > 0 {
+		parts := make([]string, len(rule.Sources))
+		for i, s := range rule.Sources {
+			parts[i] = fmt.Sprintf("%s (%s)", s.Key, siemCount(s.Count))
+		}
+		detail += " · 출발지 " + strings.Join(parts, ", ")
+	}
+	if rule.Artex > 0 {
+		detail += fmt.Sprintf(" · 그중 ARTEX 진단 %s건", siemCount(rule.Artex))
+	}
+	if rule.Unverified > 0 {
+		detail += fmt.Sprintf(" · 확인 안 된 검증 ID %s건", siemCount(rule.Unverified))
+	}
+	return key, notify.Snapshot{
+		Kind:      notify.EventSIEMDetection,
+		VulnClass: "SIEM 탐지",
+		Name:      "탐지 규칙 · " + clipRunes(name, siemAnomalyTitleSubject),
+		Severity:  siemDetectionSeverity(rule.Level),
+		Summary:   sourceName + ": " + detail,
+		Link:      siemWatchLink,
+	}
+}
+
+// siemDetectionSeverity maps a Sigma level onto the notification severities;
+// informational, below low, keeps a channel's minimum severity from passing it.
+func siemDetectionSeverity(level string) string {
+	switch level = strings.ToLower(level); level {
+	case "critical", "high", "medium", "low":
+		return level
+	default:
+		return "info"
+	}
 }
 
 // siemAnomalyNotice is one anomaly's dedupe key and notification. A spike is

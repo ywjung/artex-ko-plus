@@ -28,7 +28,15 @@ const (
 	// EventSIEMAnomaly is an unusual pattern the SIEM overview found in a log
 	// connection's audit requests. It names no finding (finding_id 0).
 	EventSIEMAnomaly = "siem_anomaly"
+	// EventSIEMDetection is a Security Analytics detection rule that matched a
+	// log connection's requests, as the SIEM overview counts them per rule. It
+	// names no finding (finding_id 0).
+	EventSIEMDetection = "siem_detection"
 )
+
+// IsSIEMEvent reports whether an event kind comes from a log connection
+// (an anomaly or a detection) rather than a vulnerability.
+func IsSIEMEvent(kind string) bool { return kind == EventSIEMAnomaly || kind == EventSIEMDetection }
 
 // InitKind 是 config 里为空的 kind 的兜底值。
 const InitKind = KindDingTalk

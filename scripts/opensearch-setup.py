@@ -411,7 +411,7 @@ def sample_events(now):
         (-87, "GET", "/api/Users", 200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
         (-86, "GET", "/metrics", 200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
         (-85, "GET", "/ftp/package.json.bak", 403, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
-        # SQL 인젝션(initial_access/t1190). 공백이 든 패턴이라 대시보드의 _ws_ 처리도 함께 확인된다.
+        # SQL 인젝션(initial_access/t1190). 규칙의 UNION?SELECT 처럼 공백 자리에 ? 를 쓴 패턴이 걸린다.
         (-84, "GET", "/rest/products/search?q=')) UNION SELECT id,email,password,'4','5','6','7','8','9' FROM Users--",
          200, "CN", "198.51.100.23", "", "s-cn", SQLMAP_UA),
         # 미국: 수동 공격자 — /ftp 열람·백업 파일·관리 API (discovery/t1083,t1087 + collection/t1005)
@@ -472,7 +472,9 @@ INDEX_PATTERNS = (
 def dashboard_query(compiled):
     """Security Analytics 가 컴파일한 규칙 쿼리를 대시보드(Lucene)에서 쓸 수 있게 바꾼다.
     SA 는 값 안의 공백을 _ws_ 로 적어 둔다. 그대로 쓰면 "UNION SELECT" 처럼 공백이 든
-    패턴은 아무 문서와도 맞지 않으므로, 이스케이프한 공백으로 되돌린다."""
+    패턴은 아무 문서와도 맞지 않으므로, 이스케이프한 공백으로 되돌린다. 실습 규칙은 탐지기에서도
+    걸리도록 공백 대신 ? 를 쓰지만(lab/practice-opensearch/tests 가 확인), 공백이 든 규칙을
+    직접 올린 경우를 위해 남겨 둔다."""
     return compiled.replace("_ws_", "\\ ")
 
 

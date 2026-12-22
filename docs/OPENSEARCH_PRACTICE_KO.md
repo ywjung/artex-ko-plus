@@ -172,11 +172,13 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 
 쿼리 문자열 규칙 셋은 대소문자를 구분하는 부분 문자열 일치입니다. 경로의 `../`는 프록시가 URL을 정규화하면서 사라지므로 경로 탐색은 쿼리 문자열에서만 찾습니다. 로그인 API처럼 요청 본문에 담긴 공격은 본문을 기록하지 않아 이 규칙들에 걸리지 않습니다.
 
+규칙 값에는 공백을 쓰지 않고, 그 자리에 아무 한 글자와 맞는 `?`를 씁니다(`union?select`, `Fuzz?Faster?U?Fool`). Security Analytics는 값의 공백을 `_ws_`로 바꿔 저장하는데, `query`·`user_agent` 같은 keyword 필드에서는 이것을 공백으로 되돌리지 않습니다. 그래서 공백이 든 패턴은 탐지기에서 아무 요청에도 걸리지 않습니다(2.19.9에서 확인). 예전 규칙에서는 `UNION SELECT`·`' or '`가 든 요청과 ffuf의 기본 User-Agent가 탐지되지 않았습니다. `?`는 공백 아닌 글자와도 맞으므로, `'?or?`는 `'World`처럼 따옴표 뒤 한 글자 다음에 `or`가 오는 값에도 걸립니다. 규칙 검사(`lab/practice-opensearch/tests/run.sh`)는 공백이 든 규칙 값을 실패로 처리합니다.
+
 규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/opensearch-start.sh`를 다시 실행하면 적용됩니다. 규칙이 바뀌면 탐지기를 새로 만들기 때문에 이전 탐지기의 탐지 결과는 더 이상 조회되지 않고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다.
 
 횟수·임계치를 세는 집계 규칙(`count() by ... > N`)은 실습 규칙에 넣지 않았습니다. 이 실습 구성(Security Analytics 2.19.7)에서는 규칙의 `timeframe`이 탐지기의 검색에 시간 범위로 들어가지 않아, 조건이 한 번 충족되면 탐지기가 1분마다 같은 탐지 결과를 계속 만드는 것을 확인했기 때문입니다. 반복 로그인 실패는 SIEM 대시보드의 **인증** 구역에서 출발지별로 확인합니다.
 
-ARTEX는 **탐지 로그 유형**을 입력한 경보 스트림에서 인덱스를 검색하는 대신 이 탐지 결과를 읽습니다. 탐지된 원본 문서 하나가 경보 하나가 되며, 원본 문서의 필드(대상·경로·출발지·실행 UUID·시각)에 `rule_id`, `rule_name`, `matched_rules`, `severity`, `alert_id`, `audit_event_id`, `alert_created_at`, `detection_engine`(`opensearch-security-analytics`)이 더해집니다. 조사 화면의 검색식 미리보기에는 `findings` 항목으로 표시됩니다.
+ARTEX는 **탐지 로그 유형**을 입력한 경보 스트림에서 인덱스를 검색하는 대신 이 탐지 결과를 읽습니다. 탐지된 원본 문서 하나가 경보 하나가 되며, 원본 문서의 필드(대상·경로·출발지·실행 UUID·시각)에 `rule_id`, `rule_name`, `matched_rules`, `severity`, `alert_id`, `audit_event_id`, `alert_created_at`, `detection_engine`(`opensearch-security-analytics`)이 더해집니다. 규칙 여러 개에 걸린 문서는 수준이 가장 높은 규칙이 `rule_name`·`severity`가 되고, 걸린 규칙은 모두 `matched_rules`에 적힙니다. 조사 화면의 검색식 미리보기에는 `findings` 항목으로 표시됩니다. 앱의 **SIEM 개요**는 규칙별로 세므로, 이런 문서를 걸린 규칙마다 한 건씩 셉니다.
 
 - 스트림의 인덱스·패턴과 데이터셋은 탐지된 원본 문서의 범위를 제한합니다. 별칭이 아니라 실제 인덱스 이름이나 패턴을 입력하세요.
 - 직접 집계 규칙을 추가한 경우, 조건이 유지되는 동안 탐지기가 실행될 때마다 같은 문서를 다시 보고합니다. ARTEX는 규칙·문서별로 가장 이른 탐지 결과 하나만 경보로 읽으며, 규칙 이름 대신 `aggregation rule <규칙 ID>`로 표시합니다.

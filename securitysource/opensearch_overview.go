@@ -1007,7 +1007,7 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 				}
 			}
 		}
-		matched, missing := openSearchFindingAlerts(c, plan, "", "", findings)
+		matched, missing := openSearchFindingAlerts(c, plan, "", "", findings, true)
 		d.Missing += missing
 		for _, alert := range matched {
 			if alert.at.Before(out.Start) || !alert.at.Before(out.End) {

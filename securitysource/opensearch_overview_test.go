@@ -201,6 +201,12 @@ func TestOpenSearchOverview(t *testing.T) {
 					map[string]any{"index": "logs-web-2026.12.20", "id": "gone", "found": false}),
 				overviewFinding("f6", at.Add(7*time.Minute), "Scanner", []string{"low"},
 					map[string]any{"index": "logs-web-2026.12.20", "id": "gone", "found": false}),
+				// One document that two rules matched counts once under each.
+				map[string]any{"id": "f7", "detectorId": "d1", "timestamp": at.Add(time.Minute).UnixMilli(),
+					"queries": []map[string]any{
+						{"id": "rule-Scanner", "name": "Scanner", "tags": []string{"low", "attack.reconnaissance", "attack.t1595.002"}},
+						{"id": "rule-SQL injection", "name": "SQL injection", "tags": []string{"high", "attack.initial_access", "attack.t1190"}}},
+					"document_list": []map[string]any{overviewFindingDoc("logs-web-2026.12.20", "a4", at, "10.0.0.8", "/rest/products/search")}},
 			))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -271,22 +277,31 @@ func TestOpenSearchOverview(t *testing.T) {
 		t.Fatalf("alerts = %+v", got.Alerts)
 	}
 	d := got.Detections
-	if d.Total != 3 || d.Truncated || d.Missing != 1 {
+	if d.Total != 5 || d.Truncated || d.Missing != 1 {
 		t.Fatalf("detections = %+v", d)
 	}
-	if d.Rules[0] != (OverviewRule{"SQL injection", "high", 2}) || d.Rules[1] != (OverviewRule{"Scanner", "low", 1}) || len(d.Rules) != 2 {
+	if d.Rules[0] != (OverviewRule{"SQL injection", "high", 3}) || d.Rules[1] != (OverviewRule{"Scanner", "low", 2}) || len(d.Rules) != 2 {
 		t.Fatalf("rules = %+v", d.Rules)
 	}
-	if !slices.Equal(d.Tactics, []OverviewTerm{{"initial_access", 2}, {"reconnaissance", 1}}) ||
-		!slices.Equal(d.Techniques, []OverviewTerm{{"T1190", 2}, {"T1595.002", 1}}) ||
-		!slices.Equal(d.Levels, []OverviewTerm{{"high", 2}, {"low", 1}}) || !slices.Equal(d.Sources, []OverviewTerm{{"10.0.0.7", 2}, {"10.0.0.8", 1}}) {
+	if !slices.Equal(d.Tactics, []OverviewTerm{{"initial_access", 3}, {"reconnaissance", 2}}) ||
+		!slices.Equal(d.Techniques, []OverviewTerm{{"T1190", 3}, {"T1595.002", 2}}) ||
+		!slices.Equal(d.Levels, []OverviewTerm{{"high", 3}, {"low", 2}}) || !slices.Equal(d.Sources, []OverviewTerm{{"10.0.0.8", 3}, {"10.0.0.7", 2}}) {
 		t.Fatalf("detection breakdown = %+v %+v %+v %+v", d.Tactics, d.Techniques, d.Levels, d.Sources)
 	}
-	if fslot := d.Timeline[int(at.Sub(start)/(30*time.Minute))]; fslot.Total != 3 || fslot.Levels["high"] != 2 {
+	if fslot := d.Timeline[int(at.Sub(start)/(30*time.Minute))]; fslot.Total != 5 || fslot.Levels["high"] != 3 || fslot.Levels["low"] != 2 {
 		t.Fatalf("detection timeline slot = %+v", fslot)
 	}
 	if !d.Recent[0].Time.Equal(at.Add(time.Minute)) || d.Recent[0].Path != "/rest/products/search" || d.Recent[0].Run != "run-1" {
 		t.Fatalf("recent findings = %+v", d.Recent)
+	}
+	var both []string
+	for _, f := range d.Recent {
+		if f.SourceIP == "10.0.0.8" && f.Path == "/rest/products/search" {
+			both = append(both, f.Rule+"/"+f.Level)
+		}
+	}
+	if slices.Sort(both); !slices.Equal(both, []string{"SQL injection/high", "Scanner/low"}) {
+		t.Fatalf("a document two rules matched is listed as %v", both)
 	}
 }
 

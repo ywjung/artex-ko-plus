@@ -139,8 +139,11 @@ type findingAlert struct {
 // openSearchFindingAlerts turns each matched document still present into one
 // alert row. The alert keeps the document's own fields (target, path, run UUID,
 // time), so the shared scoping applies to it unchanged, and adds what the
-// detector reported. missing counts findings whose document no longer exists.
-func openSearchFindingAlerts(c Config, plan openSearchFindingsPlan, kindField, idField string, findings []openSearchFinding) (alerts []findingAlert, missing int) {
+// detector reported: the finding's most severe rule, with every rule it matched
+// named in matched_rules. With eachRule a document gets one row per rule it
+// matched instead, so that a count per rule sees every rule. missing counts the
+// rows left out because their document no longer exists.
+func openSearchFindingAlerts(c Config, plan openSearchFindingsPlan, kindField, idField string, findings []openSearchFinding, eachRule bool) (alerts []findingAlert, missing int) {
 	if kindField == "" {
 		kindField = "event_kind"
 	}
@@ -168,61 +171,69 @@ func openSearchFindingAlerts(c Config, plan openSearchFindingsPlan, kindField, i
 				primary = i
 			}
 		}
-		rule := finding.Queries[primary]
-		for _, matched := range finding.Documents {
-			if !openSearchIndexMatch(plan.Index, matched.Index) {
-				continue
+		rules := finding.Queries[primary : primary+1]
+		if eachRule {
+			rules = finding.Queries
+		}
+		for _, rule := range rules {
+			for _, matched := range finding.Documents {
+				if !openSearchIndexMatch(plan.Index, matched.Index) {
+					continue
+				}
+				key := rule.ID + "\x00" + matched.Index + "\x00" + matched.ID
+				if reported[key] {
+					continue
+				}
+				reported[key] = true
+				if !matched.Found || matched.Document == "" {
+					missing++
+					continue
+				}
+				var doc map[string]any
+				decoder := json.NewDecoder(strings.NewReader(matched.Document))
+				decoder.UseNumber()
+				if decoder.Decode(&doc) != nil || doc == nil {
+					missing++
+					continue
+				}
+				dataset, _ := field(doc, c.SourcetypeField).(string)
+				if plan.Dataset != "" && dataset != plan.Dataset {
+					continue
+				}
+				at, ok := openSearchDocumentTime(field(doc, c.TimestampField))
+				if !ok {
+					missing++
+					continue
+				}
+				id := finding.ID + ":" + matched.ID
+				if eachRule {
+					id += ":" + rule.ID
+				}
+				// The source event's ID joins the alert to its audit record.
+				if original, ok := closedLoopScalarOK(field(doc, idField)); ok && original != "" {
+					doc["audit_event_id"] = original
+				} else {
+					doc["audit_event_id"] = matched.ID
+				}
+				doc[idField], doc[kindField] = id, "alert"
+				doc["alert_id"], doc["detector_id"], doc["detection_engine"] = finding.ID, finding.DetectorID, openSearchDetectionEngine
+				doc["rule_id"], doc["rule_name"], doc["matched_rules"] = rule.ID, rule.Name, strings.Join(names, ", ")
+				doc["severity"] = findingLevel(rule.Tags)
+				doc["message"] = "OpenSearch Security Analytics 탐지: " + strings.Join(names, ", ")
+				doc["alert_created_at"] = time.UnixMilli(finding.Timestamp).UTC().Format(time.RFC3339Nano)
+				source, err := json.Marshal(doc)
+				if err != nil {
+					missing++
+					continue
+				}
+				line, err := json.Marshal(map[string]any{"_id": id, "index": matched.Index, "_raw": string(source),
+					"_time": at.Format(time.RFC3339Nano), "sourcetype": "security_analytics:" + plan.LogType})
+				if err != nil {
+					missing++
+					continue
+				}
+				alerts = append(alerts, findingAlert{line: line, doc: doc, at: at, index: matched.Index, id: id})
 			}
-			key := rule.ID + "\x00" + matched.Index + "\x00" + matched.ID
-			if reported[key] {
-				continue
-			}
-			reported[key] = true
-			if !matched.Found || matched.Document == "" {
-				missing++
-				continue
-			}
-			var doc map[string]any
-			decoder := json.NewDecoder(strings.NewReader(matched.Document))
-			decoder.UseNumber()
-			if decoder.Decode(&doc) != nil || doc == nil {
-				missing++
-				continue
-			}
-			dataset, _ := field(doc, c.SourcetypeField).(string)
-			if plan.Dataset != "" && dataset != plan.Dataset {
-				continue
-			}
-			at, ok := openSearchDocumentTime(field(doc, c.TimestampField))
-			if !ok {
-				missing++
-				continue
-			}
-			id := finding.ID + ":" + matched.ID
-			// The source event's ID joins the alert to its audit record.
-			if original, ok := closedLoopScalarOK(field(doc, idField)); ok && original != "" {
-				doc["audit_event_id"] = original
-			} else {
-				doc["audit_event_id"] = matched.ID
-			}
-			doc[idField], doc[kindField] = id, "alert"
-			doc["alert_id"], doc["detector_id"], doc["detection_engine"] = finding.ID, finding.DetectorID, openSearchDetectionEngine
-			doc["rule_id"], doc["rule_name"], doc["matched_rules"] = rule.ID, rule.Name, strings.Join(names, ", ")
-			doc["severity"] = findingLevel(rule.Tags)
-			doc["message"] = "OpenSearch Security Analytics 탐지: " + strings.Join(names, ", ")
-			doc["alert_created_at"] = time.UnixMilli(finding.Timestamp).UTC().Format(time.RFC3339Nano)
-			source, err := json.Marshal(doc)
-			if err != nil {
-				missing++
-				continue
-			}
-			line, err := json.Marshal(map[string]any{"_id": id, "index": matched.Index, "_raw": string(source),
-				"_time": at.Format(time.RFC3339Nano), "sourcetype": "security_analytics:" + plan.LogType})
-			if err != nil {
-				missing++
-				continue
-			}
-			alerts = append(alerts, findingAlert{line: line, doc: doc, at: at, index: matched.Index, id: id})
 		}
 	}
 	return alerts, missing
@@ -285,7 +296,7 @@ func (r *openSearchRun) addFindings(ctx context.Context, c Config, auth Credenti
 		r.truncated++
 		r.warn("Security Analytics 탐지 결과가 조회 한도를 넘어 일부만 수집했습니다. 기간을 좁혀 다시 조회하세요")
 	}
-	alerts, missing := openSearchFindingAlerts(c, plan, kindField, idField, findings)
+	alerts, missing := openSearchFindingAlerts(c, plan, kindField, idField, findings, false)
 	if missing > 0 {
 		r.warn("원본 문서를 확인할 수 없는 Security Analytics 탐지 결과가 있어 범위를 확인하지 못했습니다 (문서 삭제 또는 보존 기간 경과)")
 	}
@@ -412,7 +423,7 @@ func fetchOpenSearchEvidence(ctx context.Context, c Config, auth Credentials, q 
 		if truncated {
 			warn("Security Analytics 탐지 결과가 조회 한도를 넘어 판정을 보류합니다")
 		}
-		rows, missing := openSearchFindingAlerts(c, plans[0], "", "", findings)
+		rows, missing := openSearchFindingAlerts(c, plans[0], "", "", findings, false)
 		if missing > 0 {
 			warn("원본 문서를 확인할 수 없는 Security Analytics 탐지 결과가 있어 이 실행과의 연결을 확인하지 못했습니다")
 		}

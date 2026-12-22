@@ -45,6 +45,36 @@ func osFindings(findings ...map[string]any) []byte {
 	return b
 }
 
+func TestOpenSearchFindingAlertsPerRule(t *testing.T) {
+	// One document that two rules matched: an alert row names the most severe
+	// rule and lists both; a count per rule gets one row for each.
+	at := time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC)
+	finding := osFinding("f1", at.Add(time.Minute), "low", "ftp", osFindingDoc("web-2026.12.19", "a1", at, testCorrelation, "/ftp/a.bak"))
+	finding["queries"] = append(finding["queries"].([]map[string]any), map[string]any{"id": "rule-probe", "name": "probe", "tags": []string{"high", "artex_web"}})
+	raw, _ := json.Marshal([]map[string]any{finding, finding}) // reported again on the next run
+	var findings []openSearchFinding
+	if err := json.Unmarshal(raw, &findings); err != nil {
+		t.Fatal(err)
+	}
+	c := Config{TimestampField: "@timestamp", SourcetypeField: "event.dataset"}
+	plan := openSearchFindingsPlan{Index: "web-*", LogType: "artex_web"}
+	alerts, missing := openSearchFindingAlerts(c, plan, "", "", findings, false)
+	if missing != 0 || len(alerts) != 1 || alerts[0].doc["rule_name"] != "probe" || alerts[0].doc["severity"] != "high" ||
+		alerts[0].doc["matched_rules"] != "ftp, probe" || alerts[0].id != "f1:a1" {
+		t.Fatalf("one row per document = %d %+v", missing, alerts)
+	}
+	alerts, missing = openSearchFindingAlerts(c, plan, "", "", findings, true)
+	if missing != 0 || len(alerts) != 2 {
+		t.Fatalf("one row per rule = %d %+v", missing, alerts)
+	}
+	for i, want := range [][3]string{{"ftp", "low", "f1:a1:rule-ftp"}, {"probe", "high", "f1:a1:rule-probe"}} {
+		if alerts[i].doc["rule_name"] != want[0] || alerts[i].doc["severity"] != want[1] || alerts[i].id != want[2] ||
+			alerts[i].doc["matched_rules"] != "ftp, probe" || alerts[i].doc["audit_event_id"] != "a1" {
+			t.Fatalf("row %d = %s %+v", i, alerts[i].id, alerts[i].doc)
+		}
+	}
+}
+
 func TestOpenSearchSIEMValidation(t *testing.T) {
 	base := Config{Type: TypeOpenSearch, BaseURL: "https://search.example.test:9200", Streams: siemStreams()}
 	got, err := Validate(base)

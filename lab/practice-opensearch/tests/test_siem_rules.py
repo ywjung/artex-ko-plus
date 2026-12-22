@@ -6,7 +6,10 @@ scripts/opensearch-setup.py 는 이 규칙을 Security Analytics(SA)에 올리�
   1. 규칙 형식    pySigma 가 읽을 수 있고 파일마다 규칙이 하나다. id 와 제목이 겹치지 않고, 제목
                   접두어·수준·ATT&CK 태그가 setup 과 대시보드가 기대하는 모양이다.
   2. 필드         규칙이 쓰는 필드가 인덱스 매핑(opensearch-setup.index_mappings)에 있다. 문자열
-                  비교는 keyword 필드에, 숫자 비교는 숫자 필드에 건다.
+                  비교는 keyword 필드에, 숫자 비교는 숫자 필드에 건다. 문자열 값에는 공백이 없다.
+                  SA 는 값 안의 공백을 _ws_ 로 적고, keyword 필드에서는 이것을 공백으로 되돌리지
+                  않아 실제 탐지기에서 그 패턴이 아무 문서와도 맞지 않는다(OpenSearch 2.19 에서
+                  확인). 공백 자리에는 한 글자 와일드카드 ? 를 쓴다.
   3. 예시 이벤트  rule-events/<규칙>.json 의 positive 는 모두 걸리고 negative 는 하나도 걸리지 않는다.
   4. 샘플 데이터  setup 이 넣는 샘플 요청 가운데 규칙마다 한 건 이상 걸린다. 그래야 처음 설치한
                   대시보드의 규칙·ATT&CK 패널이 비지 않는다.
@@ -15,8 +18,8 @@ scripts/opensearch-setup.py 는 이 규칙을 Security Analytics(SA)에 올리�
   규칙 해석은 pySigma 에 맡긴다. 여기서는 pySigma 가 만든 조건 트리(AND·OR·NOT·필드=값)를 따라가며
   이벤트에 대 볼 뿐이다. 모르는 노드나 값 종류가 나오면 통과시키지 않고 오류를 낸다.
   문자열 비교는 대소문자를 구분한다. SA 가 만든 쿼리는 keyword 필드에 와일드카드로 걸리고, keyword
-  필드는 대소문자를 구분하기 때문이다. SA 자체의 해석(공백을 _ws_ 로 적는 것 등)은 스택 통합
-  시험(scripts/stack-smoke.sh)이 실제 OpenSearch 에서 확인한다.
+  필드는 대소문자를 구분하기 때문이다. SA 자체의 해석은 스택 통합 시험(scripts/stack-smoke.sh)이
+  실제 OpenSearch 에서 확인한다.
 
 실행: lab/practice-opensearch/tests/run.sh (컨테이너 안에서 고정한 pySigma 를 설치해 돈다).
 pySigma 가 설치된 환경이면 python3 -m unittest discover -s lab/practice-opensearch/tests 로도 돈다.
@@ -225,6 +228,17 @@ class RuleFields(unittest.TestCase):
                         self.assertIn(fields[leaf.field], NUMBER_TYPES, "숫자 비교는 숫자 필드에만 겁니다")
                     else:
                         self.fail(f"이 검사가 다루지 않는 값 종류: {type(leaf.value).__name__}")
+
+
+    def test_string_values_have_no_whitespace(self):
+        # 공백이 든 패턴은 이 검사의 예시 이벤트에는 걸려도 실제 탐지기에서는 걸리지 않는다(위 2번).
+        for name, rule in RULES.items():
+            for leaf in rule_leaves(rule):
+                if not isinstance(leaf.value, SigmaString):
+                    continue
+                text = "".join(part for part in leaf.value.s if isinstance(part, str))
+                with self.subTest(rule=name, field=leaf.field, value=text):
+                    self.assertIsNone(re.search(r"\s", text), "공백 자리에는 한 글자 와일드카드 ? 를 씁니다")
 
 
 class RuleEvents(unittest.TestCase):

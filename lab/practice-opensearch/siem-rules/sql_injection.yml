@@ -1,6 +1,6 @@
 title: ARTEX practice - SQL injection attempt
 id: 4207a513-2cc9-48bc-a260-e0458cef3bfb
-description: A request carried SQL-injection syntax in its query string. The audit proxy records the query with sensitive parameter values redacted, so payloads in q=/search=/id= stay visible. Matching is substring-based like the other practice rules; a body-only injection (e.g. the login API) is not seen here.
+description: A request carried SQL-injection syntax in its query string. The audit proxy records the query with sensitive parameter values redacted, so payloads in q=/search=/id= stay visible. Matching is substring-based like the other practice rules; a body-only injection (e.g. the login API) is not seen here. A ? in a pattern stands for any one character where a space would be, because Security Analytics never matches a space on a keyword field.
 status: experimental
 author: ARTEX practice lab
 date: 2026/12/21
@@ -10,20 +10,20 @@ detection:
   selection_kind:
     event_kind: audit
   selection_query:
+    # No pattern may contain a space (see the description); ? takes its place.
     query|contains:
-      - "' or "
-      - "' or '"
-      - "' and "
-      - "or 1=1"
-      - "OR 1=1"
-      - "union select"
-      - "UNION SELECT"
-      - "union all select"
+      - "'?or?"
+      - "'?and?"
+      - "or?1=1"
+      - "OR?1=1"
+      - "union?select"
+      - "UNION?SELECT"
+      - "union?all?select"
       - "sleep("
       - "benchmark("
-      - "waitfor delay"
+      - "waitfor?delay"
       - "information_schema"
-      - "' --"
+      - "'?--"
       - "'--"
   condition: selection_kind and selection_query
 level: high

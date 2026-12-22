@@ -255,43 +255,40 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	// Without the run records nothing is ARTEX's: a filter on origin still
 	// applies, with the warning loadRuns left saying why.
 	runs, marking := loadRuns(req.Runs, start, end, &out.Warnings)
+	passes, _, err := planOverviewPasses(ctx, c, auth, groups)
+	if err != nil {
+		return nil, err
+	}
 	tallies := map[string]overviewTally{}
 	searched := 0
-	for _, g := range groups {
-		caps, err := overviewFieldCaps(ctx, c, auth, g.index, overviewCandidates(c))
-		if err != nil {
-			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, g.index)
-		}
-		f := overviewLogFields(c, caps)
-		numericStatus := f.Status != "" && caps[f.Status].numeric
+	for _, p := range passes {
+		f, numericStatus := p.fields, p.numericStatus
 		clauses, missing := traceClauses(req.TraceFilter, f, numericStatus, artexMarks{run: f.Run, timestamp: c.TimestampField, runs: runs})
 		if missing != "" {
-			out.Warnings = append(out.Warnings, g.index+"에는 "+missing+" 필드가 없어 추적에서 뺐습니다")
+			out.Warnings = append(out.Warnings, p.label()+"에는 "+missing+" 필드가 없어 추적에서 뺐습니다")
 			continue
 		}
 		mergeOverviewFields(&out.Fields, f)
 		searched++
 		out.StatusClasses = out.StatusClasses || numericStatus
-		filter := append([]any{openSearchRange(c.TimestampField, start, end)}, clauses...)
-		datasets := g.filterDatasets()
-		if len(datasets) > 0 {
-			filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
-		}
-		if pattern := DashboardsPattern(g.index); c.DashboardsURL != "" && pattern != "" {
-			out.Discover = append(out.Discover, TraceDiscover{Index: g.index,
-				URL: discoverURL(c, pattern, f, start, end, discoverQuery(c, f, numericStatus, datasets, req.TraceFilter))})
+		filter := append(append([]any{openSearchRange(c.TimestampField, start, end)}, clauses...), p.scope(c)...)
+		for _, g := range p.groups {
+			if pattern := DashboardsPattern(g.index); c.DashboardsURL != "" && pattern != "" {
+				out.Discover = append(out.Discover, TraceDiscover{Index: g.index,
+					URL: discoverURL(c, pattern, f, start, end, discoverQuery(c, f, numericStatus, g.filterDatasets(), req.TraceFilter))})
+			}
 		}
 		marks := newArtexMarks(marking, c, f, runs)
 		body, err := json.Marshal(traceBody(c, f, numericStatus, filter, tl, marks, limit))
 		if err != nil {
 			return nil, err
 		}
-		raw, resp, err := openSearchSearch(ctx, c, auth, g.index, body)
+		raw, resp, err := openSearchSearch(ctx, c, auth, p.target(), body)
 		if err != nil {
-			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, g.index)
+			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, p.label())
 		}
 		if !resp.shardsComplete() {
-			out.Warnings = append(out.Warnings, "일부 샤드가 제때 응답하지 않아 "+g.index+" 결과가 실제보다 적을 수 있습니다")
+			out.Warnings = append(out.Warnings, "일부 샤드가 제때 응답하지 않아 "+p.label()+" 결과가 실제보다 적을 수 있습니다")
 		}
 		var payload struct {
 			Aggregations struct {

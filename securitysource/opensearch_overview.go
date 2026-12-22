@@ -218,8 +218,8 @@ type Overview struct {
 	Logs       *OverviewLogs       `json:"logs"`
 	Alerts     *OverviewAlerts     `json:"alerts"`
 	Detections *OverviewDetections `json:"detections"`
-	// Several indexes were searched separately and their top lists and
-	// distinct counts added up, so those are approximations.
+	// Indexes whose fields differ were searched separately and their top
+	// lists and distinct counts added up, so those are approximations.
 	Approximate bool     `json:"approximate"`
 	Warnings    []string `json:"warnings"`
 }
@@ -256,6 +256,99 @@ func streamLabel(s LogStream) string {
 		label += " · 탐지 " + s.Findings
 	}
 	return label
+}
+
+// overviewPass is one search over the audit index groups whose panels read
+// the same fields the same way. One search ranks the top lists and counts
+// distinct values exactly; adding up several searches only approximates them.
+type overviewPass struct {
+	groups        []*overviewGroup
+	indexes       [][]string // each group's concrete indexes, as _field_caps resolved them
+	fields        OverviewFields
+	numericStatus bool
+	ipSource      bool   // the source IP field is ip-typed
+	kinds         string // how the fields the panels read are typed
+	alone         bool   // its group cannot share a search
+}
+
+// target is the index list the search runs on.
+func (p *overviewPass) target() string { return p.join(",") }
+
+// label names the pass's indexes in messages.
+func (p *overviewPass) label() string { return p.join(", ") }
+
+func (p *overviewPass) join(sep string) string {
+	names := make([]string, len(p.groups))
+	for i, g := range p.groups {
+		names[i] = g.index
+	}
+	return strings.Join(names, sep)
+}
+
+// scope keeps each group to its own datasets. A lone group needs only its
+// dataset filter; groups sharing a search also name their indexes, so one
+// group's datasets neither narrow nor widen another's.
+func (p *overviewPass) scope(c Config) []any {
+	datasets := func(g *overviewGroup) any {
+		return map[string]any{"terms": map[string]any{c.SourcetypeField: g.filterDatasets()}}
+	}
+	if len(p.groups) == 1 {
+		if len(p.groups[0].filterDatasets()) == 0 {
+			return nil
+		}
+		return []any{datasets(p.groups[0])}
+	}
+	if !slices.ContainsFunc(p.groups, func(g *overviewGroup) bool { return len(g.filterDatasets()) > 0 }) {
+		return nil // every document of every index
+	}
+	should := make([]any, len(p.groups))
+	for i, g := range p.groups {
+		clause := []any{map[string]any{"terms": map[string]any{"_index": p.indexes[i]}}}
+		if len(g.filterDatasets()) > 0 {
+			clause = append(clause, datasets(g))
+		}
+		should[i] = map[string]any{"bool": map[string]any{"filter": clause}}
+	}
+	return []any{map[string]any{"bool": map[string]any{"should": should, "minimum_should_match": 1}}}
+}
+
+// overviewFieldKinds sums up how each field the panels read is typed: one
+// aggregation over indexes that type a field differently fails.
+func overviewFieldKinds(f OverviewFields, caps map[string]overviewFieldCap) string {
+	var b strings.Builder
+	for _, name := range []string{f.Path, f.Query, f.Method, f.Status, f.SourceIP, f.UserAgent, f.Action, f.Run, f.Target} {
+		fmt.Fprintf(&b, "%t/%t;", caps[name].numeric, caps[name].ip)
+	}
+	return b.String()
+}
+
+// planOverviewPasses reads each audit group's fields and puts the groups
+// whose panels read the same fields the same way into one search. It also
+// reports whether a group lacks the timestamp field.
+func planOverviewPasses(ctx context.Context, c Config, auth Credentials, groups []*overviewGroup) ([]*overviewPass, bool, error) {
+	var passes []*overviewPass
+	missingTime := false
+	for _, g := range groups {
+		caps, indexes, err := overviewFieldCaps(ctx, c, auth, g.index, overviewCandidates(c))
+		if err != nil {
+			return nil, false, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, g.index)
+		}
+		if _, ok := caps[c.TimestampField]; !ok {
+			missingTime = true
+		}
+		f := overviewLogFields(c, caps)
+		kinds := overviewFieldKinds(f, caps)
+		// A shared search tells its groups apart by concrete index name.
+		alone := len(indexes) == 0
+		if i := slices.IndexFunc(passes, func(p *overviewPass) bool { return !p.alone && p.fields == f && p.kinds == kinds }); !alone && i >= 0 {
+			passes[i].groups = append(passes[i].groups, g)
+			passes[i].indexes = append(passes[i].indexes, indexes)
+			continue
+		}
+		passes = append(passes, &overviewPass{groups: []*overviewGroup{g}, indexes: [][]string{indexes}, fields: f, kinds: kinds, alone: alone,
+			numericStatus: f.Status != "" && caps[f.Status].numeric, ipSource: f.SourceIP != "" && caps[f.SourceIP].ip})
+	}
+	return passes, missingTime, nil
 }
 
 // OpenSearchOverview reads the dashboard for one OpenSearch connection.
@@ -320,7 +413,6 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 			return nil, err
 		}
 		out.Logs.Streams = auditLabels
-		out.Approximate = len(audit) > 1
 	}
 	if len(alerts) > 0 {
 		out.Alerts = overviewAlertDocs(ctx, c, auth, alerts, out, tl)
@@ -394,20 +486,22 @@ func overviewZone(offset time.Duration) string {
 type overviewFieldCap struct{ aggregatable, numeric, ip bool }
 
 // overviewFieldCaps reports, for each requested field present in the index,
-// whether every mapping of it can be aggregated and is an integer type.
-func overviewFieldCaps(ctx context.Context, c Config, auth Credentials, index string, names []string) (map[string]overviewFieldCap, error) {
+// whether every mapping of it can be aggregated and is an integer type, and
+// the concrete indexes the name resolved to.
+func overviewFieldCaps(ctx context.Context, c Config, auth Credentials, index string, names []string) (map[string]overviewFieldCap, []string, error) {
 	path := "/" + index + "/_field_caps?ignore_unavailable=true&allow_no_indices=true&fields=" + url.QueryEscape(strings.Join(names, ","))
 	raw, err := openSearchRequest(ctx, c, auth, http.MethodGet, path, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var payload struct {
-		Fields map[string]map[string]struct {
+		Indices []string `json:"indices"`
+		Fields  map[string]map[string]struct {
 			Aggregatable bool `json:"aggregatable"`
 		} `json:"fields"`
 	}
 	if json.Unmarshal(raw, &payload) != nil {
-		return nil, fmt.Errorf("%w: 필드 정보 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
+		return nil, nil, fmt.Errorf("%w: 필드 정보 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
 	}
 	caps := make(map[string]overviewFieldCap, len(payload.Fields))
 	for name, types := range payload.Fields {
@@ -419,7 +513,7 @@ func overviewFieldCaps(ctx context.Context, c Config, auth Credentials, index st
 		}
 		caps[name] = fc
 	}
-	return caps, nil
+	return caps, payload.Indices, nil
 }
 
 // overviewPick returns the first candidate that can be aggregated, or its
@@ -457,11 +551,8 @@ func overviewClasses(status string) map[string]any {
 		map[string]any{"key": "client", "from": 400, "to": 500}, map[string]any{"key": "server", "from": 500, "to": 600}}}}
 }
 
-func overviewLogBody(c Config, f OverviewFields, numericStatus bool, datasets []string, out *Overview, tl overviewTimeline, m artexMarks) map[string]any {
-	filter := []any{openSearchRange(c.TimestampField, out.Start, out.End)}
-	if len(datasets) > 0 {
-		filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
-	}
+func overviewLogBody(c Config, f OverviewFields, numericStatus bool, scope []any, out *Overview, tl overviewTimeline, m artexMarks) map[string]any {
+	filter := append([]any{openSearchRange(c.TimestampField, out.Start, out.End)}, scope...)
 	timeline := tl.histogram(c.TimestampField)
 	aggs := map[string]any{"timeline": timeline}
 	source := []string{c.TimestampField}
@@ -627,34 +718,28 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 	}
 	runList := map[string]*OverviewRun{}
 	runActions := map[string]overviewTally{}
-	missingTime := false
-	var passes []overviewPass
-	for _, g := range groups {
-		caps, err := overviewFieldCaps(ctx, c, auth, g.index, overviewCandidates(c))
-		if err != nil {
-			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, g.index)
-		}
-		f := overviewLogFields(c, caps)
-		if _, ok := caps[c.TimestampField]; !ok {
-			missingTime = true
-		}
+	passes, missingTime, err := planOverviewPasses(ctx, c, auth, groups)
+	if err != nil {
+		return nil, err
+	}
+	out.Approximate = len(passes) > 1
+	for _, p := range passes {
+		f, numericStatus := p.fields, p.numericStatus
 		mergeOverviewFields(&out.Fields, f)
-		numericStatus := f.Status != "" && caps[f.Status].numeric
-		passes = append(passes, overviewPass{group: g, fields: f, numericStatus: numericStatus, ipSource: f.SourceIP != "" && caps[f.SourceIP].ip})
 		for _, check := range overviewAnomalyChecks(f, numericStatus) {
 			anomalies.checks[check] = true
 		}
 		marks := newArtexMarks(marking, c, f, runs)
-		body, err := json.Marshal(overviewLogBody(c, f, numericStatus, g.filterDatasets(), out, tl, marks))
+		body, err := json.Marshal(overviewLogBody(c, f, numericStatus, p.scope(c), out, tl, marks))
 		if err != nil {
 			return nil, err
 		}
-		raw, resp, err := openSearchSearch(ctx, c, auth, g.index, body)
+		raw, resp, err := openSearchSearch(ctx, c, auth, p.target(), body)
 		if err != nil {
-			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, g.index)
+			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, p.label())
 		}
 		if !resp.shardsComplete() {
-			out.Warnings = append(out.Warnings, "일부 샤드가 제때 응답하지 않아 "+g.index+" 집계가 실제보다 적을 수 있습니다")
+			out.Warnings = append(out.Warnings, "일부 샤드가 제때 응답하지 않아 "+p.label()+" 집계가 실제보다 적을 수 있습니다")
 		}
 		var payload struct {
 			Aggregations overviewAggs `json:"aggregations"`

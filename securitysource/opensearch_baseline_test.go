@@ -14,7 +14,7 @@ func TestOverviewBaselineBody(t *testing.T) {
 	since := out.Start.Add(-overviewLookback)
 
 	// An ip field would reject the whole search for "gateway.lab".
-	body := overviewBaselineBody(c, overviewPass{group: group, ipSource: true,
+	body := overviewBaselineBody(c, &overviewPass{groups: []*overviewGroup{group}, ipSource: true,
 		fields: OverviewFields{SourceIP: "source.ip", UserAgent: "user_agent"}}, out, since, keys)
 	if got := fmt.Sprint(jsonAt(body, "aggs", "seen_sources", "filter", "terms", "source.ip")); got != "[10.0.0.7 2001:db8::1]" {
 		t.Fatalf("ip field keys = %s", got)
@@ -39,7 +39,7 @@ func TestOverviewBaselineBody(t *testing.T) {
 	}
 
 	// A keyword field takes every value; the keys are not changed for the next index.
-	body = overviewBaselineBody(c, overviewPass{group: group, fields: OverviewFields{SourceIP: "source_ip.keyword"}}, out, since, keys)
+	body = overviewBaselineBody(c, &overviewPass{groups: []*overviewGroup{group}, fields: OverviewFields{SourceIP: "source_ip.keyword"}}, out, since, keys)
 	if got := fmt.Sprint(jsonAt(body, "aggs", "seen_sources", "filter", "terms", "source_ip.keyword")); got != "[10.0.0.7 gateway.lab 2001:db8::1]" {
 		t.Fatalf("keyword field keys = %s", got)
 	}

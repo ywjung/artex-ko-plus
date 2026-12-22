@@ -41,15 +41,6 @@ type OverviewPeriod struct {
 	AuthFailures *int      `json:"auth_failures"`
 }
 
-// overviewPass is what one audit index group's search found out, kept for
-// the baseline search.
-type overviewPass struct {
-	group         *overviewGroup
-	fields        OverviewFields
-	numericStatus bool
-	ipSource      bool // the source IP field is ip-typed
-}
-
 // overviewBaselineKeys are the values looked up in the lookback window.
 type overviewBaselineKeys struct{ sources, paths, agents []string }
 
@@ -87,12 +78,9 @@ func newOverviewBaselineKeys(logs *OverviewLogs) overviewBaselineKeys {
 // overviewBaselineBody counts the previous period and looks up keys in the
 // lookback window, in one search: the window is the query, the previous
 // period a filter aggregation within it.
-func overviewBaselineBody(c Config, p overviewPass, out *Overview, since time.Time, keys overviewBaselineKeys) map[string]any {
+func overviewBaselineBody(c Config, p *overviewPass, out *Overview, since time.Time, keys overviewBaselineKeys) map[string]any {
 	start := out.Start
-	filter := []any{openSearchRange(c.TimestampField, since, start)}
-	if datasets := p.group.filterDatasets(); len(datasets) > 0 {
-		filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
-	}
+	filter := append([]any{openSearchRange(c.TimestampField, since, start)}, p.scope(c)...)
 	f := p.fields
 	counts := map[string]any{}
 	if f.SourceIP != "" {
@@ -154,9 +142,9 @@ func (s *overviewSeen) addTo(set map[string]bool) {
 	}
 }
 
-// overviewBaseline runs the baseline search on every audit group and marks
+// overviewBaseline runs the baseline search for every audit pass and marks
 // the anomalies whose subject is new.
-func overviewBaseline(ctx context.Context, c Config, auth Credentials, passes []overviewPass, out *Overview, logs *OverviewLogs) (*OverviewBaseline, error) {
+func overviewBaseline(ctx context.Context, c Config, auth Credentials, passes []*overviewPass, out *Overview, logs *OverviewLogs) (*OverviewBaseline, error) {
 	span := out.End.Sub(out.Start)
 	since := out.Start.Add(-max(overviewLookback, span))
 	base := &OverviewBaseline{Previous: OverviewPeriod{Start: out.Start.Add(-span), End: out.Start}, Since: since,
@@ -168,12 +156,12 @@ func overviewBaseline(ctx context.Context, c Config, auth Credentials, passes []
 		if err != nil {
 			return nil, err
 		}
-		raw, resp, err := openSearchSearch(ctx, c, auth, p.group.index, body)
+		raw, resp, err := openSearchSearch(ctx, c, auth, p.target(), body)
 		if err != nil {
-			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, p.group.index)
+			return nil, fmt.Errorf("%w (감사 로그 인덱스 %s)", err, p.label())
 		}
 		if !resp.shardsComplete() {
-			out.Warnings = append(out.Warnings, "일부 샤드가 제때 응답하지 않아 "+p.group.index+"의 이전 기간 비교가 실제보다 적을 수 있습니다")
+			out.Warnings = append(out.Warnings, "일부 샤드가 제때 응답하지 않아 "+p.label()+"의 이전 기간 비교가 실제보다 적을 수 있습니다")
 		}
 		var payload struct {
 			Aggregations struct {

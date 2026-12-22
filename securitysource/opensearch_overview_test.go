@@ -15,11 +15,17 @@ import (
 var overviewNow = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
 func overviewCaps(fields map[string]string) []byte {
+	return overviewCapsOn([]string{"x"}, fields)
+}
+
+// overviewCapsOn answers _field_caps for an index name that resolved to these
+// concrete indexes.
+func overviewCapsOn(indices []string, fields map[string]string) []byte {
 	out := map[string]any{}
 	for name, kind := range fields {
 		out[name] = map[string]any{kind: map[string]any{"type": kind, "searchable": true, "aggregatable": kind != "text"}}
 	}
-	b, _ := json.Marshal(map[string]any{"indices": []string{"x"}, "fields": out})
+	b, _ := json.Marshal(map[string]any{"indices": indices, "fields": out})
 	return b
 }
 
@@ -279,8 +285,9 @@ func TestOpenSearchOverview(t *testing.T) {
 }
 
 func TestOpenSearchOverviewPartial(t *testing.T) {
-	// Two audit indexes are merged (approximately); a missing Security
-	// Analytics plugin only empties the detection part.
+	// Two audit indexes whose fields differ are searched apart and added up
+	// (approximately); a missing Security Analytics plugin only empties the
+	// detection part.
 	var bodies []string
 	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -464,5 +471,100 @@ func TestOpenSearchOverviewARTEX(t *testing.T) {
 	}
 	if got.Logs.Artex != nil || got.Logs.RunList[0].Origin != "" || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "진단 실행 기록") {
 		t.Fatalf("unreadable runs: logs %+v, warnings %v", got.Logs, got.Warnings)
+	}
+}
+
+// Audit indexes whose fields match are read in one search, so its top lists
+// and distinct counts are exact. Each index keeps to its own datasets by its
+// concrete names; an index typed differently is still searched apart.
+func TestOpenSearchOverviewSharedSearch(t *testing.T) {
+	fields := map[string]string{"@timestamp": "date", "path": "keyword", "status": "integer", "source_ip": "ip"}
+	var searched, scopes []string
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/web/_field_caps":
+			_, _ = w.Write(overviewCapsOn([]string{"web"}, fields))
+		case "/shop-*/_field_caps":
+			_, _ = w.Write(overviewCapsOn([]string{"shop-2026.12.19", "shop-2026.12.20"}, fields))
+		case "/api/_field_caps":
+			_, _ = w.Write(overviewCapsOn([]string{"api"}, fields))
+		case "/old/_field_caps":
+			_, _ = w.Write(overviewCapsOn([]string{"old"}, map[string]string{"@timestamp": "date", "path": "keyword", "status": "keyword", "source_ip": "ip"}))
+		case "/web,shop-*,api/_search", "/web,shop-*/_search", "/old/_search":
+			body := decodeSearchBody(t, r)
+			filter, _ := jsonAt(body, "query", "bool", "filter").([]any)
+			raw, _ := json.Marshal(filter[1:])
+			if jsonAt(body, "aggs", "previous") == nil {
+				searched = append(searched, r.URL.Path)
+			}
+			scopes = append(scopes, string(raw))
+			if r.URL.Path != "/old/_search" {
+				_, _ = w.Write(overviewSearch(9, map[string]any{"previous": map[string]any{"doc_count": 0},
+					"sources": testBuckets("10.0.0.7", 6, "10.0.0.8", 3), "source_count": map[string]any{"value": 2}}))
+				return
+			}
+			_, _ = w.Write(overviewSearch(4, map[string]any{"previous": map[string]any{"doc_count": 0},
+				"sources": testBuckets("10.0.0.7", 4), "source_count": map[string]any{"value": 1}}))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	c.Streams = []LogStream{
+		{Index: "web", Sourcetype: "web.audit", Kind: "audit"},
+		{Index: "shop-*", Sourcetype: "shop.audit", Kind: "audit"},
+		{Index: "api", Kind: "audit"},
+	}
+	got, err := OpenSearchOverview(t.Context(), c, auth, OverviewRequest{Range: "1h", Now: overviewNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"bool":{"minimum_should_match":1,"should":[` +
+		`{"bool":{"filter":[{"terms":{"_index":["web"]}},{"terms":{"event.dataset":["web.audit"]}}]}},` +
+		`{"bool":{"filter":[{"terms":{"_index":["shop-2026.12.19","shop-2026.12.20"]}},{"terms":{"event.dataset":["shop.audit"]}}]}},` +
+		`{"bool":{"filter":[{"terms":{"_index":["api"]}}]}}]}}]`
+	if got.Approximate || !slices.Equal(searched, []string{"/web,shop-*,api/_search"}) || len(scopes) != 2 || scopes[0] != want || scopes[1] != want {
+		t.Fatalf("approximate %v, searched %v, scopes %v", got.Approximate, searched, scopes)
+	}
+	if got.Logs.Total != 9 || *got.Logs.Sources != 2 || !slices.Equal(got.Logs.TopSources, []OverviewTerm{{"10.0.0.7", 6}, {"10.0.0.8", 3}}) {
+		t.Fatalf("logs = %+v", got.Logs)
+	}
+
+	// Whole indexes need no scope.
+	c.Streams = []LogStream{{Index: "web", Kind: "audit"}, {Index: "shop-*", Kind: "audit"}}
+	searched, scopes = nil, nil
+	if got, err = OpenSearchOverview(t.Context(), c, auth, OverviewRequest{Range: "1h", Now: overviewNow}); err != nil ||
+		got.Approximate || !slices.Equal(searched, []string{"/web,shop-*/_search"}) || scopes[0] != "[]" {
+		t.Fatalf("whole indexes: %v, approximate %v, searched %v, scopes %v", err, got.Approximate, searched, scopes)
+	}
+
+	// An index that keeps status as text cannot share the aggregation: it is
+	// searched apart and the sums are approximate again.
+	c.Streams = []LogStream{{Index: "web", Kind: "audit"}, {Index: "old", Kind: "audit"}, {Index: "shop-*", Kind: "audit"}}
+	searched, scopes = nil, nil
+	got, err = OpenSearchOverview(t.Context(), c, auth, OverviewRequest{Range: "1h", Now: overviewNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Approximate || !slices.Equal(searched, []string{"/web,shop-*/_search", "/old/_search"}) ||
+		got.Logs.Total != 13 || *got.Logs.Sources != 3 || !slices.Equal(got.Logs.TopSources, []OverviewTerm{{"10.0.0.7", 10}, {"10.0.0.8", 3}}) {
+		t.Fatalf("approximate %v, searched %v, logs %+v", got.Approximate, searched, got.Logs)
+	}
+}
+
+func TestOverviewPassMerging(t *testing.T) {
+	// Fields picked alike but typed differently cannot share an aggregation.
+	numeric := map[string]overviewFieldCap{"status": {aggregatable: true, numeric: true}}
+	text := map[string]overviewFieldCap{"status": {aggregatable: true}}
+	f := OverviewFields{Status: "status"}
+	if overviewFieldKinds(f, numeric) == overviewFieldKinds(f, text) {
+		t.Fatal("integer and keyword status fields look alike")
+	}
+	p := &overviewPass{groups: []*overviewGroup{{index: "web", datasets: []string{"web.audit"}}}, indexes: [][]string{{"web"}}}
+	if got := p.scope(Config{SourcetypeField: "event.dataset"}); len(got) != 1 || jsonAt(map[string]any{"s": got}, "s", "0", "terms", "event.dataset") == nil {
+		t.Fatalf("a lone group keeps its dataset filter: %v", got)
+	}
+	if p.target() != "web" || p.label() != "web" {
+		t.Fatalf("target %q label %q", p.target(), p.label())
 	}
 }

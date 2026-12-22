@@ -251,3 +251,39 @@ func TestOpenSearchTraceOrigin(t *testing.T) {
 		t.Fatalf("filters = %v", filters)
 	}
 }
+
+// Indexes whose fields match are traced in one search, each kept to its
+// datasets, and each still gets its own Discover link.
+func TestOpenSearchTraceSharedSearch(t *testing.T) {
+	fields := map[string]string{"@timestamp": "date", "path": "keyword", "status": "integer", "source_ip": "ip"}
+	var searched []string
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/web/_field_caps":
+			_, _ = w.Write(overviewCapsOn([]string{"web"}, fields))
+		case "/shop-*/_field_caps":
+			_, _ = w.Write(overviewCapsOn([]string{"shop-2026.12.20"}, fields))
+		case "/web,shop-*/_search":
+			searched = append(searched, r.URL.Path)
+			raw, _ := json.Marshal(decodeSearchBody(t, r))
+			if !strings.Contains(string(raw), `{"terms":{"_index":["shop-2026.12.20"]}},{"terms":{"event.dataset":["shop.audit"]}}`) ||
+				!strings.Contains(string(raw), `"term":{"source_ip":"10.0.0.7"}`) {
+				t.Errorf("body = %s", raw)
+			}
+			_, _ = w.Write(overviewSearch(5, map[string]any{"sources": testBuckets("10.0.0.7", 5)}))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	c.DashboardsURL = "https://dashboards.example.test"
+	c.Streams = []LogStream{{Index: "web", Sourcetype: "web.audit", Kind: "audit"}, {Index: "shop-*", Sourcetype: "shop.audit", Kind: "audit"}}
+	got, err := OpenSearchTrace(t.Context(), c, auth, TraceRequest{Range: "24h", Now: overviewNow, TraceFilter: TraceFilter{SourceIP: "10.0.0.7"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Approximate || len(searched) != 1 || got.Total != 5 || !slices.Equal(got.Sources, []OverviewTerm{{"10.0.0.7", 5}}) || len(got.Discover) != 2 ||
+		got.Discover[0].Index != "web" || got.Discover[1].Index != "shop-*" || !strings.Contains(got.Discover[1].URL, "shop.audit") {
+		t.Fatalf("searched %v, trace %+v", searched, got)
+	}
+}

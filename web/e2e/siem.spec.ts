@@ -476,6 +476,22 @@ function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>
       for (const r of saved) reviews.set(r.source_ip, r);
       return { json: saved };
     }
+    if (method === "GET" && path === "/purple/sources/1/rule-examples") {
+      const event = { event_kind: "audit", method: "GET", path: "/robots.txt", status: 200, user_agent: "curl/8.7.1" };
+      const search = { ...event, path: "/rest/products/search", query: "q=order by price" };
+      return {
+        json: {
+          examples: [
+            { event, count: 2, last: iso(SPIKE + 5 * MIN) },
+            { event: search, count: 1, last: iso(SPIKE + 4 * MIN) },
+          ],
+          distinct: 2,
+          requests: 3,
+          sources: 1,
+          warnings: ["요청이 많아 최근 1000건에서만 골랐습니다"],
+        },
+      };
+    }
     if (method === "GET" && path === "/purple/sources/1/report") {
       const html = call.query.get("format") === "html";
       return {
@@ -1094,6 +1110,39 @@ test.describe("SIEM 개요", () => {
     await expect(rows.filter({ hasText: "10.0.0.7" })).toContainText("닫힘 · 오탐");
     await expect(rows.filter({ hasText: "10.0.0.8" })).toContainText("ARTEX 진단");
     await expect(rulesCard(page)).toContainText("판정 오탐 1");
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("오탐으로 닫은 규칙에서 규칙 검사에 넣을 예시를 골라 복사한다", async ({ page }) => {
+    await page.addInitScript(() => {
+      const copied: string[] = [];
+      Object.assign(window, { copied });
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (text: string) => void copied.push(text) },
+      });
+    });
+    const { api } = await open(page);
+    const row = rulesCard(page).locator("ul").first().locator("li").filter({ hasText: "Scanner user agent" });
+    await expect(row.getByRole("button", { name: "오탐 예시" })).toHaveCount(0); // no false positive yet
+    const group = triageCard(page).locator("tbody tr").filter({ hasText: "10.0.0.7" });
+    await group.getByRole("button", { name: "분류" }).click();
+    await page.getByRole("dialog").getByLabel("판정").selectOption("false_positive");
+    await page.getByRole("dialog").getByRole("button", { name: "저장" }).click();
+
+    await row.getByRole("button", { name: "오탐 예시" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("출발지 1곳의 요청 3건, 서로 다른 것 2개");
+    await expect(dialog).toContainText("요청이 많아 최근 1000건에서만 골랐습니다");
+    expect(api.calls.find((c) => c.path.endsWith("/rule-examples"))?.query.get("rule")).toBe("Scanner user agent");
+    await dialog.getByLabel(/order by price/).click(); // leave this one out
+    await dialog.getByRole("button", { name: "예시 복사" }).click();
+    await expect(page.getByText("예시를 복사했습니다")).toBeVisible();
+    const [text] = await page.evaluate(() => (window as unknown as { copied: string[] }).copied);
+    expect(JSON.parse(`[${text.trimEnd().replace(/,$/, "")}]`)).toEqual([
+      { event_kind: "audit", method: "GET", path: "/robots.txt", status: 200, user_agent: "curl/8.7.1" },
+    ]);
+    await dialog.getByLabel(/robots\.txt/).click();
+    await expect(dialog.getByRole("button", { name: "예시 복사" })).toBeDisabled();
     expect(api.unexpected).toEqual([]);
   });
 

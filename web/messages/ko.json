@@ -5524,7 +5524,26 @@
         "rulesHint": "이름이 같은 탐지 규칙의 알림을 기간이 끝날 때까지 보내지 않습니다. 탐지 결과는 그대로 셉니다. 기간이 지나면 규칙은 저절로 없어집니다.",
         "noMatch": "이 기간에는 걸리지 않았습니다"
       },
-      "ruleVerdicts": "판정 {summary}"
+      "ruleVerdicts": "판정 {summary}",
+      "examples": {
+        "button": "오탐 예시",
+        "buttonTitle": "오탐으로 닫은 요청을 규칙 검사 예시로 만듭니다",
+        "title": "오탐 예시 초안",
+        "description": "{rule}. 오탐으로 닫은 요청을 규칙 검사의 “걸리면 안 되는 요청”(negative) 모양으로 바꿨습니다. ARTEX 진단 요청과 판정한 뒤에 온 요청은 뺐습니다.",
+        "count": "출발지 {sources}곳의 요청 {requests}건, 서로 다른 것 {distinct}개",
+        "countCut": "출발지 {sources}곳의 요청 {requests}건, 서로 다른 것 {distinct}개 중 많이 나온 {shown}개",
+        "times": "{n}건",
+        "none": "이 기간에 남아 있는 오탐 요청이 없습니다. 기간을 넓혀 보세요.",
+        "nonePicked": "고른 예시가 없습니다",
+        "steps": {
+          "privacy": "저장소에 남는 내용이니 이메일 같은 개인정보가 없는지 보고, 있으면 다른 값으로 바꿉니다.",
+          "paste": "제목이 같은 규칙 파일(lab/practice-opensearch/siem-rules)과 이름이 같은 lab/practice-opensearch/tests/rule-events의 .json을 열어 \"negative\": [ 바로 아래에 붙여 넣습니다.",
+          "check": "lab/practice-opensearch/tests/run.sh를 돌립니다. 규칙을 고치기 전에는 방금 넣은 예시가 걸려 실패하고, 통과하면 오탐이 고쳐진 것입니다."
+        },
+        "copy": "예시 복사",
+        "copied": "예시를 복사했습니다",
+        "copyFailed": "복사하지 못했습니다. 위 내용을 직접 골라 복사하세요"
+      }
     },
     "list": {
       "status": "상태 코드",

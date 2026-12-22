@@ -31,6 +31,7 @@ const (
 func (s *Server) registerSIEMTriage(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/purple/sources/{sourceID}/triage", s.listSIEMTriage)
 	mux.HandleFunc("PUT /api/purple/sources/{sourceID}/triage", s.saveSIEMTriage)
+	mux.HandleFunc("GET /api/purple/sources/{sourceID}/rule-examples", s.siemRuleExamples)
 }
 
 // listSIEMTriage lists a connection's reviews.
@@ -135,6 +136,54 @@ func siemTriageValues(in siemTriageRequest, now time.Time) ([]db.SIEMTriageGroup
 		groups = append(groups, db.SIEMTriageGroup{Rule: g.Rule, SourceIP: g.SourceIP, ReviewedThrough: g.ReviewedThrough})
 	}
 	return groups, note, ""
+}
+
+// siemRuleExamples drafts "must not match" examples for a rule's check from
+// the requests its false positives name.
+//
+//	GET /api/purple/sources/{sourceID}/rule-examples?rule=SQL+injection+attempt&range=7d&index=practice-juice-shop-*
+//
+// range and index are as for the overview. Only groups closed as a false
+// positive count, up to the latest match their reviewer saw.
+func (s *Server) siemRuleExamples(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	rule := query.Get("rule")
+	if rule == "" || len(rule) > siemTriageRuleMax || !siemTriageText(rule) {
+		writeErr(w, http.StatusBadRequest, "탐지 규칙 이름을 확인해 주세요")
+		return
+	}
+	config, auth, ok := s.siemSource(w, r)
+	if !ok {
+		return
+	}
+	id, _ := pathInt(r, "sourceID")
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	list, err := s.m.pg.ListSIEMTriage(ctx, id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "탐지 분류를 읽지 못했습니다")
+		return
+	}
+	sources := siemFalsePositives(list, rule)
+	if len(sources) == 0 {
+		writeSIEM(w, securitysource.RuleExamples{Examples: []securitysource.RuleExample{}, Warnings: []string{}}, nil)
+		return
+	}
+	out, err := securitysource.OpenSearchRuleExamples(ctx, config, auth, securitysource.RuleExamplesRequest{
+		Range: query.Get("range"), Index: query.Get("index"), Rule: rule, Sources: sources, Runs: s.siemRuns(ctx)})
+	writeSIEM(w, out, err)
+}
+
+// siemFalsePositives maps each source address whose matches of the rule were
+// closed as a false positive to the latest match reviewed.
+func siemFalsePositives(list []*db.SIEMDetectionTriage, rule string) map[string]time.Time {
+	out := map[string]time.Time{}
+	for _, t := range list {
+		if t.Rule == rule && t.Status == securitysource.TriageClosed && t.Verdict == "false_positive" {
+			out[t.SourceIP] = t.ReviewedThrough
+		}
+	}
+	return out
 }
 
 func siemTriageText(s string) bool {

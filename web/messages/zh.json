@@ -5524,7 +5524,26 @@
         "rulesHint": "在期限结束前不发送同名检测规则的通知。检测结果仍照常计数。期限过后规则会自动删除。",
         "noMatch": "此期间未命中"
       },
-      "ruleVerdicts": "判定 {summary}"
+      "ruleVerdicts": "判定 {summary}",
+      "examples": {
+        "button": "误报示例",
+        "buttonTitle": "将标记为误报的请求整理成规则检查示例",
+        "title": "误报示例草稿",
+        "description": "{rule}。已将标记为误报的请求转换为规则检查中“不应命中的请求”(negative)的格式。不包含 ARTEX 诊断请求和判定之后到达的请求。",
+        "count": "{sources} 个来源的 {requests} 条请求，去重后 {distinct} 条",
+        "countCut": "{sources} 个来源的 {requests} 条请求，去重后 {distinct} 条，显示出现最多的 {shown} 条",
+        "times": "{n} 条",
+        "none": "该时段内没有保留的误报请求。请扩大时间范围。",
+        "nonePicked": "未选择示例",
+        "steps": {
+          "privacy": "内容会保存在代码仓库中，请检查是否含有邮箱等个人信息，如有请替换为其他值。",
+          "paste": "找到标题相同的规则文件(lab/practice-opensearch/siem-rules)，打开 lab/practice-opensearch/tests/rule-events 中同名的 .json，粘贴到 \"negative\": [ 的正下方。",
+          "check": "运行 lab/practice-opensearch/tests/run.sh。修改规则之前，刚加入的示例会命中而导致失败；通过即表示误报已修复。"
+        },
+        "copy": "复制示例",
+        "copied": "已复制示例",
+        "copyFailed": "复制失败，请手动选择上面的内容复制"
+      }
     },
     "list": {
       "status": "状态码",

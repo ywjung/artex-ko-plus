@@ -73,6 +73,7 @@ import {
 } from "./_components/parts";
 import { PracticeBlockCard } from "./_components/practice-block";
 import { ReportButton } from "./_components/report";
+import { RuleExamplesButton } from "./_components/rule-examples";
 import { type TraceQuery, TraceSheet } from "./_components/trace-sheet";
 import { TriageCard, type TriageSave } from "./_components/triage";
 
@@ -954,15 +955,21 @@ export default function SiemOverviewPage() {
                                 ) : null}
                               </span>
                             </button>
-                            {muted ? null : (
-                              <MuteButton
-                                kind={SIEM_MUTE_DETECTION}
-                                subject={rule.name}
-                                title={t("detection.mute.title")}
-                                description={t("detection.mute.description", { rule: rule.name })}
-                                onMute={mute}
-                              />
-                            )}
+                            {/* One above the other: side by side they leave the name no room. */}
+                            <div className="flex shrink-0 flex-col items-end">
+                              {muted ? null : (
+                                <MuteButton
+                                  kind={SIEM_MUTE_DETECTION}
+                                  subject={rule.name}
+                                  title={t("detection.mute.title")}
+                                  description={t("detection.mute.description", { rule: rule.name })}
+                                  onMute={mute}
+                                />
+                              )}
+                              {rule.verdicts?.false_positive ? (
+                                <RuleExamplesButton sourceId={sourceId} range={range} index={index} rule={rule.name} />
+                              ) : null}
+                            </div>
                           </li>
                         );
                       })}

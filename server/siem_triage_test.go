@@ -91,6 +91,19 @@ func TestApplySIEMTriage(t *testing.T) {
 	}
 }
 
+func TestSIEMFalsePositives(t *testing.T) {
+	at := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
+	got := siemFalsePositives([]*db.SIEMDetectionTriage{
+		{Rule: "SQL injection", SourceIP: "10.0.0.7", Status: "closed", Verdict: "false_positive", ReviewedThrough: at},
+		{Rule: "SQL injection", SourceIP: "10.0.0.8", Status: "closed", Verdict: "true_positive", ReviewedThrough: at},
+		{Rule: "SQL injection", SourceIP: "10.0.0.9", Status: "open", ReviewedThrough: at},
+		{Rule: "Scanner", SourceIP: "10.0.0.10", Status: "closed", Verdict: "false_positive", ReviewedThrough: at},
+	}, "SQL injection")
+	if len(got) != 1 || !got["10.0.0.7"].Equal(at) {
+		t.Fatalf("false positives = %v", got)
+	}
+}
+
 // TestSIEMTriage saves and lists reviews through the API.
 func TestSIEMTriage(t *testing.T) {
 	f := newNotifyFixture(t)

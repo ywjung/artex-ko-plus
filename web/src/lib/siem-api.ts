@@ -339,6 +339,28 @@ export interface SiemDetectionTriage {
   updated_at: string;
 }
 
+// A logged request with the fields the practice rules read, as in
+// lab/practice-opensearch/tests/rule-events.
+export interface SiemRuleEvent {
+  event_kind?: string;
+  method?: string;
+  path?: string;
+  status?: number;
+  user_agent?: string;
+  query?: string;
+  body_fields?: string;
+}
+
+// The requests of a rule's groups closed as a false positive: the most
+// frequent of `distinct` different ones, `requests` in all.
+export interface SiemRuleExamples {
+  examples: { event: SiemRuleEvent; count: number; last: string }[];
+  distinct: number;
+  requests: number;
+  sources: number;
+  warnings: string[];
+}
+
 export interface SiemDetectionGroup {
   rule: string;
   level: string;
@@ -617,6 +639,11 @@ export const siemApi = {
       method: "PUT",
       body: JSON.stringify(request),
     }),
+  ruleExamples: (sourceId: string, range: SiemRange, index: string, rule: string) => {
+    const query = siemQuery(range, index);
+    query.set("rule", rule);
+    return http<SiemRuleExamples>(`/purple/sources/${encodeURIComponent(sourceId)}/rule-examples?${query}`);
+  },
   // The period up to until, or to now.
   report: (sourceId: string, range: SiemReportRange, index: string, format: SiemReportFormat, until?: string) => {
     const query = siemQuery(range, index);

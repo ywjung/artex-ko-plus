@@ -235,6 +235,8 @@ cd artex-ko-plus
 ./scripts/local-test.sh
 ```
 
+푸시와 PR마다 도는 CI(`.github/workflows/ci.yml`)는 빈 PostgreSQL을 띄워, DB를 쓰는 시험까지 포함해 Go 시험 전체(`go test ./...`)를 돌립니다. 로컬에서 같은 범위를 돌리려면 버려도 되는 빈 데이터베이스를 `ARTEX_PG_DSN`으로 지정합니다. 시험이 데이터를 만들고 지우므로 앱이 쓰는 데이터베이스를 가리키면 안 됩니다. 지정하지 않으면 DB를 쓰는 시험은 건너뜁니다.
+
 화면 상단의 **버전**은 빌드한 소스의 커밋 날짜와 커밋 ID입니다(예: `20261220-381644b`). 커밋하지 않은 변경이 있으면 끝에 `-dirty`가 붙습니다. 서버에 어느 소스가 올라가 있는지 확인할 때 씁니다.
 
 루트의 `docker-compose.yml`과 `install.sh`는 기반 프로젝트의 설치 경로입니다. 이 확장의 로컬 실행 명령은 `./scripts/local-start.sh`입니다.

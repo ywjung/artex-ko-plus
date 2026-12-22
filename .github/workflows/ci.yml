@@ -1,5 +1,5 @@
 # 푸시와 PR 마다 도는 검사. 로컬에서 손으로 돌리던 것과 같은 명령이다.
-#   go       gofmt, go vet, go test
+#   go       gofmt, go vet, go test (빈 Postgres 를 띄워 DB 를 쓰는 시험까지 돌린다)
 #   web      biome(오류만 실패), 타입 검사, 라이브러리 테스트, 감사 프록시 테스트
 #   repo     문서 링크, 셸 스크립트 문법, 포워더 문법, compose 파일, 스크립트·실습 도구의 Python 테스트,
 #            실습 SIEM 탐지 규칙(lab/practice-opensearch/tests: 형식, 필드, 예시 이벤트, 샘플 데이터)
@@ -24,6 +24,23 @@ concurrency:
 jobs:
   go:
     runs-on: ubuntu-latest
+    # DB 를 쓰는 시험(db, server, agent, evidence, llmrec)은 Postgres 에 닿지 못하면 건너뛴다.
+    # 앱과 같은 판의 빈 데이터베이스를 띄워 그 시험까지 돌린다. 스키마는 db.Open 이 만든다.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: artex_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d artex_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      ARTEX_PG_DSN: postgres://postgres:ci-only@localhost:5432/artex_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -40,6 +57,11 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
+      # 연결 문자열이 틀려도 DB 시험은 건너뛰기만 해 위 단계가 통과한다. 하나를 골라 실제로 돌았는지 본다.
+      - name: DB 시험이 돌았는지 확인
+        run: |
+          go test -count=1 -run '^TestSaveSecuritySourceDashboardsURL$' -v ./db | tee db-check.log
+          grep -q -- '--- PASS: TestSaveSecuritySourceDashboardsURL' db-check.log
 
   web:
     runs-on: ubuntu-latest

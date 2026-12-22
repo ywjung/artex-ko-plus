@@ -60,7 +60,12 @@ func TestOffensiveReviewEvidenceAuthRequiresMatchingActualResponse(t *testing.T)
 }
 
 func TestOffensiveReviewEvidenceSourceIntegrityAndScope(t *testing.T) {
-	dir := t.TempDir()
+	// The reader refuses a symlink anywhere in the path, and macOS keeps
+	// temporary directories under /var, a link to /private/var.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	source := []byte("class Demo {\n void run(String input) {\n Runtime.getRuntime().exec(input);\n }\n}\n")
 	if err := os.WriteFile(filepath.Join(dir, "Demo.java"), source, 0600); err != nil {
 		t.Fatal(err)

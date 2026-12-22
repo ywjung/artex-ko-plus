@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { createPracticeProxy, defaultGateway, forwardedClient, trustedProxies } from './practice-audit-proxy.mjs';
+import {
+  createBlocklist, createPracticeProxy, defaultGateway, forwardedClient, parseBlocklist, trustedProxies,
+} from './practice-audit-proxy.mjs';
 
 const UUID = '11111111-2222-4333-8444-555555555555';
 const rows = (dir, name) => readFileSync(join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
@@ -415,4 +417,122 @@ test('TRUSTED_PROXIES takes addresses, CIDR blocks and the default gateway', () 
   ].join('\n');
   assert.equal(defaultGateway(routes), '10.210.1.1');
   assert.equal(defaultGateway(routes.split('\n').slice(0, 2).join('\n')), null);
+});
+
+// Approved blocks (server/practice_block.go writes the file, replacing it whole).
+const later = () => new Date(Date.now() + 3_600_000).toISOString();
+const earlier = () => new Date(Date.now() - 1000).toISOString();
+
+function blocklistDir(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'artex-blocklist-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'blocklist.json');
+  let n = 0;
+  // As ARTEX does: a whole new file renamed over the old one.
+  const write = (text) => {
+    const next = join(dir, `next-${n++}.json`);
+    writeFileSync(next, text);
+    renameSync(next, file);
+  };
+  return { file, write, blocks: (...blocks) => write(JSON.stringify({ blocks })) };
+}
+
+async function until(check, what) {
+  for (let i = 0; i < 100; i++) {
+    if (await check()) return;
+    await delay(20);
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+const health = async (port) => JSON.parse((await request(port, '/__artex_health')).body);
+
+test('a block list entry needs a positive id, one address and an end', () => {
+  const blocks = parseBlocklist(JSON.stringify({ blocks: [
+    { id: 1, ip: '::ffff:10.0.0.7', until: later() }, { id: 2, ip: '2001:db8::1', until: later() },
+  ] }));
+  assert.deepEqual([...blocks.keys()], ['10.0.0.7', '2001:db8::1']);
+  assert.equal(blocks.get('10.0.0.7').id, 1);
+  for (const bad of [
+    'not json', '[]', '{"blocks": {}}',
+    JSON.stringify({ blocks: [{ id: 0, ip: '10.0.0.7', until: later() }] }),
+    JSON.stringify({ blocks: [{ id: 1.5, ip: '10.0.0.7', until: later() }] }),
+    JSON.stringify({ blocks: [{ id: 1, ip: '10.0.0.0/8', until: later() }] }),
+    JSON.stringify({ blocks: [{ id: 1, ip: '10.0.0.7', until: 'soon' }] }),
+    JSON.stringify({ blocks: Array.from({ length: 1025 }, (_, i) => ({ id: i + 1, ip: '10.0.0.7', until: later() })) }),
+  ]) {
+    assert.throws(() => parseBlocklist(bad), Error, bad.slice(0, 60));
+  }
+});
+
+test('an approved block is answered 403 here, recorded as blocked, and never reaches the target', async (t) => {
+  const list = blocklistDir(t);
+  list.blocks({ id: 7, ip: '127.0.0.1', until: later() });
+  let reached = 0;
+  const f = await fixture(t, (_req, res) => { reached++; res.end('origin'); },
+    { blocklist: createBlocklist(list.file, { pollMs: 10 }), gateway: '172.18.0.1' });
+  const res = await request(f.port, '/ftp/legal.md', { headers: { 'X-ARTEX-Verification-ID': UUID } });
+  assert.equal(res.status, 403);
+  assert.equal(res.body.toString(), 'Blocked by the local practice policy.\n');
+  assert.equal(reached, 0);
+  const [audit] = rows(f.dir, 'audit.jsonl');
+  assert.equal(audit.action, 'blocked');
+  assert.equal(audit.observed_from, 'proxy_block');
+  assert.equal(audit.status, 403);
+  assert.equal(audit.response_bytes, res.body.length);
+  assert.equal(audit.block_id, 7);
+  assert.equal(audit.source_ip, '127.0.0.1');
+  assert.equal(audit.path, '/ftp/legal.md');
+  assert.equal(audit.artex_verification_id, UUID);
+  // The request is still seen by the practice rule, as one that was blocked.
+  const [alert] = rows(f.dir, 'alerts.jsonl');
+  assert.equal(alert.action, 'blocked');
+  // Health names the blocks by id only, and the gateway.
+  const status = await health(f.port);
+  assert.equal(status.gateway, '172.18.0.1');
+  assert.deepEqual(status.blocklist.blocks.map((b) => b.id), [7]);
+  assert.match(status.blocklist.blocks[0].since, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(status.blocklist.error, undefined);
+  assert.equal(JSON.stringify(status).includes('127.0.0.1'), false);
+
+  // Lifted: the next request goes through and is recorded as allowed.
+  list.blocks();
+  await until(async () => (await request(f.port, '/')).status === 200, 'the block to lift');
+  assert.equal(reached, 1);
+  assert.equal(rows(f.dir, 'audit.jsonl').at(-1).action, 'allowed');
+});
+
+test('an ended block lets requests through; a bad file keeps the last good list and says so', async (t) => {
+  const list = blocklistDir(t);
+  list.blocks({ id: 1, ip: '127.0.0.1', until: earlier() });
+  const f = await fixture(t, undefined, { blocklist: createBlocklist(list.file, { pollMs: 10 }) });
+  assert.equal((await request(f.port, '/')).status, 200);
+  assert.deepEqual((await health(f.port)).blocklist.blocks, []);
+
+  list.blocks({ id: 2, ip: '127.0.0.1', until: later() });
+  await until(async () => (await request(f.port, '/')).status === 403, 'the new block');
+  const since = (await health(f.port)).blocklist.blocks[0].since;
+
+  list.write('{"blocks": [');
+  await until(async () => (await health(f.port)).blocklist.error === 'BLOCKLIST_INVALID', 'the bad file to be seen');
+  assert.equal((await request(f.port, '/')).status, 403);
+
+  // An entry kept across a rewrite keeps when it was first enforced.
+  list.blocks({ id: 2, ip: '127.0.0.1', until: later() }, { id: 3, ip: '10.0.0.9', until: later() });
+  await until(async () => (await health(f.port)).blocklist.blocks.length === 2, 'the rewrite');
+  const status = await health(f.port);
+  assert.equal(status.blocklist.error, undefined);
+  assert.equal(status.blocklist.blocks.find((b) => b.id === 2).since, since);
+
+  // No file is no block.
+  rmSync(list.file);
+  await until(async () => (await request(f.port, '/')).status === 200, 'the removed file');
+});
+
+test('without a block list nothing is blocked and health says nothing of one', async (t) => {
+  const f = await fixture(t);
+  assert.equal((await request(f.port, '/')).status, 200);
+  const status = await health(f.port);
+  assert.equal(status.blocklist, undefined);
+  assert.equal(status.gateway, undefined);
 });

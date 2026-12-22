@@ -14,6 +14,7 @@
 practice_secrets=.local-runtime/practice-opensearch
 practice_tls=$practice_secrets/tls
 practice_logs=evidence-local/juice-shop-defense/logs
+practice_blocklist=data/practice-blocklist
 
 # 감사 프록시가 기록 폴더에 쓸 수 있게 폴더를 만들고, 컨테이너를 지금 사용자로 실행하게 한다.
 # 컨테이너에 파일 하나씩 붙여 쓰는 스크립트·설정·인증서의 내용 표시도 함께 내보낸다. compose 는 이 값을
@@ -23,6 +24,11 @@ practice_logs=evidence-local/juice-shop-defense/logs
 practice_prepare() {
   mkdir -p "$practice_logs"
   chmod 700 evidence-local/juice-shop-defense "$practice_logs"
+  # 앱이 승인한 출발지 차단 목록을 쓰고 감사 프록시가 읽는 폴더. 프록시는 다른 사용자로 돌 수 있어 누구나
+  # 읽을 수 있게 두고, 바깥의 data(700)가 이 기기의 다른 사용자를 막는다. 먼저 만들어 두지 않으면 docker 가
+  # root 소유로 만든다.
+  mkdir -p "$practice_blocklist"
+  chmod 755 "$practice_blocklist"
   practice_opensearch_modes
   PRACTICE_UID=$(id -u)
   PRACTICE_GID=$(id -g)

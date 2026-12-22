@@ -72,6 +72,8 @@ jobs:
         run: scripts/stack-smoke.sh opensearch
       - name: SIEM 탐지 알림
         run: scripts/stack-smoke.sh notify
+      - name: 승인한 출발지 차단
+        run: scripts/stack-smoke.sh block
       - name: 백업과 복원
         run: scripts/stack-smoke.sh backup-restore
       - name: 상태 점검

@@ -15,12 +15,17 @@ import {
   type SiemAnomalyMuteRequest,
   type SiemAttacker,
   type SiemOutcomes,
+  type SiemPracticeBlock,
+  type SiemPracticeBlockRequest,
+  type SiemPracticeProxy,
   type SiemRisk,
 } from "@/lib/siem-api";
+import { practiceBlockFor } from "@/lib/siem-block";
 import { attackerArtexOnly, attackerSteps, outcomeParts } from "@/lib/siem-outcome";
 import { cn } from "@/lib/utils";
 
 import { MuteButton, MuteRules, untilLabel } from "./anomaly-mute";
+import { BlockButton, BlockStatusBadge } from "./practice-block";
 
 // How detected requests were answered, and how far each source address got
 // (securitysource/opensearch_outcome.go).
@@ -118,6 +123,7 @@ export function AttackerCard({
   mutes,
   onMute,
   onUnmute,
+  blocking,
 }: {
   attackers: SiemAttacker[];
   total: number;
@@ -128,8 +134,15 @@ export function AttackerCard({
   mutes: SiemAnomalyMute[]; // risk mutes
   onMute: (request: SiemAnomalyMuteRequest) => Promise<void>;
   onUnmute: (mute: SiemAnomalyMute) => Promise<void>;
+  // Blocking at the practice proxy, when this install has it.
+  blocking?: {
+    blocks: SiemPracticeBlock[];
+    proxy?: SiemPracticeProxy;
+    onBlock: (request: Omit<SiemPracticeBlockRequest, "source_id">) => Promise<void>;
+  };
 }) {
   const t = useTranslations("siem.attack");
+  const tb = useTranslations("siem.block");
   const successes = attackers.filter((a) => a.stage === "success" && !attackerArtexOnly(a)).length;
   const risky = attackers.filter((a) => a.risk.level === "high").length;
   return (
@@ -161,6 +174,8 @@ export function AttackerCard({
                 const steps = attackerSteps(a);
                 const artexOnly = attackerArtexOnly(a);
                 const muted = riskMute(mutes, a.source_ip);
+                // ARTEX's own diagnosis is never offered for blocking.
+                const blocked = blocking && !artexOnly ? practiceBlockFor(blocking.blocks, a.source_ip) : undefined;
                 return (
                   <TableRow key={a.source_ip} data-stage={a.stage} className={cn(artexOnly && "opacity-70")}>
                     <TableCell className="align-top">
@@ -196,15 +211,30 @@ export function AttackerCard({
                           {t("mute.muted", { until: untilLabel(muted.until) })}
                         </span>
                       ) : null}
-                      {a.risk.level === "high" && !muted ? (
-                        <span className="mt-1 block">
-                          <MuteButton
-                            kind={SIEM_MUTE_RISK}
-                            subject={a.source_ip}
-                            title={t("mute.title")}
-                            description={t("mute.description", { ip: a.source_ip })}
-                            onMute={onMute}
-                          />
+                      {blocked ? (
+                        <span className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+                          {tb("blockedUntil", { until: untilLabel(blocked.until) })}
+                          <BlockStatusBadge block={blocked} proxy={blocking?.proxy} />
+                        </span>
+                      ) : null}
+                      {(a.risk.level === "high" && !muted) || (blocking && !artexOnly && !blocked) ? (
+                        <span className="mt-1 flex flex-wrap gap-1">
+                          {a.risk.level === "high" && !muted ? (
+                            <MuteButton
+                              kind={SIEM_MUTE_RISK}
+                              subject={a.source_ip}
+                              title={t("mute.title")}
+                              description={t("mute.description", { ip: a.source_ip })}
+                              onMute={onMute}
+                            />
+                          ) : null}
+                          {blocking && !artexOnly && !blocked ? (
+                            <BlockButton
+                              ip={a.source_ip}
+                              gateway={blocking.proxy?.gateway}
+                              onBlock={blocking.onBlock}
+                            />
+                          ) : null}
                         </span>
                       ) : null}
                     </TableCell>

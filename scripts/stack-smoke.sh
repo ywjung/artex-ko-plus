@@ -5,7 +5,7 @@
 #   scripts/stack-smoke.sh all                 전부 차례로
 #   scripts/stack-smoke.sh start target ...    단계를 골라서 (아래 순서를 지킨다)
 #
-# 단계: start → target → remote → opensearch → notify → backup-restore → status → down
+# 단계: start → target → remote → opensearch → notify → block → backup-restore → status → down
 #
 # 쓰던 설치를 건드리지 않도록, 기본 프로젝트(artex-local)로는 CI 밖에서 돌지 않는다. 손으로 돌릴 때는
 # 깨끗한 사본에서 프로젝트 이름과 포트를 따로 준다. 예:
@@ -160,6 +160,31 @@ elif what == "channel":
     print(out["id"])
 elif what == "delete-channel":
     print(call("DELETE", f"/api/notify/channels/{sys.argv[4]}")[0])
+elif what == "block":
+    # 한 주소를 1시간 막도록 승인한다. 앱은 프록시가 적용했다고 알릴 때까지 몇 초 기다려 답한다.
+    status, out = call("POST", "/api/purple/practice-blocks", {"ip": sys.argv[4], "hours": 1, "reason": "통합 시험"})
+    block = out.get("block") or {}
+    if status != 201 or not block.get("id"):
+        sys.exit(f"차단 승인 실패 {status}: {out}")
+    if not block.get("applied"):
+        sys.exit(f"감사 프록시가 차단을 적용했다고 알리지 않았습니다: {out.get('proxy')}")
+    print(block["id"])
+elif what == "block-effect":
+    # notify 단계가 연결한 실습 OpenSearch 로그로, 차단이 적용된 뒤 그 주소의 요청이 막혔는지 본다.
+    status, out = call("GET", "/api/purple/sources")
+    source = next((s["id"] for s in out.get("sources", []) if s.get("name") == "실습 OpenSearch"), None)
+    if source is None:
+        sys.exit(f"실습 OpenSearch 연결이 없습니다(notify 단계) {status}")
+    status, out = call("GET", f"/api/purple/practice-blocks?source={source}")
+    block = next((b for b in out.get("blocks", []) if b.get("id") == int(sys.argv[4])), None)
+    if status != 200 or block is None:
+        sys.exit(f"차단 목록 읽기 실패 {status}: {out}")
+    if block.get("effect_error"):
+        sys.exit(block["effect_error"])
+    effect = block.get("effect") or {}
+    print(effect.get("blocked", 0), effect.get("passed", 0))
+elif what == "unblock":
+    print(call("DELETE", f"/api/purple/practice-blocks/{sys.argv[4]}")[0])
 PY
 }
 
@@ -331,6 +356,39 @@ phase_notify() {
   docker rm -f "$probe" >/dev/null 2>&1 || true
 }
 
+# 승인한 출발지 차단이 감사 프록시에서 실제로 걸리는지. 호스트에서 게시 포트로 보낸 요청은 프록시가 보기에 도커
+# 게이트웨이에서 오므로 그 주소를 막도록 승인하고, 프록시가 적용했다고 알리는지, 그 뒤 요청이 403 으로 막히는지,
+# 막힌 요청이 OpenSearch 에 blocked 로 쌓여 앱이 그 주소의 요청이 모두 막혔다고 보는지 확인한 뒤 해제해 다시
+# 통하는지 본다. 프록시의 상태 응답은 막힌 출발지에도 답한다. notify 단계가 연결한 실습 OpenSearch 를 쓴다.
+phase_block() {
+  say '승인한 출발지 차단'
+  gateway=$(curl --noproxy '*' -s --max-time 5 "http://127.0.0.1:$audit_port/__artex_health" |
+    python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("gateway", ""))') || gateway=
+  [ -n "$gateway" ] || fail '감사 프록시가 차단 목록을 읽지 않거나 게이트웨이를 알리지 않습니다'
+  block=$(app_api block "$gateway") || fail "출발지 차단: $block"
+  pass "게이트웨이 $gateway 를 막도록 승인했고 감사 프록시가 적용함 (차단 $block)"
+  expect '막힌 출발지 → 감사 프록시' 403 "$(http "http://127.0.0.1:$audit_port/ftp/legal.md")"
+  expect '막힌 출발지 → 시험 대상 포트' 403 "$(http "http://127.0.0.1:$target_port/rest/admin/application-version")"
+  tries=0
+  while :; do
+    effect=$(app_api block-effect "$block") || fail "차단 효과 확인: $effect"
+    [ "${effect%% *}" -ge 2 ] && break
+    tries=$((tries + 1))
+    [ "$tries" -le 30 ] || fail "막힌 요청이 90초 안에 로그로 확인되지 않았습니다(막힘 ${effect%% *}건)"
+    sleep 3
+  done
+  expect '차단 뒤 통과한 요청' 0 "${effect#* }"
+  pass "로그로 차단 확인 (막힘 ${effect%% *}건)"
+  expect '차단 해제' 200 "$(app_api unblock "$block")"
+  tries=0
+  until [ "$(http "http://127.0.0.1:$audit_port/ftp/legal.md")" = 200 ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 10 ] || fail '해제한 출발지가 10초 안에 다시 통하지 않습니다'
+    sleep 1
+  done
+  pass '해제한 출발지가 다시 통함'
+}
+
 # 데이터를 다시 읽어 들이는 동안 클러스터는 green 이 아니다. green 이 될 때까지 기다린다.
 wait_green() {
   tries=0
@@ -397,6 +455,7 @@ for phase in "$@"; do
       phase_remote
       phase_opensearch
       phase_notify
+      phase_block
       phase_backup_restore
       phase_status
       phase_down
@@ -406,6 +465,7 @@ for phase in "$@"; do
     remote) phase_remote ;;
     opensearch) phase_opensearch ;;
     notify) phase_notify ;;
+    block) phase_block ;;
     backup-restore) phase_backup_restore ;;
     status) phase_status ;;
     down) phase_down ;;

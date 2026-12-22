@@ -1515,6 +1515,23 @@ CREATE TABLE IF NOT EXISTS siem_anomaly_mutes (
     UNIQUE (source_id, kind, subject)
 );
 
+-- 실습 감사 프록시에서 막기로 승인한 출발지 주소(server/practice_block.go). 승인하면 앱이 차단 목록 파일을
+-- 다시 쓰고, 프록시가 그 파일을 읽어 그 주소의 요청을 대상에 넘기지 않고 403 으로 돌려보낸다. applied_at 은
+-- 프록시가 그 차단을 처음 적용했다고 알린 시각이다. 끝난(until) 것과 해제한(revoked_at) 것은 기록으로 남고,
+-- 한 주소에 열린(해제하지 않은) 차단은 하나뿐이다.
+CREATE TABLE IF NOT EXISTS practice_blocks (
+    id            BIGSERIAL PRIMARY KEY,
+    ip            TEXT NOT NULL CHECK (ip <> '' AND octet_length(ip) <= 64),
+    source_id     BIGINT REFERENCES security_sources(id) ON DELETE SET NULL,
+    reason        TEXT NOT NULL DEFAULT '' CHECK (char_length(reason) <= 200),
+    approved_from TEXT NOT NULL DEFAULT '' CHECK (octet_length(approved_from) <= 128),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    until         TIMESTAMPTZ NOT NULL,
+    applied_at    TIMESTAMPTZ,
+    revoked_at    TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS practice_blocks_open ON practice_blocks(ip) WHERE revoked_at IS NULL;
+
 -- An analyst's review of one detection rule's matches from one source address
 -- on a connection (the SIEM overview's triage queue). reviewed_through is the
 -- latest match seen when saving: later matches reopen a closed group.

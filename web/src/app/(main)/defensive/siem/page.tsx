@@ -35,6 +35,9 @@ import {
   type SiemAnomalyMuteRequest,
   type SiemLogs,
   type SiemOverview,
+  type SiemPracticeBlock,
+  type SiemPracticeBlockRequest,
+  type SiemPracticeBlocks,
   type SiemRange,
   type SiemVerdict,
   siemApi,
@@ -64,6 +67,7 @@ import {
   TimelineChart,
   TopList,
 } from "./_components/parts";
+import { PracticeBlockCard } from "./_components/practice-block";
 import { type TraceQuery, TraceSheet } from "./_components/trace-sheet";
 import { TriageCard, type TriageSave } from "./_components/triage";
 
@@ -330,6 +334,8 @@ export default function SiemOverviewPage() {
   // The connection's anomaly mute rules; they do not depend on the range.
   const [mutes, setMutes] = React.useState<SiemAnomalyMute[]>([]);
   const [mutesError, setMutesError] = React.useState("");
+  // Blocks at the practice proxy; they do not depend on the range either.
+  const [blocks, setBlocks] = React.useState<SiemPracticeBlocks | null>(null);
 
   React.useEffect(() => {
     securityApi
@@ -430,6 +436,40 @@ export default function SiemOverviewPage() {
       () => {
         toast.success(t("anomaly.mute.unmuted"));
         loadMutes();
+      },
+      (e) => {
+        toast.error(errorText(e));
+        throw e;
+      },
+    );
+
+  // Read with each load of the view, so the logs since each block are fresh.
+  const loadBlocks = React.useCallback(() => {
+    if (!sourceId) return;
+    siemApi.practiceBlocks(sourceId).then(setBlocks, () => setBlocks(null));
+  }, [sourceId]);
+
+  React.useEffect(() => {
+    if (loadedAt) loadBlocks();
+  }, [loadBlocks, loadedAt]);
+
+  const block = (request: Omit<SiemPracticeBlockRequest, "source_id">) =>
+    siemApi.block({ ...request, source_id: Number(sourceId) }).then(
+      ({ block: saved, proxy }) => {
+        if (saved.applied) toast.success(t("block.saved", { ip: saved.ip, until: untilLabel(saved.until) }));
+        else toast.warning(t("block.savedPending", { reason: proxy.error || t("block.notYet") }));
+        loadBlocks();
+      },
+      (e) => {
+        toast.error(errorText(e));
+        throw e;
+      },
+    );
+  const unblock = (saved: SiemPracticeBlock) =>
+    siemApi.unblock(saved.id).then(
+      () => {
+        toast.success(t("block.lifted", { ip: saved.ip }));
+        loadBlocks();
       },
       (e) => {
         toast.error(errorText(e));
@@ -725,6 +765,16 @@ export default function SiemOverviewPage() {
               mutes={mutes.filter((m) => m.kind === SIEM_MUTE_RISK)}
               onMute={mute}
               onUnmute={unmute}
+              blocking={blocks?.enabled ? { blocks: blocks.blocks, proxy: blocks.proxy, onBlock: block } : undefined}
+            />
+          ) : null}
+
+          {blocks?.enabled && blocks.blocks.length ? (
+            <PracticeBlockCard
+              blocks={blocks.blocks}
+              proxy={blocks.proxy}
+              onTrace={(b) => startTrace(`${t("block.card.title")} · ${b.ip}`, { source_ip: b.ip })}
+              onUnblock={unblock}
             />
           ) : null}
 

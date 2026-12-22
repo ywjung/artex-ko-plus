@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // Local practice detector: records real forwarded requests, not a production WAF.
+// Its one control is a list of source addresses an operator approved blocking
+// in ARTEX (server/practice_block.go): those are answered 403 here.
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -201,6 +203,94 @@ function requestPath(target) {
   }
 }
 
+// Approved blocks, as ARTEX writes them: {"blocks": [{"id", "ip", "until"}]}.
+// An entry stops at its own end even if the file is not rewritten.
+export const BLOCKLIST_LIMIT = 1024;
+const BLOCKLIST_MAX_BYTES = 256 * 1024;
+
+export function parseBlocklist(text) {
+  const data = JSON.parse(text);
+  if (!Array.isArray(data?.blocks)) throw new Error('blocks must be a list');
+  if (data.blocks.length > BLOCKLIST_LIMIT) throw new Error(`more than ${BLOCKLIST_LIMIT} blocks`);
+  const blocks = new Map();
+  for (const entry of data.blocks) {
+    const ip = typeof entry?.ip === 'string' ? addressOf(entry.ip) : null;
+    const until = typeof entry?.until === 'string' ? Date.parse(entry.until) : Number.NaN;
+    if (!Number.isSafeInteger(entry?.id) || entry.id <= 0 || !ip || !Number.isFinite(until)) {
+      throw new Error('a block needs a positive id, an address and an end time');
+    }
+    blocks.set(ip, { id: entry.id, until });
+  }
+  return blocks;
+}
+
+// The list in force, re-read when the file changes. A missing file is an
+// empty list; a file that cannot be read or parsed leaves the last good list
+// in force and is reported until it changes. since is when this process
+// first enforced an entry: from then on its address cannot get through.
+export function createBlocklist(file, { pollMs = 2000 } = {}) {
+  let blocks = new Map();
+  let stamp = null;
+  let loadedAt = null;
+  let error = null;
+  function load() {
+    let info;
+    try {
+      info = statSync(file);
+    } catch (e) {
+      if (e.code === 'ENOENT') {
+        if (stamp !== 'missing') {
+          blocks = new Map();
+          stamp = 'missing';
+          loadedAt = new Date().toISOString();
+          error = null;
+        }
+      } else {
+        error = 'BLOCKLIST_UNREADABLE';
+      }
+      return;
+    }
+    const next = `${info.ino}:${info.size}:${info.mtimeMs}`;
+    if (next === stamp) return;
+    stamp = next;
+    try {
+      if (info.size > BLOCKLIST_MAX_BYTES) throw new Error('too large');
+      const parsed = parseBlocklist(readFileSync(file, 'utf8'));
+      const at = new Date().toISOString();
+      for (const [ip, block] of parsed) {
+        const old = blocks.get(ip);
+        block.since = old?.id === block.id ? old.since : at;
+      }
+      blocks = parsed;
+      loadedAt = at;
+      error = null;
+    } catch {
+      error = 'BLOCKLIST_INVALID';
+    }
+  }
+  load();
+  const timer = setInterval(load, pollMs);
+  timer.unref();
+  const active = (now) => [...blocks.values()].filter((b) => b.until > now);
+  return {
+    load,
+    match(ip, now = Date.now()) {
+      const block = ip ? blocks.get(ip) : undefined;
+      return block && block.until > now ? block : null;
+    },
+    status(now = Date.now()) {
+      return {
+        loaded_at: loadedAt,
+        blocks: active(now).map((b) => ({ id: b.id, since: b.since })),
+        ...(error ? { error } : {}),
+      };
+    },
+    close() { clearInterval(timer); },
+  };
+}
+
+const BLOCKED_BODY = 'Blocked by the local practice policy.\n';
+
 export function createPracticeProxy({
   logDir,
   upstream = 'http://juice-shop-origin:3000',
@@ -208,6 +298,8 @@ export function createPracticeProxy({
   maxLogBytes = 32 * 1024 * 1024,
   upstreamTimeoutMs = 30000,
   trustedProxies: trusted = null, // a BlockList from trustedProxies(), or null
+  blocklist = null, // from createBlocklist(), or null: nothing is blocked
+  gateway = null, // the container's default gateway, reported so a block on it can be warned about
 } = {}) {
   if (!logDir) throw new Error('logDir is required');
   const target = new URL(upstream);
@@ -281,6 +373,8 @@ export function createPracticeProxy({
       started_at: startedAt, observed_at: new Date().toISOString(), rule_id: RULE_ID,
       control_scope: CONTROL_SCOPE,
       ...(failureCode ? { failure_code: failureCode } : {}),
+      ...(gateway ? { gateway } : {}),
+      ...(blocklist ? { blocklist: blocklist.status() } : {}),
     };
   }
 
@@ -325,6 +419,8 @@ export function createPracticeProxy({
     let transportError = null;
     let shortBody = null;
     let outgoing;
+    // An approved block on the source address: answered here, never forwarded.
+    const blocked = blocklist?.match(fields.source_ip) ?? null;
 
     function record() {
       if (recorded) return;
@@ -332,15 +428,20 @@ export function createPracticeProxy({
       const forwarded = upstreamComplete && res.writableFinished && transportError === null;
       const body = bodyNames && bodySize > 0 && bodySize <= BODY_LIMIT
         ? bodyFields(bodyNames, req.headers['content-type'], Buffer.concat(bodyChunks)) : null;
+      const refused = blocked !== null && res.writableFinished && transportError === null;
+      let action = forwarded ? 'allowed' : 'unknown';
+      let observed = forwarded ? 'proxy_response' : 'proxy_error';
+      if (refused) [action, observed] = ['blocked', 'proxy_block'];
       const audit = {
         id: randomUUID(), timestamp: new Date().toISOString(), received_at: receivedAt,
         instance_id: instanceId, event_kind: 'audit', control_scope: CONTROL_SCOPE,
-        observed_from: forwarded ? 'proxy_response' : 'proxy_error',
+        observed_from: observed,
         ...fields,
         ...(body ? { body_fields: body.slice(0, 2048) } : {}),
         ...(bodyNames && bodySize > BODY_LIMIT ? { body_too_large: true } : {}),
         status: upstreamStatus, ...(upstreamStatus === null ? {} : { response_bytes: responseBytes }),
-        action: forwarded ? 'allowed' : 'unknown',
+        ...(refused ? { status: 403, response_bytes: Buffer.byteLength(BLOCKED_BODY), block_id: blocked.id } : {}),
+        action,
         ...(transportError ? { transport_error: transportError } : {}),
         ...(shortBody ?? {}),
       };
@@ -368,6 +469,13 @@ export function createPracticeProxy({
       res.destroy();
       record();
     });
+
+    if (blocked) {
+      req.resume();
+      res.writeHead(403, { 'content-type': 'text/plain', 'cache-control': 'no-store', 'connection': 'close' });
+      res.end(BLOCKED_BODY);
+      return;
+    }
 
     if (path.invalid_path) {
       transportError = 'invalid_request_path';
@@ -448,6 +556,7 @@ export function createPracticeProxy({
           server.close(() => { clearTimeout(deadline); accept(); });
         });
         clearInterval(heartbeat);
+        blocklist?.close();
         try { metadata('stopped'); } catch (error) { failEvidence(error); }
       })();
       return closePromise;
@@ -458,18 +567,27 @@ export function createPracticeProxy({
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // MAX_LOG_BYTES overrides the per-file size at which a log is rotated (default 32 MiB).
   // TRUSTED_PROXIES names the forwarders whose X-Forwarded-For is believed (see trustedProxies).
+  // BLOCKLIST_FILE is the approved block list ARTEX writes; unset, nothing is blocked.
   const maxLogBytes = Number(process.env.MAX_LOG_BYTES || 0);
   const trusted = trustedProxies(process.env.TRUSTED_PROXIES);
+  let gateway = null;
+  try { gateway = defaultGateway(readFileSync('/proc/net/route', 'utf8')); } catch { /* not Linux */ }
+  const blocklist = process.env.BLOCKLIST_FILE ? createBlocklist(process.env.BLOCKLIST_FILE) : null;
   const proxy = createPracticeProxy({
     logDir: process.env.LOG_DIR || '/logs',
     ...(maxLogBytes > 0 ? { maxLogBytes } : {}),
     trustedProxies: trusted,
+    blocklist,
+    gateway,
   });
   await proxy.listen();
   process.stdout.write(`Local practice detector listening on 3000; rule ${RULE_ID}.\n`);
   process.stdout.write(trusted
     ? `Trusting X-Forwarded-For from: ${trusted.rules.join('; ')}.\n`
     : 'Trusting no X-Forwarded-For: the source is the TCP peer.\n');
+  process.stdout.write(blocklist
+    ? `Blocking the approved addresses in ${process.env.BLOCKLIST_FILE}.\n`
+    : 'No block list: every request is forwarded.\n');
   for (const signal of ['SIGTERM', 'SIGINT']) {
     process.once(signal, async () => { await proxy.close(); process.exit(proxy.health().healthy ? 0 : 1); });
   }

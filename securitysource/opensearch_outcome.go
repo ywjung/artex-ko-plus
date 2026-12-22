@@ -88,8 +88,14 @@ func (o *OverviewOutcomes) add(r *outcomeRecord) {
 }
 
 // requestOutcome classes a response by the action field, then the status.
+// BlockAction reports whether an action field value says something stopped
+// the request.
+func BlockAction(action string) bool {
+	return slices.Contains(outcomeBlockActions, strings.ToLower(strings.TrimSpace(action)))
+}
+
 func requestOutcome(status, action string) string {
-	if slices.Contains(outcomeBlockActions, strings.ToLower(strings.TrimSpace(action))) {
+	if BlockAction(action) {
 		return OutcomeBlocked
 	}
 	code, err := strconv.Atoi(strings.TrimSpace(status))

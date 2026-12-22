@@ -55,6 +55,10 @@ services:
       ARTEX_LLM_PROXY: ${ARTEX_LLM_PROXY:-}
       # 다른 기기의 접속을 받는 리스너. 허용 목록(시스템 → 접속 허용 IP)에 있는 주소만 통과한다.
       ARTEX_REMOTE_ADDR: ":8789"
+      # SIEM 개요에서 승인한 출발지 차단을 감사 프록시(test-observer)가 읽을 파일로 쓰고, 프록시의 상태로
+      # 적용됐는지 확인한다(server/practice_block.go). 폴더는 practice_prepare 가 만든다.
+      ARTEX_PRACTICE_BLOCKLIST: /app/data/practice-blocklist/blocklist.json
+      ARTEX_PRACTICE_PROXY_URL: http://juice-shop:3000
     ports:
       - "127.0.0.1:${ARTEX_LOCAL_PORT:-8787}:8787"
       - "127.0.0.1:${ARTEX_LOCAL_PROXY_PORT:-8788}:8788"
@@ -179,6 +183,8 @@ services:
       # 요청만 헤더의 클라이언트 주소를 source_ip 로, 앞단 주소를 peer_ip 로 기록한다. gateway 는 이 컨테이너의
       # 기본 게이트웨이, 곧 호스트에서 게시 포트로 들어온 요청이다. 비우면(기본) 아무도 믿지 않고 TCP 상대 주소를 기록한다.
       TRUSTED_PROXIES: ${ARTEX_PRACTICE_TRUSTED_PROXIES:-}
+      # 앱에서 승인한 차단 목록. 바뀌면 2초 안에 다시 읽고, 목록의 출발지 요청은 넘기지 않고 403 으로 돌려보낸다.
+      BLOCKLIST_FILE: /blocklist/blocklist.json
     depends_on:
       test-juice-shop:
         condition: service_healthy
@@ -192,6 +198,8 @@ services:
     volumes:
       - ./scripts/practice-audit-proxy.mjs:/opt/practice/proxy.mjs:ro
       - ./evidence-local/juice-shop-defense/logs:/logs
+      # 파일 하나가 아니라 폴더를 붙인다. 앱이 새 파일로 바꿔 넣어도(rename) 프록시가 새 내용을 본다.
+      - ./data/practice-blocklist:/blocklist:ro
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]

@@ -344,6 +344,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		}
 		s.localizeToolDocsKo() // 기존 DB 의 내장 도구 중국어 설명을 한국어 기본값으로 갱신(1회성, 모든 도구 seed 뒤)
 		s.goTracked(func(c context.Context) { s.evidenceStore().RunGC(c) })
+		// 실습 감사 프록시가 읽는 차단 목록 파일을 저장된 승인과 맞춘다(practice_block.go).
+		s.goTracked(func(c context.Context) { s.syncPracticeBlocklist(c) })
 		s.seedPythonInterpreter()                                       // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
 		s.goTracked(func(c context.Context) { newScheduler(s).Run(c) }) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
 		// 漏洞 IM 推送投递引擎。与 Scheduler 并列但独立：推送的实时性要求(3s)

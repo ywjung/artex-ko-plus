@@ -6,6 +6,9 @@ import type {
   SiemBucket,
   SiemEvent,
   SiemOverview,
+  SiemPracticeBlock,
+  SiemPracticeBlockRequest,
+  SiemPracticeBlocks,
   SiemTrace,
   SiemTraceEvents,
   SiemTriageRequest,
@@ -354,10 +357,33 @@ function trace(call: ApiCall, events: SiemEvent[], next?: string): SiemTrace {
 }
 
 // The screen's own calls; mutes is the rule list the fake keeps, reviews the
-// detection reviews by source address.
-function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>) {
+// detection reviews by source address, blocks the practice proxy's blocks.
+function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>, blocks: SiemPracticeBlocks) {
   return (call: ApiCall) => {
     const { method, path } = call;
+    if (method === "GET" && path === "/purple/practice-blocks") return { json: blocks };
+    if (method === "POST" && path === "/purple/practice-blocks") {
+      const body = call.body as SiemPracticeBlockRequest;
+      const applied = iso(NOW);
+      const block: SiemPracticeBlock = {
+        id: 5,
+        ip: body.ip,
+        source_id: body.source_id,
+        reason: body.reason,
+        approved_from: "local",
+        created_at: iso(NOW),
+        until: iso(NOW + body.hours * 60 * MIN),
+        applied: true,
+        applied_at: applied,
+      };
+      // Read back, the logs since show the address's requests were blocked.
+      blocks.blocks.splice(0, blocks.blocks.length, { ...block, effect: { total: 3, blocked: 3, passed: 0 } });
+      return { status: 201, json: { block, proxy: blocks.proxy } };
+    }
+    if (method === "DELETE" && path === "/purple/practice-blocks/5") {
+      blocks.blocks.splice(0);
+      return { json: { block: {} } };
+    }
     if (method === "GET" && path === "/purple/sources") return { json: { sources: [source] } };
     if (method === "GET" && path === "/purple/sources/1/overview") return { json: reviewed(reviews) };
     if (method === "PUT" && path === "/purple/sources/1/triage") {
@@ -414,11 +440,28 @@ function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>
   };
 }
 
-async function open(page: Page, search = "?source=1&range=24h") {
+// A block the proxy has enforced for an hour, approved from another machine.
+const practiceBlock = (over: Partial<SiemPracticeBlock>): SiemPracticeBlock => ({
+  id: 1,
+  ip: "10.0.0.7",
+  reason: "",
+  approved_from: "remote 192.0.2.9",
+  created_at: iso(NOW - 60 * MIN),
+  until: iso(NOW + 23 * 60 * MIN),
+  applied: true,
+  applied_at: iso(NOW - 59 * MIN),
+  ...over,
+});
+
+async function open(
+  page: Page,
+  search = "?source=1&range=24h",
+  blocks: SiemPracticeBlocks = { enabled: false, blocks: [] },
+) {
   const mutes: SiemAnomalyMute[] = [];
   const reviews = new Map<string, SiemTriageSaved>();
   await page.clock.setFixedTime(NOW);
-  const api = await fakeApi(page, siemApi(mutes, reviews));
+  const api = await fakeApi(page, siemApi(mutes, reviews, blocks));
   await page.goto(`/defensive/siem/${search}`);
   return { api, mutes, reviews };
 }
@@ -592,6 +635,93 @@ test.describe("SIEM 개요", () => {
     await expect(row.getByRole("button", { name: "무시" })).toHaveCount(1);
     expect(api.calls.some((c) => c.method === "DELETE")).toBe(true);
     expect(api.unexpected).toEqual([]);
+  });
+
+  test("승인한 출발지만 실습 프록시에서 막고, 적용과 로그로 막혔는지 보이며 해제할 수 있다", async ({ page }) => {
+    const { api } = await open(page, undefined, {
+      enabled: true,
+      proxy: { reachable: true, gateway: "10.0.0.5" },
+      blocks: [],
+      max: 256,
+    });
+    const card = page.getByTestId("siem-attackers");
+    const row = (ip: string) => card.locator("tbody tr").filter({ hasText: ip });
+    await expect(row("10.0.0.7").getByRole("button", { name: "차단" })).toHaveCount(1);
+    // ARTEX's own diagnosis is never offered for blocking.
+    await expect(row("10.0.0.8").getByRole("button", { name: "차단" })).toHaveCount(0);
+    // Nothing is blocked until approved, and the list shows only when there is one.
+    await expect(page.getByTestId("siem-blocks")).toHaveCount(0);
+    // The one open; a closing one lingers while it fades out.
+    const popover = page.locator("[data-slot=popover-content][data-state=open]");
+    // Blocking the proxy's gateway would shut this machine out too.
+    await row("10.0.0.5").getByRole("button", { name: "차단" }).click();
+    await expect(popover.getByRole("alert")).toContainText("게이트웨이");
+    await popover.getByRole("button", { name: "취소" }).click();
+
+    await row("10.0.0.7").getByRole("button", { name: "차단" }).click();
+    await expect(popover).toContainText("실습 프록시에서 이 출발지 막기");
+    await expect(popover).toContainText("10.0.0.7의 요청을 대상에 넘기지 않고 403");
+    await expect(popover.getByRole("alert")).toHaveCount(0);
+    await popover.getByLabel("기간").selectOption("168");
+    await popover.getByLabel("이유 (선택)").fill("SQL 인젝션 성공 응답");
+    await popover.getByRole("button", { name: "차단 승인" }).click();
+
+    await expect(page.getByText("10.0.0.7의 요청을 2026-12-28 21:00까지 막습니다")).toBeVisible();
+    expect(api.calls.find((c) => c.method === "POST")?.body).toEqual({
+      ip: "10.0.0.7",
+      hours: 168,
+      reason: "SQL 인젝션 성공 응답",
+      source_id: 1,
+    });
+    await expect(row("10.0.0.7")).toContainText("2026-12-28 21:00까지 차단");
+    await expect(row("10.0.0.7")).toContainText("차단 확인 3건");
+    await expect(row("10.0.0.7").getByRole("button", { name: "차단" })).toHaveCount(0);
+    // The list says whether it held, and who approved it, against the connection's logs.
+    const blocks = page.getByTestId("siem-blocks");
+    await expect(blocks).toContainText("실습 프록시 차단");
+    const listed = blocks.locator("tbody tr").filter({ hasText: "10.0.0.7" });
+    await expect(listed.locator("[data-status=held]")).toHaveText("차단 확인 3건");
+    await expect(listed).toContainText("이 기기에서 승인");
+    await expect(listed).toContainText("SQL 인젝션 성공 응답");
+    expect(
+      api.calls.some(
+        (c) => c.method === "GET" && c.path === "/purple/practice-blocks" && c.query.get("source") === "1",
+      ),
+    ).toBe(true);
+    await listed.getByRole("button", { name: "해제" }).click();
+
+    await expect(page.getByText("10.0.0.7의 차단을 해제했습니다")).toBeVisible();
+    await expect(page.getByTestId("siem-blocks")).toHaveCount(0);
+    await expect(row("10.0.0.7").getByRole("button", { name: "차단" })).toHaveCount(1);
+    expect(api.calls.some((c) => c.method === "DELETE" && c.path === "/purple/practice-blocks/5")).toBe(true);
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("막은 뒤에도 차단되지 않은 요청과 아직 적용되지 않은 차단을 드러낸다", async ({ page }) => {
+    await open(page, undefined, {
+      enabled: true,
+      proxy: { reachable: true, gateway: "172.18.0.1" },
+      blocks: [
+        practiceBlock({ effect: { total: 5, blocked: 4, passed: 1 } }),
+        practiceBlock({ id: 2, ip: "10.0.0.9", applied: false, applied_at: undefined }),
+      ],
+    });
+    const blocks = page.getByTestId("siem-blocks");
+    await expect(blocks.locator("[data-block='1'] [data-status=passed]")).toHaveText("차단 후 통과 1건");
+    await expect(blocks.locator("[data-block='1']")).toContainText("192.0.2.9에서 승인");
+    await expect(blocks.locator("[data-block='2'] [data-status=pending]")).toHaveText("적용 대기");
+    await expect(blocks.getByRole("note")).toHaveCount(0);
+  });
+
+  test("실습 프록시에 닿지 않으면 그렇다고 알리고, 차단마다 적용을 확인하지 못했다고 한다", async ({ page }) => {
+    await open(page, undefined, {
+      enabled: true,
+      proxy: { reachable: false, error: "실습 프록시에 닿지 않습니다. 실습 환경이 켜져 있는지 확인해 주세요" },
+      blocks: [practiceBlock({ applied: false })],
+    });
+    const blocks = page.getByTestId("siem-blocks");
+    await expect(blocks.getByRole("note")).toContainText("실습 프록시에 닿지 않습니다");
+    await expect(blocks.locator("[data-block='1'] [data-status=unknown]")).toHaveText("적용 확인 못 함");
   });
 
   test("탐지 추이 아래에 원본 문서가 없는 탐지 결과 수를 적는다", async ({ page }) => {

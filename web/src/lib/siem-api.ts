@@ -190,6 +190,52 @@ export function riskMute(mutes: readonly SiemAnomalyMute[], ip: string): SiemAno
   return mutes.find((m) => m.kind === SIEM_MUTE_RISK && m.subject === ip);
 }
 
+// Blocking a source address at the practice audit proxy, once an operator
+// approves it (server/practice_block.go).
+export const SIEM_BLOCK_HOURS = [1, 24, 168, 720] as const;
+
+export interface SiemPracticeBlockEffect {
+  total: number; // the address's requests logged since the proxy began blocking it
+  blocked: number;
+  passed: number; // not marked blocked
+  last?: string;
+}
+
+export interface SiemPracticeBlock {
+  id: number;
+  ip: string;
+  source_id?: number;
+  reason: string;
+  approved_from: string;
+  created_at: string;
+  until: string;
+  applied_at?: string; // when the proxy first enforced it
+  applied: boolean; // the proxy enforces it now
+  effect?: SiemPracticeBlockEffect;
+  effect_error?: string;
+}
+
+export interface SiemPracticeProxy {
+  reachable: boolean;
+  error?: string;
+  gateway?: string; // requests sent to the proxy's published ports come from it
+  list_error?: string;
+}
+
+export interface SiemPracticeBlocks {
+  enabled: boolean;
+  proxy?: SiemPracticeProxy;
+  blocks: SiemPracticeBlock[];
+  max?: number;
+}
+
+export interface SiemPracticeBlockRequest {
+  ip: string;
+  hours: (typeof SIEM_BLOCK_HOURS)[number];
+  reason: string;
+  source_id?: number;
+}
+
 export interface SiemAlerts {
   streams: string[];
   total: number;
@@ -495,6 +541,15 @@ export const siemApi = {
     }),
   unmute: (sourceId: string, id: number) =>
     http<void>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes/${id}`, { method: "DELETE" }),
+  // The blocks in force; the connection's logs say whether each held.
+  practiceBlocks: (sourceId: string) =>
+    http<SiemPracticeBlocks>(`/purple/practice-blocks?source=${encodeURIComponent(sourceId)}`),
+  block: (request: SiemPracticeBlockRequest) =>
+    http<{ block: SiemPracticeBlock; proxy: SiemPracticeProxy }>("/purple/practice-blocks", {
+      method: "POST",
+      body: JSON.stringify(request),
+    }),
+  unblock: (id: number) => http<{ block: SiemPracticeBlock }>(`/purple/practice-blocks/${id}`, { method: "DELETE" }),
   triage: (sourceId: string, request: SiemTriageRequest) =>
     http<SiemTriageSaved[]>(`/purple/sources/${encodeURIComponent(sourceId)}/triage`, {
       method: "PUT",

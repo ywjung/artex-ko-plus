@@ -392,6 +392,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		base = append(base, actool.DefaultTools()...)
 	}
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts)})
+	ctx = withKoModel(ctx, p.prov)
 	tools, def, cleanup := AugmentTools(ctx, "planner", base)
 	defer cleanup()
 	if diagnosticGuard != nil {

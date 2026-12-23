@@ -19,7 +19,8 @@ import (
 // model to re-render it in Korean while keeping technical fragments verbatim.
 //
 // Scope: user-facing fields only — record_fact summary/detail, report_finding
-// name/summary, and the free-form chat / main-agent reply. It is NEVER applied to
+// name/summary, the free-form chat / main-agent reply, and the prose of a
+// finding's report (ReportLineFixer). It is NEVER applied to
 // the model's internal reasoning (intentionally Chinese) or to evidence/commands/
 // payloads/URLs (must stay byte-for-byte). Internal reasoning never reaches here.
 
@@ -81,9 +82,11 @@ func (c *koCache) put(k, v string) {
 }
 
 // koTranslateMaxTokens bounds the output generously relative to the input so a
-// normal re-render is never truncated.
+// normal re-render is never truncated. A model that thinks before it answers
+// spends from the same allowance: a line took qwen4 up to 600 tokens of it, so
+// room for the text alone left no answer now and then.
 func koTranslateMaxTokens(s string) int {
-	n := utf8.RuneCountInString(s)*3 + 512
+	n := utf8.RuneCountInString(s)*3 + 2048
 	if n > 16000 {
 		n = 16000
 	}
@@ -103,23 +106,62 @@ func guardKorean(ctx context.Context, prov llm.Provider, s string) string {
 	if cached, ok := guardCache.get(s); ok {
 		return cached // identical string already translated this process
 	}
-	ctx, cancel := context.WithTimeout(ctx, koGuardTimeout)
-	defer cancel()
-	msg, stop, _, err := prov.Complete(ctx, llm.CompletionRequest{
-		System:    []string{koTranslateSystem},
-		Messages:  []llm.Message{llm.UserText(s)},
-		MaxTokens: koTranslateMaxTokens(s),
-	})
-	if err != nil {
-		return s
-	}
-	if strings.EqualFold(stop, "length") || strings.EqualFold(stop, "max_tokens") {
-		return s // truncated: keep the whole original rather than a half translation
-	}
-	out := strings.TrimSpace(msg.Text())
-	if out == "" {
+	out, ok := koComplete(ctx, prov, koTranslateSystem, s)
+	if !ok {
 		return s
 	}
 	guardCache.put(s, out) // only successful translations are cached
 	return out
+}
+
+// koComplete asks prov to rewrite s as system says. Not ok is any error, a
+// truncated reply (half a text) or an empty one.
+func koComplete(ctx context.Context, prov llm.Provider, system, s string) (string, bool) {
+	ctx, cancel := context.WithTimeout(ctx, koGuardTimeout)
+	defer cancel()
+	msg, stop, _, err := prov.Complete(ctx, llm.CompletionRequest{
+		System:    []string{system},
+		Messages:  []llm.Message{llm.UserText(s)},
+		MaxTokens: koTranslateMaxTokens(s),
+	})
+	if err != nil || strings.EqualFold(stop, "length") || strings.EqualFold(stop, "max_tokens") {
+		return "", false
+	}
+	out := strings.TrimSpace(msg.Text())
+	return out, out != ""
+}
+
+// koReportSystem is for one line of a finding's report that is Korean already
+// but for some Chinese words.
+const koReportSystem = "당신은 한국어 교정자입니다. 입력은 한국어 보안 보고서의 한 줄이고, 중국어(한자) 낱말이 섞여 있습니다. 한자로 쓰인 낱말과 문장을 뜻이 같은 자연스러운 한국어로 바꾸고, 뒤에 붙는 조사를 맞게 고치세요. 고칠 한자를 하나도 남기지 마세요. 나머지는 그대로 두세요: `백틱` 안의 코드, 따옴표로 인용한 중국어 원문, URL, 경로, 숫자, 영문 이름, **굵게** 표시는 글자 하나도 바꾸지 마세요. 뜻을 더하거나 빼지 말고, 설명 없이 고친 한 줄만 출력하세요."
+
+type koModelKey struct{}
+
+// withKoModel lets a host tool the run calls put what the run wrote into
+// Korean with the run's own model.
+func withKoModel(ctx context.Context, prov llm.Provider) context.Context {
+	return context.WithValue(ctx, koModelKey{}, prov)
+}
+
+// ReportLineFixer gives the function that puts the Chinese words of a report's
+// line into Korean, for the run ctx belongs to; nil without a run. The lines
+// share koGuardBatchBudget: once it is spent, and on any failure, a line comes
+// back as it was. Nothing checks the answer here; report.InKorean does.
+func ReportLineFixer(ctx context.Context) func(line string) string {
+	prov, _ := ctx.Value(koModelKey{}).(llm.Provider)
+	if prov == nil {
+		return nil
+	}
+	deadline := time.Now().Add(koGuardBatchBudget)
+	return func(line string) string {
+		ctx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		if ctx.Err() != nil {
+			return line
+		}
+		if out, ok := koComplete(ctx, prov, koReportSystem, line); ok {
+			return out
+		}
+		return line
+	}
 }

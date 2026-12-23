@@ -12,6 +12,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -443,15 +444,32 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			if nodeID <= 0 {
 				return actool.Errorf("finding_id 가 유효하지 않습니다"), nil
 			}
-			n, err := s.m.pg.SetFindingReportVersionByNodeID(ctx, nodeID, a.Report, a.EvidenceVersion)
+			text, koNote := reportInKorean(ctx, a.Report)
+			n, err := s.m.pg.SetFindingReportVersionByNodeID(ctx, nodeID, text, a.EvidenceVersion)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			if n == 0 {
 				return actool.Errorf(fmt.Sprintf("finding_id=%d 에 해당하는 취약점 기록이 없습니다(먼저 report_finding 으로 등록하세요)", nodeID)), nil
 			}
-			return actool.Text(fmt.Sprintf("finding %d report updated (%d chars)", nodeID, len(a.Report))), nil
+			return actool.Text(fmt.Sprintf("finding %d report updated (%d chars)%s", nodeID, len(text), koNote)), nil
 		})
+}
+
+// reportInKorean puts the Chinese words left in a report's prose into Korean
+// with the run's own model, and gives the note for the tool's answer: how many
+// lines it changed and how many still hold Chinese. Without a run to take the
+// model from the report stays as it is.
+func reportInKorean(ctx context.Context, text string) (string, string) {
+	fix := agent.ReportLineFixer(ctx)
+	if fix == nil {
+		return text, ""
+	}
+	text, fixed, left := report.InKorean(text, fix)
+	if fixed+left == 0 {
+		return text, ""
+	}
+	return text, fmt.Sprintf("; 중국어가 섞인 줄 %d개를 한국어로 고침, %d개 남음", fixed, left)
 }
 
 // deriveTaskStatus mirrors listTasks' status derivation for the list_tasks tool.

@@ -170,3 +170,28 @@ func messagesText(req llm.CompletionRequest) string {
 	}
 	return b.String()
 }
+
+func TestReportLineFixer(t *testing.T) {
+	if ReportLineFixer(context.Background()) != nil {
+		t.Fatal("a fixer without a run's model")
+	}
+	line := "MD5는 不安全합니다"
+	prov := &fakeKoProvider{reply: " MD5는 안전하지 않습니다\n"}
+	if got := ReportLineFixer(withKoModel(context.Background(), prov))(line); got != "MD5는 안전하지 않습니다" {
+		t.Fatalf("got %q", got)
+	}
+	if prov.lastReq.System[0] != koReportSystem || messagesText(prov.lastReq) != line {
+		t.Fatalf("asked %+v", prov.lastReq)
+	}
+	for _, failing := range []*fakeKoProvider{{err: errors.New("down")}, {reply: "MD5는", stop: "max_tokens"}, {}} {
+		if got := ReportLineFixer(withKoModel(context.Background(), failing))(line); got != line {
+			t.Errorf("failure gave %q", got)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls := prov.calls
+	if got := ReportLineFixer(withKoModel(ctx, prov))(line); got != line || prov.calls != calls {
+		t.Errorf("a run that ended still asked the model: %q", got)
+	}
+}

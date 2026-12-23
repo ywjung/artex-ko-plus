@@ -388,6 +388,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		base = append(base, diagnosticHTTPTool(diagnosticGuard), diagnosticArtifactTool(diagnosticGuard, w.workDir))
 	}
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
+	ctx = withKoModel(ctx, w.prov)
 	tools, def, cleanup := AugmentTools(ctx, "worker", base)
 	defer cleanup()
 	if diagnosticGuard != nil {

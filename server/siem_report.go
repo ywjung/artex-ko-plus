@@ -920,15 +920,27 @@ func (r *siemReport) anomalies(doc *report.Document) {
 	} else {
 		rows := make([][]string, 0, len(l.Anomalies))
 		for _, a := range l.Anomalies {
-			origin := "-"
+			var notes []string
+			switch a.Kind {
+			case securitysource.AnomalyAccountAttack:
+				notes = append(notes, "출발지 "+siemCount(a.SourceCount)+"곳")
+				if a.Succeeded > 0 {
+					notes = append(notes, fmt.Sprintf("실패하고 2xx도 받은 출발지 %s곳: %s", siemCount(a.Succeeded), siemTermNames(a.SucceededBy)))
+				}
+			case securitysource.AnomalyPasswordSpray:
+				notes = append(notes, "계정 "+siemCount(a.Accounts)+"개")
+				if a.Succeeded > 0 {
+					notes = append(notes, fmt.Sprintf("2xx를 받은 계정 %s개: %s", siemCount(a.Succeeded), siemTermNames(a.SucceededBy)))
+				}
+			}
 			switch {
 			case a.ARTEXOnly():
-				origin = "모두 ARTEX 진단"
+				notes = append(notes, "모두 ARTEX 진단")
 			case a.Artex > 0:
-				origin = "일부 ARTEX 진단 " + siemCount(a.Artex)
+				notes = append(notes, "일부 ARTEX 진단 "+siemCount(a.Artex))
 			}
 			rows = append(rows, []string{cmp.Or(siemAnomalyLabels[a.Kind], a.Kind), cmp.Or(siemLevelLabels[a.Severity], a.Severity),
-				cmp.Or(a.Subject, "-"), r.atOrDash(a.Time), siemCount(a.Count), origin})
+				cmp.Or(a.Subject, "-"), r.atOrDash(a.Time), siemCount(a.Count), cmp.Or(strings.Join(notes, " · "), "-")})
 		}
 		doc.Table([]report.Column{{Name: "종류"}, {Name: "정도"}, {Name: "대상"}, {Name: "시각"}, {Name: "건수", Right: true},
 			{Name: "비고"}}, rows)

@@ -10,10 +10,14 @@
 # 무엇을 보내나 (출발지마다 하나의 역할)
 #   방문자      상품 검색·리뷰 보기 같은 평범한 탐색. 가끔 로그인 실패 한 번
 #   로그인 대입  같은 출발지에서 틀린 비밀번호로 로그인 24회 → 인증 실패 반복
+#   계정 집중    출발지 8곳이 번갈아 한 계정에 3회씩 로그인 → 한 계정에 여러 출발지
+#   계정 훑기    한 출발지가 계정 15개에 한 번씩 로그인 → 한 출발지가 여러 계정
+#               (둘 다 출발지마다 실패가 20회에 못 미쳐 인증 실패 반복으로는 보이지 않는다)
 #   경로 탐색    /ftp 백업 파일, 키·로그 파일 이름을 36곳 찔러 봄(대부분 403·404) → 경로 탐색 의심
 #   sqlmap      검색어에 SQL 인젝션 → 공격 도구 User-Agent, SQL 인젝션 탐지 규칙
 #   Nuclei      설정·지표·키 노출 점검 → 공격 도구 User-Agent, 노출 탐지 규칙
-#   이상 징후 기준은 securitysource/opensearch_anomaly.go 의 값(인증 실패 20회, 경로 25곳·4xx 20건)이다.
+#   이상 징후 기준은 securitysource/opensearch_anomaly.go 의 값(인증 실패 20회, 경로 25곳·4xx 20건)과
+#   securitysource/opensearch_logins.go 의 값(한 계정에 출발지 5곳, 한 출발지에 계정 10개)이다.
 #
 # 출발지 주소
 #   문서용 예약 대역(RFC 5737: 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, RFC 3849: 2001:db8::/32)
@@ -69,6 +73,9 @@ AUTH_MIN = 20
 SCAN_PATHS = 25
 SCAN_CLIENT = 20
 SCAN_RATIO = 0.3
+# securitysource/opensearch_logins.go 의 기준
+ACCOUNT_SOURCES = 5
+SPRAY_ACCOUNTS = 10
 
 BROWSERS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
@@ -87,6 +94,9 @@ WORDS = ["apple", "banana", "juice", "lemon", "melon", "orange", "carrot", "rasp
 # Juice Shop 의 데모 계정 이름. 비밀번호는 매번 틀린 값을 만든다.
 LOGIN_EMAILS = ["admin@juice-sh.op", "jim@juice-sh.op", "bender@juice-sh.op", "mc.safesearch@juice-sh.op",
                 "amy@juice-sh.op", "morty@juice-sh.op", "wurstbrot@juice-sh.op", "support@juice-sh.op"]
+TARGET_EMAIL = LOGIN_EMAILS[0]  # 계정 집중의 대상
+ACCOUNT_ATTACKERS = 8
+SPRAY_EMAILS = LOGIN_EMAILS + [f"{n}@juice-sh.op" for n in ("info", "sales", "test", "guest", "office", "backup", "dev")]
 
 # 경로 탐색: Juice Shop 은 모르는 경로에 앱 화면(200)을 주므로, 4xx 가 나는 곳만 찌른다.
 # /ftp 는 .md·.pdf 밖의 파일에 403, /encryptionkeys·/support/logs 는 없는 파일에 404 를 준다.
@@ -170,8 +180,9 @@ def plan(rnd, visitors, minutes):
     """Every request of one run, in the order they are sent."""
     span = max(minutes, 0) * 60
     v6 = 1 if visitors >= 4 else 0
-    sources = doc_addresses(rnd, visitors - v6 + 4, v6)
-    stuffer, scanner, sqlmap, nuclei = sources[:4]
+    attackers = 5 + ACCOUNT_ATTACKERS
+    sources = doc_addresses(rnd, visitors - v6 + attackers, v6)
+    stuffer, scanner, sqlmap, nuclei, sprayer, *ring = sources[:attackers]
     out = []
 
     def add(role, source, ua, items):
@@ -179,16 +190,18 @@ def plan(rnd, visitors, minutes):
         for at, (method, path, body) in zip(times, items):
             out.append(Req(at, role, source, ua, method, path, body))
 
-    for source in sources[4:]:
+    def login(email):
+        return ("POST", "/rest/user/login", {"email": email, "password": wrong_password(rnd)})
+
+    for source in sources[attackers:]:
         items = [("GET", p, None) for p in visitor_paths(rnd)]
         if rnd.random() < 0.3:  # 비밀번호를 한 번 틀리는 방문자
-            items.insert(rnd.randint(1, len(items)), (
-                "POST", "/rest/user/login", {"email": f"user{rnd.randint(1, 999)}@example.com",
-                                             "password": wrong_password(rnd)}))
+            items.insert(rnd.randint(1, len(items)), login(f"user{rnd.randint(1, 999)}@example.com"))
         add("방문자", source, rnd.choice(BROWSERS), items)
-    add("로그인 대입", stuffer, STUFFER_UA, [
-        ("POST", "/rest/user/login", {"email": rnd.choice(LOGIN_EMAILS), "password": wrong_password(rnd)})
-        for _ in range(24)])
+    add("로그인 대입", stuffer, STUFFER_UA, [login(rnd.choice(LOGIN_EMAILS)) for _ in range(24)])
+    for source in ring:
+        add("계정 집중", source, rnd.choice(BROWSERS), [login(TARGET_EMAIL) for _ in range(3)])
+    add("계정 훑기", sprayer, STUFFER_UA, [login(email) for email in SPRAY_EMAILS])
     scan = list(SCAN_PATHS_LIST)
     rnd.shuffle(scan)
     add("경로 탐색", scanner, SCANNER_UA, [("GET", p, None) for p in scan])
@@ -279,7 +292,7 @@ def table(reqs, results=None):
         if results is not None:
             key = status_class(results[i])
             row["codes"][key] = row["codes"].get(key, 0) + 1
-    order = ["방문자", "로그인 대입", "경로 탐색", "sqlmap", "Nuclei"]
+    order = ["방문자", "로그인 대입", "계정 집중", "계정 훑기", "경로 탐색", "sqlmap", "Nuclei"]
     for (role, source), row in sorted(rows.items(), key=lambda kv: (order.index(kv[0][0]), kv[0][1])):
         codes = " ".join(f"{k} {v}" for k, v in sorted(row["codes"].items()))
         print(f"  {pad(role, 12)}{source:<26} 요청 {row['n']:>3}  경로 {len(row['paths']):>2}  {codes}".rstrip())
@@ -289,11 +302,18 @@ def table(reqs, results=None):
 def check_signals(rows):
     """Warnings for the roles whose responses fell short of the anomaly thresholds."""
     warnings = []
+    ring = [row["codes"].get("4xx", 0) for (role, _), row in rows.items() if role == "계정 집중"]
+    if sum(ring) < AUTH_MIN or sum(n > 0 for n in ring) < ACCOUNT_SOURCES:
+        warnings.append(f"계정 집중의 4xx 가 출발지 {sum(n > 0 for n in ring)}곳에서 {sum(ring)}건이라 한 계정에 여러 출발지 기준"
+                        f"({ACCOUNT_SOURCES}곳, {AUTH_MIN}건)에 못 미칩니다")
     for (role, source), row in rows.items():
         codes = row["codes"]
         client = codes.get("4xx", 0)
         if role == "로그인 대입" and client < AUTH_MIN:
             warnings.append(f"로그인 대입({source})의 4xx 가 {client}건이라 인증 실패 반복 기준({AUTH_MIN}건)에 못 미칩니다")
+        if role == "계정 훑기" and client < SPRAY_ACCOUNTS:
+            warnings.append(f"계정 훑기({source})의 4xx 가 {client}건이라 한 출발지가 여러 계정 기준"
+                            f"(계정 {SPRAY_ACCOUNTS}개)에 못 미칩니다")
         if role == "경로 탐색" and (len(row["paths"]) < SCAN_PATHS or client < SCAN_CLIENT
                                   or client < row["n"] * SCAN_RATIO):
             warnings.append(f"경로 탐색({source})의 4xx 가 {client}건이라 경로 탐색 기준"
@@ -361,7 +381,7 @@ def main():
     if errors:
         print(f"  ! 대상에 닿지 못한 요청 {errors}건")
     print("\n  1–2분 뒤 SIEM 개요(앱의 방어 → SIEM 개요)에서 출발지 상위 목록과 이상 징후"
-          "(인증 실패 반복·경로 탐색 의심·공격 도구 User-Agent)를 봅니다.")
+          "(인증 실패 반복·한 계정에 여러 출발지·한 출발지가 여러 계정·경로 탐색 의심·공격 도구 User-Agent)를 봅니다.")
     print("  Discover 검색식: peer_ip:*  (믿는 앞단을 거쳐 들어온 요청)")
     print("  연습이 끝나면 ./scripts/local-start.sh 로 프록시 설정을 기본값으로 돌립니다.")
 

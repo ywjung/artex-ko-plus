@@ -292,6 +292,29 @@ elif what == "siem":
         need(status == 204, f"자동 보고서 삭제 {status}: {out}")
     schedule(False)
     print("자동 보고서: 켜면 지난주와 지난달 보고서가 만들어져 남음")
+
+    # 한 출발지가 여러 계정에 틀린 비밀번호를 넣다가 하나로 들어가면, 프록시가 남긴 계정으로 그 공격과 성공한 계정이
+    # 보여야 한다. Juice Shop 에 처음부터 있는 연습용 관리자 계정을 쓴다.
+    known = "admin@juice-sh.op"
+    def login(email, password):
+        req = urllib.request.Request(f"http://127.0.0.1:{sys.argv[5]}/rest/user/login", method="POST",
+            data=json.dumps({"email": email, "password": password}).encode(), headers={"Content-Type": "application/json"})
+        try:
+            with opener.open(req, timeout=30) as res:
+                return res.status
+        except urllib.error.HTTPError as err:
+            return err.code
+    codes = [login(email, "smoke-wrong") for email in [f"smoke{n}@example.com" for n in range(11)] + [known]] + [login(known, "admin123")]
+    need(codes == [401] * 12 + [200], f"로그인 응답 {codes}")
+    until = time.monotonic() + 90
+    while (one := get("/trace", range="1h", user=known))["total"] < 2:
+        need(time.monotonic() < until, f"로그인 두 건이 90초 안에 계정으로 추적되지 않음: {one['total']}건")
+        time.sleep(3)
+    need({t["key"] for t in one["status"]} == {"200", "401"} and [t["key"] for t in one["users"]] == [known], f"계정 추적 {one['status']} {one['users']}")
+    spray = next((a for a in get("/overview", range="1h", tz=540)["logs"]["anomalies"] if a["kind"] == "password_spray"), {})
+    need(spray.get("accounts", 0) >= 12 and spray["severity"] == "high" and [t["key"] for t in spray.get("succeeded_by", [])] == [known],
+         f"한 출발지가 여러 계정 이상 징후 {spray}")
+    print(f"로그인 공격: {spray['subject']} 가 계정 {spray['accounts']}개에 실패하고 {known} 로 들어간 것을 찾고, 그 계정으로 추적")
 PY
 }
 
@@ -494,7 +517,7 @@ phase_notify() {
 # 오탐으로 종료하므로 공격 연쇄 알림을 보는 notify 뒤에 둔다.
 phase_siem() {
   say 'SIEM 화면의 조회와 분류'
-  if ! app_api siem "$(os_query rules)" >.smoke 2>&1; then
+  if ! app_api siem "$(os_query rules)" "$audit_port" >.smoke 2>&1; then
     cat .smoke >&2
     fail "SIEM 조회: $(tail -n 1 .smoke | cut -c1-700)"
   fi

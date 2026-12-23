@@ -427,6 +427,7 @@ function trace(call: ApiCall, events: SiemEvent[], next?: string): SiemTrace {
     paths: [],
     sources: [{ key: "10.0.0.7", count: TRACE_TOTAL }],
     user_agents: [],
+    users: [],
     actions: [],
     targets: [],
     events,
@@ -1180,6 +1181,50 @@ test.describe("SIEM 개요", () => {
     expect(Date.parse(more?.query.get("from") ?? "")).toBe(SPIKE);
     expect(Date.parse(more?.query.get("to") ?? "")).toBe(SPIKE + 30 * MIN);
     await expect(rows.last()).toContainText("/rest/products/149");
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("계정을 노린 로그인 공격은 퍼진 정도와 성공 응답을 보이고, 누르면 그 계정을 추적한다", async ({ page }) => {
+    const account = "admin@juice-sh.op";
+    if (!overview.logs) throw new Error("the fixture has logs");
+    const base: SiemOverview = {
+      ...overview,
+      fields: { ...overview.fields, user: "user" },
+      logs: {
+        ...overview.logs,
+        anomaly_checks: ["auth_failures", "account_attack", "password_spray"],
+        anomalies: [
+          {
+            kind: "account_attack",
+            severity: "high",
+            subject: account,
+            count: 36,
+            source_count: 12,
+            sources: [{ key: "10.0.0.7", count: 3 }],
+            succeeded: 1,
+            succeeded_by: [{ key: "10.0.0.9", count: 1 }],
+          },
+          { kind: "password_spray", severity: "medium", subject: "10.0.0.8", count: 24, accounts: 24 },
+        ],
+      },
+    };
+    const { api } = await open(page, undefined, undefined, base);
+    const rows = anomalyCard(page).locator("ul").first().locator("li");
+    await expect(rows.nth(0)).toContainText("한 계정에 여러 출발지");
+    await expect(rows.nth(0)).toContainText(
+      `${account} 계정에 출발지 12곳에서 401·403 응답 36회 · 실패한 출발지 중 1곳은 이 계정으로 2xx 응답도 받음: 10.0.0.9`,
+    );
+    await expect(rows.nth(1)).toContainText("10.0.0.8 · 계정 24개로 401·403 응답 24회");
+    await expect(rows.nth(1)).not.toContainText("2xx");
+    await expect(rows.nth(1).getByRole("button", { name: "무시" })).toBeVisible();
+
+    await rows.nth(0).getByRole("button", { name: "추적" }).click();
+    const sheet = page.locator("[data-slot=sheet-content]");
+    await expect(sheet).toContainText(`계정 ${account}`);
+    const call = api.calls.find((c) => c.path === "/purple/sources/1/trace");
+    expect(call?.query.get("user")).toBe(account);
+    expect(call?.query.get("status")).toBeNull();
+    expect(new URL(page.url()).searchParams.get("user")).toBe(account);
     expect(api.unexpected).toEqual([]);
   });
 

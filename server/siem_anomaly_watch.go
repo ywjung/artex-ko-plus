@@ -62,11 +62,13 @@ const (
 
 // siemAnomalyLabels are the anomaly kinds' names, as the SIEM screen gives them.
 var siemAnomalyLabels = map[string]string{
-	securitysource.AnomalyRequestSpike: "요청 급증",
-	securitysource.AnomalyErrorSpike:   "5xx 오류 급증",
-	securitysource.AnomalyAuthFailures: "인증 실패 반복",
-	securitysource.AnomalyPathScan:     "경로 탐색(스캔) 의심",
-	securitysource.AnomalyAttackTool:   "공격 도구 User-Agent",
+	securitysource.AnomalyRequestSpike:  "요청 급증",
+	securitysource.AnomalyErrorSpike:    "5xx 오류 급증",
+	securitysource.AnomalyAuthFailures:  "인증 실패 반복",
+	securitysource.AnomalyAccountAttack: "한 계정에 여러 출발지",
+	securitysource.AnomalyPasswordSpray: "한 출발지가 여러 계정",
+	securitysource.AnomalyPathScan:      "경로 탐색(스캔) 의심",
+	securitysource.AnomalyAttackTool:    "공격 도구 User-Agent",
 }
 
 // siemSourceOverview works out one connection's SIEM overview over the watch
@@ -385,7 +387,7 @@ func siemDetectionSeverity(level string) string {
 }
 
 // siemAnomalyNotice is one anomaly's dedupe key and notification. A spike is
-// keyed by its bucket, the rest by their subject (a source IP or user agent).
+// keyed by its bucket, the rest by their subject (a source IP, user agent or account).
 func siemAnomalyNotice(sourceID int64, sourceName string, a securitysource.OverviewAnomaly, interval string) (string, notify.Snapshot) {
 	subject := strings.ToValidUTF8(strings.ReplaceAll(a.Subject, "\x00", ""), "")
 	label := siemAnomalyLabels[a.Kind]
@@ -420,6 +422,19 @@ func siemAnomalyNotice(sourceID int64, sourceName string, a securitysource.Overv
 			siemCount(a.Count), siemNumber(a.Baseline))
 	case securitysource.AnomalyAuthFailures:
 		detail = fmt.Sprintf("%s401·403 응답 %s회", window, siemCount(a.Count))
+	case securitysource.AnomalyAccountAttack:
+		detail = fmt.Sprintf("%s출발지 %s곳에서 이 계정으로 401·403 응답 %s회", window, siemCount(a.SourceCount), siemCount(a.Count))
+		if len(a.Sources) > 0 {
+			detail += " · 많은 곳 " + siemTermList(a.Sources)
+		}
+		if a.Succeeded > 0 {
+			detail += fmt.Sprintf(" · 실패한 출발지 중 %s곳은 이 계정으로 2xx 응답도 받음: %s", siemCount(a.Succeeded), siemTermNames(a.SucceededBy))
+		}
+	case securitysource.AnomalyPasswordSpray:
+		detail = fmt.Sprintf("%s계정 %s개로 401·403 응답 %s회", window, siemCount(a.Accounts), siemCount(a.Count))
+		if a.Succeeded > 0 {
+			detail += fmt.Sprintf(" · 계정 %s개는 2xx 응답도 받음: %s", siemCount(a.Succeeded), siemTermNames(a.SucceededBy))
+		}
 	case securitysource.AnomalyPathScan:
 		detail = fmt.Sprintf("%s경로 %s개에 %s건 요청, 그중 4xx %s%%", window, siemCount(a.Paths), siemCount(a.Count),
 			siemNumber(a.Ratio*100))
@@ -429,11 +444,7 @@ func siemAnomalyNotice(sourceID int64, sourceName string, a securitysource.Overv
 			detail += " · User-Agent " + subject // the title only has its start
 		}
 		if len(a.Sources) > 0 {
-			parts := make([]string, len(a.Sources))
-			for i, s := range a.Sources {
-				parts[i] = fmt.Sprintf("%s (%s)", s.Key, siemCount(s.Count))
-			}
-			detail += " · 출발지 " + strings.Join(parts, ", ")
+			detail += " · 출발지 " + siemTermList(a.Sources)
 		}
 	default:
 		detail = fmt.Sprintf("%s%s건", window, siemCount(a.Count))
@@ -459,6 +470,24 @@ func siemAnomalyNotice(sourceID int64, sourceName string, a securitysource.Overv
 		Summary:   sourceName + ": " + detail,
 		Link:      siemWatchLink(sourceID, nil),
 	}
+}
+
+// siemTermList writes values with their counts: "10.0.0.7 (12), 10.0.0.8 (9)".
+func siemTermList(terms []securitysource.OverviewTerm) string {
+	parts := make([]string, len(terms))
+	for i, t := range terms {
+		parts[i] = fmt.Sprintf("%s (%s)", t.Key, siemCount(t.Count))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// siemTermNames writes the values alone: "10.0.0.7, 10.0.0.8".
+func siemTermNames(terms []securitysource.OverviewTerm) string {
+	names := make([]string, len(terms))
+	for i, t := range terms {
+		names[i] = t.Key
+	}
+	return strings.Join(names, ", ")
 }
 
 // siemIngestNotice is a stopped stream's dedupe key and notification. The key

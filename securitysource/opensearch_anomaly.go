@@ -37,11 +37,15 @@ const (
 	AnomalyRequestSpike = "request_spike"
 	AnomalyErrorSpike   = "error_spike"
 	AnomalyAuthFailures = "auth_failures"
-	AnomalyPathScan     = "path_scan"
-	AnomalyAttackTool   = "attack_tool"
+	// Sign-in attacks a count per address does not show (opensearch_logins.go).
+	AnomalyAccountAttack = "account_attack" // many addresses failing on one account
+	AnomalyPasswordSpray = "password_spray" // one address failing on many accounts
+	AnomalyPathScan      = "path_scan"
+	AnomalyAttackTool    = "attack_tool"
 )
 
-var anomalyKinds = []string{AnomalyRequestSpike, AnomalyErrorSpike, AnomalyAuthFailures, AnomalyPathScan, AnomalyAttackTool}
+var anomalyKinds = []string{AnomalyRequestSpike, AnomalyErrorSpike, AnomalyAuthFailures, AnomalyAccountAttack, AnomalyPasswordSpray,
+	AnomalyPathScan, AnomalyAttackTool}
 
 // anomalyTools are scanners and attack tools that announce themselves in the
 // User-Agent header. Ordinary clients (curl, python-requests) are left out:
@@ -55,12 +59,19 @@ type OverviewAnomaly struct {
 	Kind     string         `json:"kind"`
 	Severity string         `json:"severity"` // high or medium
 	Time     *time.Time     `json:"time,omitempty"`
-	Subject  string         `json:"subject,omitempty"` // a source IP or user agent
+	Subject  string         `json:"subject,omitempty"` // a source IP, user agent or account
 	Count    int            `json:"count"`
 	Baseline float64        `json:"baseline,omitempty"` // median of buckets with traffic
 	Paths    int            `json:"paths,omitempty"`
 	Ratio    float64        `json:"ratio,omitempty"`
 	Sources  []OverviewTerm `json:"sources,omitempty"`
+	// Sign-in attacks: the addresses that failed on the account, or the
+	// accounts the address failed on; and how many of them were also answered
+	// with 2xx, which may be a guess that worked, and which those are.
+	SourceCount int            `json:"source_count,omitempty"`
+	Accounts    int            `json:"accounts,omitempty"`
+	Succeeded   int            `json:"succeeded,omitempty"`
+	SucceededBy []OverviewTerm `json:"succeeded_by,omitempty"`
 	// Of Count, the requests ARTEX's own verification runs sent, and those
 	// carrying a verification ID ARTEX did not issue. Only set when the
 	// connection's requests are told apart (see opensearch_artex.go).
@@ -129,6 +140,9 @@ func overviewAnomalyChecks(f OverviewFields, numericStatus bool) []string {
 	}
 	if f.Status != "" && f.SourceIP != "" {
 		checks = append(checks, AnomalyAuthFailures)
+		if f.User != "" {
+			checks = append(checks, AnomalyAccountAttack, AnomalyPasswordSpray)
+		}
 	}
 	if f.SourceIP != "" && f.Path != "" && numericStatus {
 		checks = append(checks, AnomalyPathScan)
@@ -156,11 +170,12 @@ type anomalyInput struct {
 	probes map[string]*anomalyProbe
 	tools  map[string]*anomalyTool
 	auth   map[string]*requestMarks // by source, among its 401 and 403
+	logins loginInput
 }
 
 func newAnomalyInput() *anomalyInput {
 	return &anomalyInput{checks: map[string]bool{}, probes: map[string]*anomalyProbe{}, tools: map[string]*anomalyTool{},
-		auth: map[string]*requestMarks{}}
+		auth: map[string]*requestMarks{}, logins: loginInput{accounts: map[string]*loginTarget{}, sprays: map[string]*loginTarget{}}}
 }
 
 func (in *anomalyInput) add(a overviewAggs) {
@@ -172,6 +187,9 @@ func (in *anomalyInput) add(a overviewAggs) {
 			}
 			in.auth[key].add(bucket.Artex, bucket.Unverified)
 		}
+	}
+	if a.Auth != nil && a.Auth.Logins != nil {
+		in.logins.add(a.Auth.Logins.Accounts, a.Auth.Logins.Sprays)
 	}
 	if a.Probes != nil {
 		for _, bucket := range a.Probes.Buckets {
@@ -291,6 +309,9 @@ func overviewAnomalies(logs *OverviewLogs, in *anomalyInput) []OverviewAnomaly {
 			out = append(out, found)
 		}
 	}
+	if in.checks[AnomalyAccountAttack] {
+		out = append(out, in.logins.anomalies()...)
+	}
 	if in.checks[AnomalyPathScan] {
 		for source, p := range in.probes {
 			if p.requests == 0 || p.paths < anomalyScanPaths || p.client < anomalyScanClient {
@@ -322,15 +343,20 @@ func overviewAnomalies(logs *OverviewLogs, in *anomalyInput) []OverviewAnomaly {
 			out = append(out, found)
 		}
 	}
-	// What ARTEX's own diagnosis fully explains goes after the rest of its
-	// severity: it is still listed, but what nobody announced comes first.
+	sortAnomalies(out)
+	return out[:min(len(out), anomalyMaxReported)]
+}
+
+// sortAnomalies puts the strongest first. What ARTEX's own diagnosis fully
+// explains goes after the rest of its severity: it is still listed, but what
+// nobody announced comes first.
+func sortAnomalies(out []OverviewAnomaly) {
 	slices.SortStableFunc(out, func(a, b OverviewAnomaly) int {
 		return cmp.Or(cmp.Compare(anomalyRank(a.Severity), anomalyRank(b.Severity)),
 			cmp.Compare(boolRank(a.ARTEXOnly()), boolRank(b.ARTEXOnly())),
 			cmp.Compare(slices.Index(anomalyKinds, a.Kind), slices.Index(anomalyKinds, b.Kind)),
 			cmp.Compare(b.Count, a.Count), cmp.Compare(a.Subject, b.Subject))
 	})
-	return out[:min(len(out), anomalyMaxReported)]
 }
 
 func boolRank(b bool) int {

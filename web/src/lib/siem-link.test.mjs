@@ -18,6 +18,7 @@ test("a shared trace survives the round trip", () => {
     trace: {
       source_ip: "10.210.1.1",
       user_agent: "sqlmap/1.8#stable (https://sqlmap.org)",
+      user: "j.o+tag@example.com",
       path: "/rest/user/login?x=1&y=2",
       status: "auth",
       origin: "unverified",

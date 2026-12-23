@@ -27,8 +27,8 @@ const siemMuteDetection = "detection"
 
 // siemMuteKinds are the anomaly kinds with a subject to mute, detection
 // rules, and source addresses' risk notices (siem_risk.go).
-var siemMuteKinds = []string{securitysource.AnomalyAuthFailures, securitysource.AnomalyPathScan, securitysource.AnomalyAttackTool,
-	siemMuteDetection, siemMuteRisk}
+var siemMuteKinds = []string{securitysource.AnomalyAuthFailures, securitysource.AnomalyAccountAttack, securitysource.AnomalyPasswordSpray,
+	securitysource.AnomalyPathScan, securitysource.AnomalyAttackTool, siemMuteDetection, siemMuteRisk}
 
 // siemMuteDays are the lengths a rule may last.
 var siemMuteDays = []int{1, 7, 30, 90}

@@ -5386,6 +5386,8 @@
         "request_spike": "请求激增",
         "error_spike": "5xx 错误激增",
         "auth_failures": "认证失败反复",
+        "account_attack": "多个来源针对同一账户",
+        "password_spray": "同一来源尝试多个账户",
         "path_scan": "疑似路径探测（扫描）",
         "attack_tool": "攻击工具 User-Agent"
       },
@@ -5393,9 +5395,15 @@
         "request_spike": "{time} 起 {interval} 内 {count} 次 · 平时（中位数）{baseline} 次",
         "error_spike": "{time} 起 {interval} 内 5xx {count} 次 · 平时（中位数）{baseline} 次",
         "auth_failures": "{subject} 收到 401·403 响应 {count} 次",
+        "account_attack": "账户 {subject} 从 {spread} 个来源收到 401·403 响应 {count} 次",
+        "password_spray": "{subject} · 用 {spread} 个账户收到 401·403 响应 {count} 次",
         "path_scan": "{subject} · 请求了 {paths} 个路径共 {count} 次，其中 4xx 占 {ratio}%",
         "attack_tool": "{subject} · {count} 次 · 来源 {sources}",
         "attack_toolNoSource": "{subject} · {count} 次"
+      },
+      "succeeded": {
+        "account_attack": "失败来源中有 {count} 个也以该账户收到 2xx 响应：{by}",
+        "password_spray": "其中 {count} 个账户也收到 2xx 响应：{by}"
       },
       "artexAll": "全部为 ARTEX 诊断请求",
       "artexSome": "{total} 条中有 {count} 条是 ARTEX 诊断请求",
@@ -5414,7 +5422,7 @@
         "saved": "忽略至 {until}",
         "rules": "忽略规则 {n} 条",
         "matched": "本期间命中的异常 {n} 条",
-        "rulesHint": "类型与对象（来源 IP 或 User-Agent）相同的异常在期间结束前不发送通知。期间结束后规则自动删除。",
+        "rulesHint": "类型与对象（来源 IP、User-Agent 或账户）相同的异常在期间结束前不发送通知。期间结束后规则自动删除。",
         "until": "至 {until}",
         "noMatch": "本期间没有命中的异常",
         "unmute": "解除",
@@ -5434,6 +5442,7 @@
       "window": "{from} ~ {to}",
       "source_ip": "来源 {value}",
       "user_agent": "User-Agent {value}",
+      "user": "账户 {value}",
       "path": "路径 {value}",
       "rule": "检测规则 {value}",
       "statusLabel": "响应类型",
@@ -5572,7 +5581,8 @@
       "authSources": "认证失败来源",
       "paths": "热门路径",
       "sources": "热门来源 IP",
-      "userAgents": "热门 User-Agent"
+      "userAgents": "热门 User-Agent",
+      "users": "热门账户"
     },
     "runs": {
       "title": "ARTEX 诊断执行",
@@ -5591,6 +5601,7 @@
       "level": "级别",
       "rule": "规则",
       "source": "来源",
+      "user": "账户",
       "path": "路径",
       "method": "方法",
       "status": "状态",

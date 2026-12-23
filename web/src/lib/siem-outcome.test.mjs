@@ -45,4 +45,8 @@ test("attackerSteps reads stages from detections and anomalies", () => {
   assert.equal(brute.recon.reached, false);
   assert.equal(brute.attempt.reached, true);
   assert.equal(brute.success.reached, false);
+  // One address on many accounts is an attempt too, not reconnaissance.
+  const spray = attackerSteps(attacker({ anomalies: ["password_spray"] }));
+  assert.equal(spray.recon.reached, false);
+  assert.equal(spray.attempt.reached, true);
 });

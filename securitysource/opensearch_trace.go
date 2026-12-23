@@ -69,6 +69,7 @@ type TraceRequest struct {
 type TraceFilter struct {
 	SourceIP  string `json:"source_ip,omitempty"`
 	UserAgent string `json:"user_agent,omitempty"`
+	User      string `json:"user,omitempty"` // the account a request signed in as, or tried to
 	Path      string `json:"path,omitempty"`
 	Status    string `json:"status,omitempty"` // 4xx, 5xx or auth
 	// artex: ARTEX's own requests; unverified: those with a verification ID
@@ -105,6 +106,7 @@ type Trace struct {
 	Paths         []OverviewTerm  `json:"paths"`
 	Sources       []OverviewTerm  `json:"sources"`
 	UserAgents    []OverviewTerm  `json:"user_agents"`
+	Users         []OverviewTerm  `json:"users"`
 	Targets       []OverviewTerm  `json:"targets"` // the assets the requests went to; a hunt is scoped to one
 	Actions       []OverviewTerm  `json:"actions"`
 	Events        []OverviewEvent `json:"events"`
@@ -141,7 +143,7 @@ func traceStep(window time.Duration) (time.Duration, string) {
 func traceClauses(filter TraceFilter, f OverviewFields, numericStatus bool, m artexMarks) ([]any, string) {
 	var clauses []any
 	for _, p := range []struct{ value, field, name string }{
-		{filter.SourceIP, f.SourceIP, "출발지 IP"}, {filter.UserAgent, f.UserAgent, "User-Agent"}, {filter.Path, f.Path, "경로"},
+		{filter.SourceIP, f.SourceIP, "출발지 IP"}, {filter.UserAgent, f.UserAgent, "User-Agent"}, {filter.User, f.User, "계정"}, {filter.Path, f.Path, "경로"},
 	} {
 		if p.value == "" {
 			continue
@@ -234,7 +236,7 @@ func planTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest
 	if req.OffsetMinutes < -overviewMaxOffset || req.OffsetMinutes > overviewMaxOffset {
 		return nil, fmt.Errorf("%w: 시간대 오프셋을 확인해 주세요", ErrInvalid)
 	}
-	for _, v := range []struct{ name, value string }{{"출발지 IP", req.SourceIP}, {"User-Agent", req.UserAgent}, {"경로", req.Path}, {"탐지 규칙", req.Rule}} {
+	for _, v := range []struct{ name, value string }{{"출발지 IP", req.SourceIP}, {"User-Agent", req.UserAgent}, {"계정", req.User}, {"경로", req.Path}, {"탐지 규칙", req.Rule}} {
 		if err := traceValue(v.name, v.value); err != nil {
 			return nil, err
 		}
@@ -276,7 +278,7 @@ func planTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest
 	out := &Trace{Range: req.Range, Start: start, End: end, Interval: label, Index: req.Index, Filter: req.TraceFilter,
 		Fields: OverviewFields{Timestamp: c.TimestampField, Dataset: c.SourcetypeField}, Streams: []string{},
 		Status: []OverviewTerm{}, Methods: []OverviewTerm{}, Paths: []OverviewTerm{}, Sources: []OverviewTerm{},
-		UserAgents: []OverviewTerm{}, Actions: []OverviewTerm{}, Targets: []OverviewTerm{}, Events: []OverviewEvent{},
+		UserAgents: []OverviewTerm{}, Users: []OverviewTerm{}, Actions: []OverviewTerm{}, Targets: []OverviewTerm{}, Events: []OverviewEvent{},
 		Discover: []TraceDiscover{}, Warnings: []string{}}
 	plan := &tracePlan{c: c, out: out, limit: traceEvents,
 		tl: overviewTimeline{start: start, end: end, step: step, offset: time.Duration(req.OffsetMinutes) * time.Minute}}
@@ -604,7 +606,7 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 			}
 		}
 		for name, b := range map[string]*overviewBuckets{"status": a.Status, "methods": a.Methods, "paths": a.Paths,
-			"sources": a.Sources, "user_agents": a.UserAgents, "actions": a.Actions, "targets": a.Targets} {
+			"sources": a.Sources, "user_agents": a.UserAgents, "users": a.Users, "actions": a.Actions, "targets": a.Targets} {
 			if tallies[name] == nil {
 				tallies[name] = overviewTally{}
 			}
@@ -613,7 +615,7 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	}
 	out.Approximate = len(plan.searches) > 1
 	for name, dst := range map[string]*[]OverviewTerm{"status": &out.Status, "methods": &out.Methods, "paths": &out.Paths,
-		"sources": &out.Sources, "user_agents": &out.UserAgents, "actions": &out.Actions, "targets": &out.Targets} {
+		"sources": &out.Sources, "user_agents": &out.UserAgents, "users": &out.Users, "actions": &out.Actions, "targets": &out.Targets} {
 		if tallies[name] != nil {
 			*dst = tallies[name].top(overviewTopN)
 		}
@@ -665,7 +667,7 @@ func OpenSearchTraceEvents(ctx context.Context, c Config, auth Credentials, req 
 // traceEventsBody lists requests, newest first.
 func traceEventsBody(c Config, f OverviewFields, filter []any, size int) map[string]any {
 	source := []string{c.TimestampField}
-	for _, name := range []string{f.Method, f.Path, f.Query, f.Status, f.SourceIP, f.UserAgent, f.Action, f.Run} {
+	for _, name := range []string{f.Method, f.Path, f.Query, f.Status, f.SourceIP, f.UserAgent, f.User, f.Action, f.Run} {
 		if name = strings.TrimSuffix(name, ".keyword"); name != "" && !slices.Contains(source, name) {
 			source = append(source, name)
 		}
@@ -696,6 +698,11 @@ func traceBody(c Config, f OverviewFields, numericStatus bool, filter []any, tl 
 		if p.field != "" {
 			aggs[p.name] = overviewTerms(p.field, overviewTopN)
 		}
+	}
+	if f.User != "" {
+		users := overviewTerms(f.User, overviewTopN)
+		users["terms"].(map[string]any)["exclude"] = noAccount
+		aggs["users"] = users
 	}
 	body := traceEventsBody(c, f, filter, size)
 	body["track_total_hits"] = true

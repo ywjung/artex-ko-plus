@@ -184,6 +184,18 @@ function bodyFields(names, contentType, raw) {
   return parts.length ? parts.join('&') : null;
 }
 
+// The account a login names, so the SIEM can count failures by account: only
+// a value that looks like an email address, in lower case so that one account
+// is counted once however it was typed. An injection in the email field is not an account; it stays in
+// body_fields.
+const ACCOUNT = /^[\w.+-]{1,128}@[\w.-]{1,126}$/;
+
+function loginAccount(path, body) {
+  if (path.replace(/\/+$/, '') !== '/rest/user/login' || !body?.startsWith('email=')) return null;
+  const email = body.slice('email='.length).trim().toLowerCase();
+  return ACCOUNT.test(email) ? email : null;
+}
+
 function requestPath(target) {
   if (!target?.startsWith('/')) return { path: '', invalid_path: true, matches: false };
   try {
@@ -428,6 +440,7 @@ export function createPracticeProxy({
       const forwarded = upstreamComplete && res.writableFinished && transportError === null;
       const body = bodyNames && bodySize > 0 && bodySize <= BODY_LIMIT
         ? bodyFields(bodyNames, req.headers['content-type'], Buffer.concat(bodyChunks)) : null;
+      const account = loginAccount(fields.path, body);
       const refused = blocked !== null && res.writableFinished && transportError === null;
       let action = forwarded ? 'allowed' : 'unknown';
       let observed = forwarded ? 'proxy_response' : 'proxy_error';
@@ -438,6 +451,7 @@ export function createPracticeProxy({
         observed_from: observed,
         ...fields,
         ...(body ? { body_fields: body.slice(0, 2048) } : {}),
+        ...(account ? { user: account } : {}),
         ...(bodyNames && bodySize > BODY_LIMIT ? { body_too_large: true } : {}),
         status: upstreamStatus, ...(upstreamStatus === null ? {} : { response_bytes: responseBytes }),
         ...(refused ? { status: 403, response_bytes: Buffer.byteLength(BLOCKED_BODY), block_id: blocked.id } : {}),

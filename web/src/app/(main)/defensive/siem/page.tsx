@@ -149,6 +149,17 @@ function anomalyDetail(t: ReturnType<typeof useTranslations<"siem">>, a: SiemAno
             sources: a.sources.map((s) => `${s.key} (${n(s.count)})`).join(", "),
           })
         : t("anomaly.detail.attack_toolNoSource", { subject: a.subject ?? "", count: n(a.count) });
+    case "account_attack":
+    case "password_spray": {
+      const detail = t(`anomaly.detail.${a.kind}`, {
+        subject: a.subject ?? "",
+        count: n(a.count),
+        spread: n(a.kind === "account_attack" ? a.source_count : a.accounts),
+      });
+      if (!a.succeeded) return detail;
+      const by = (a.succeeded_by ?? []).map((s) => s.key).join(", ");
+      return `${detail} · ${t(`anomaly.succeeded.${a.kind}`, { count: n(a.succeeded), by })}`;
+    }
     default:
       return t("anomaly.detail.auth_failures", { subject: a.subject ?? "", count: n(a.count) });
   }
@@ -164,6 +175,10 @@ function anomalyTrace(a: SiemAnomaly, bar: (time: string) => { from: string; to:
       return a.time ? { ...bar(a.time), status: "5xx" } : { status: "5xx" };
     case "auth_failures":
       return { source_ip: a.subject, status: "auth" };
+    // Every answer, not only the failures: what the attack got is among them.
+    case "account_attack":
+      return { user: a.subject };
+    case "password_spray":
     case "path_scan":
       return { source_ip: a.subject };
     default:

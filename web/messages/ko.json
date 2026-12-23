@@ -5386,6 +5386,8 @@
         "request_spike": "요청 급증",
         "error_spike": "5xx 오류 급증",
         "auth_failures": "인증 실패 반복",
+        "account_attack": "한 계정에 여러 출발지",
+        "password_spray": "한 출발지가 여러 계정",
         "path_scan": "경로 탐색(스캔) 의심",
         "attack_tool": "공격 도구 User-Agent"
       },
@@ -5393,9 +5395,15 @@
         "request_spike": "{time}부터 {interval} 동안 {count}건 · 평소(중앙값) {baseline}건",
         "error_spike": "{time}부터 {interval} 동안 5xx {count}건 · 평소(중앙값) {baseline}건",
         "auth_failures": "{subject}에 401·403 응답 {count}회",
+        "account_attack": "{subject} 계정에 출발지 {spread}곳에서 401·403 응답 {count}회",
+        "password_spray": "{subject} · 계정 {spread}개로 401·403 응답 {count}회",
         "path_scan": "{subject} · 경로 {paths}개에 {count}건 요청, 그중 4xx {ratio}%",
         "attack_tool": "{subject} · {count}건 · 출발지 {sources}",
         "attack_toolNoSource": "{subject} · {count}건"
+      },
+      "succeeded": {
+        "account_attack": "실패한 출발지 중 {count}곳은 이 계정으로 2xx 응답도 받음: {by}",
+        "password_spray": "계정 {count}개는 2xx 응답도 받음: {by}"
       },
       "artexAll": "모두 ARTEX 진단 요청입니다",
       "artexSome": "{total}건 중 {count}건은 ARTEX 진단 요청",
@@ -5414,7 +5422,7 @@
         "saved": "{until}까지 무시합니다",
         "rules": "무시 규칙 {n}개",
         "matched": "이 기간에 해당하는 이상 징후 {n}건",
-        "rulesHint": "종류와 대상(출발지 IP 또는 User-Agent)이 같은 이상 징후를 기간이 끝날 때까지 알리지 않습니다. 기간이 지나면 규칙은 저절로 없어집니다.",
+        "rulesHint": "종류와 대상(출발지 IP·User-Agent·계정)이 같은 이상 징후를 기간이 끝날 때까지 알리지 않습니다. 기간이 지나면 규칙은 저절로 없어집니다.",
         "until": "{until}까지",
         "noMatch": "이 기간에는 해당하는 이상 징후가 없습니다",
         "unmute": "해제",
@@ -5434,6 +5442,7 @@
       "window": "{from} ~ {to}",
       "source_ip": "출발지 {value}",
       "user_agent": "User-Agent {value}",
+      "user": "계정 {value}",
       "path": "경로 {value}",
       "rule": "탐지 규칙 {value}",
       "statusLabel": "응답 종류",
@@ -5572,7 +5581,8 @@
       "authSources": "인증 실패 출발지",
       "paths": "경로 상위",
       "sources": "출발지 IP 상위",
-      "userAgents": "User-Agent 상위"
+      "userAgents": "User-Agent 상위",
+      "users": "계정 상위"
     },
     "runs": {
       "title": "ARTEX 진단 실행",
@@ -5591,6 +5601,7 @@
       "level": "수준",
       "rule": "규칙",
       "source": "출발지",
+      "user": "계정",
       "path": "경로",
       "method": "메서드",
       "status": "상태",

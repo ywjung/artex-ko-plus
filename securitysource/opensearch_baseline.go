@@ -66,7 +66,7 @@ func newOverviewBaselineKeys(logs *OverviewLogs) overviewBaselineKeys {
 	}
 	for _, a := range logs.Anomalies {
 		switch a.Kind {
-		case AnomalyAuthFailures, AnomalyPathScan:
+		case AnomalyAuthFailures, AnomalyPasswordSpray, AnomalyPathScan:
 			add(&k.sources, a.Subject)
 		case AnomalyAttackTool:
 			add(&k.agents, a.Subject)
@@ -106,16 +106,7 @@ func overviewBaselineBody(c Config, p *overviewPass, out *Overview, since time.T
 			"aggs":   map[string]any{"keys": overviewTerms(field, len(values))},
 		}
 	}
-	sources := keys.sources
-	if p.ipSource {
-		// An ip field rejects the whole search for one value that is not an
-		// address, which another index's keyword field may have given.
-		sources = slices.DeleteFunc(slices.Clone(sources), func(v string) bool {
-			_, err := netip.ParseAddr(v)
-			return err != nil
-		})
-	}
-	seen("seen_sources", f.SourceIP, sources)
+	seen("seen_sources", f.SourceIP, p.sourceValues(keys.sources))
 	seen("seen_paths", f.Path, keys.paths)
 	seen("seen_agents", f.UserAgent, keys.agents)
 	return map[string]any{
@@ -125,6 +116,19 @@ func overviewBaselineBody(c Config, p *overviewPass, out *Overview, since time.T
 		"query":            map[string]any{"bool": map[string]any{"filter": filter}},
 		"aggs":             aggs,
 	}
+}
+
+// sourceValues leaves out the values the pass's source field cannot hold: an
+// ip field rejects the whole search for one value that is not an address,
+// which another index's keyword field may have given.
+func (p *overviewPass) sourceValues(values []string) []string {
+	if !p.ipSource {
+		return values
+	}
+	return slices.DeleteFunc(slices.Clone(values), func(v string) bool {
+		_, err := netip.ParseAddr(v)
+		return err != nil
+	})
 }
 
 type overviewSeen struct {
@@ -226,7 +230,7 @@ func overviewBaseline(ctx context.Context, c Config, auth Credentials, passes []
 	base.NewUserAgents = unseen(keys.agents, seen.agents)
 	for i, a := range logs.Anomalies {
 		switch a.Kind {
-		case AnomalyAuthFailures, AnomalyPathScan:
+		case AnomalyAuthFailures, AnomalyPasswordSpray, AnomalyPathScan:
 			logs.Anomalies[i].New = slices.Contains(base.NewSources, a.Subject)
 		case AnomalyAttackTool:
 			logs.Anomalies[i].New = slices.Contains(base.NewUserAgents, a.Subject)

@@ -22,11 +22,11 @@ func TestDashboardsPattern(t *testing.T) {
 
 func TestDiscoverQuery(t *testing.T) {
 	c := Config{SourcetypeField: "event.dataset"}
-	f := OverviewFields{SourceIP: "source_ip", UserAgent: "user_agent", Path: "path.keyword", Status: "status"}
+	f := OverviewFields{SourceIP: "source_ip", UserAgent: "user_agent", User: "user", Path: "path.keyword", Status: "status"}
 	// Logged values are attacker-controlled: quotes and backslashes stay inside the string.
 	got := discoverQuery(c, f, true, []string{"juice_shop.audit"}, TraceFilter{SourceIP: "10.0.0.7",
-		UserAgent: `sqlmap" or *:*`, Path: `/a\b`, Status: TraceStatusClient, Origin: OriginARTEX})
-	want := `event.dataset:"juice_shop.audit" and source_ip:"10.0.0.7" and user_agent:"sqlmap\" or *:*" and path.keyword:"/a\\b" and status >= 400 and status < 500`
+		UserAgent: `sqlmap" or *:*`, User: "a@b.c", Path: `/a\b`, Status: TraceStatusClient, Origin: OriginARTEX})
+	want := `event.dataset:"juice_shop.audit" and source_ip:"10.0.0.7" and user_agent:"sqlmap\" or *:*" and user:"a@b.c" and path.keyword:"/a\\b" and status >= 400 and status < 500`
 	if got != want {
 		t.Fatalf("query =\n%s\nwant\n%s", got, want)
 	}
@@ -63,14 +63,14 @@ func discoverState(t *testing.T, link string) (string, map[string]string) {
 
 func TestDiscoverURL(t *testing.T) {
 	c := Config{TimestampField: "@timestamp", DashboardsURL: "http://127.0.0.1:5602"}
-	f := OverviewFields{Method: "method", Path: "path.keyword", Status: "status", SourceIP: "source_ip", UserAgent: "user_agent"}
+	f := OverviewFields{Method: "method", Path: "path.keyword", Status: "status", SourceIP: "source_ip", UserAgent: "user_agent", User: "user"}
 	start := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
 	link := discoverURL(c, "practice-juice-shop", f, start, start.Add(30*time.Minute), `user_agent:"it's #1 & 100%!"`)
 	base, state := discoverState(t, link)
 	if base != "http://127.0.0.1:5602/app/data-explorer/discover" {
 		t.Fatalf("base = %s", base)
 	}
-	if want := "(discover:(columns:!('method','path','status','source_ip','user_agent'),sort:!(!('@timestamp',desc)))," +
+	if want := "(discover:(columns:!('method','path','status','source_ip','user_agent','user'),sort:!(!('@timestamp',desc)))," +
 		"metadata:(indexPattern:'practice-juice-shop',view:discover))"; state["_a"] != want {
 		t.Fatalf("_a = %s", state["_a"])
 	}

@@ -18,13 +18,17 @@ export function attackerArtexOnly(a: SiemAttacker) {
   return (a.artex ?? 0) > 0 && (a.artex ?? 0) >= a.detections && !a.anomalies?.length;
 }
 
+// The anomalies that are attack attempts by the address they name; the others
+// are reconnaissance.
+const ATTEMPTS = ["auth_failures", "password_spray"];
+
 // Which stages an address reached, and by what: a detection's first time, or
-// an anomaly (no time) for reconnaissance and repeated authentication failures.
+// an anomaly (no time) for reconnaissance and guessed sign-ins.
 export function attackerSteps(a: SiemAttacker) {
   const kinds = a.anomalies ?? [];
   return {
-    recon: { reached: Boolean(a.recon) || kinds.some((k) => k !== "auth_failures"), time: a.recon },
-    attempt: { reached: Boolean(a.attempt) || kinds.includes("auth_failures"), time: a.attempt },
+    recon: { reached: Boolean(a.recon) || kinds.some((k) => !ATTEMPTS.includes(k)), time: a.recon },
+    attempt: { reached: Boolean(a.attempt) || kinds.some((k) => ATTEMPTS.includes(k)), time: a.attempt },
     success: { reached: Boolean(a.success), time: a.success },
   };
 }

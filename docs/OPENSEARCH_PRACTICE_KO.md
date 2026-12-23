@@ -84,7 +84,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 실습 대상 Juice Shop과 그 앞의 감사 프록시는 스택과 함께 기본으로 뜹니다. 따로 켤 것이 없습니다. ARTEX가 `http://juice-shop:3000`으로 보내는 요청은 항상 감사 프록시 → Juice Shop 경로로 갑니다. 호스트에서 직접 요청을 보내 보려면 `http://127.0.0.1:8791`(감사 프록시)을 사용합니다. 이후 ARTEX의 진단·방어 검증 요청이 `evidence-local/juice-shop-defense/logs`에 기록되고, 수집기가 몇 초 안에 `practice-juice-shop-YYYY.MM.dd`로 보냅니다. 인제스트 파이프라인이 `@timestamp`, `target`(`juice-shop:3000`), `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
 
-프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(출발지 주소, 아래 참고), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 실습 대상이 응답했으면 넘겨준 응답 본문의 크기(바이트)도 `response_bytes`에 적습니다. 내용은 남기지 않습니다. SIEM 개요는 이 값과 상태 코드로 공격이 거부됐는지, 평소보다 큰 응답을 받아 갔는지 가릅니다([공격 시도와 성공 응답](OPENSEARCH_SIEM_GUIDE_KO.md#공격-시도와-성공-응답)). 이 필드가 없던 예전 프록시라면 `./scripts/local-start.sh`가 컨테이너를 다시 만들고, `./scripts/opensearch-start.sh`가 이미 있는 인덱스에 매핑(`long`)을 더합니다. 쿼리 문자열은 `query`에 기록하되, 이름에 token·password·secret·key·session·jwt·code 등이 들어간 파라미터의 값은 `***`로 가립니다(`token=***&q=hello`). 공격 구문이 담기는 `q=` 같은 값은 그대로 남습니다. 요청 본문은 기록하지 않습니다. 다만 공격이 본문에 담기는 두 요청은 정해 둔 필드 하나만 `body_fields`에 `이름=값` 꼴로 남깁니다. 로그인(`POST /rest/user/login`)은 `email`(SQL 인젝션 로그인 우회), 피드백(`POST /api/Feedbacks`)은 `comment`(저장형 XSS)입니다. 비밀번호와 그 밖의 필드는 남지 않습니다. JSON이 아니거나 16KiB가 넘는 본문은 필드를 읽지 않고, 넘는 경우 `body_too_large: true`만 적습니다. 남길 요청과 필드는 `scripts/practice-audit-proxy.mjs`의 `BODY_FIELDS`에 있습니다.
+프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(출발지 주소, 아래 참고), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 실습 대상이 응답했으면 넘겨준 응답 본문의 크기(바이트)도 `response_bytes`에 적습니다. 내용은 남기지 않습니다. SIEM 개요는 이 값과 상태 코드로 공격이 거부됐는지, 평소보다 큰 응답을 받아 갔는지 가릅니다([공격 시도와 성공 응답](OPENSEARCH_SIEM_GUIDE_KO.md#공격-시도와-성공-응답)). 이 필드가 없던 예전 프록시라면 `./scripts/local-start.sh`가 컨테이너를 다시 만들고, `./scripts/opensearch-start.sh`가 이미 있는 인덱스에 매핑(`long`)을 더합니다. 쿼리 문자열은 `query`에 기록하되, 이름에 token·password·secret·key·session·jwt·code 등이 들어간 파라미터의 값은 `***`로 가립니다(`token=***&q=hello`). 공격 구문이 담기는 `q=` 같은 값은 그대로 남습니다. 요청 본문은 기록하지 않습니다. 다만 공격이 본문에 담기는 두 요청은 정해 둔 필드 하나만 `body_fields`에 `이름=값` 꼴로 남깁니다. 로그인(`POST /rest/user/login`)은 `email`(SQL 인젝션 로그인 우회), 피드백(`POST /api/Feedbacks`)은 `comment`(저장형 XSS)입니다. 비밀번호와 그 밖의 필드는 남지 않습니다. 로그인 `email`이 이메일 주소 꼴이면 소문자로 바꿔 `user`(계정)에도 적습니다. SIEM 개요가 [계정을 노린 로그인 공격](OPENSEARCH_SIEM_GUIDE_KO.md#계정을-노린-로그인-공격)을 찾는 필드이며, SQL 인젝션처럼 주소가 아닌 값은 계정으로 적지 않습니다. JSON이 아니거나 16KiB가 넘는 본문은 필드를 읽지 않고, 넘는 경우 `body_too_large: true`만 적습니다. 남길 요청과 필드는 `scripts/practice-audit-proxy.mjs`의 `BODY_FIELDS`에 있습니다.
 
 ### 출발지 주소와 X-Forwarded-For
 
@@ -127,7 +127,7 @@ python3 -I scripts/practice-sectest.py --forwarded-for 198.51.100.7  # X-Forward
 
 ### 여러 출발지 트래픽 만들기
 
-호스트에서 보낸 요청은 모두 게이트웨이 주소 하나로 기록되므로, 출발지 상위 목록과 출발지별 이상 징후를 연습할 거리가 없습니다. 트래픽 발생기는 요청마다 `X-Forwarded-For`로 출발지를 정해, 평범한 방문자 여럿과 공격 출발지 네 곳이 섞인 트래픽을 보냅니다. 프록시가 게이트웨이를 믿을 때만 쓸모가 있으므로 위의 **여러 출발지 연습**처럼 켜고 씁니다.
+호스트에서 보낸 요청은 모두 게이트웨이 주소 하나로 기록되므로, 출발지 상위 목록과 출발지별 이상 징후를 연습할 거리가 없습니다. 트래픽 발생기는 요청마다 `X-Forwarded-For`로 출발지를 정해, 평범한 방문자 여럿과 공격 출발지 13곳이 섞인 트래픽을 보냅니다. 프록시가 게이트웨이를 믿을 때만 쓸모가 있으므로 위의 **여러 출발지 연습**처럼 켜고 씁니다.
 
 ```bash
 ARTEX_PRACTICE_TRUSTED_PROXIES=gateway ./scripts/local-start.sh
@@ -142,6 +142,8 @@ python3 -I scripts/practice-traffic.py --dry-run      # 보내지 않고 출발�
 | --- | --- | --- |
 | 방문자(기본 10곳, 그중 하나는 IPv6) | 상품 검색·리뷰·언어 목록 같은 평범한 탐색 4–12건. 셋 중 하나쯤은 로그인을 한 번 틀림 | 출발지 상위 목록, 출발지 수 |
 | 로그인 대입 | 틀린 비밀번호로 로그인 24회(모두 401) | 이상 징후 **인증 실패 반복**, 탐지 규칙 *Login failure* |
+| 계정 집중(8곳) | 출발지마다 같은 계정에 틀린 비밀번호로 로그인 3회(합쳐서 24회, 모두 401) | 이상 징후 **한 계정에 여러 출발지**. 출발지마다 3회뿐이라 인증 실패 반복에는 나오지 않습니다 |
+| 계정 훑기 | 서로 다른 계정 15개에 틀린 비밀번호로 한 번씩 로그인(모두 401) | 이상 징후 **한 출발지가 여러 계정**. 실패가 20회 미만이라 인증 실패 반복에는 나오지 않습니다 |
 | 경로 탐색 | `/ftp` 백업 파일, `/encryptionkeys`·`/support/logs`의 없는 파일 등 36곳(4xx 32건) | 이상 징후 **경로 탐색(스캔) 의심**, 탐지 규칙 *FTP directory access*·*Backup or confidential file probe* |
 | sqlmap | 검색어에 SQL 인젝션 10건(처음 두 건은 평범한 값과 따옴표 하나) | 이상 징후 **공격 도구 User-Agent**, 탐지 규칙 *Scanner user agent*(10건)·*SQL injection attempt*(8건) |
 | Nuclei | 관리 설정·`/metrics`·키 파일·경로 이동 시도 10건 | 이상 징후 **공격 도구 User-Agent**, 탐지 규칙 *Scanner user agent*·*Administrative API access*·*Path traversal attempt* |
@@ -150,7 +152,7 @@ python3 -I scripts/practice-traffic.py --dry-run      # 보내지 않고 출발�
 - 이 대역에는 위치 정보가 없어 Dashboards의 **지역·출처** 구역은 계속 샘플 데이터로만 채워집니다.
 - 보내기 전에 요청 하나를 먼저 보내고 감사 로그(`evidence-local/juice-shop-defense/logs/audit.jsonl`)에서 프록시가 그 출발지를 `source_ip`로 적었는지 확인합니다. 믿지 않으면 나머지를 보내지 않고 종료 코드 3으로 끝납니다. 대상에 닿지 못하면 2입니다.
 - 이 기기나 사설망의 대상에만 보냅니다(`--target`이 공인 주소면 거부). 계정을 만들거나 바꾸지 않으며, 상태를 바꾸는 요청은 로그인 시도뿐입니다.
-- 끝나면 출발지별로 보낸 요청 수와 응답 상태를 표로 보여 줍니다. 대상이 예상과 다르게 응답해 이상 징후 기준(인증 실패 20회, 경로 25곳·4xx 20건)에 못 미치면 그렇다고 알려 줍니다.
+- 끝나면 출발지별로 보낸 요청 수와 응답 상태를 표로 보여 줍니다. 대상이 예상과 다르게 응답해 이상 징후 기준(인증 실패 20회, 한 계정에 출발지 5곳, 한 출발지에 계정 10개, 경로 25곳·4xx 20건)에 못 미치면 그렇다고 알려 줍니다.
 - Discover에서는 `peer_ip:*`로 믿는 앞단을 거쳐 들어온 요청만 볼 수 있습니다.
 - 출발지를 실행마다 새로 고르므로 이상 징후 목록에는 **처음 보는 출발지**로 표시됩니다. 같은 이유로 출발지에 건 [무시 규칙](OPENSEARCH_SIEM_GUIDE_KO.md#이상-징후-무시-규칙)은 다음 실행에 적용되지 않습니다(`--seed`로 같은 출발지를 쓰면 적용됨). 공격 도구 신호는 User-Agent가 대상이라 다음 실행에도 적용됩니다.
 

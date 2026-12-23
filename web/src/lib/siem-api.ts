@@ -45,6 +45,7 @@ export interface SiemEvent {
   status?: string;
   source_ip?: string;
   user_agent?: string;
+  user?: string; // the account it signed in as, or tried to
   action?: string;
   run?: string;
   origin?: SiemOrigin;
@@ -61,6 +62,7 @@ export interface SiemFields {
   status: string;
   source_ip: string;
   user_agent: string;
+  user?: string;
   action: string;
   run: string;
   target?: string; // the asset a request went to
@@ -123,6 +125,8 @@ export const SIEM_ANOMALY_KINDS = [
   "request_spike",
   "error_spike",
   "auth_failures",
+  "account_attack",
+  "password_spray",
   "path_scan",
   "attack_tool",
 ] as const;
@@ -132,12 +136,19 @@ export interface SiemAnomaly {
   kind: SiemAnomalyKind;
   severity: "high" | "medium";
   time?: string; // spikes: start of the bucket
-  subject?: string; // a source IP or user agent
+  subject?: string; // a source IP, user agent or account
   count: number;
   baseline?: number; // spikes: median of buckets with traffic
   paths?: number;
   ratio?: number;
   sources?: SiemTerm[];
+  // Sign-in attacks: the addresses that failed on the account, or the accounts
+  // the address failed on; how many of them were also answered with 2xx, and
+  // the first few of those.
+  source_count?: number;
+  accounts?: number;
+  succeeded?: number;
+  succeeded_by?: SiemTerm[];
   // Of count: ARTEX's own requests, and those with an unverified ID.
   artex?: number;
   unverified?: number;
@@ -148,6 +159,8 @@ export interface SiemAnomaly {
 // apart on the screen (see server/siem_anomaly_mutes.go). Spikes cannot.
 export const SIEM_MUTE_KINDS = [
   "auth_failures",
+  "account_attack",
+  "password_spray",
   "path_scan",
   "attack_tool",
 ] as const satisfies readonly SiemAnomalyKind[];
@@ -608,6 +621,7 @@ export type SiemTraceOrigin = (typeof SIEM_TRACE_ORIGINS)[number];
 export interface SiemTraceFilter {
   source_ip?: string;
   user_agent?: string;
+  user?: string;
   path?: string;
   status?: SiemTraceStatus;
   origin?: SiemTraceOrigin;
@@ -640,6 +654,7 @@ export interface SiemTrace {
   paths: SiemTerm[];
   sources: SiemTerm[];
   user_agents: SiemTerm[];
+  users: SiemTerm[];
   actions: SiemTerm[];
   targets: SiemTerm[];
   events: SiemEvent[];

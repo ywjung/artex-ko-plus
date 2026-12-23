@@ -58,7 +58,10 @@ func siemReportFixture() siemReport {
 			Timeline: []securitysource.OverviewBucket{{Time: at(0), Total: 100, ClientErrors: 10}, {Time: at(21), Total: 50}, {Time: at(24), Total: 7}},
 			Baseline: &securitysource.OverviewBaseline{Previous: securitysource.OverviewPeriod{Total: 1000, Sources: n(4), ClientErrors: n(45)}},
 			Anomalies: []securitysource.OverviewAnomaly{{Kind: securitysource.AnomalyAuthFailures, Severity: "high", Subject: "10.0.0.7",
-				Count: 150, Artex: 150}},
+				Count: 150, Artex: 150},
+				{Kind: securitysource.AnomalyAccountAttack, Severity: "high", Subject: "admin@lab.test", Count: 36, SourceCount: 12, Artex: 6,
+					Succeeded: 1, SucceededBy: []securitysource.OverviewTerm{{Key: "10.0.0.9", Count: 1}}},
+				{Kind: securitysource.AnomalyPasswordSpray, Severity: "medium", Subject: "10.0.0.8", Count: 24, Accounts: 24}},
 			AnomalyChecks: []string{securitysource.AnomalyAuthFailures}},
 		Detections: &securitysource.OverviewDetections{Total: 6, Truncated: true,
 			Timeline: []securitysource.OverviewBucket{{Time: at(3), Total: 6, Levels: map[string]int{"high": 4, "medium": 2}}},
@@ -116,6 +119,8 @@ func TestSIEMReport(t *testing.T) {
 		"| 10.0.0.7 | 98 | 성공 응답 | 2026-12-14 03:00 | - | 2026-12-14 04:00 | 3 | 2 (큰 응답 1) | 인증 실패 반복 |\n",
 		"출발지 30곳 중 위험도가 높은 1곳만 적었습니다.",
 		"| 인증 실패 반복 | 높음 | 10.0.0.7 | - | 150 | 모두 ARTEX 진단 |\n",
+		"| 한 계정에 여러 출발지 | 높음 | admin@lab.test | - | 36 | 출발지 12곳 · 실패하고 2xx도 받은 출발지 1곳: 10.0.0.9 · 일부 ARTEX 진단 6 |\n",
+		"| 한 출발지가 여러 계정 | 중간 | 10.0.0.8 | - | 24 | 계정 24개 |\n",
 		"| 10.0.0.7 | 2026-12-14 05:00 | 192.0.2.9 | 2026-12-14 05:00 | 2026-12-15 05:00 (해제) | 막힘 3 · 통과 1 | SQL 인젝션 |\n",
 		"| 10.0.0.8 | 2026-12-14 06:00 | 이 기기 | - | 2026-12-15 06:00 | 적용을 확인하지 못함 | - |\n",
 		"| 초기 침투 | T1190 | ARTEX 검증 | 3 | ARTEX practice - SQL injection attempt |\n",
@@ -258,7 +263,7 @@ func TestSIEMReportScope(t *testing.T) {
 			"검사 안 함 |", "켜진 탐지기가 없어 지금 들어오는", "| 탐지 결과 | 검사 안 함 |"}},
 		"missed while enabled": {&securitysource.OverviewWatch{Detectors: 1, Since: at(-1), Missed: 2}, again, seen, []string{
 			"| 6 | 4 | 실시간 · 빠진 것 있음 |", "- 탐지기가 켜져 있는데도 탐지 결과에서 빠진 요청 2건\n"}},
-		"detectors not listed": {nil, failed, quiet, []string{"| 0 | 0 | 알 수 없음 |", "탐지기 목록을 읽지 못해", "| 탐지 결과 | 0 |"}},
+		"detectors not listed":       {nil, failed, quiet, []string{"| 0 | 0 | 알 수 없음 |", "탐지기 목록을 읽지 못해", "| 탐지 결과 | 0 |"}},
 		"enabled at an unknown time": {watch(nil), failed, quiet, []string{"| 0 | 0 | 알 수 없음 |", "켜진 시각을 읽지 못해"}},
 	} {
 		d.Watch, d.Retro, d.Timeline = c.watch, c.retro, c.timeline

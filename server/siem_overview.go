@@ -161,8 +161,8 @@ func (s *Server) securitySourceOverview(w http.ResponseWriter, r *http.Request) 
 //
 //	GET /api/purple/sources/{sourceID}/trace?range=24h&tz=540&from=2026-12-21T03:30:00Z&to=2026-12-21T04:00:00Z&source_ip=10.0.0.7&status=auth
 //
-// from and to (RFC 3339) narrow the range; source_ip, user_agent and path are
-// exact values; status is 4xx, 5xx or auth (401 and 403); origin is artex
+// from and to (RFC 3339) narrow the range; source_ip, user_agent, user (an
+// account) and path are exact values; status is 4xx, 5xx or auth (401 and 403); origin is artex
 // (ARTEX's own verification requests), unverified (a verification ID ARTEX
 // did not issue) or other (all but ARTEX's own); rule is a detection rule's
 // name, keeping the requests its findings name. All are optional.
@@ -212,7 +212,7 @@ func siemTraceRequest(w http.ResponseWriter, r *http.Request) (securitysource.Tr
 	}
 	query := r.URL.Query()
 	req := securitysource.TraceRequest{Range: query.Get("range"), Index: query.Get("index"), OffsetMinutes: offset, Retro: true, Rules: siemRules,
-		TraceFilter: securitysource.TraceFilter{SourceIP: query.Get("source_ip"), UserAgent: query.Get("user_agent"),
+		TraceFilter: securitysource.TraceFilter{SourceIP: query.Get("source_ip"), UserAgent: query.Get("user_agent"), User: query.Get("user"),
 			Path: query.Get("path"), Status: query.Get("status"), Origin: query.Get("origin"), Rule: query.Get("rule")}}
 	for _, p := range []struct {
 		name string
@@ -252,7 +252,7 @@ type siemTraceExportTail struct {
 	Warnings  []string `json:"warnings"`
 }
 
-var siemTraceCSVHeader = []string{"time", "index", "method", "path", "query", "status", "source_ip", "user_agent", "action", "run", "origin"}
+var siemTraceCSVHeader = []string{"time", "index", "method", "path", "query", "status", "source_ip", "user_agent", "action", "run", "origin", "user"}
 
 // csvCell keeps a spreadsheet from reading a logged value as a formula: the
 // values come from requests anyone can send.
@@ -394,7 +394,7 @@ func writeSIEMTraceExport(w http.ResponseWriter, format, name string, head siemT
 // siemTraceCSVRow is a request's CSV row, in siemTraceCSVHeader's order.
 func siemTraceCSVRow(e securitysource.OverviewEvent) []string {
 	row := []string{e.Time.UTC().Format(time.RFC3339Nano), e.Index, e.Method, e.Path, e.Query, e.Status, e.SourceIP,
-		e.UserAgent, e.Action, e.Run, e.Origin}
+		e.UserAgent, e.Action, e.Run, e.Origin, e.User}
 	for i := range row {
 		row[i] = csvCell(row[i])
 	}

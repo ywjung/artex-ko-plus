@@ -60,6 +60,10 @@ func TestOutcomeAttackers(t *testing.T) {
 	attackers, total := o.attackers([]OverviewAnomaly{
 		{Kind: AnomalyPathScan, Severity: "medium", Subject: "10.0.0.5", Count: 40},
 		{Kind: AnomalyAuthFailures, Severity: "high", Subject: "10.0.0.6", Count: 30},
+		// The same failures, counted by account: an attempt, and no more risk.
+		{Kind: AnomalyPasswordSpray, Severity: "medium", Subject: "10.0.0.6", Count: 30, Accounts: 30},
+		// An account is nobody's address.
+		{Kind: AnomalyAccountAttack, Severity: "high", Subject: "admin@lab.test", Count: 30, SourceCount: 9},
 		{Kind: AnomalyAttackTool, Severity: "medium", Subject: "sqlmap", Count: 9, Sources: []OverviewTerm{{"10.0.0.1", 9}}},
 		// ARTEX explains it all: it names nobody.
 		{Kind: AnomalyPathScan, Severity: "high", Subject: "10.0.0.7", Count: 25, Artex: 25},
@@ -96,7 +100,7 @@ func TestOutcomeAttackers(t *testing.T) {
 	if a := got["10.0.0.5"]; a.Stage != StageRecon || a.Detections != 0 || a.Last != nil || !slices.Equal(a.Anomalies, []string{AnomalyPathScan}) {
 		t.Fatalf("10.0.0.5 = %+v", a)
 	}
-	if a := got["10.0.0.6"]; a.Stage != StageAttempt || a.Attempt != nil ||
+	if a := got["10.0.0.6"]; a.Stage != StageAttempt || a.Attempt != nil || !slices.Equal(a.Anomalies, []string{AnomalyAuthFailures, AnomalyPasswordSpray}) ||
 		a.Risk != (OverviewRisk{Score: 30, Level: RiskLevelMedium, Anomalies: 30}) {
 		t.Fatalf("10.0.0.6 = %+v", a)
 	}

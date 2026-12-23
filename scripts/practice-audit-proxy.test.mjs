@@ -106,6 +106,26 @@ test('named fields of a login or feedback JSON body are recorded; the password a
   assert.deepEqual(bodies, [login, feedback, login, '{"email": "broken', JSON.stringify({ email: 'x@y.z', password: 'do-not-log-password' }), large]);
 });
 
+test('a login names its account; an injection, another path and an unread body do not', async (t) => {
+  const f = await fixture(t);
+  const headers = { 'content-type': 'application/json' };
+  const post = (path, body) => request(f.port, path, { method: 'POST', headers, chunks: [JSON.stringify(body)] });
+  await post('/rest/user/login', { email: ' Jim@Juice-SH.op ', password: 'do-not-log-password' });
+  await post('/rest/user/login/', { email: 'j.o+tag@example.com', password: 'do-not-log-password' });
+  for (const email of ["' or 1=1--", "admin@juice-sh.op'--", 'a@b.c&user=x', 'admin', '', `${'a'.repeat(200)}@b.c`]) {
+    await post('/rest/user/login', { email, password: 'do-not-log-password' });
+  }
+  await post('/rest/user/login', { email: 7, password: 'do-not-log-password' });
+  await post('/api/Feedbacks', { comment: 'email=jim@juice-sh.op' });
+  const audit = rows(f.dir, 'audit.jsonl');
+  assert.equal(audit.length, 10);
+  assert.deepEqual(audit.map((row) => row.user), ['jim@juice-sh.op', 'j.o+tag@example.com', ...Array(8).fill(undefined)]);
+  // What was typed is kept as it was, and the password is not.
+  assert.equal(audit[0].body_fields, 'email= Jim@Juice-SH.op ');
+  assert.equal(audit[3].body_fields, "email=admin@juice-sh.op'--");
+  assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('do-not-log-password'), false);
+});
+
 test('health is not audit evidence; invalid and duplicate UUID headers cannot acquire correlation', async (t) => {
   const seen = [];
   const f = await fixture(t, (req, res) => { seen.push(req.headers['x-artex-verification-id']); res.end(); });

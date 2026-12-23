@@ -21,10 +21,11 @@ traffic = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(traffic)
 
 GO_ANOMALY = (ROOT / "securitysource" / "opensearch_anomaly.go").read_text()
+GO_LOGINS = (ROOT / "securitysource" / "opensearch_logins.go").read_text()
 
 
-def go_const(name):
-    return float(re.search(rf"^\s*{name}\s*=\s*([0-9.]+)", GO_ANOMALY, re.M).group(1))
+def go_const(name, source=GO_ANOMALY):
+    return float(re.search(rf"^\s*{name}\s*=\s*([0-9.]+)", source, re.M).group(1))
 
 
 def by_role(reqs, role):
@@ -40,12 +41,26 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(traffic.SCAN_PATHS, go_const("anomalyScanPaths"))
         self.assertEqual(traffic.SCAN_CLIENT, go_const("anomalyScanClient"))
         self.assertEqual(traffic.SCAN_RATIO, go_const("anomalyScanRatio"))
+        self.assertEqual(traffic.ACCOUNT_SOURCES, go_const("loginSourcesMin", GO_LOGINS))
+        self.assertEqual(traffic.SPRAY_ACCOUNTS, go_const("loginAccountsMin", GO_LOGINS))
 
     def test_brute_force_crosses_the_auth_threshold(self):
         logins = by_role(self.reqs, "로그인 대입")
         self.assertGreaterEqual(len(logins), traffic.AUTH_MIN)
         self.assertEqual({(r.method, r.path) for r in logins}, {("POST", "/rest/user/login")})
         self.assertEqual(len({r.source for r in logins}), 1)
+
+    def test_spread_logins_show_only_by_account(self):
+        ring = by_role(self.reqs, "계정 집중")
+        self.assertEqual({r.body["email"] for r in ring}, {traffic.TARGET_EMAIL})
+        self.assertGreaterEqual(len(ring), traffic.AUTH_MIN)
+        per_source = [sum(r.source == s for r in ring) for s in {r.source for r in ring}]
+        self.assertGreaterEqual(len(per_source), traffic.ACCOUNT_SOURCES)
+        spray = by_role(self.reqs, "계정 훑기")
+        self.assertEqual(len({r.source for r in spray}), 1)
+        self.assertGreaterEqual(len({r.body["email"] for r in spray}), traffic.SPRAY_ACCOUNTS)
+        # Counted by address alone, neither is repeated authentication failures.
+        self.assertLess(max(*per_source, len(spray)), traffic.AUTH_MIN)
 
     def test_scan_crosses_the_scan_threshold(self):
         scan = by_role(self.reqs, "경로 탐색")
@@ -75,7 +90,7 @@ class PlanTests(unittest.TestCase):
         roles = {}
         for r in self.reqs:
             roles.setdefault(r.source, set()).add(r.role)
-        self.assertEqual(len(roles), 10 + 4)
+        self.assertEqual(len(roles), 10 + 5 + traffic.ACCOUNT_ATTACKERS)
         self.assertTrue(all(len(v) == 1 for v in roles.values()), "one role per source")
         sample = set(re.findall(r'"((?:\d{1,3}\.){3}\d{1,3})"',
                                 (ROOT / "scripts" / "opensearch-setup.py").read_text()))
@@ -162,13 +177,13 @@ class TrustTests(unittest.TestCase):
 class SignalTests(unittest.TestCase):
     def test_warns_when_responses_fall_short(self):
         reqs = traffic.plan(random.Random(5), 2, 0)
-        ok = [403 if r.role in ("로그인 대입", "경로 탐색") else 200 for r in reqs]
+        ok = [403 if r.role in ("로그인 대입", "계정 집중", "계정 훑기", "경로 탐색") else 200 for r in reqs]
         # A target that serves its app page for every path gives the scan nothing.
         flat = [200] * len(reqs)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(traffic.check_signals(traffic.table(reqs, ok)), [])
             warnings = traffic.check_signals(traffic.table(reqs, flat))
-        self.assertEqual(len(warnings), 2)
+        self.assertEqual(len(warnings), 4)
 
 
 if __name__ == "__main__":

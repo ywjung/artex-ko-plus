@@ -38,6 +38,23 @@ func TestSIEMAnomalyNotice(t *testing.T) {
 		t.Fatalf("auth summary = %q\nwant %q", snap.Summary, want)
 	}
 
+	// A sign-in attack says how far it spread, and who got in.
+	account := securitysource.OverviewAnomaly{Kind: securitysource.AnomalyAccountAttack, Severity: "high", Subject: "admin@lab.test", Count: 60,
+		SourceCount: 12, Sources: []securitysource.OverviewTerm{{Key: "10.0.0.7", Count: 9}, {Key: "10.0.0.8", Count: 5}},
+		Succeeded: 1, SucceededBy: []securitysource.OverviewTerm{{Key: "10.0.0.8", Count: 1}}}
+	key, snap = siemAnomalyNotice(7, "s", account, "30m")
+	if key != "account_attack:admin@lab.test" || snap.Name != "한 계정에 여러 출발지 · admin@lab.test" ||
+		snap.Summary != "s: 최근 24시간 동안 출발지 12곳에서 이 계정으로 401·403 응답 60회 · 많은 곳 10.0.0.7 (9), 10.0.0.8 (5)"+
+			" · 실패한 출발지 중 1곳은 이 계정으로 2xx 응답도 받음: 10.0.0.8" {
+		t.Fatalf("account notice %q = %q / %q", key, snap.Name, snap.Summary)
+	}
+	spray := securitysource.OverviewAnomaly{Kind: securitysource.AnomalyPasswordSpray, Severity: "medium", Subject: "10.0.0.7", Count: 24, Accounts: 24, New: true}
+	key, snap = siemAnomalyNotice(7, "s", spray, "30m")
+	if key != "password_spray:10.0.0.7" || snap.Name != "한 출발지가 여러 계정 · 10.0.0.7" ||
+		snap.Summary != "s: 최근 24시간 동안 계정 24개로 401·403 응답 24회 · 처음 보는 출발지" {
+		t.Fatalf("spray notice %q = %q / %q", key, snap.Name, snap.Summary)
+	}
+
 	scan := securitysource.OverviewAnomaly{Kind: securitysource.AnomalyPathScan, Severity: "high", Subject: "10.0.0.9",
 		Count: 900, Paths: 310, Ratio: 0.873}
 	if _, snap = siemAnomalyNotice(7, "s", scan, "30m"); !strings.Contains(snap.Summary, "경로 310개에 900건 요청, 그중 4xx 87.3%") {

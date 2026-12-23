@@ -31,7 +31,7 @@ func discoverQuery(c Config, f OverviewFields, numericStatus bool, datasets []st
 	if len(datasets) > 0 {
 		parts = append(parts, dqlAny(c.SourcetypeField, datasets))
 	}
-	for _, p := range []struct{ field, value string }{{f.SourceIP, filter.SourceIP}, {f.UserAgent, filter.UserAgent}, {f.Path, filter.Path}} {
+	for _, p := range []struct{ field, value string }{{f.SourceIP, filter.SourceIP}, {f.UserAgent, filter.UserAgent}, {f.User, filter.User}, {f.Path, filter.Path}} {
 		if p.value != "" && p.field != "" {
 			parts = append(parts, dqlField(p.field)+":"+dqlQuote(p.value))
 		}
@@ -106,7 +106,7 @@ func hashEscape(value string) string {
 // trace's fields as columns and the newest request first.
 func discoverURL(c Config, pattern string, f OverviewFields, start, end time.Time, query string) string {
 	var columns []string
-	for _, name := range []string{f.Method, f.Path, f.Status, f.SourceIP, f.UserAgent, f.Action} {
+	for _, name := range []string{f.Method, f.Path, f.Status, f.SourceIP, f.UserAgent, f.User, f.Action} {
 		if name = strings.TrimSuffix(name, ".keyword"); name != "" && !slices.Contains(columns, name) {
 			columns = append(columns, risonString(name))
 		}

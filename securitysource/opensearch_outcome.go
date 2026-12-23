@@ -334,14 +334,16 @@ func (o *outcomeRecords) attackers(anomalies []OverviewAnomaly) (list []Overview
 	}
 	// Anomalies add the addresses they name, unless ARTEX's own diagnosis
 	// explains them: a scan or an attack tool is reconnaissance, repeated
-	// authentication failures an attempt.
+	// authentication failures an attempt. One address failing on many
+	// accounts also has many failures: the two count once, as the stronger.
+	guessing := map[string]int{}
 	for _, an := range anomalies {
 		if an.ARTEXOnly() {
 			continue
 		}
 		var ips []string
 		switch an.Kind {
-		case AnomalyPathScan, AnomalyAuthFailures:
+		case AnomalyPathScan, AnomalyAuthFailures, AnomalyPasswordSpray:
 			ips = []string{an.Subject}
 		case AnomalyAttackTool:
 			for _, s := range an.Sources {
@@ -356,16 +358,21 @@ func (o *outcomeRecords) attackers(anomalies []OverviewAnomaly) (list []Overview
 			if !slices.Contains(a.Anomalies, an.Kind) {
 				a.Anomalies = append(a.Anomalies, an.Kind)
 			}
-			a.risk.anomalies += riskAnomalyPoints[an.Severity]
+			points := riskAnomalyPoints[an.Severity]
+			if attemptAnomaly(an.Kind) {
+				points = max(0, points-guessing[ip])
+				guessing[ip] += points
+			}
+			a.risk.anomalies += points
 		}
 	}
 	for _, a := range by {
 		a.Rules = a.rules.top(attackerRules)
-		recon := a.Recon != nil || slices.ContainsFunc(a.Anomalies, func(k string) bool { return k != AnomalyAuthFailures })
+		recon := a.Recon != nil || slices.ContainsFunc(a.Anomalies, func(k string) bool { return !attemptAnomaly(k) })
 		switch {
 		case a.Success != nil:
 			a.Stage = StageSuccess
-		case a.Attempt != nil || slices.Contains(a.Anomalies, AnomalyAuthFailures):
+		case a.Attempt != nil || slices.ContainsFunc(a.Anomalies, attemptAnomaly):
 			a.Stage = StageAttempt
 		case recon:
 			a.Stage = StageRecon

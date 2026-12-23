@@ -32,7 +32,7 @@ func TestOpenSearchTrace(t *testing.T) {
 				t.Errorf("field_caps fields = %s", fields)
 			}
 			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "text", "path.keyword": "keyword",
-				"query": "keyword", "method": "keyword", "status": "integer", "source_ip": "ip", "user_agent": "keyword", "target": "keyword"}))
+				"query": "keyword", "method": "keyword", "status": "integer", "source_ip": "ip", "user_agent": "keyword", "user": "keyword", "target": "keyword"}))
 		case "/logs-web-*/_search":
 			body := decodeSearchBody(t, r)
 			raw, _ := json.Marshal(body)
@@ -41,7 +41,9 @@ func TestOpenSearchTrace(t *testing.T) {
 			}
 			// Exact values only, inside the bar's window.
 			filter, _ := jsonAt(body, "query", "bool", "filter").([]any)
-			if len(filter) != 3 || jsonAt(filter[1].(map[string]any), "term", "source_ip") != "10.0.0.7" ||
+			if len(filter) != 4 || jsonAt(filter[1].(map[string]any), "term", "source_ip") != "10.0.0.7" ||
+				jsonAt(filter[2].(map[string]any), "term", "user") != "jim@lab.test" ||
+				fmt.Sprint(jsonAt(body, "aggs", "users", "terms", "exclude")) != "[ -]" ||
 				!strings.Contains(string(raw), `"terms":{"status":["401","403"]}`) ||
 				!strings.Contains(string(raw), `"gte":"2026-12-20T03:00:00.000Z"`) || !strings.Contains(string(raw), `"lt":"2026-12-20T03:30:00.000Z"`) {
 				t.Errorf("filter = %s", raw)
@@ -56,7 +58,7 @@ func TestOpenSearchTrace(t *testing.T) {
 			}
 			hits := []map[string]any{
 				osHit("logs-web-1", "e1", bar.Add(4*time.Minute),
-					`{"@timestamp":"2026-12-20T03:04:00Z","path":"/rest/user/login","query":"email=a","method":"POST","status":401,"source_ip":"10.0.0.7","user_agent":"curl/8"}`),
+					`{"@timestamp":"2026-12-20T03:04:00Z","path":"/rest/user/login","query":"email=a","method":"POST","status":401,"source_ip":"10.0.0.7","user_agent":"curl/8","user":"jim@lab.test"}`),
 				osHit("logs-web-1", "e2", bar.Add(9*time.Minute),
 					`{"@timestamp":"2026-12-20T03:09:00Z","path":"/api/Users","method":"GET","status":403,"source_ip":"10.0.0.7"}`),
 			}
@@ -72,6 +74,7 @@ func TestOpenSearchTrace(t *testing.T) {
 				"paths":       testBuckets("/rest/user/login", 50, "/api/Users", 7),
 				"sources":     testBuckets("10.0.0.7", 57),
 				"user_agents": testBuckets("curl/8", 57),
+				"users":       testBuckets("jim@lab.test", 57),
 				"targets":     testBuckets("portal.lab:8080", 57),
 			}, hits...))
 		default:
@@ -80,7 +83,7 @@ func TestOpenSearchTrace(t *testing.T) {
 		}
 	})
 	got, err := OpenSearchTrace(t.Context(), c, auth, TraceRequest{Range: "24h", Now: overviewNow,
-		From: bar, To: bar.Add(30 * time.Minute), TraceFilter: TraceFilter{SourceIP: "10.0.0.7", Status: TraceStatusAuth}})
+		From: bar, To: bar.Add(30 * time.Minute), TraceFilter: TraceFilter{SourceIP: "10.0.0.7", User: "jim@lab.test", Status: TraceStatusAuth}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +96,8 @@ func TestOpenSearchTrace(t *testing.T) {
 		got.Fields.Target != "target" || !slices.Equal(got.Targets, []OverviewTerm{{"portal.lab:8080", 57}}) {
 		t.Fatalf("breakdown = %+v", got)
 	}
-	if len(got.Events) != 2 || got.Events[0].Path != "/api/Users" || got.Events[1].Query != "email=a" || got.Events[1].UserAgent != "curl/8" {
+	if len(got.Events) != 2 || got.Events[0].Path != "/api/Users" || got.Events[1].Query != "email=a" || got.Events[1].UserAgent != "curl/8" ||
+		got.Events[1].User != "jim@lab.test" || got.Events[0].User != "" || !slices.Equal(got.Users, []OverviewTerm{{"jim@lab.test", 57}}) {
 		t.Fatalf("events = %+v", got.Events)
 	}
 }

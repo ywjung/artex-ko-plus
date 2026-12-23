@@ -46,13 +46,15 @@ var overviewRanges = map[string]overviewSpan{
 
 // Conventional names first (what the ARTEX audit logger and the practice lab
 // write), then the Elastic Common Schema names many shippers use.
-var overviewFieldCandidates = struct{ path, query, method, status, sourceIP, userAgent, target []string }{
+var overviewFieldCandidates = struct{ path, query, method, status, sourceIP, userAgent, user, target []string }{
 	path:      []string{"path", "url.path", "url.original"},
 	query:     []string{"query", "url.query"},
 	method:    []string{"method", "http.request.method"},
 	status:    []string{"status", "http.response.status_code"},
 	sourceIP:  []string{"source_ip", "source.ip", "client.ip"},
 	userAgent: []string{"user_agent", "user_agent.original"},
+	// The account a request signed in as, or tried to.
+	user: []string{"user", "user.name"},
 	// The asset a request was sent to (host or host:port), as a hunt names it.
 	target: []string{"target", "url.domain"},
 }
@@ -132,6 +134,7 @@ type OverviewEvent struct {
 	Status    string    `json:"status,omitempty"`
 	SourceIP  string    `json:"source_ip,omitempty"`
 	UserAgent string    `json:"user_agent,omitempty"`
+	User      string    `json:"user,omitempty"`
 	Action    string    `json:"action,omitempty"`
 	Run       string    `json:"run,omitempty"`
 	Origin    string    `json:"origin,omitempty"` // artex or unverified, when Run is set
@@ -148,6 +151,7 @@ type OverviewFields struct {
 	Status    string `json:"status"`
 	SourceIP  string `json:"source_ip"`
 	UserAgent string `json:"user_agent"`
+	User      string `json:"user,omitempty"`
 	Action    string `json:"action"`
 	Run       string `json:"run"`
 	Target    string `json:"target,omitempty"`
@@ -345,6 +349,15 @@ type overviewPass struct {
 	alone         bool   // its group cannot share a search
 }
 
+// sameFields is whether f reads the same fields. An index without an account
+// adds nothing to what reads it, and need not be searched on its own for it.
+func (p *overviewPass) sameFields(f OverviewFields) bool {
+	if p.fields.User == "" || f.User == "" {
+		f.User = p.fields.User
+	}
+	return p.fields == f
+}
+
 // target is the index list the search runs on.
 func (p *overviewPass) target() string { return p.join(",") }
 
@@ -411,10 +424,14 @@ func planOverviewPasses(ctx context.Context, c Config, auth Credentials, groups 
 			missingTime = true
 		}
 		f := overviewLogFields(c, caps)
+		if caps[f.User].numeric || caps[f.User].ip {
+			f.User = "" // an account is compared as text (see namesAccount)
+		}
 		kinds := overviewFieldKinds(f, caps)
 		// A shared search tells its groups apart by concrete index name.
 		alone := len(indexes) == 0
-		if i := slices.IndexFunc(passes, func(p *overviewPass) bool { return !p.alone && p.fields == f && p.kinds == kinds }); !alone && i >= 0 {
+		if i := slices.IndexFunc(passes, func(p *overviewPass) bool { return !p.alone && p.sameFields(f) && p.kinds == kinds }); !alone && i >= 0 {
+			passes[i].fields.User = cmp.Or(passes[i].fields.User, f.User)
 			passes[i].groups = append(passes[i].groups, g)
 			passes[i].indexes = append(passes[i].indexes, indexes)
 			continue
@@ -645,7 +662,7 @@ func overviewPick(caps map[string]overviewFieldCap, candidates ...string) string
 func overviewCandidates(c Config) []string {
 	var names []string
 	for _, list := range [][]string{overviewFieldCandidates.path, overviewFieldCandidates.query, overviewFieldCandidates.method, overviewFieldCandidates.status,
-		overviewFieldCandidates.sourceIP, overviewFieldCandidates.userAgent, overviewFieldCandidates.target, {c.ActionField, c.CorrelationField}} {
+		overviewFieldCandidates.sourceIP, overviewFieldCandidates.userAgent, overviewFieldCandidates.user, overviewFieldCandidates.target, {c.ActionField, c.CorrelationField}} {
 		for _, name := range list {
 			names = append(names, name, name+".keyword")
 		}
@@ -672,7 +689,9 @@ func overviewLogBody(c Config, f OverviewFields, numericStatus bool, scope []any
 		aggs["status"] = overviewTerms(f.Status, overviewTopN)
 		auth := map[string]any{"filter": map[string]any{"terms": map[string]any{f.Status: []string{"401", "403"}}}}
 		if f.SourceIP != "" {
-			auth["aggs"] = map[string]any{"sources": m.withAggs(overviewTerms(f.SourceIP, overviewTopN))}
+			authAggs := map[string]any{"sources": m.withAggs(overviewTerms(f.SourceIP, overviewTopN))}
+			overviewLoginAggs(authAggs, f, m)
+			auth["aggs"] = authAggs
 		}
 		aggs["auth"] = auth
 		if numericStatus {
@@ -710,7 +729,7 @@ func overviewLogBody(c Config, f OverviewFields, numericStatus bool, scope []any
 		aggs["run_count"] = map[string]any{"cardinality": map[string]any{"field": f.Run}}
 	}
 	overviewAnomalyAggs(aggs, f, numericStatus, m)
-	for _, name := range []string{f.Method, f.Path, f.Query, f.Status, f.SourceIP, f.UserAgent, f.Action, f.Run} {
+	for _, name := range []string{f.Method, f.Path, f.Query, f.Status, f.SourceIP, f.UserAgent, f.User, f.Action, f.Run} {
 		if name = strings.TrimSuffix(name, ".keyword"); name != "" && !slices.Contains(source, name) {
 			source = append(source, name)
 		}
@@ -736,15 +755,20 @@ type overviewValue struct {
 }
 
 type overviewAggBucket struct {
-	Key        json.RawMessage  `json:"key"`
-	DocCount   int              `json:"doc_count"`
-	Classes    *overviewBuckets `json:"classes"`
-	Actions    *overviewBuckets `json:"actions"`
-	First      *overviewValue   `json:"first"`
-	Last       *overviewValue   `json:"last"`
-	Paths      *overviewValue   `json:"paths"`
-	Sources    *overviewBuckets `json:"sources"`
-	Client     *overviewCount   `json:"client"`
+	Key      json.RawMessage  `json:"key"`
+	DocCount int              `json:"doc_count"`
+	Classes  *overviewBuckets `json:"classes"`
+	Actions  *overviewBuckets `json:"actions"`
+	First    *overviewValue   `json:"first"`
+	Last     *overviewValue   `json:"last"`
+	Paths    *overviewValue   `json:"paths"`
+	Sources  *overviewBuckets `json:"sources"`
+	Client   *overviewCount   `json:"client"`
+	// How many different accounts or sources (see opensearch_logins.go).
+	Distinct   *overviewValue   `json:"distinct"`
+	Users      *overviewBuckets `json:"users"`
+	OK         *overviewCount   `json:"ok"`
+	Failed     *overviewCount   `json:"failed"`
 	Artex      *overviewCount   `json:"artex"`
 	Unverified *overviewCount   `json:"unverified"`
 }
@@ -756,6 +780,7 @@ type overviewAggs struct {
 	Paths       *overviewBuckets `json:"paths"`
 	Sources     *overviewBuckets `json:"sources"`
 	UserAgents  *overviewBuckets `json:"user_agents"`
+	Users       *overviewBuckets `json:"users"`
 	Actions     *overviewBuckets `json:"actions"`
 	Targets     *overviewBuckets `json:"targets"`
 	Classes     *overviewBuckets `json:"classes"`
@@ -769,6 +794,10 @@ type overviewAggs struct {
 	Auth        *struct {
 		DocCount int              `json:"doc_count"`
 		Sources  *overviewBuckets `json:"sources"`
+		Logins   *struct {
+			Accounts *overviewBuckets `json:"accounts"`
+			Sprays   *overviewBuckets `json:"sprays"`
+		} `json:"logins"`
 	} `json:"auth"`
 }
 
@@ -972,6 +1001,12 @@ func overviewLogs(ctx context.Context, c Config, auth Credentials, groups []*ove
 		}
 	}
 	logs.Anomalies = overviewAnomalies(logs, anomalies)
+	if err := overviewLoginSuccess(ctx, c, auth, passes, out, logs); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		out.Warnings = append(out.Warnings, "로그인 공격이 성공했는지 확인하지 못했습니다: "+err.Error())
+	}
 	if base, err := overviewBaseline(ctx, c, auth, passes, out, logs); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -989,6 +1024,7 @@ func overviewLogFields(c Config, caps map[string]overviewFieldCap) OverviewField
 		Path: overviewPick(caps, overviewFieldCandidates.path...), Query: overviewPick(caps, overviewFieldCandidates.query...),
 		Method: overviewPick(caps, overviewFieldCandidates.method...), Status: overviewPick(caps, overviewFieldCandidates.status...),
 		SourceIP: overviewPick(caps, overviewFieldCandidates.sourceIP...), UserAgent: overviewPick(caps, overviewFieldCandidates.userAgent...),
+		User:   overviewPick(caps, overviewFieldCandidates.user...),
 		Action: overviewPick(caps, c.ActionField), Run: overviewPick(caps, c.CorrelationField),
 		Target: overviewPick(caps, overviewFieldCandidates.target...),
 	}
@@ -1000,7 +1036,7 @@ func mergeOverviewFields(dst *OverviewFields, f OverviewFields) {
 		dst *string
 		v   string
 	}{{&dst.Path, f.Path}, {&dst.Query, f.Query}, {&dst.Method, f.Method}, {&dst.Status, f.Status}, {&dst.SourceIP, f.SourceIP},
-		{&dst.UserAgent, f.UserAgent}, {&dst.Action, f.Action}, {&dst.Run, f.Run}, {&dst.Target, f.Target}} {
+		{&dst.UserAgent, f.UserAgent}, {&dst.User, f.User}, {&dst.Action, f.Action}, {&dst.Run, f.Run}, {&dst.Target, f.Target}} {
 		if *p.dst == "" {
 			*p.dst = p.v
 		}
@@ -1043,7 +1079,7 @@ func overviewEvent(c Config, f OverviewFields, hit openSearchHit) (OverviewEvent
 	}
 	return OverviewEvent{Time: at, Index: hit.Index, Method: overviewText(doc, f.Method), Path: overviewText(doc, f.Path), Query: overviewText(doc, f.Query),
 		Status: overviewText(doc, f.Status), SourceIP: overviewText(doc, f.SourceIP), UserAgent: overviewText(doc, f.UserAgent),
-		Action: overviewText(doc, f.Action), Run: overviewText(doc, f.Run)}, true
+		User: overviewText(doc, f.User), Action: overviewText(doc, f.Action), Run: overviewText(doc, f.Run)}, true
 }
 
 // overviewAlertDocs counts alert documents. A failure only empties this part.

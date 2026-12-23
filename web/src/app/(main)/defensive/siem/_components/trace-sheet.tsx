@@ -53,7 +53,7 @@ export interface TraceQuery extends SiemTraceRequest {
   label?: string; // what was clicked, shown under the title
 }
 
-const VALUE_KEYS = ["source_ip", "user_agent", "path", "rule"] as const;
+const VALUE_KEYS = ["source_ip", "user_agent", "user", "path", "rule"] as const;
 
 // The hunting form, filled from a trace: its connection, the top asset, its
 // path and window, and a question naming every other condition.
@@ -494,6 +494,14 @@ export function TraceSheet({
                         empty={t("empty")}
                         onSelect={(value) => pivot({ user_agent: value })}
                       />
+                      {data.fields.user ? (
+                        <TopList
+                          title={t("list.users")}
+                          items={data.users}
+                          empty={t("empty")}
+                          onSelect={(value) => pivot({ user: value })}
+                        />
+                      ) : null}
                       <TopList
                         title={t("list.status")}
                         items={data.status}
@@ -538,6 +546,7 @@ export function TraceSheet({
                               <TableHead>{t("col.path")}</TableHead>
                               <TableHead>{t("col.status")}</TableHead>
                               <TableHead>{t("col.source")}</TableHead>
+                              {data.fields.user ? <TableHead>{t("col.user")}</TableHead> : null}
                               <TableHead>{t("col.userAgent")}</TableHead>
                               <TableHead>{t("col.action")}</TableHead>
                             </TableRow>
@@ -571,6 +580,11 @@ export function TraceSheet({
                                     )}
                                     <OriginBadge origin={event.origin} className="ml-1.5 font-sans" />
                                   </TableCell>
+                                  {data.fields.user ? (
+                                    <TableCell className="max-w-56 truncate text-xs" title={event.user}>
+                                      {event.user || "—"}
+                                    </TableCell>
+                                  ) : null}
                                   <TableCell className="max-w-64 truncate text-xs" title={event.user_agent}>
                                     {event.user_agent || "—"}
                                   </TableCell>

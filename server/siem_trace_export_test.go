@@ -20,7 +20,7 @@ func TestWriteSIEMTraceCSV(t *testing.T) {
 	rec := httptest.NewRecorder()
 	writeSIEMTraceExport(rec, "csv", "trace", siemTraceExport{}, &securitysource.Trace{Total: 2, Events: []securitysource.OverviewEvent{
 		{Time: at, Index: "logs-1", Method: "GET", Path: "/a,b", Query: `q="x"`, Status: "200", SourceIP: "10.0.0.7",
-			UserAgent: "=HYPERLINK(\"http://evil\")", Action: "-1+1", Run: "@SUM(A1)", Origin: "artex"},
+			UserAgent: "=HYPERLINK(\"http://evil\")", Action: "-1+1", Run: "@SUM(A1)", Origin: "artex", User: "=cmd@x.y"},
 		{Time: at, Path: "/한글", UserAgent: "\tcmd", Status: "404"},
 	}}, 10, nil)
 	raw := rec.Body.String()
@@ -34,7 +34,7 @@ func TestWriteSIEMTraceCSV(t *testing.T) {
 	// Logged values that a spreadsheet would run as formulas are kept as text.
 	got := rows[1]
 	if got[0] != "2026-12-21T03:04:05Z" || got[3] != "/a,b" || got[4] != `q="x"` || got[7] != `'=HYPERLINK("http://evil")` ||
-		got[8] != "'-1+1" || got[9] != "'@SUM(A1)" || got[10] != "artex" {
+		got[8] != "'-1+1" || got[9] != "'@SUM(A1)" || got[10] != "artex" || got[11] != "'=cmd@x.y" {
 		t.Fatalf("row = %q", got)
 	}
 	if rows[2][3] != "/한글" || rows[2][7] != "'\tcmd" {

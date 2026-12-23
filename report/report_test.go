@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/cvecheck"
 	"github.com/Autumn-27/artex/db"
 )
@@ -163,5 +164,32 @@ func TestKoreanSections(t *testing.T) {
 	want := "# 证据 제목\n## 영향 범위\n## 영향과 위험\n## 재현 단계\n## PoC\n## 其他\n- **심각도: Critical**\n```\n## 证据\n严重等级\n```\n### 수정 권고"
 	if got := koreanSections(in); got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The report agent copies section names and stock phrases from its prompt, so
+// the prompt holds the names this package gives the older, Chinese ones.
+func TestReporterPromptSections(t *testing.T) {
+	prompt := agent.ReporterDefaultPrompt
+	for _, section := range hanSections {
+		if !strings.Contains(prompt, "- `## "+section.name+"`：") {
+			t.Errorf("the prompt does not name the section %q", section.name)
+		}
+	}
+	for _, line := range strings.Split(prompt, "\n") {
+		if name, ok := strings.CutPrefix(line, "- `## "); ok {
+			name, _, _ = strings.Cut(name, "`")
+			if koreanSections("## "+name) != "## "+name || hanHeading.MatchString("## "+name) {
+				t.Errorf("section %q is not Korean", name)
+			}
+		}
+	}
+	for _, chinese := range []string{"全程**中文**", "即为", "未验证/需进一步确认", "严重等级"} {
+		if strings.Contains(prompt, chinese) {
+			t.Errorf("the prompt still offers %q to the report", chinese)
+		}
+	}
+	if !strings.Contains(prompt, "报告全文用韩语（한국어）") {
+		t.Error("the prompt does not ask for a Korean report")
 	}
 }

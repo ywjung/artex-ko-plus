@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -502,6 +503,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedReporterAgent()              // 预置「보고서 작성」agent + 工具绑定 + finding 触发器(一次性)
 	s.upgradeReporterTriggerMessage()  // 老库补迁移:让 reporter 回传 evidence_version(一次性)
 	s.localizeReporterTriggerMessage() // 기본 문구 그대로인 reporter 트리거 메시지를 한국어로(1회성)
+	s.localizeReporterPrompt()         // 기본값 그대로인 reporter 프롬프트를 한국어 소제목 판으로(1회성)
 	s.seedFindingTrafficTools()        // 增加可选证据参数及只读证据工具，保留用户配置
 	s.seedFindingWorkflowTools()
 	// 注：pentest 的默认工具绑定无需迁移——BuiltinToolSeeds 在全新初始化时就把
@@ -769,9 +771,44 @@ func (s *Server) localizeReporterTriggerMessage() {
 	}
 }
 
+const reporterPromptKoFlag = "reporter_prompt_ko_v1"
+
+// reporterPromptZhSum 은 보고서 소제목이 중국어이던 이전 기본 프롬프트의 SHA-256 이다.
+const reporterPromptZhSum = "8ba98208f6c5f2ccb103c88ef13239c4264733400c0e3dfec96d3a3572d78d39"
+
+// localizeReporterPrompt 는 기존 DB 의 reporter 프롬프트가 이전 기본값 그대로일 때만 한국어
+// 소제목으로 쓰는 새 기본값을 새 버전으로 덧붙인다. 이전 버전은 이력에 남고, 사용자가 고친
+// 프롬프트는 건드리지 않는다. 한 번 끝나면 다시 하지 않아, 이전 버전으로 되돌려도 그대로 둔다.
+func (s *Server) localizeReporterPrompt() {
+	if v, _, _ := s.m.pg.GetSetting(reporterPromptKoFlag); v == "true" {
+		return
+	}
+	a, err := s.m.pg.GetAgentByKey("reporter")
+	if err != nil {
+		log.Printf("[reporter] agent 읽기 실패: %v", err)
+		return
+	}
+	if a != nil {
+		cur, err := s.m.pg.CurrentPrompt(a.ID)
+		if err != nil {
+			log.Printf("[reporter] 프롬프트 읽기 실패: %v", err)
+			return
+		}
+		if fmt.Sprintf("%x", sha256.Sum256([]byte(cur))) == reporterPromptZhSum {
+			ver, err := s.m.pg.SavePrompt(a.ID, agent.ReporterDefaultPrompt, "보고서 소제목과 본문을 한국어로", "system")
+			if err != nil {
+				log.Printf("[reporter] 프롬프트 한국어화 실패: %v", err)
+				return
+			}
+			log.Printf("[reporter] 프롬프트에 한국어 보고서 기본값을 %d번째 버전으로 덧붙임", ver)
+		}
+	}
+	_ = s.m.pg.SetSetting(reporterPromptKoFlag, "true")
+}
+
 // reporterAgentName·reporterAgentDescription 은 시드되는 reporter 에이전트의 표시 전용
 // 라벨이다(한국어화). 에이전트의 두뇌(段[A] agent.ReporterDefaultPrompt)는 모델 입력이라
-// 중국어 원문을 보존하지만(트리거 주입 메시지는 전사에 보여 한국어로 바꿨다), 이 이름·설명은
+// 보고서에 그대로 옮겨지는 소제목·문구 말고는 중국어 원문을 보존하지만(트리거 주입 메시지는 전사에 보여 한국어로 바꿨다), 이 이름·설명은
 // `agentDTO` 로 system/agents UI 에만 렌더되고(server_mgmt.go) 어떤 프롬프트·에이전트 선택에도
 // 들어가지 않는 순수 UI 라벨이라 한국어화한다(BRIEF 사용자 노출 산출물 한국어화 범위). 트리거는
 // report_finding 도구 호출 기반(OnToolCall·결정적)이라 reporter 는 key "reporter" 로 참조될 뿐

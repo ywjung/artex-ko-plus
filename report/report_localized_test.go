@@ -29,6 +29,7 @@ func sampleDBFinding() *db.DBFinding {
 		Summary:         "로그인 파라미터에서 오류 기반 SQL 주입이 확인되었습니다.",
 		Evidence:        "' OR '1'='1",
 		Status:          "confirmed",
+		Confidence:      "observed",
 		Report:          "상세 분석 본문.",
 		CreatedAt:       time.Date(2026, 10, 4, 2, 30, 0, 0, time.UTC),
 		EvidenceVersion: 2,
@@ -63,9 +64,11 @@ func TestFindingsMarkdownLocalized(t *testing.T) {
 		"## 요약",
 		"| 심각도 | 개수 |",
 		"| 심각 |", "| 높음 |", "| 중간 |", "| 낮음 |", // 심각도 라벨(UI status.severity 와 동일)
+		"- **재현 여부**: 재현 확인 1건 · 추정 0건 · 표시 없음 0건",
 		"## 취약점 상세",
 		"- **유형**: SQL Injection",
 		"- **상태**: confirmed",
+		"- **재현 여부**: 재현 확인",
 		"- **소속 작업**: 데모 대상 침투 테스트",
 		"- **발견 시각**:",
 		"**증거:**",
@@ -105,7 +108,7 @@ func TestFindingsCSVLocalized(t *testing.T) {
 	if r, ok := containsHan(header); ok {
 		t.Fatalf("CSV 헤더에 중국어 한자 %q 가 남아 있다: %s", string(r), header)
 	}
-	for _, col := range []string{"ID", "이름", "유형", "심각도", "상태", "소속 작업", "발견 시각", "개요", "트래픽 증거 개수", "트래픽 증거 ID"} {
+	for _, col := range []string{"ID", "이름", "유형", "심각도", "상태", "재현 여부", "소속 작업", "발견 시각", "개요", "트래픽 증거 개수", "트래픽 증거 ID"} {
 		if !strings.Contains(header, col) {
 			t.Errorf("CSV 헤더에 %q 열이 없다: %s", col, header)
 		}

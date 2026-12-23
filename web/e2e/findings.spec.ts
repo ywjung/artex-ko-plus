@@ -52,7 +52,11 @@ function backend() {
   const handle = (call: ApiCall): ApiReply | undefined => {
     const base = "/exploration/findings";
     if (call.method === "GET") {
-      if (call.path === base) return { json: { items: findings, total: findings.length, page: 1, page_size: 20 } };
+      if (call.path === base) {
+        const conf = call.query.get("confidence");
+        const items = conf ? findings.filter((finding) => finding.confidence === conf) : findings;
+        return { json: { items, total: items.length, page: 1, page_size: 20 } };
+      }
       if (call.path === `${base}/stats`)
         return {
           json: {
@@ -125,6 +129,18 @@ test("재현 여부를 취약점 행에 배지로 보여 준다", async ({ page 
   const unmarked = page.locator("tr").filter({ hasText: NAMES[0] });
   await expect(unmarked).not.toContainText("추정");
   await expect(unmarked).not.toContainText("재현 확인");
+});
+
+test("재현 여부 필터로 추정·재현 확인 취약점을 거를 수 있다", async ({ page }) => {
+  const { calls } = await open(page);
+  await page.getByRole("combobox").filter({ hasText: "재현 여부 전체" }).click();
+  await page.getByRole("option", { name: "재현 확인", exact: true }).click();
+  await expect(page.locator("tr").filter({ hasText: NAMES[2] })).toBeVisible();
+  await expect(page.locator("tr").filter({ hasText: NAMES[3] })).toHaveCount(0);
+  await expect(page.locator("tr").filter({ hasText: NAMES[0] })).toHaveCount(0);
+  expect(
+    calls.some((call) => call.path === "/exploration/findings" && call.query.get("confidence") === "observed"),
+  ).toBe(true);
 });
 
 test("중복 후보에서 남길 것을 고르면 나머지만 중복이 된다", async ({ page }) => {

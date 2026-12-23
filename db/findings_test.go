@@ -517,3 +517,48 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 		t.Fatalf("missing source node: want ErrFindingOriginUnavailable, got %v", err)
 	}
 }
+
+// TestListFindingsPageConfidenceFilter 는 재현 여부(confidence) 筛选가 해당 값의
+// 취약점만 돌려주는지 확인한다(빈 값은 모두 반환).
+func TestListFindingsPageConfidenceFilter(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+
+	vc := fmt.Sprintf("__test_finding_conf_%d__", time.Now().UnixNano())
+	defer d.Exec(`DELETE FROM findings WHERE vulnclass=$1`, vc)
+
+	type row struct {
+		name string
+		conf string
+	}
+	rows := []row{{"a", "observed"}, {"b", "observed"}, {"c", "inferred"}, {"d", ""}}
+	for _, r := range rows {
+		id, addErr := d.AddFinding(0, 0, vc, "", SeverityHigh, r.name, "", "test", nil)
+		if addErr != nil {
+			t.Fatalf("AddFinding(%s): %v", r.name, addErr)
+		}
+		if _, e := d.Exec(`UPDATE findings SET confidence=$1 WHERE id=$2`, r.conf, id); e != nil {
+			t.Fatalf("set confidence(%s): %v", r.name, e)
+		}
+	}
+
+	for _, tc := range []struct {
+		conf string
+		want int
+	}{
+		{"observed", 2},
+		{"inferred", 1},
+		{"", 4}, // 筛选 없음 → 전부
+	} {
+		_, total, pageErr := d.ListFindingsPage(FindingFilter{VulnClass: vc, Confidence: tc.conf}, 1, 50)
+		if pageErr != nil {
+			t.Fatalf("confidence=%q: %v", tc.conf, pageErr)
+		}
+		if total != tc.want {
+			t.Errorf("confidence=%q total=%d, want %d", tc.conf, total, tc.want)
+		}
+	}
+}

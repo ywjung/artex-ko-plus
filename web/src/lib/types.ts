@@ -578,6 +578,8 @@ export interface FindingQuery {
   severity?: "all" | Severity;
   status?: "all" | FindingStatus;
   vulnclass?: string;
+  // 재현 여부 筛选:observed / inferred;"all"/空 = 不筛选。
+  confidence?: "all" | "observed" | "inferred";
   task?: string; // 任务 id;"all"/空 = 不按任务筛选
   query?: string;
   sort?: "severity" | "time";

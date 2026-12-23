@@ -1466,6 +1466,12 @@
       "placeholder": "취약점 유형",
       "all": "전체 유형"
     },
+    "confidence": {
+      "placeholder": "재현 여부",
+      "all": "재현 여부 전체",
+      "observed": "재현 확인",
+      "inferred": "추정"
+    },
     "task": {
       "placeholder": "작업",
       "all": "전체 작업",

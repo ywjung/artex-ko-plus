@@ -1466,6 +1466,12 @@
       "placeholder": "漏洞类型",
       "all": "全部类型"
     },
+    "confidence": {
+      "placeholder": "复现情况",
+      "all": "全部",
+      "observed": "已复现",
+      "inferred": "推断"
+    },
     "task": {
       "placeholder": "任务",
       "all": "全部任务",

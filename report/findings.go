@@ -42,6 +42,19 @@ func findingTitle(f *db.DBFinding) string {
 	return nz(f.Name, nz(f.VulnClass, "미분류"))
 }
 
+// confidenceLabel 은 저장된 재현 여부 값을 보고서에 쓸 한국어로 바꾼다.
+// 빈 값(표시 없음)은 빈 문자열을 돌려주어 호출부에서 생략하게 한다.
+func confidenceLabel(c string) string {
+	switch c {
+	case "observed":
+		return "재현 확인"
+	case "inferred":
+		return "추정"
+	default:
+		return ""
+	}
+}
+
 // FindingsMarkdown 은 여러 건의 findings 를 하나의 요약 보고서로 통합한다(요약 + 심각도별
 // 그룹화, 각 건은 유형/상태/소속 작업/증거/상세 보고서를 포함).
 func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
@@ -67,6 +80,21 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 	}
 	b.WriteString("\n")
 
+	// 재현 여부 집계: 직접 재현한 건과 추정한 건을 나눠, 재검증 범위를 가늠하게 한다.
+	var observed, inferred int
+	for _, f := range items {
+		switch f.Confidence {
+		case "observed":
+			observed++
+		case "inferred":
+			inferred++
+		}
+	}
+	if observed > 0 || inferred > 0 {
+		fmt.Fprintf(&b, "- **재현 여부**: 재현 확인 %d건 · 추정 %d건 · 표시 없음 %d건\n\n",
+			observed, inferred, len(items)-observed-inferred)
+	}
+
 	if len(items) == 0 {
 		b.WriteString("_일치하는 취약점이 없습니다._\n")
 		return b.String()
@@ -79,6 +107,9 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 			fmt.Fprintf(&b, "- **유형**: %s\n", f.VulnClass)
 		}
 		fmt.Fprintf(&b, "- **상태**: %s\n", nz(f.Status, "pending"))
+		if c := confidenceLabel(f.Confidence); c != "" {
+			fmt.Fprintf(&b, "- **재현 여부**: %s\n", c)
+		}
 		if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
 			fmt.Fprintf(&b, "- **소속 작업**: %s\n", desc)
 		}
@@ -109,6 +140,9 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	}
 	fmt.Fprintf(&b, "- **심각도**: %s\n", nz(f.Severity, "info"))
 	fmt.Fprintf(&b, "- **상태**: %s\n", nz(f.Status, "pending"))
+	if c := confidenceLabel(f.Confidence); c != "" {
+		fmt.Fprintf(&b, "- **재현 여부**: %s\n", c)
+	}
 	if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
 		fmt.Fprintf(&b, "- **소속 작업**: %s\n", desc)
 	}
@@ -160,7 +194,7 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("\xEF\xBB\xBF") // UTF-8 BOM
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"ID", "이름", "유형", "심각도", "상태", "소속 작업", "발견 시각", "개요", "트래픽 증거 개수", "트래픽 증거 ID"})
+	_ = w.Write([]string{"ID", "이름", "유형", "심각도", "상태", "재현 여부", "소속 작업", "발견 시각", "개요", "트래픽 증거 개수", "트래픽 증거 ID"})
 	for _, f := range items {
 		_ = w.Write([]string{
 			fmt.Sprintf("%d", f.ID),
@@ -168,6 +202,7 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 			f.VulnClass,
 			nz(f.Severity, "info"),
 			nz(f.Status, "pending"),
+			confidenceLabel(f.Confidence),
 			f.TaskDescription,
 			f.CreatedAt.Format("2006-01-02 15:04:05"),
 			strings.TrimSpace(f.Summary),

@@ -21,6 +21,13 @@
     "summary": "취약점 하나를 기준으로 방어 검증과 침해 조사를 진행하는 방법"
   },
   {
+    "id": "cve-check",
+    "file": "CVE_CHECK_KO.md",
+    "group": "workflow",
+    "title": "CVE 점검과 개선 과정 보기",
+    "summary": "알려진 취약점을 찾고, 고칠 때마다 0건까지 줄어드는 과정을 작업에 남기는 방법"
+  },
+  {
     "id": "autonomous-hunting",
     "file": "AUTONOMOUS_HUNTING_KO.md",
     "group": "workflow",

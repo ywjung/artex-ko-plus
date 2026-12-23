@@ -243,7 +243,8 @@
       "critical": "심각",
       "high": "높음",
       "low": "낮음",
-      "medium": "중간"
+      "medium": "중간",
+      "unknown": "미평가"
     },
     "task": {
       "created": "생성됨",
@@ -307,6 +308,7 @@
       "broadcast": "중계판",
       "findings": "취약점",
       "retests": "재검증",
+      "cve": "CVE 개선",
       "assets": "테스트 자산",
       "coverage": "자산 커버리지 그래프",
       "intercept": "가로채기 승인",
@@ -682,6 +684,110 @@
           "fuzzy_url": "URL(부분 일치)",
           "cidr": "CIDR 대역"
         }
+      }
+    },
+    "cve": {
+      "desc": "이 프로그램에 알려진 취약점(CVE)이 몇 건 있었고, 고칠 때마다 어떻게 줄었는지 봅니다.",
+      "targets": "점검 대상",
+      "loadError": "CVE 점검 기록을 불러오지 못했습니다: {error}",
+      "retry": "다시 시도",
+      "round": "{n}회차",
+      "count": "{count}건",
+      "chart": "회차별 알려진 취약점 수(심각도별)",
+      "empty": {
+        "title": "CVE 점검 기록이 없습니다",
+        "desc": "점검하면 프로그램에 든 라이브러리와 OS 패키지에서 알려진 취약점(CVE)을 찾아 여기에 1회차로 넣습니다. 고친 뒤 다시 점검하면 다음 회차가 되고, 0건이 될 때까지 무엇이 없어졌는지 이어서 보입니다. 이 저장소 폴더의 터미널에서 실행하세요."
+      },
+      "summary": {
+        "now": "지금 남은 취약점",
+        "first": "처음 점검",
+        "fixed": "고쳐서 없앤 것",
+        "withdrawn": "권고가 바뀌어 빠진 것",
+        "dbUnknown": "알 수 없음",
+        "basis": "{round}회차 점검 기준 · 패키지 {packages}개 확인 · 취약점 DB {db}"
+      },
+      "clean": {
+        "title": "알려진 취약점이 남아 있지 않습니다",
+        "desc": "{round}회차에서 패키지 {packages}개를 {db} 기준 취약점 DB와 맞춰 본 결과입니다. 새 CVE가 나오면 프로그램이 그대로여도 다시 생길 수 있으니 가끔 다시 점검하세요. 직접 쓴 코드의 취약점은 버전으로 찾을 수 없어 이 점검에 나오지 않습니다."
+      },
+      "next": {
+        "title": "남은 일과 다음 점검",
+        "desc": "무엇을 올리거나 빼면 되는지 보고, 고친 뒤 아래 명령으로 다시 점검합니다.",
+        "hint": "이미지 이름이나 폴더는 점검할 것으로 바꾸고, 고친 내용은 --note 로 남기세요. 대상 이름(--target)이 같아야 이어집니다."
+      },
+      "rounds": {
+        "title": "고친 과정",
+        "desc": "최근 회차부터 보입니다. 줄을 펼치면 CVE 번호가 나옵니다.",
+        "change": "{from}건 → {to}건",
+        "at": "{at} · 패키지 {packages}개",
+        "same": "지난 회차와 달라진 취약점이 없습니다.",
+        "fixed": "고쳐서 없어짐 {count}건",
+        "upgraded": "{from} → {to}",
+        "removed": "{from} 제거",
+        "ids": "CVE {count}건",
+        "added": "고치면서 새로 들어옴 {count}건",
+        "again": "{id}(다시 생김)",
+        "advisories": "프로그램은 그대로인데 권고가 바뀜: 빠짐 {gone}건, 새로 나옴 {added}건",
+        "advisoriesHint": "같은 버전이 그대로 있는데 취약점 DB의 내용이 바뀐 것입니다. 고친 것으로 세지 않습니다.",
+        "more": "이전 회차 {count}개 더 보기",
+        "less": "최근 회차만 보기"
+      },
+      "remove": {
+        "aria": "{name} 지우기",
+        "title": "{name} 점검 기록을 지울까요?",
+        "desc": "이 회차의 점검 결과를 지우고, 나머지 회차끼리 다시 견줍니다. 되돌릴 수 없습니다.",
+        "cancel": "취소",
+        "confirm": "지우기",
+        "done": "{name} 점검 기록을 지웠습니다",
+        "failed": "지우지 못했습니다: {error}"
+      },
+      "todo": {
+        "library": "라이브러리",
+        "severity": "가장 높은 심각도",
+        "count": "CVE",
+        "fixed": "모두 고쳐진 버전",
+        "unfixed": "아직 고친 버전 없음 {count}건",
+        "none": "남은 취약점이 없습니다. 새 버전을 낼 때마다 다시 점검해 0건이 이어지는지 보세요.",
+        "more": "{count}개 더 보기",
+        "less": "줄여 보기",
+        "hint": "「이상」은 남은 CVE를 모두 고치는 가장 낮은 버전을 권고에서 계산한 것이고, 하나로 정하지 못하면 권고에 적힌 버전을 그대로 보여 줍니다. 직접 쓰지 않는 라이브러리는 그것을 끌어온 상위 라이브러리를 올려야 바뀔 수 있습니다.",
+        "upTo": "{version} 이상"
+      },
+      "table": {
+        "title": "CVE별 기록",
+        "desc": "한 번이라도 나온 CVE를 모두 보여 줍니다. 점은 그 회차에 있었다는 뜻입니다.",
+        "search": "CVE, 라이브러리, 설명 찾기",
+        "state": "상태",
+        "stateAll": "모든 상태",
+        "open": "남음",
+        "gone": "없어짐",
+        "fixed": "고침",
+        "withdrawn": "권고 변경",
+        "severity": "심각도",
+        "severityAll": "모든 심각도",
+        "id": "CVE",
+        "library": "라이브러리",
+        "has": "있음",
+        "hasNot": "없음",
+        "finding": "이 작업의 취약점: {name}",
+        "moreLibraries": "외 {count}개",
+        "lastRounds": "최근 {count}회차만 표시",
+        "noMatch": "조건에 맞는 CVE가 없습니다.",
+        "noneEver": "어느 회차에서도 알려진 취약점이 나오지 않았습니다."
+      },
+      "add": {
+        "button": "결과 파일 넣기",
+        "title": "점검 결과 넣기",
+        "desc": "다른 곳(CI 등)에서 돌린 Trivy 결과를 다음 회차로 넣습니다. 패키지 목록이 함께 든 JSON이어야 합니다.",
+        "file": "Trivy 결과 파일(JSON)",
+        "target": "대상",
+        "targetHint": "이름이 같은 점검끼리 이어집니다.",
+        "version": "버전(선택)",
+        "note": "고친 내용(선택)",
+        "submit": "넣기",
+        "done": "점검 결과를 넣었습니다",
+        "tooLarge": "파일이 너무 큽니다(최대 40MB).",
+        "notJson": "JSON 파일이 아닙니다."
       }
     }
   },

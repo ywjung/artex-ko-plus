@@ -243,7 +243,8 @@
       "critical": "严重",
       "high": "高危",
       "low": "低危",
-      "medium": "中危"
+      "medium": "中危",
+      "unknown": "未评级"
     },
     "task": {
       "created": "已创建",
@@ -307,6 +308,7 @@
       "broadcast": "播报板",
       "findings": "发现",
       "retests": "复测",
+      "cve": "CVE 修复进度",
       "assets": "测试资产",
       "coverage": "资产覆盖图",
       "intercept": "拦截审批",
@@ -682,6 +684,110 @@
           "fuzzy_url": "URL(模糊)",
           "cidr": "CIDR 网段"
         }
+      }
+    },
+    "cve": {
+      "desc": "查看该程序曾有多少已知漏洞(CVE),以及每次修复后减少了多少。",
+      "targets": "检查对象",
+      "loadError": "无法加载 CVE 检查记录:{error}",
+      "retry": "重试",
+      "round": "第 {n} 轮",
+      "count": "{count} 个",
+      "chart": "各轮已知漏洞数量(按严重程度)",
+      "empty": {
+        "title": "暂无 CVE 检查记录",
+        "desc": "检查会在程序所含的库和系统软件包中查找已知漏洞(CVE),并作为第 1 轮记录在此。修复后再次检查即为下一轮,可持续查看消除了哪些漏洞,直到为 0。请在本仓库目录的终端中运行。"
+      },
+      "summary": {
+        "now": "当前剩余漏洞",
+        "first": "首次检查",
+        "fixed": "已修复",
+        "withdrawn": "因公告变更而移除",
+        "dbUnknown": "未知",
+        "basis": "以第 {round} 轮检查为准 · 已检查 {packages} 个软件包 · 漏洞库 {db}"
+      },
+      "clean": {
+        "title": "没有剩余的已知漏洞",
+        "desc": "第 {round} 轮将 {packages} 个软件包与 {db} 的漏洞库比对的结果。即使程序不变,新 CVE 公布后也可能再次出现,请定期复查。自行编写的代码中的漏洞无法通过版本发现,不在此检查范围内。"
+      },
+      "next": {
+        "title": "剩余工作与下一次检查",
+        "desc": "查看需要升级或移除什么,修复后用下面的命令再次检查。",
+        "hint": "请将镜像名或目录换成要检查的对象,并用 --note 记录修复内容。对象名称(--target)相同才会连续比较。"
+      },
+      "rounds": {
+        "title": "修复过程",
+        "desc": "从最近一轮开始显示。展开可查看 CVE 编号。",
+        "change": "{from} 个 → {to} 个",
+        "at": "{at} · {packages} 个软件包",
+        "same": "与上一轮相比漏洞没有变化。",
+        "fixed": "修复消除 {count} 个",
+        "upgraded": "{from} → {to}",
+        "removed": "移除 {from}",
+        "ids": "CVE {count} 个",
+        "added": "修改时新引入 {count} 个",
+        "again": "{id}(再次出现)",
+        "advisories": "程序未变但公告有变:移除 {gone} 个,新增 {added} 个",
+        "advisoriesHint": "版本未变,仅漏洞库内容发生变化,不计为已修复。",
+        "more": "再显示之前的 {count} 轮",
+        "less": "只看最近几轮"
+      },
+      "remove": {
+        "aria": "删除{name}",
+        "title": "删除{name}的检查记录?",
+        "desc": "将删除该轮的检查结果,并重新比较其余各轮。此操作无法撤销。",
+        "cancel": "取消",
+        "confirm": "删除",
+        "done": "已删除{name}的检查记录",
+        "failed": "删除失败:{error}"
+      },
+      "todo": {
+        "library": "库",
+        "severity": "最高严重程度",
+        "count": "CVE",
+        "fixed": "全部修复的版本",
+        "unfixed": "尚无修复版本 {count} 个",
+        "none": "没有剩余漏洞。每次发布新版本时请再次检查,确认保持为 0。",
+        "more": "再显示 {count} 个",
+        "less": "收起",
+        "hint": "「或更高」是根据公告计算出的、可修复全部剩余 CVE 的最低版本;无法确定时按公告原文显示。非直接依赖的库可能需要升级引入它的上级库。",
+        "upTo": "{version} 或更高"
+      },
+      "table": {
+        "title": "各 CVE 记录",
+        "desc": "显示曾出现过的所有 CVE。圆点表示该轮存在。",
+        "search": "搜索 CVE、库或说明",
+        "state": "状态",
+        "stateAll": "全部状态",
+        "open": "剩余",
+        "gone": "已消除",
+        "fixed": "已修复",
+        "withdrawn": "公告变更",
+        "severity": "严重程度",
+        "severityAll": "全部严重程度",
+        "id": "CVE",
+        "library": "库",
+        "has": "存在",
+        "hasNot": "不存在",
+        "finding": "本任务的漏洞:{name}",
+        "moreLibraries": "另有 {count} 个",
+        "lastRounds": "仅显示最近 {count} 轮",
+        "noMatch": "没有符合条件的 CVE。",
+        "noneEver": "任何一轮都未发现已知漏洞。"
+      },
+      "add": {
+        "button": "导入结果文件",
+        "title": "导入检查结果",
+        "desc": "将在其他地方(如 CI)运行的 Trivy 结果作为下一轮导入。JSON 中必须包含软件包列表。",
+        "file": "Trivy 结果文件(JSON)",
+        "target": "对象",
+        "targetHint": "名称相同的检查会连续比较。",
+        "version": "版本(可选)",
+        "note": "修复内容(可选)",
+        "submit": "导入",
+        "done": "已导入检查结果",
+        "tooLarge": "文件过大(最大 40MB)。",
+        "notJson": "不是 JSON 文件。"
       }
     }
   },

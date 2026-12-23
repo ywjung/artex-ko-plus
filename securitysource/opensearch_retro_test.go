@@ -23,8 +23,8 @@ func retroFixture(t *testing.T, at time.Time, pages *[]map[string]any, hits func
 			_, _ = w.Write(osFindings(overviewFinding("f1", at.Add(time.Minute), "SQL injection", []string{"high", "artex_web", "attack.t1190"},
 				overviewFindingDoc("logs-web-1", "a1", at, "10.0.0.7", "/s"))))
 		case "/_plugins/_security_analytics/detectors/_search":
-			_, _ = fmt.Fprint(w, `{"hits":{"hits":[{"_source":{"detector_type":"artex_web","enabled":true,"inputs":[{"detector_input":{
-				"custom_rules":[{"id":"r1"},{"id":"r2"},{"id":"r3"}],"pre_packaged_rules":[]}}]}}]}}`)
+			_, _ = fmt.Fprintf(w, `{"hits":{"hits":[{"_source":{"detector_type":"artex_web","enabled":true,"enabled_time":%d,"inputs":[{"detector_input":{
+				"custom_rules":[{"id":"r1"},{"id":"r2"},{"id":"r3"}],"pre_packaged_rules":[]}}]}}]}}`, at.Add(-9*time.Minute).UnixMilli())
 		case "/_plugins/_security_analytics/rules/_search":
 			_, _ = fmt.Fprint(w, `{"hits":{"hits":[
 				{"_id":"r1","_source":{"rule":{"title":"SQL injection","level":"high","tags":[{"value":"attack.t1190"}],"queries":[{"value":"query: *UNION_ws_SELECT*"}],"aggregationQueries":[]}}},
@@ -76,6 +76,11 @@ func TestOverviewRetro(t *testing.T) {
 	if d == nil || d.Total != 4 || d.Retro == nil || d.Retro.Count != 3 || d.Retro.Rules != 2 || d.Retro.Truncated ||
 		!strings.Contains(d.Retro.Note, "규칙 1개") || !d.Retro.Until.Equal(req.Now) {
 		t.Fatalf("detections = %+v, retro %+v", d, d.Retro)
+	}
+	// Enabled nine minutes before the first attack, and given ten to start:
+	// the two that came after were missed while it ran.
+	if w := d.Watch; w == nil || w.Detectors != 1 || w.Since == nil || !w.Since.Equal(at.Add(-9*time.Minute)) || w.Missed != 2 {
+		t.Fatalf("watch = %+v", d.Watch)
 	}
 	counts := map[string][2]int{}
 	for _, r := range d.Rules {
@@ -143,6 +148,23 @@ func TestOverviewRetroGrace(t *testing.T) {
 	}
 	if late := now.Sub(got.Detections.Retro.Until); late < retroGrace-2*time.Second || late > retroGrace+2*time.Second {
 		t.Fatalf("checked until %s before now, want %s", late, retroGrace)
+	}
+}
+
+func TestRuleBookWatch(t *testing.T) {
+	early, late := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC), time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		book ruleBook
+		want *OverviewWatch
+	}{
+		"not listed":         {ruleBook{}, nil},
+		"none enabled":       {ruleBook{listed: true}, &OverviewWatch{}},
+		"the last of them":   {ruleBook{listed: true, detectors: []ruleDetector{{since: late}, {since: early}}}, &OverviewWatch{Detectors: 2, Since: &late}},
+		"one without a time": {ruleBook{listed: true, detectors: []ruleDetector{{since: late}, {}}}, &OverviewWatch{Detectors: 2}},
+	} {
+		if got := c.book.watch(); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
 	}
 }
 

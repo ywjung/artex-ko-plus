@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 )
 
 // The rules of the enabled detectors, as Security Analytics keeps them: what
@@ -38,15 +39,52 @@ type RuleDefinitions func() ([]RuleDefinition, error)
 // ruleDetector is one enabled detector.
 type ruleDetector struct {
 	logType          string
-	custom, packaged []string // rule ids
+	custom, packaged []string  // rule ids
+	since            time.Time // enabled at; zero when not told
 }
 
 // ruleBook is what is known of the enabled detectors' rules. note says why
-// they could not all be read; empty means they were.
+// they could not all be read; empty means they were. listed is whether the
+// detectors at least were.
 type ruleBook struct {
 	detectors []ruleDetector
 	defs      map[string]RuleDefinition
 	note      string
+	listed    bool
+}
+
+// OverviewWatch is since when the enabled detectors check the logs as they
+// arrive. What came before was checked by an earlier detector, if any, or only
+// by checking the stored logs again.
+type OverviewWatch struct {
+	Detectors int `json:"detectors"`
+	// Since is when the last of them was enabled: from then on every rule ran.
+	// Nil when there is none or its time is not told.
+	Since *time.Time `json:"since,omitempty"`
+	// Missed counts the matches found by checking again that came while the
+	// detectors were enabled: they ran, but not over these logs.
+	Missed int `json:"missed,omitempty"`
+}
+
+// watch sums the detectors up; nil when they could not be listed.
+func (b *ruleBook) watch() *OverviewWatch {
+	if !b.listed {
+		return nil
+	}
+	w := &OverviewWatch{Detectors: len(b.detectors)}
+	var since time.Time
+	for _, d := range b.detectors {
+		if d.since.IsZero() {
+			return w
+		}
+		if d.since.After(since) {
+			since = d.since
+		}
+	}
+	if !since.IsZero() {
+		w.Since = &since
+	}
+	return w
 }
 
 // of returns the rules of the log type's detectors, in the detectors' order.
@@ -77,6 +115,7 @@ func readRuleBook(ctx context.Context, c Config, auth Credentials, types []strin
 		b.note = "탐지기 목록을 읽지 못했습니다: " + err.Error()
 		return b
 	}
+	b.listed = true
 	var custom, packaged []string
 	add := func(list, ids []string) []string {
 		for _, id := range ids {
@@ -153,6 +192,7 @@ func searchDetectors(ctx context.Context, c Config, auth Credentials, types []st
 				Source struct {
 					Type    string `json:"detector_type"`
 					Enabled bool   `json:"enabled"`
+					Since   *int64 `json:"enabled_time"`
 					Inputs  []struct {
 						Input struct {
 							Custom   []ruleRef `json:"custom_rules"`
@@ -180,6 +220,9 @@ func searchDetectors(ctx context.Context, c Config, auth Credentials, types []st
 			continue
 		}
 		d := ruleDetector{logType: hit.Source.Type}
+		if at := hit.Source.Since; at != nil && *at > 0 {
+			d.since = time.UnixMilli(*at).UTC()
+		}
 		for _, in := range hit.Source.Inputs {
 			d.custom = append(d.custom, ids(in.Input.Custom)...)
 			d.packaged = append(d.packaged, ids(in.Input.Packaged)...)

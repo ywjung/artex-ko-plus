@@ -250,6 +250,7 @@ func (r *siemReport) document() *report.Document {
 	}
 	r.numbers(doc)
 	r.daily(doc)
+	r.scope(doc)
 
 	d := o.Detections
 	doc.Section("사건")
@@ -358,6 +359,17 @@ func (r *siemReport) points() []string {
 		add(open, "종료하지 않은 사건 %s건")
 		add(groups, "닫지 않은 탐지 묶음 %s개")
 		add(risky, "위험도가 높은 출발지 %s곳")
+		if w := d.Watch; w != nil {
+			switch {
+			case w.Detectors == 0:
+				out = append(out, "켜진 탐지기가 없어 지금 들어오는 로그를 검사하지 않음")
+			case w.Missed > 0:
+				out = append(out, fmt.Sprintf("탐지기가 켜져 있는데도 탐지 결과에서 빠진 요청 %s건", siemCount(w.Missed)))
+			}
+			if from, to := r.unchecked(); from.Before(to) {
+				out = append(out, fmt.Sprintf("탐지 규칙으로 검사하지 못한 로그: %s ~ %s", r.at(from), r.at(to)))
+			}
+		}
 	} else {
 		out = append(out, "탐지 결과를 읽지 못해 탐지·사건·분류를 채우지 못함")
 	}
@@ -424,11 +436,12 @@ func (r *siemReport) numbers(doc *report.Document) {
 		}
 	}
 	if d := o.Detections; d != nil {
-		rows = append(rows, []string{"탐지 결과", siemCount(d.Total), "-", "-"})
+		found := func(n int) string { return cmp.Or(r.nothing(n), siemCount(n)) }
+		rows = append(rows, []string{"탐지 결과", found(d.Total), "-", "-"})
 		if d.Retro != nil && d.Retro.Count > 0 {
 			rows = append(rows, []string{"그중 소급 탐지", siemCount(d.Retro.Count), "-", "-"})
 		}
-		rows = append(rows, []string{"사건", siemCount(d.IncidentTotal), "-", "-"})
+		rows = append(rows, []string{"사건", found(d.IncidentTotal), "-", "-"})
 	}
 	if len(rows) == 0 {
 		doc.Para("읽을 수 있는 감사 로그와 탐지 결과가 없습니다.")
@@ -441,7 +454,135 @@ func (r *siemReport) numbers(doc *report.Document) {
 	}
 }
 
-type siemReportDay struct{ requests, client, server, detections, high int }
+// What a report says instead of 0 where nothing could have been found.
+const (
+	siemReportNoLogs    = "로그 없음"
+	siemReportUnchecked = "검사 안 함"
+)
+
+// rechecked is whether the stored logs were checked again with the rules.
+func (r *siemReport) rechecked() bool {
+	d := r.overview.Detections
+	return d != nil && d.Retro != nil && d.Retro.Rules > 0
+}
+
+// unchecked is the part of the period no rule was run over, as far as is
+// known: what came before the detectors were enabled, unless the stored logs
+// were checked again. Empty when there is none, or the detectors are unknown.
+func (r *siemReport) unchecked() (from, to time.Time) {
+	o := r.overview
+	if o.Detections == nil || o.Detections.Watch == nil || r.rechecked() || (o.Logs != nil && o.Logs.Total == 0) {
+		return
+	}
+	since := o.Detections.Watch.Since
+	switch {
+	case since != nil:
+		if since.After(o.Start) {
+			from, to = o.Start, *since
+		}
+	case o.Detections.Watch.Detectors == 0:
+		from, to = o.Start, o.End
+	}
+	if to.After(o.End) {
+		to = o.End
+	}
+	return
+}
+
+// nothing is what stands for a period's count of 0 that does not mean "none":
+// no logs, or none of them checked. Empty when the count holds.
+func (r *siemReport) nothing(n int) string {
+	if n > 0 {
+		return ""
+	}
+	if l := r.overview.Logs; l != nil && l.Total == 0 {
+		return siemReportNoLogs
+	}
+	if from, to := r.unchecked(); from.Before(to) && from.Equal(r.overview.Start) && to.Equal(r.overview.End) {
+		return siemReportUnchecked
+	}
+	return ""
+}
+
+// none is the line of a part with nothing in it, saying so when that is only
+// because nothing was looked at.
+func (r *siemReport) none(text string) string {
+	switch r.nothing(0) {
+	case siemReportNoLogs:
+		return "이 기간에 남아 있는 로그가 없어 알 수 없습니다."
+	case siemReportUnchecked:
+		return "이 기간의 로그를 탐지 규칙으로 검사하지 못해 알 수 없습니다."
+	}
+	return text
+}
+
+type siemReportDay struct{ requests, client, server, detections, high, retro int }
+
+// checked says how the rules were run over the day's logs, from start to end.
+func (r *siemReport) checked(d *siemReportDay, start, end time.Time) string {
+	o := r.overview
+	if o.Logs != nil && d.requests == 0 && d.detections == 0 {
+		return siemReportNoLogs
+	}
+	if o.Detections == nil {
+		return "-"
+	}
+	again := r.rechecked()
+	w := o.Detections.Watch
+	switch {
+	case w == nil && again:
+		return "소급"
+	case w == nil || (w.Since == nil && w.Detectors > 0):
+		return "알 수 없음"
+	case w.Since != nil && !w.Since.After(start):
+		if d.retro > 0 {
+			return "실시간 · 빠진 것 있음"
+		}
+		return "실시간"
+	case w.Since != nil && w.Since.Before(end):
+		if again {
+			return "소급 + 실시간"
+		}
+		return "실시간 일부"
+	case again:
+		return "소급"
+	case d.detections > 0:
+		return "이전 탐지기"
+	}
+	return siemReportUnchecked
+}
+
+// scope says which of the period's logs the rules were run over, and when: a
+// day checked only now is one on which nobody would have been told.
+func (r *siemReport) scope(doc *report.Document) {
+	o := r.overview
+	d := o.Detections
+	if d == nil || (o.Logs != nil && o.Logs.Total == 0) {
+		return
+	}
+	before := "저장된 로그를 지금 규칙으로 다시 검사하지 못했으므로, 그 전에는 이전 탐지기가 찾아 남아 있는 것만 있습니다."
+	if r.rechecked() {
+		before = "그 전 로그는 이 보고서를 만들 때 지금 규칙으로 다시 검사했습니다(소급). 그때는 알림이 가지 않았을 수 있습니다."
+		if d.Retro.Truncated {
+			before += " 다만 규칙에 걸리는 요청이 많아 오래된 쪽은 일부만 검사했습니다."
+		}
+	}
+	w := d.Watch
+	switch {
+	case w == nil:
+		doc.Para("검사 범위: 탐지기 목록을 읽지 못해, 탐지기가 언제부터 로그를 실시간으로 검사했는지 알 수 없습니다.")
+	case w.Detectors == 0:
+		doc.Para("검사 범위: 켜진 탐지기가 없습니다. 남아 있는 탐지 결과는 이전 탐지기가 찾은 것입니다.")
+	case w.Since == nil:
+		doc.Para("검사 범위: 탐지기가 켜진 시각을 읽지 못해, 언제부터 로그를 실시간으로 검사했는지 알 수 없습니다.")
+	case !w.Since.After(o.Start):
+		doc.Para("검사 범위: 기간 내내 탐지기가 켜져 있었습니다.")
+	case w.Since.Before(o.End):
+		doc.Para(fmt.Sprintf("검사 범위: 지금 탐지기는 %s부터 켜져 있습니다. %s", r.at(*w.Since), before))
+	default:
+		doc.Para(fmt.Sprintf("검사 범위: 지금 탐지기는 이 기간이 끝난 뒤(%s)에 켰습니다. %s", r.at(*w.Since), before))
+	}
+}
 
 // daily adds the timelines up by the viewer's day. Their bars start on the
 // viewer's day boundaries, so none falls in two days.
@@ -476,6 +617,7 @@ func (r *siemReport) daily(doc *report.Document) {
 			if d := day(b.Time); d != nil {
 				d.detections += b.Total
 				d.high += b.Levels["high"] + b.Levels["critical"]
+				d.retro += b.Retro
 			}
 		}
 	}
@@ -493,12 +635,23 @@ func (r *siemReport) daily(doc *report.Document) {
 	rows := make([][]string, 0, len(names))
 	for _, name := range names {
 		d := days[name]
+		// The period's part of the day.
+		start, _ := time.ParseInLocation(time.DateOnly, name, r.zone)
+		end := start.AddDate(0, 0, 1)
+		if start.Before(o.Start) {
+			start = o.Start
+		}
+		if end.After(o.End) {
+			end = o.End
+		}
+		checked := r.checked(d, start, end)
+		found := o.Detections != nil && checked != siemReportNoLogs && checked != siemReportUnchecked
 		rows = append(rows, []string{name, cell(o.Logs != nil, d.requests), cell(o.Logs != nil, d.client), cell(o.Logs != nil, d.server),
-			cell(o.Detections != nil, d.detections), cell(o.Detections != nil, d.high)})
+			cell(found, d.detections), cell(found, d.high), checked})
 	}
 	doc.Subsection("날짜별 추이")
 	doc.Table([]report.Column{{Name: "날짜"}, {Name: "요청", Right: true}, {Name: "4xx", Right: true}, {Name: "5xx", Right: true},
-		{Name: "탐지", Right: true}, {Name: "높음 이상 탐지", Right: true}}, rows)
+		{Name: "탐지", Right: true}, {Name: "높음 이상 탐지", Right: true}, {Name: "탐지 규칙 검사"}}, rows)
 	if start := o.Start.In(r.zone); start.Hour() != 0 || start.Minute() != 0 {
 		doc.Para("첫날과 마지막 날은 기간에 든 시간만 셌습니다.")
 	}
@@ -546,7 +699,7 @@ func siemReportState(labels map[string]string, state string, review *securitysou
 
 func (r *siemReport) incidents(doc *report.Document, d *securitysource.OverviewDetections) {
 	if len(d.Incidents) == 0 {
-		doc.Para("이 기간에 사건이 없습니다.")
+		doc.Para(r.none("이 기간에 사건이 없습니다."))
 		return
 	}
 	rows := make([][]string, 0, len(d.Incidents))
@@ -664,7 +817,7 @@ func (r *siemReport) handling(doc *report.Document, incidents []securitysource.O
 
 func (r *siemReport) rules(doc *report.Document, d *securitysource.OverviewDetections) {
 	if len(d.Rules) == 0 {
-		doc.Para("이 기간에 걸린 규칙이 없습니다.")
+		doc.Para(r.none("이 기간에 걸린 규칙이 없습니다."))
 		return
 	}
 	rows := make([][]string, 0, len(d.Rules))
@@ -678,7 +831,7 @@ func (r *siemReport) rules(doc *report.Document, d *securitysource.OverviewDetec
 
 func (r *siemReport) triage(doc *report.Document, d *securitysource.OverviewDetections) {
 	if len(d.Groups) == 0 {
-		doc.Para("이 기간에 분류할 탐지가 없습니다.")
+		doc.Para(r.none("이 기간에 분류할 탐지가 없습니다."))
 		return
 	}
 	type tally struct{ groups, matches int }
@@ -737,7 +890,7 @@ func siemAnomalyNames(kinds []string) string {
 
 func (r *siemReport) attackers(doc *report.Document, d *securitysource.OverviewDetections) {
 	if len(d.Attackers) == 0 {
-		doc.Para("이 기간에 탐지되거나 이상 징후가 있는 출발지가 없습니다.")
+		doc.Para(r.none("이 기간에 탐지되거나 이상 징후가 있는 출발지가 없습니다."))
 		return
 	}
 	rows := make([][]string, 0, len(d.Attackers))

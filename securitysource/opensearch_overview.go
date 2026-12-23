@@ -270,6 +270,9 @@ type OverviewDetections struct {
 	Coverage *OverviewCoverage `json:"coverage,omitempty"`
 	// Retro is what checking the stored logs again added, when asked for.
 	Retro *OverviewRetro `json:"retro,omitempty"`
+	// Watch comes with Retro: since when the detectors check the logs as they
+	// arrive. Nil when the detectors could not be listed.
+	Watch *OverviewWatch `json:"watch,omitempty"`
 
 	records *outcomeRecords
 	fired   map[string]*firedRule // by rule id
@@ -1142,6 +1145,7 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 	}
 	if retro != nil {
 		again, retroOut, err := retroAgain(ctx, c, auth, plans, retro, out.Start, out.End, retroFields(out.Fields), found, d.Truncated)
+		d.Watch = retro.watch()
 		if d.Retro = retroOut; err != nil {
 			out.Warnings = append(out.Warnings, retroOut.Note)
 		}
@@ -1189,6 +1193,10 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 			slot.Levels[level]++
 			if alert.retro {
 				d.Retro.Count++
+				// A detector starts a little after it is enabled.
+				if w := d.Watch; w != nil && w.Since != nil && alert.at.After(w.Since.Add(retroGrace)) {
+					w.Missed++
+				}
 				slot.Retro++
 				stats.retro++
 			}

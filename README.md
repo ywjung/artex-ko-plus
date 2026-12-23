@@ -231,6 +231,9 @@ cd artex-ko-plus
 # 버전, 컨테이너, 원격 접속, 마지막 백업, 디스크를 한 번에 확인
 ./scripts/local-status.sh
 
+# 에이전트의 브라우저 도구·자주 쓰는 프로그램이 제대로 갖춰졌는지 확인(설치 직후·다른 서버에 올린 뒤)
+./scripts/verify-agent.sh
+
 # 백업한 뒤 새 소스를 받아 다시 빌드
 ./scripts/local-update.sh
 
@@ -312,7 +315,7 @@ cd artex-ko-plus
 ./scripts/local-restore.sh <옮겨 온 백업 폴더> --yes
 ```
 
-관리자 계정, LLM 설정, 허용 목록, 로그 연결, 작업 기록, 원격 접속 인증서, OpenSearch 데이터가 그대로 옵니다. 원격 접속 포워더도 켜 두었던 설정대로 함께 뜹니다. 기기의 이름이나 주소가 바뀌었으면 `ARTEX_REMOTE_RENEW_CERT=1 ./scripts/remote-access-start.sh`로 인증서를 새로 만듭니다. 구성이 맞는지는 `./scripts/local-status.sh`로 확인합니다.
+관리자 계정, LLM 설정, 허용 목록, 로그 연결, 작업 기록, 원격 접속 인증서, OpenSearch 데이터가 그대로 옵니다. 원격 접속 포워더도 켜 두었던 설정대로 함께 뜹니다. 기기의 이름이나 주소가 바뀌었으면 `ARTEX_REMOTE_RENEW_CERT=1 ./scripts/remote-access-start.sh`로 인증서를 새로 만듭니다. 구성이 맞는지는 `./scripts/local-status.sh`로 확인하고, 에이전트의 브라우저 도구·자주 쓰는 프로그램이 새 기기에서도 제대로 뜨는지는 `./scripts/verify-agent.sh`로 확인합니다.
 
 ### 서버에 설치해 팀이 함께 쓰기
 

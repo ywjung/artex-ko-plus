@@ -19,6 +19,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useAutoRefresh } from "@/hooks/use-auto-refresh";
+import { parseRefresh, REFRESH_DEFAULT, REFRESH_SECONDS, type RefreshSeconds, refreshDelay } from "@/lib/auto-refresh";
 import { type SecuritySource, securityApi, securitySourceType } from "@/lib/security-api";
 import {
   anomalyMute,
@@ -81,6 +83,7 @@ import { TriageCard, type TriageSave } from "./_components/triage";
 
 const SOURCE_KEY = "artex.siem.source";
 const RANGE_KEY = "artex.siem.range";
+const REFRESH_KEY = "artex.siem.refresh";
 
 function eligible(source: SecuritySource) {
   return securitySourceType(source.config) === "opensearch" && source.enabled && source.credential_set;
@@ -349,6 +352,10 @@ export default function SiemOverviewPage() {
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState("");
   const [loadedAt, setLoadedAt] = React.useState<Date | null>(null);
+  const [every, setEvery] = React.useState<RefreshSeconds>(REFRESH_DEFAULT);
+  // The load going on started by itself, and how many of those failed in a row.
+  const [quiet, setQuiet] = React.useState(false);
+  const [failures, setFailures] = React.useState(0);
   // Drill-down steps; empty means the trace is closed.
   const [trace, setTrace] = React.useState<TraceQuery[]>([]);
   // The address holds the view once the one it was opened with is applied.
@@ -377,6 +384,7 @@ export default function SiemOverviewPage() {
         if (link.source && !shared) setLinkError(true);
         const saved = window.localStorage.getItem(SOURCE_KEY);
         setSourceId(shared?.id ?? usable.find((s) => s.id === saved)?.id ?? usable[0]?.id ?? "");
+        setEvery(parseRefresh(window.localStorage.getItem(REFRESH_KEY)));
         const savedRange = window.localStorage.getItem(RANGE_KEY);
         let next: SiemRange = SIEM_RANGES.includes(savedRange as SiemRange) ? (savedRange as SiemRange) : "24h";
         if (shared && link.range) next = link.range;
@@ -407,29 +415,39 @@ export default function SiemOverviewPage() {
     }
   }, [linked, sourceId, range, index, trace]);
 
-  const load = React.useCallback(() => {
-    if (!sourceId) return;
-    const id = ++request.current;
-    setLoading(true);
-    setError("");
-    siemApi
-      .overview(sourceId, range, index)
-      .then((overview) => {
-        if (id !== request.current) return;
-        setData(overview);
-        setLoadedAt(new Date());
-      })
-      .catch((e) => {
-        if (id !== request.current) return;
-        setData(null);
-        setError(errorText(e));
-      })
-      .finally(() => {
-        if (id === request.current) setLoading(false);
-      });
-  }, [sourceId, range, index]);
+  // A load that starts by itself leaves the view as it is until the answer is
+  // here, and when it fails too: the message then says how old the view is.
+  const load = React.useCallback(
+    (auto = false) => {
+      if (!sourceId) return;
+      const id = ++request.current;
+      setLoading(true);
+      setQuiet(auto);
+      if (!auto) setError("");
+      siemApi
+        .overview(sourceId, range, index)
+        .then((overview) => {
+          if (id !== request.current) return;
+          setData(overview);
+          setLoadedAt(new Date());
+          setError("");
+          setFailures(0);
+        })
+        .catch((e) => {
+          if (id !== request.current) return;
+          if (!auto) setData(null);
+          setError(errorText(e));
+          setFailures((n) => n + 1);
+        })
+        .finally(() => {
+          if (id === request.current) setLoading(false);
+        });
+    },
+    [sourceId, range, index],
+  );
 
-  React.useEffect(load, [load]);
+  React.useEffect(() => load(), [load]);
+  useAutoRefresh(sourceId ? refreshDelay(every, failures) : 0, loading, () => load(true));
 
   const loadMutes = React.useCallback(() => {
     if (!sourceId) return;
@@ -702,7 +720,25 @@ export default function SiemOverviewPage() {
               ))}
             </div>
           </fieldset>
-          <Button variant="outline" size="sm" onClick={load} disabled={loading} className="mb-px">
+          <label htmlFor="siem-refresh" className="flex flex-col gap-1 text-muted-foreground text-xs">
+            {t("auto.label")}
+            <NativeSelect
+              id="siem-refresh"
+              value={String(every)}
+              title={t("auto.hint")}
+              onChange={(e) => {
+                setEvery(parseRefresh(e.target.value));
+                window.localStorage.setItem(REFRESH_KEY, e.target.value);
+              }}
+            >
+              {REFRESH_SECONDS.map((seconds) => (
+                <NativeSelectOption key={seconds} value={String(seconds)}>
+                  {t(`auto.every.${seconds}`)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </label>
+          <Button variant="outline" size="sm" onClick={() => load()} disabled={loading && !quiet} className="mb-px">
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
             {t("refresh")}
           </Button>
@@ -717,7 +753,9 @@ export default function SiemOverviewPage() {
 
       {error ? (
         <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>
+            {data && loadedAt ? t("auto.failed", { time: format(loadedAt, "HH:mm:ss"), error }) : error}
+          </AlertDescription>
         </Alert>
       ) : null}
 
@@ -745,7 +783,7 @@ export default function SiemOverviewPage() {
       ) : null}
 
       {data ? (
-        <div className={cn("flex flex-col gap-4", loading && "opacity-60")}>
+        <div className={cn("flex flex-col gap-4", loading && !quiet && "opacity-60")}>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             <Kpi
               label={t("kpi.requests")}

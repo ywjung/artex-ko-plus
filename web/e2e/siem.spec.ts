@@ -649,6 +649,85 @@ const rulesCard = (page: Page) =>
     .filter({ has: page.locator("[data-slot=card-title]", { hasText: /^탐지 규칙별$/ }) });
 
 test.describe("SIEM 개요", () => {
+  // The clock stands still in these tests; moving it on makes a refresh due.
+  const overviewCalls = (calls: ApiCall[]) => calls.filter((c) => c.path === "/purple/sources/1/overview").length;
+  const TICKS = 1_500; // long enough for a due refresh to have started
+
+  test("1분마다 스스로 새로고침하고, 다른 탭을 보거나 창을 열어 둔 동안에는 쉬며, 고른 주기를 기억한다", async ({
+    page,
+  }) => {
+    const base = structuredClone(overview);
+    const { api } = await open(page, undefined, undefined, base);
+    const requests = page.locator("[data-slot=card]").filter({ hasText: "요청" }).first();
+    const every = page.getByLabel("자동 새로고침");
+    await expect(requests).toBeVisible();
+    await expect(every).toHaveValue("60");
+    const first = overviewCalls(api.calls);
+
+    await page.clock.setFixedTime(NOW + 59_000);
+    await page.waitForTimeout(TICKS);
+    expect(overviewCalls(api.calls)).toBe(first);
+
+    if (base.logs) base.logs.total = 987_654;
+    await page.clock.setFixedTime(NOW + 61_000);
+    await expect(page.getByText("987,654").first()).toBeVisible();
+    expect(overviewCalls(api.calls)).toBe(first + 1);
+
+    // Nothing is loaded behind an open dialog; it is made up for afterwards.
+    await triageCard(page).getByRole("button", { name: "분류", exact: true }).first().click();
+    const note = page.getByRole("dialog").getByRole("textbox");
+    await note.fill("확인하는 중");
+    await page.clock.setFixedTime(NOW + 5 * MIN);
+    await page.waitForTimeout(TICKS);
+    expect(overviewCalls(api.calls)).toBe(first + 1);
+    await expect(note).toHaveValue("확인하는 중");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => overviewCalls(api.calls)).toBe(first + 2);
+
+    // Nor while the browser tab is hidden.
+    const hide = (hidden: boolean) =>
+      page.evaluate((value) => Object.defineProperty(document, "hidden", { value, configurable: true }), hidden);
+    await hide(true);
+    await page.clock.setFixedTime(NOW + 10 * MIN);
+    await page.waitForTimeout(TICKS);
+    expect(overviewCalls(api.calls)).toBe(first + 2);
+    await hide(false);
+    await expect.poll(() => overviewCalls(api.calls)).toBe(first + 3);
+
+    await every.selectOption("0");
+    await page.clock.setFixedTime(NOW + 60 * MIN);
+    await page.waitForTimeout(TICKS);
+    expect(overviewCalls(api.calls)).toBe(first + 3);
+    await page.reload();
+    await expect(every).toHaveValue("0");
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("자동 새로고침이 실패하면 보던 내용을 두고 언제 것인지 알리며, 다시 되면 알림을 지운다", async ({ page }) => {
+    const { api } = await open(page);
+    await expect(triageCard(page)).toBeVisible();
+    const url = "**/api/purple/sources/1/overview**";
+    let failed = 0;
+    await page.route(url, (route) => {
+      failed++;
+      return route.fulfill({ status: 502, json: { error: "연결이 끊겼습니다" } });
+    });
+    await page.clock.setFixedTime(NOW + 61_000);
+    const alert = page.getByRole("alert").filter({ hasText: "자동 새로고침에 실패해" });
+    await expect(alert).toContainText("연결이 끊겼습니다");
+    await expect(triageCard(page)).toBeVisible();
+
+    // The next try waits twice as long.
+    await page.clock.setFixedTime(NOW + 61_000 + 90_000);
+    await page.waitForTimeout(TICKS);
+    expect(failed).toBe(1);
+    await page.unroute(url);
+    const before = overviewCalls(api.calls);
+    await page.clock.setFixedTime(NOW + 61_000 + 121_000);
+    await expect(alert).toHaveCount(0);
+    expect(overviewCalls(api.calls)).toBe(before + 1);
+  });
+
   test("이상 징후마다 확인할 것·막는 방법·오탐인 경우를 펼쳐 본다", async ({ page }) => {
     const { api } = await open(page);
     const row = anomalyCard(page).locator("ul").first().locator("> li").filter({ hasText: "공격 도구 User-Agent" });

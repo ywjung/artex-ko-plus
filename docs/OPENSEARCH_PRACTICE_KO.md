@@ -168,7 +168,7 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 | Cross-site scripting attempt (`xss_attempt.yml`) | high | 쿼리 문자열이나 본문 필드(피드백 `comment`)에 `<script`·`onerror=`·`javascript:` 같은 스크립트 삽입 구문 |
 | Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.pyc`·`.sql`로 끝나거나 `%00` 포함 |
 | Path traversal attempt (`path_traversal.yml`) | medium | 쿼리 문자열에 `../`·`etc/passwd`·`php://` 같은 경로 탐색 구문 |
-| Administrative API access (`admin_api_access.yml`) | medium | `/rest/admin/`·`/api/Users` 경로 |
+| Administrative API access (`admin_api_access.yml`) | medium | `/rest/admin/`·`/api/Users` 경로. 화면이 열릴 때마다 스스로 읽는 `/rest/admin/application-configuration`·`application-version`(GET)은 뺍니다 |
 | Scanner user agent (`scanner_user_agent.yml`) | medium | User-Agent에 sqlmap·Nikto·Nuclei·ffuf·DirBuster 등 도구의 기본 User-Agent 문자열 |
 | FTP directory access (`ftp_directory_access.yml`) | low | `/ftp` 경로 |
 | Login failure (`login_failure.yml`) | low | `/rest/user/login` 응답 401 |
@@ -203,15 +203,16 @@ lab/practice-opensearch/tests/run.sh
 | 형식 | 파일마다 Sigma 규칙이 하나이고 id·제목이 겹치지 않는다. 제목은 `ARTEX practice - `로 시작하고, 수준과 ATT&CK 전술·기법 태그가 하나씩 있다. 대시보드의 ATT&CK 구역이 읽는 값과 같다 |
 | 필드 | 규칙이 쓰는 필드가 인덱스 매핑에 있다. 문자열 조건은 keyword 필드에, 숫자 조건은 숫자 필드에 건다. 문자열 값에 공백이 없다 |
 | 예시 이벤트 | `lab/practice-opensearch/tests/rule-events/<규칙 파일 이름>.json`의 `positive`는 모두 걸리고 `negative`는 하나도 걸리지 않는다. 이벤트에는 인제스트 파이프라인과 같은 방식으로 정규화 필드를 붙여 본다(`opensearch-setup.py`의 `normalized()`) |
-| 실제로 보낼 요청 | 같은 파일의 `live`(규칙마다 실제로 보낼 요청)를 감사 프록시가 남길 이벤트로 바꾸면 그 규칙에 걸린다 |
+| 실제로 보낼 요청 | 같은 파일의 `live`(규칙마다 실제로 보낼 요청)를 감사 프록시가 남길 이벤트로 바꾸면 그 규칙에 걸리고, `quiet`(실제로 보내도 걸리면 안 되는 요청)는 걸리지 않는다. 조건에 `not`이 있는 규칙에는 `quiet`가 있다 |
 | 샘플 데이터 | `scripts/opensearch-setup.py`가 넣는 샘플 요청 가운데 규칙마다 한 건 이상 걸린다 |
 
 - 규칙을 새로 만들면 같은 이름의 예시 이벤트 파일을 함께 만들고, 걸려야 할 요청과 비슷하지만 걸리면 안 되는 요청을 넣습니다. 감사 프록시가 적는 모양(디코딩한 쿼리 문자열, 민감한 값은 `***`)으로 씁니다. SIEM 개요에서 오탐으로 닫은 요청은 [화면에서 이 모양으로 복사합니다](OPENSEARCH_SIEM_GUIDE_KO.md#오탐을-규칙-검사에-넣기).
 - 같은 파일의 `live`에는 그 규칙에 걸려야 할 요청을 적습니다(하나 또는 목록, `method`·`path`·`params`·`json`·`user_agent`·`status`, 형식은 `tests/live_rules.py` 머리말). 규칙이 공백 자리에 `?`를 쓰면 `live`는 공백이 든 값을 보내, 탐지기가 그 패턴을 실제로 맞추는지 확인하게 합니다. 정규화 사본에만 걸리는 요청(섞어 쓴 대소문자, 한 번 더 인코딩한 값)도 하나씩 넣어 그 경로를 따로 확인합니다.
+- 규칙에 예외(`not`)를 두면 `quiet`에 예외인 요청을 적습니다(모양은 `live`와 같습니다). Security Analytics가 예외를 다르게 해석하면 규칙 검사로는 알 수 없으므로, 스택 통합 시험이 이 요청도 실제로 보내 그 규칙의 탐지 결과가 생기지 않는지 봅니다.
 - 샘플 데이터에 걸리는 요청이 없으면 `opensearch-setup.py`의 `sample_events()`에 한 줄을 더합니다. 그래야 처음 설치한 대시보드의 규칙·ATT&CK 패널이 비지 않습니다.
 - 비교는 대소문자를 구분합니다. OpenSearch의 keyword 필드가 그렇게 비교하기 때문입니다. 대소문자와 상관없이 보려면 정규화 사본(`query_norm`, `body_fields_norm`)에 소문자 값을 겁니다.
 - 스택 통합 시험(`scripts/stack-smoke.sh`, CI의 `stack.yml`)은 실제 OpenSearch에서 규칙 파일이 모두 Security Analytics에 올라갔는지, 대시보드가 쓰는 규칙 검색식이 샘플에서 한 건 이상 걸리는지도 확인합니다. 또 보내기 전에 인제스트 파이프라인이 예시 이벤트의 값으로 만드는 정규화 사본이 규칙 검사의 `normalized()`와 같은지 확인하고, `live` 요청을 감사 프록시로 실제로 보내 요청마다 그 요청이 남긴 로그에 탐지기가 4분 안에 그 규칙의 탐지 결과를 남기는지 봅니다. 이어서 그 스택의 ARTEX 앱에 실습 OpenSearch를 연결하고, 스택 네트워크에 띄운 시험용 Webhook 수신기를 탐지 결과와 사건만 받는 채널로 둔 뒤, 규칙마다 [탐지 결과 알림](OPENSEARCH_SIEM_GUIDE_KO.md#탐지-결과-알림)이 3분 안에 오는지(종류 `siem_detection`, 그 규칙의 상세 추적을 여는 `detail_path`), [공격 연쇄 알림](OPENSEARCH_SIEM_GUIDE_KO.md#사건-알림)이 한 번만 오는지 확인합니다. 이어서 [SIEM 개요](OPENSEARCH_SIEM_GUIDE_KO.md#앱-안의-siem-개요) 화면이 쓰는 조회와 분류를 실제 OpenSearch로 확인합니다. 네 기간의 개요가 경고 없이 규칙을 모두 세는지, 공격 연쇄가 있는 사건이 묶이는지, 사건과 규칙의 상세 추적·내보내기가 그 요청을 찾는지, 사건을 오탐으로 종료하면 묶음까지 닫히고 처리 기록과 규칙마다의 오탐 예시가 나오는지, 기간 보고서에 그 내용이 들어가는지, 자동 보고서를 켜면 지난주와 지난달 보고서가 만들어지는지 봅니다. 그다음 호스트에서 보내는 요청의 출발지(도커 게이트웨이)를 [실습 프록시 차단](OPENSEARCH_SIEM_GUIDE_KO.md#실습-프록시-차단)으로 1시간 막도록 승인해, 프록시가 적용했다고 알리는지, 요청이 `403`으로 막히는지, 막힌 요청이 로그에 차단으로 남아 앱이 그 뒤 요청이 모두 막혔다고 보는지, 해제하면 다시 통하는지 확인합니다. 이 시험은 CI가 따로 띄운 스택에서만 돌고, 쓰던 설치의 연결·채널·차단은 건드리지 않습니다. 위 검사는 pySigma로 판정하므로, Security Analytics가 규칙을 다르게 해석해 실제로는 걸리지 않는 경우(공백이 든 패턴처럼)는 이 시험에서만 드러납니다.
-- 쓰던 설치에서 같은 확인을 손으로 하려면 다음을 실행합니다. `live` 요청을 모두 보내므로 실습 로그와 탐지 결과에 13건쯤 더해집니다.
+- 쓰던 설치에서 같은 확인을 손으로 하려면 다음을 실행합니다. `live`와 `quiet` 요청을 모두 보내므로 실습 로그에 16건, 탐지 결과에 14건쯤 더해집니다.
 
   ```bash
   python3 -I lab/practice-opensearch/tests/live_rules.py --secrets .local-runtime/practice-opensearch

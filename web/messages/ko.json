@@ -6022,11 +6022,7 @@
             "관리 API는 화면에서 숨기지 말고, 서버가 요청마다 로그인과 관리자 역할을 검사하게 합니다.",
             "관리 경로는 사내망이나 VPN처럼 정한 주소에서만 열어 둡니다."
           ],
-          "benign": [
-            "Juice Shop은 일반 화면을 열어도 /rest/admin/application-configuration을 스스로 부릅니다. 이 경로만 걸렸으면 정상 이용입니다.",
-            "회원 가입도 /api/Users로 요청(POST)합니다.",
-            "관리자가 관리 화면을 쓴 경우입니다."
-          ]
+          "benign": ["회원 가입 요청(POST /api/Users)입니다.", "관리자가 관리 화면을 쓴 경우입니다."]
         },
         "ftp_directory_access": {
           "check": [

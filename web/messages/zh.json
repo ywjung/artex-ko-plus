@@ -6022,11 +6022,7 @@
             "管理 API 不要只在界面上隐藏，应由服务器对每个请求检查登录状态和管理员角色。",
             "管理路径只对内网或 VPN 等指定地址开放。"
           ],
-          "benign": [
-            "Juice Shop 打开普通页面时也会自行调用 /rest/admin/application-configuration。只命中该路径时属于正常使用。",
-            "注册会员也会请求 /api/Users（POST）。",
-            "管理员使用管理界面的情况。"
-          ]
+          "benign": ["注册会员的请求（POST /api/Users）。", "管理员使用管理界面的情况。"]
         },
         "ftp_directory_access": {
           "check": [

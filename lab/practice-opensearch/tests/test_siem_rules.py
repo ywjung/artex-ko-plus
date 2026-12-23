@@ -290,6 +290,20 @@ class RuleEvents(unittest.TestCase):
                     self.assertTrue(matches(RULES[name], live_rules.audit_event(live)),
                                     "live 요청을 감사 프록시가 남길 이벤트로 바꾸면 규칙에 걸려야 합니다")
 
+    def test_quiet_requests_do_not_match_their_rule(self):
+        for name, quiet in live_rules.live_requests("quiet").items():
+            for live in quiet:
+                with self.subTest(rule=name, quiet=live):
+                    self.assertFalse(matches(RULES[name], live_rules.audit_event(live)), "걸리면 안 되는 요청이 걸립니다")
+
+    def test_rules_with_an_exception_send_it_for_real(self):
+        # SA 가 not 을 다르게 해석하면 여기서는 알 수 없다. 예외가 있는 규칙은 실제로 보낼 quiet 가 있어야 한다.
+        def negated(node):
+            return isinstance(node, ConditionNOT) or any(negated(arg) for arg in getattr(node, "args", []))
+        excepted = {name for name, rule in RULES.items()
+                    if any(negated(condition.parsed) for condition in rule.detection.parsed_condition)}
+        self.assertEqual(sorted(excepted - set(live_rules.live_requests("quiet"))), [], "quiet 요청이 없는 규칙")
+
     def test_negative_events_do_not_match(self):
         for name, rule, events in self.examples("negative"):
             for event in events:

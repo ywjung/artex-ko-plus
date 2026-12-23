@@ -1,6 +1,6 @@
 title: ARTEX practice - Administrative API access
 id: 6f1d1c0a-7a1e-4c57-9a43-0d6c5f1a0003
-description: A request reached an administrative or user-listing API of the practice target.
+description: A request reached an administrative or user-listing API of the practice target. The two settings the site's own pages read on every load (application-configuration and application-version, by GET) are left out, as every visitor's browser asks for them.
 status: experimental
 author: ARTEX practice lab
 date: 2026/12/19
@@ -13,10 +13,17 @@ detection:
     path|startswith: '/rest/admin/'
   selection_users:
     path|startswith: '/api/Users'
-  condition: selection_kind and (selection_admin or selection_users)
+  # Read by the site's own pages, so by every visitor. Only these two exact paths.
+  filter_page:
+    method: GET
+    path:
+      - '/rest/admin/application-configuration'
+      - '/rest/admin/application-version'
+  condition: selection_kind and (selection_admin or selection_users) and not filter_page
 level: medium
 tags:
   - attack.discovery
   - attack.t1087
 falsepositives:
   - Signed-in administrators using the admin console
+  - Visitors signing up (POST /api/Users)

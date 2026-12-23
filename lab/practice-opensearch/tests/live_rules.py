@@ -20,6 +20,8 @@ live 의 모양(요청 하나, 또는 그 목록):
               body_fields 로 남긴다(이름=값 을 & 로 잇는다).
   user_agent  User-Agent(기본 USER_AGENT)
   status      시험 대상이 돌려줄 상태 코드. 적으면 실제 응답과 비교하고, 이벤트에도 쓴다(기본 200).
+quiet 은 거꾸로 그 규칙에 걸리면 안 되는 요청의 목록이다(모양은 live 와 같다). 규칙에 "아닌 경우"(not)가
+있으면 적는다. SA 가 그 조건을 무시하면 요청은 걸리는데, 이것은 pySigma 로는 알 수 없다.
 규칙이 공백 자리에 ? 를 쓰면 live 는 공백이 든 값을 보낸다(UNION SELECT, ffuf 의 User-Agent). 그래야
 SA 가 그 패턴을 실제로 맞추는지 확인된다.
 
@@ -68,13 +70,14 @@ def rule_title(path):
     return next(line.split(":", 1)[1].strip() for line in text.splitlines() if line.startswith("title:"))
 
 
-def live_requests():
-    """{규칙 파일 이름(확장자 제외): [live, ...]}. live 가 없는 규칙은 빠진다(검사가 실패로 알린다)."""
+def live_requests(kind="live"):
+    """{규칙 파일 이름(확장자 제외): [live, ...]}. live 가 없는 규칙은 빠진다(검사가 실패로 알린다).
+    kind 가 quiet 이면 걸리면 안 되는 요청이다. 없는 규칙이 많다."""
     found = {}
     for path in rule_files():
         events = EVENTS_DIR / f"{path.stem}.json"
         if events.exists():
-            live = json.loads(events.read_text(encoding="utf-8")).get("live")
+            live = json.loads(events.read_text(encoding="utf-8")).get(kind)
             if live:
                 found[path.stem] = live if isinstance(live, list) else [live]
     return found
@@ -133,7 +136,7 @@ def example_events():
     for path in sorted(EVENTS_DIR.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         events += data.get("positive", []) + data.get("negative", [])
-    return events + [audit_event(live) for lives in live_requests().values() for live in lives]
+    return events + [audit_event(live) for kind in ("live", "quiet") for lives in live_requests(kind).values() for live in lives]
 
 
 def check_pipeline(setup, node):
@@ -180,6 +183,18 @@ def describe(live):
     return text
 
 
+def check_quiet(node, setup, quiet, titles, found, start_ms):
+    """걸리면 안 되는 요청의 로그가 있고, 그 로그에 그 규칙의 탐지 결과가 없는지."""
+    for name, live in quiet:
+        docs = logged_ids(node, setup, audit_event(live), start_ms)
+        if not docs:
+            sys.exit(f"{name}: 걸리면 안 되는 요청의 로그가 없어 확인하지 못했습니다: {describe(live)}")
+        if any(titles[name] in rules and docs & related for rules, related in found):
+            sys.exit(f"{name}: 걸리면 안 되는 요청이 걸렸습니다: {describe(live)}")
+    if quiet:
+        print(f"걸리면 안 되는 요청 {len(quiet)}개에는 그 규칙의 탐지 결과가 없습니다")
+
+
 def main():
     parser = argparse.ArgumentParser(description="규칙마다 요청을 보내 실제 탐지기가 탐지 결과를 남기는지 확인한다")
     parser.add_argument("--audit-port", type=int, default=8791, help="감사 프록시 포트 (기본 8791)")
@@ -199,12 +214,13 @@ def main():
     print("수집 파이프라인의 정규화가 규칙 검사와 같습니다")
     # 탐지 결과의 시각은 탐지기가 돈 시각이다. 보내기 조금 전부터 본다.
     start_ms = int(time.time() * 1000) - 5_000
-    for name, lives in requests.items():
-        for live in lives:
-            status = send(args.audit_port, live)
-            if "status" in live and status != live["status"]:
-                sys.exit(f"{name}: {live['path']} 에 시험 대상이 {live['status']} 대신 {status} 를 돌려줬습니다. "
-                         "규칙에 걸리지 않을 수 있습니다")
+    # 걸리면 안 되는 요청을 먼저 보낸다. 뒤에 보낸 요청이 모두 걸렸으면 탐지기는 앞의 것도 이미 검사했다.
+    quiet = [(name, live) for name, lives in live_requests("quiet").items() for live in lives]
+    for name, live in quiet + [(name, live) for name, lives in requests.items() for live in lives]:
+        status = send(args.audit_port, live)
+        if "status" in live and status != live["status"]:
+            sys.exit(f"{name}: {live['path']} 에 시험 대상이 {live['status']} 대신 {status} 를 돌려줬습니다. "
+                     "규칙에 걸리지 않을 수 있습니다")
     # 탐지기는 1분마다 돈다. 요청마다 그 요청의 로그에 그 규칙의 탐지 결과가 있어야 한다.
     pending = [(name, live) for name, lives in requests.items() for live in lives]
     deadline = time.monotonic() + args.timeout
@@ -216,6 +232,7 @@ def main():
         if not pending:
             total = sum(len(lives) for lives in requests.values())
             print(f"규칙 {len(titles)}개, 요청 {total}개 모두 그 요청의 로그에 탐지 결과를 남겼습니다")
+            check_quiet(node, setup, quiet, titles, found, start_ms)
             return
         if time.monotonic() >= deadline:
             print(f"{args.timeout}초 안에 탐지 결과가 없는 요청:", file=sys.stderr)

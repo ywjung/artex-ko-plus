@@ -309,6 +309,19 @@ export interface SiemDetections {
   size_field?: string; // the response size field 2xx answers were compared by
   coverage?: SiemCoverage; // the detectors' rules by ATT&CK technique
   retro?: SiemRetro; // what checking the stored logs again added to all of the above
+  watch?: SiemWatch; // absent when the detectors could not be listed
+}
+
+// How the enabled detectors do (securitysource/opensearch_rules.go): missed
+// counts the matches found by checking again that came while they ran.
+export interface SiemWatch {
+  detectors: number;
+  since?: string;
+  missed?: number;
+  missed_from?: string;
+  missed_to?: string;
+  missed_rules?: SiemTerm[]; // the first few
+  missed_level?: string;
 }
 
 // Checking the stored logs again (securitysource/opensearch_retro.go): the

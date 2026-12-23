@@ -330,6 +330,9 @@ elif what == "siem":
         time.sleep(10)
     need(taken[0]["source_ip"] == spray["subject"] and taken[0]["stage"] == "success" and taken[0]["risk"]["level"] == "high"
          and taken[0]["state"] != "closed", f"로그인에 성공한 사건 {taken[0]}")
+    watch = get("/overview", range="1h", tz=540)["detections"].get("watch") or {}
+    need(watch.get("detectors") == 1 and watch.get("since"), f"켜진 탐지기를 읽지 못함 {watch}")
+    need(not watch.get("missed"), f"탐지기가 켜져 있는데도 놓친 요청 {watch}")
     print(f"로그인에 성공한 사건: {taken[0]['source_ip']} 의 사건이 성공 단계, 위험도 {taken[0]['risk']['score']}, 상태 {taken[0]['state']}")
 PY
 }

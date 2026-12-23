@@ -92,6 +92,9 @@ type OverviewRequest struct {
 	// matches no finding names, marked (see opensearch_retro.go): the
 	// detector search, a rule search or two and a search per findings stream.
 	Retro bool
+	// Missed only counts what Retro would find of the time the detectors ran
+	// (Detections.Watch), leaving the detections as they reported them.
+	Missed bool
 	// Rules stands in for the rule definitions the account may not read.
 	Rules RuleDefinitions
 }
@@ -528,7 +531,7 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 	}
 	if len(findings) > 0 {
 		var book *ruleBook
-		if req.Coverage || req.Retro {
+		if req.Coverage || req.Retro || req.Missed {
 			var types []string
 			for _, plan := range findings {
 				if !slices.Contains(types, plan.LogType) {
@@ -537,9 +540,10 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 			}
 			book = readRuleBook(ctx, c, auth, types, req.Rules)
 		}
-		retro := book
-		if !req.Retro {
-			retro = nil
+		var retro *ruleBook
+		if req.Retro || req.Missed {
+			retro = book
+			retro.missedOnly = !req.Retro
 		}
 		out.Detections = overviewDetections(ctx, c, auth, findings, out, tl, runs, marking, retro)
 		if out.Detections != nil {
@@ -1192,10 +1196,19 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 		}
 	}
 	if retro != nil {
-		again, retroOut, err := retroAgain(ctx, c, auth, plans, retro, out.Start, out.End, retroFields(out.Fields), found, d.Truncated)
+		wait, cancel := ctx, context.CancelFunc(func() {})
+		if retro.missedOnly {
+			wait, cancel = context.WithTimeout(ctx, watchMissedWait)
+		}
+		again, retroOut, err := retroAgain(wait, c, auth, plans, retro, out.Start, out.End, retroFields(out.Fields), found, d.Truncated)
+		cancel()
 		d.Watch = retro.watch()
+		d.Watch.miss(again, out.Start, out.End)
+		if retro.missedOnly {
+			again, retroOut = make([][]findingAlert, len(plans)), nil
+		}
 		if d.Retro = retroOut; err != nil {
-			out.Warnings = append(out.Warnings, retroOut.Note)
+			out.Warnings = append(out.Warnings, "지난 로그를 다시 검사하지 못했습니다: "+err.Error())
 		}
 		for i := range plans {
 			rows[i] = append(rows[i], again[i]...)
@@ -1241,10 +1254,6 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 			slot.Levels[level]++
 			if alert.retro {
 				d.Retro.Count++
-				// A detector starts a little after it is enabled.
-				if w := d.Watch; w != nil && w.Since != nil && alert.at.After(w.Since.Add(retroGrace)) {
-					w.Missed++
-				}
 				slot.Retro++
 				stats.retro++
 			}

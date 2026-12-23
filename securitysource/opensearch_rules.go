@@ -48,7 +48,7 @@ type RuleDefinitions func() ([]RuleDefinition, error)
 type ruleDetector struct {
 	logType          string
 	custom, packaged []string  // rule ids
-	since            time.Time // enabled at; zero when not told
+	since            time.Time // enabled or last changed at; zero when not told
 }
 
 // ruleBook is what is known of the enabled detectors' rules. note says why
@@ -59,6 +59,9 @@ type ruleBook struct {
 	defs      map[string]RuleDefinition
 	note      string
 	listed    bool
+	// missedOnly: the rules are run over the stored logs only to count what
+	// the detectors missed (OverviewWatch); the detections stay as reported.
+	missedOnly bool
 }
 
 // OverviewWatch is since when the enabled detectors check the logs as they
@@ -66,12 +69,49 @@ type ruleBook struct {
 // by checking the stored logs again.
 type OverviewWatch struct {
 	Detectors int `json:"detectors"`
-	// Since is when the last of them was enabled: from then on every rule ran.
+	// Since is when the last of them was enabled or changed: from then on
+	// every rule ran.
 	// Nil when there is none or its time is not told.
 	Since *time.Time `json:"since,omitempty"`
 	// Missed counts the matches found by checking again that came while the
-	// detectors were enabled: they ran, but not over these logs.
-	Missed int `json:"missed,omitempty"`
+	// detectors were enabled: they ran, but not over these logs. The rest
+	// says from when to when they came, by which rules (the first few) and
+	// the highest level among them.
+	Missed      int            `json:"missed,omitempty"`
+	MissedFrom  *time.Time     `json:"missed_from,omitempty"`
+	MissedTo    *time.Time     `json:"missed_to,omitempty"`
+	MissedRules []OverviewTerm `json:"missed_rules,omitempty"`
+	MissedLevel string         `json:"missed_level,omitempty"`
+}
+
+// miss fills in what the detectors missed of the matches found by checking
+// again between start and end.
+func (w *OverviewWatch) miss(again [][]findingAlert, start, end time.Time) {
+	if w == nil || w.Since == nil {
+		return
+	}
+	from := w.Since.Add(retroGrace) // a detector starts a little after it is enabled
+	rules := overviewTally{}
+	for _, rows := range again {
+		for _, a := range rows {
+			if !a.at.After(from) || a.at.Before(start) || !a.at.Before(end) {
+				continue
+			}
+			w.Missed++
+			if at := a.at; w.MissedFrom == nil || at.Before(*w.MissedFrom) {
+				w.MissedFrom = &at
+			}
+			if at := a.at; w.MissedTo == nil || at.After(*w.MissedTo) {
+				w.MissedTo = &at
+			}
+			name, _ := a.doc["rule_name"].(string)
+			rules[name]++
+			if level, _ := a.doc["severity"].(string); w.MissedLevel == "" || slices.Index(findingLevels, level) > slices.Index(findingLevels, w.MissedLevel) {
+				w.MissedLevel = level
+			}
+		}
+	}
+	w.MissedRules = rules.top(watchMissedRules)
 }
 
 // watch sums the detectors up; nil when they could not be listed.
@@ -220,6 +260,7 @@ func searchDetectors(ctx context.Context, c Config, auth Credentials, types []st
 					Type    string `json:"detector_type"`
 					Enabled bool   `json:"enabled"`
 					Since   *int64 `json:"enabled_time"`
+					Changed *int64 `json:"last_update_time"`
 					Inputs  []struct {
 						Input struct {
 							Custom   []ruleRef `json:"custom_rules"`
@@ -249,6 +290,10 @@ func searchDetectors(ctx context.Context, c Config, auth Credentials, types []st
 		d := ruleDetector{logType: hit.Source.Type}
 		if at := hit.Source.Since; at != nil && *at > 0 {
 			d.since = time.UnixMilli(*at).UTC()
+			// A rule edited or added since did not run before that.
+			if at := hit.Source.Changed; at != nil && *at > d.since.UnixMilli() {
+				d.since = time.UnixMilli(*at).UTC()
+			}
 		}
 		for _, in := range hit.Source.Inputs {
 			d.custom = append(d.custom, ids(in.Input.Custom)...)

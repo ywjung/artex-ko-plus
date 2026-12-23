@@ -63,6 +63,41 @@ func retroHit(id string, at time.Time, ip string, rules ...string) map[string]an
 	return hit
 }
 
+// TestOverviewMissed: asked only for what the detectors missed, the overview
+// counts it and leaves the detections as they were reported.
+func TestOverviewMissed(t *testing.T) {
+	at := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	var pages []map[string]any
+	c, auth := retroFixture(t, at, &pages, nil)
+	got, err := OpenSearchOverview(t.Context(), c, auth, OverviewRequest{Range: "24h", Now: at.Add(3 * time.Hour), Missed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := got.Detections
+	if d == nil || d.Total != 1 || d.Retro != nil || len(d.Rules) != 1 || d.Rules[0].Retro != 0 || len(d.Incidents) != 1 || len(pages) != 1 {
+		t.Fatalf("detections = %+v", d)
+	}
+	if d.Watch == nil || d.Watch.Missed != 2 || d.Watch.MissedLevel != "high" {
+		t.Fatalf("watch = %+v", d.Watch)
+	}
+}
+
+// TestRuleBookSince: a detector checks with every rule from when it was last
+// changed, not from when it was first enabled.
+func TestRuleBookSince(t *testing.T) {
+	changed := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"hits":{"hits":[{"_source":{"detector_type":"a","enabled":true,"enabled_time":%d,"last_update_time":%d}},
+			{"_source":{"detector_type":"a","enabled":true,"enabled_time":%d,"last_update_time":%d}},
+			{"_source":{"detector_type":"a","enabled":false,"last_update_time":%d}}]}}`,
+			changed.Add(-time.Hour).UnixMilli(), changed.UnixMilli(), changed.Add(-2*time.Hour).UnixMilli(), changed.Add(-3*time.Hour).UnixMilli(), changed.Add(time.Hour).UnixMilli())
+	})
+	list, err := searchDetectors(t.Context(), c, auth, []string{"a"})
+	if err != nil || len(list) != 2 || !list[0].since.Equal(changed) || !list[1].since.Equal(changed.Add(-2*time.Hour)) {
+		t.Fatalf("detectors = %+v, %v", list, err)
+	}
+}
+
 func TestOverviewRetro(t *testing.T) {
 	at := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
 	var pages []map[string]any
@@ -79,7 +114,9 @@ func TestOverviewRetro(t *testing.T) {
 	}
 	// Enabled nine minutes before the first attack, and given ten to start:
 	// the two that came after were missed while it ran.
-	if w := d.Watch; w == nil || w.Detectors != 1 || w.Since == nil || !w.Since.Equal(at.Add(-9*time.Minute)) || w.Missed != 2 {
+	if w := d.Watch; w == nil || w.Detectors != 1 || w.Since == nil || !w.Since.Equal(at.Add(-9*time.Minute)) || w.Missed != 2 ||
+		!w.MissedFrom.Equal(at.Add(2*time.Minute)) || !w.MissedTo.Equal(at.Add(2*time.Minute)) || w.MissedLevel != "high" ||
+		!reflect.DeepEqual(w.MissedRules, []OverviewTerm{{Key: "SQL injection", Count: 1}, {Key: "Scanner", Count: 1}}) {
 		t.Fatalf("watch = %+v", d.Watch)
 	}
 	counts := map[string][2]int{}

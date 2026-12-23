@@ -54,6 +54,9 @@ const (
 	// siemIngestKeyPrefix keeps stopped-stream notices apart from anomalies
 	// and detections.
 	siemIngestKeyPrefix = "ingest:"
+	// siemDetectorKeyPrefix keeps the notices about the detectors themselves
+	// apart from those of what they found.
+	siemDetectorKeyPrefix = "detector:"
 	// siemDetectionSurge is how many times the count last notified a rule
 	// must reach to be notified again within its cooldown: a rule that went
 	// from a few matches to an attack in progress.
@@ -90,10 +93,13 @@ type siemAnomalyWatch struct {
 	// lastErr keeps each connection's last error, so that one which stays
 	// unreachable is logged once and not every few minutes.
 	lastErr map[int64]string
+	// lastWatch keeps what each connection's detectors were doing a round
+	// ago: missing requests, or off, is told once two rounds agree.
+	lastWatch map[int64]securitysource.OverviewWatch
 }
 
 func newSIEMAnomalyWatch(s *Server) *siemAnomalyWatch {
-	w := &siemAnomalyWatch{s: s, pg: s.m.pg, lastErr: map[int64]string{}}
+	w := &siemAnomalyWatch{s: s, pg: s.m.pg, lastErr: map[int64]string{}, lastWatch: map[int64]securitysource.OverviewWatch{}}
 	w.overview = w.sourceOverview
 	return w
 }
@@ -159,6 +165,7 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 		}
 		if anomalies {
 			n += w.queueIngest(ctx, source, out.Ingest)
+			n += w.queueDetector(ctx, source, out.Detections)
 		}
 		if detections && out.Detections != nil {
 			n += w.queueDetections(ctx, source, out.Detections.Rules)
@@ -168,7 +175,7 @@ func (w *siemAnomalyWatch) step(ctx context.Context) int {
 			n += w.queueIncidents(ctx, source, out)
 		}
 		if n > 0 {
-			log.Printf("[siem-watch] 연결 %d(%s): 새 이상 징후·수집 멈춤·탐지·위험 출발지·사건 알림 %d건을 대기열에 넣었습니다", source.ID, source.Name, n)
+			log.Printf("[siem-watch] 연결 %d(%s): 새 이상 징후·수집 멈춤·탐지기·탐지·위험 출발지·사건 알림 %d건을 대기열에 넣었습니다", source.ID, source.Name, n)
 		}
 		queued += n
 	}
@@ -232,6 +239,35 @@ func (w *siemAnomalyWatch) queueIngest(ctx context.Context, source *db.SecurityS
 	return n
 }
 
+// queueDetector queues a notice when a connection's detectors miss requests
+// their rules match, or none is enabled, and reports how many: one a cooldown,
+// and one more once ten times as many are missed. A detector that is being
+// replaced, or catches up after the machine slept, is given one round.
+func (w *siemAnomalyWatch) queueDetector(ctx context.Context, source *db.SecuritySource, found *securitysource.OverviewDetections) int {
+	if found == nil || found.Watch == nil {
+		delete(w.lastWatch, source.ID)
+		return 0
+	}
+	last, seen := w.lastWatch[source.ID]
+	now := *found.Watch
+	w.lastWatch[source.ID] = now
+	off := now.Detectors == 0 && last.Detectors == 0
+	if !seen || !off && (now.Missed == 0 || last.Missed == 0) {
+		return 0
+	}
+	key, snap := siemDetectorNotice(source.ID, source.Name, now)
+	ok, err := w.pg.RecordSIEMAnomaly(ctx, db.SIEMNotice{SourceID: source.ID, Key: key, Cooldown: siemAnomalyCooldown,
+		Count: now.Missed, Surge: siemDetectionSurge, Snapshot: snap})
+	if err != nil {
+		log.Printf("[siem-watch] 연결 %d 탐지기 알림 기록 실패: %v", source.ID, err)
+		return 0
+	}
+	if ok {
+		return 1
+	}
+	return 0
+}
+
 // queueDetections queues, for each detection rule that matched on a
 // connection, one notice a cooldown, and one more once it matches ten times as
 // often, and reports how many. A rule whose every match ARTEX's own diagnosis
@@ -271,8 +307,9 @@ func (w *siemAnomalyWatch) failed(source *db.SecuritySource, err error) {
 }
 
 // sourceOverview is the SIEM overview the screen shows by default: every
-// stream, ARTEX's own runs told apart. The stored logs are not checked again
-// for it: a notice says what a detector just reported.
+// stream, ARTEX's own runs told apart. What checking the stored logs again
+// finds is only counted, as missed: a notice says what a detector just
+// reported.
 func (w *siemAnomalyWatch) sourceOverview(ctx context.Context, source *db.SecuritySource, ingest bool) (*securitysource.Overview, error) {
 	auth, err := w.s.securitySourceCredentials(source)
 	if err != nil {
@@ -281,7 +318,7 @@ func (w *siemAnomalyWatch) sourceOverview(ctx context.Context, source *db.Securi
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	return securitysource.OpenSearchOverview(ctx, source.Config, auth,
-		securitysource.OverviewRequest{Range: siemWatchRange, Runs: w.s.siemRuns(ctx), Ingest: ingest})
+		securitysource.OverviewRequest{Range: siemWatchRange, Runs: w.s.siemRuns(ctx), Ingest: ingest, Missed: ingest, Rules: siemRules})
 }
 
 // siemWatchWanted reports whether an enabled channel takes SIEM anomalies,
@@ -517,6 +554,34 @@ func siemIngestNotice(sourceID int64, sourceName string, s securitysource.Overvi
 		Summary:   sourceName + ": " + detail,
 		Link:      siemWatchLink(sourceID, nil),
 	}
+}
+
+// siemDetectorNotice is the notice of detectors that miss requests, or of
+// none being enabled: what a rule should have caught raised no alert.
+func siemDetectorNotice(sourceID int64, sourceName string, d securitysource.OverviewWatch) (string, notify.Snapshot) {
+	snap := notify.Snapshot{Kind: notify.EventSIEMAnomaly, VulnClass: "SIEM 탐지기", Name: "켜진 탐지기 없음", Severity: "high",
+		Summary: sourceName + ": 켜진 탐지기가 없어 지금 들어오는 로그를 탐지 규칙으로 검사하지 않습니다 · Security Analytics에서 탐지기를 켜세요",
+		Link:    siemWatchLink(sourceID, nil)}
+	if d.Detectors == 0 {
+		return siemDetectorKeyPrefix + "off", snap
+	}
+	detail := fmt.Sprintf("탐지기가 켜져 있는데도 규칙에 맞는 요청 %s건에 탐지 결과가 없습니다(최근 %s)", siemCount(d.Missed), siemDuration(siemWatchRange))
+	if len(d.MissedRules) > 0 {
+		parts := make([]string, len(d.MissedRules))
+		for i, r := range d.MissedRules {
+			parts[i] = fmt.Sprintf("%s (%s)", r.Key, siemCount(r.Count))
+		}
+		detail += " · 규칙 " + strings.Join(parts, ", ")
+	}
+	if d.MissedTo != nil {
+		detail += " · 마지막 " + d.MissedTo.In(time.Local).Format("01/02 15:04 MST")
+	}
+	snap.Name = "탐지기가 요청을 놓침"
+	if d.MissedLevel != "high" && d.MissedLevel != "critical" {
+		snap.Severity = "medium"
+	}
+	snap.Summary = sourceName + ": " + detail + " · 탐지기가 돌고 있는지, 로그가 탐지기가 보는 인덱스에 쌓이는지 확인하세요"
+	return siemDetectorKeyPrefix + "missed", snap
 }
 
 // siemElapsed says a length of time in Korean, to the minute under two days.

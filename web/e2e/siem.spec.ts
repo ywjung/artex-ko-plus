@@ -1506,6 +1506,32 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  test("탐지기가 켜져 있는데도 놓친 요청이나, 켜진 탐지기가 없는 것을 맨 위에 알린다", async ({ page }) => {
+    const found = overview.detections as NonNullable<SiemOverview["detections"]>;
+    const watch = { detectors: 1, since: iso(START) };
+    const show = (over: object) =>
+      open(page, undefined, undefined, { ...overview, detections: { ...found, watch: { ...watch, ...over } } });
+    const alert = page.getByTestId("siem-detector");
+
+    await show({
+      missed: 1204,
+      missed_from: iso(SPIKE),
+      missed_to: iso(SPIKE + MIN),
+      missed_rules: [{ key: "SQL injection attempt", count: 1204 }],
+      missed_level: "high",
+    });
+    await expect(alert).toContainText("탐지기가 켜져 있는데도 놓친 요청이 1,204건 있습니다");
+    await expect(alert).toContainText("규칙: SQL injection attempt (1,204)");
+
+    await show({ detectors: 0, since: undefined });
+    await expect(alert).toContainText("켜진 탐지기가 없습니다");
+
+    // One that runs and misses nothing needs no word.
+    await show({});
+    await expect(page.getByTestId("siem-incidents")).toBeVisible();
+    await expect(alert).toHaveCount(0);
+  });
+
   test("지난 로그를 다시 검사하지 못했으면 까닭을 적는다", async ({ page }) => {
     const found = overview.detections as NonNullable<SiemOverview["detections"]>;
     const retro = { rules: 0, count: 0, until: iso(NOW), note: "연결 계정에 권한이 없습니다" };

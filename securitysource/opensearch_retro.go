@@ -23,6 +23,11 @@ const (
 	retroHits  = 2000 // matched requests read, the latest first
 	retroPage  = 500
 	retroRules = 200 // rules run in one search
+	// watchMissedRules is how many rules OverviewWatch names, and
+	// watchMissedWait how long counting what the detectors missed may take: a
+	// slow cluster must not cost the caller the detections themselves.
+	watchMissedRules = 3
+	watchMissedWait  = 15 * time.Second
 )
 
 // OverviewRetro is what checking the stored logs again found.

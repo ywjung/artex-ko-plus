@@ -191,6 +191,23 @@ func TestCLITokenWorksOnlyFromLoopbackForRemoteAccess(t *testing.T) {
 	if got := call(h, "/api/tasks", "127.0.0.1:50000", tok); got != 401 {
 		t.Errorf("허용 목록이 아닌 경로: %d, want 401", got)
 	}
+	// 작업에서는 CVE 점검 결과를 넣는 것만 된다. 보거나 지우거나 다른 작업 요청을 보내지는 못한다.
+	for request, want := range map[string]int{
+		"POST /api/tasks/1/cve-checks": 204, "GET /api/tasks/1/cve-checks": 401, "DELETE /api/tasks/1/cve-checks/2": 401,
+		"POST /api/tasks/1/cve-checks/": 401, "POST /api/tasks/1/control": 401, "POST /api/tasks/1/../2/cve-checks": 401,
+	} {
+		method, path, _ := strings.Cut(request, " ")
+		r := httptest.NewRequest(method, path, nil)
+		r.RemoteAddr = "127.0.0.1:50000"
+		r.Header.Set("Authorization", "Bearer "+tok)
+		w := httptest.NewRecorder()
+		if h.ServeHTTP(w, r); w.Code != want {
+			t.Errorf("%s: %d, want %d", request, w.Code, want)
+		}
+	}
+	if got := call(h, "/api/tasks/1/cve-checks", "172.18.0.1:50000", tok); got != 401 {
+		t.Errorf("루프백이 아닌 곳의 점검: %d, want 401", got)
+	}
 	// 원격 접속 리스너로는 통하지 않는다. 포워더가 주소를 127.0.0.1 로 알려 와도 마찬가지다.
 	if got := call(s.RemoteAccessHandler(h), "/api/remote-access", "127.0.0.1:50000", tok); got != 401 {
 		t.Errorf("원격 접속 리스너: %d, want 401", got)

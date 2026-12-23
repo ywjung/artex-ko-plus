@@ -1163,6 +1163,24 @@ CREATE TRIGGER trg_conversation_retest_delete BEFORE DELETE ON conversations
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS evidence_version BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_evidence_version BIGINT NOT NULL DEFAULT 0;
 
+-- 작업에서 프로그램(target)을 고칠 때마다 취약점 스캐너로 점검한 결과. 한 행이 한 회차이고, 회차끼리 비교하는
+-- 것은 cvecheck 패키지가 읽을 때 한다. report 에는 스캐너 원문이 아니라 비교에 필요한 것(패키지와 버전,
+-- 취약점)만 둔다. 같은 점검(sha256)은 한 대상에 한 번만 들어간다.
+CREATE TABLE IF NOT EXISTS task_cve_checks (
+    id            BIGSERIAL PRIMARY KEY,
+    task_id       BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    target        TEXT NOT NULL CHECK (target <> '' AND char_length(target) <= 200),
+    version       TEXT NOT NULL DEFAULT '' CHECK (char_length(version) <= 100),
+    note          TEXT NOT NULL DEFAULT '' CHECK (char_length(note) <= 1000),
+    artifact      TEXT NOT NULL,
+    db_updated_at TIMESTAMPTZ,
+    scanned_at    TIMESTAMPTZ NOT NULL,
+    sha256        TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    report        JSONB NOT NULL CHECK (jsonb_typeof(report) = 'object'),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (task_id, target, sha256)
+);
+
 CREATE TABLE IF NOT EXISTS traffic_evidence_snapshots (
     id TEXT PRIMARY KEY,
     source_traffic_id TEXT NOT NULL,

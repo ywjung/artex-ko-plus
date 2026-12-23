@@ -152,8 +152,8 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			return
 		}
 		if !s.validToken(tok) {
-			// 서버의 명령줄 도구는 허용 목록만 다룬다(auth_cli.go).
-			if strings.HasPrefix(p, "/api/remote-access") && s.cliRequest(r, tok) {
+			// 서버의 명령줄 도구는 허용 목록을 다루고 CVE 점검 결과를 넣는 것만 한다(auth_cli.go).
+			if (strings.HasPrefix(p, "/api/remote-access") || cveCheckAdd(r)) && s.cliRequest(r, tok) {
 				h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), cliRequestKey{}, true)))
 				return
 			}

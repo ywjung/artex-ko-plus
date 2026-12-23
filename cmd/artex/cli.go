@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/cvecheck"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -23,14 +24,18 @@ import (
 //	artex remote-access add <주소 또는 대역> [-note 메모] [-hours 시간]
 //	artex remote-access remove <주소 또는 대역>
 //	artex auth reset-password        새 비밀번호를 표준 입력으로 받는다
+//	artex cve add -task <작업 번호> -target <대상> [-version 버전] [-note 고친 내용] [-db-updated 시각]
+//	                                 취약점 점검 결과(Trivy JSON)를 표준 입력으로 받는다
 //
 // 같은 기기에서 떠 있는 서버에 요청을 보낸다. 화면을 열 수 없을 때 쓰는 것이라 로그인하지 않고, 서명 키
 // 파일로 만든 1분짜리 token 을 쓴다(server/auth_cli.go). 컨테이너로 띄웠다면 컨테이너 안에서 실행한다.
-// scripts/remote-access-allow.sh 와 scripts/local-reset-password.sh 가 그렇게 부른다.
+// scripts/remote-access-allow.sh, scripts/local-reset-password.sh, scripts/cve-check.sh 가 그렇게 부른다.
 
 const cliDefaultURL = "http://127.0.0.1:8787"
 
-func isCLICommand(name string) bool { return name == "remote-access" || name == "auth" }
+func isCLICommand(name string) bool {
+	return name == "remote-access" || name == "auth" || name == "cve"
+}
 
 type cliEntry struct {
 	CIDR      string     `json:"cidr"`
@@ -38,6 +43,58 @@ type cliEntry struct {
 	Expires   *time.Time `json:"expires,omitempty"`
 	ExpiresIn int64      `json:"expires_in,omitempty"`
 	Internal  bool       `json:"internal,omitempty"`
+}
+
+const cliMaxReport = 40 << 20
+
+// cliCVECheck 는 넣은 점검과 그 앞 점검의 비교다(server/cve_checks.go).
+type cliCVECheck struct {
+	Target   string         `json:"target"`
+	Number   int            `json:"number"`
+	Previous *int           `json:"previous_total"`
+	Round    cvecheck.Round `json:"round"`
+}
+
+func (c cliCVECheck) summary() string {
+	var b strings.Builder
+	round := c.Round
+	fmt.Fprintf(&b, "%s %d회차", c.Target, c.Number)
+	if round.Version != "" {
+		fmt.Fprintf(&b, " (%s)", round.Version)
+	}
+	fmt.Fprintf(&b, ": 알려진 취약점 %d건", round.Total)
+	if c.Previous != nil {
+		fmt.Fprintf(&b, ", 지난 점검 %d건", *c.Previous)
+	}
+	fmt.Fprintf(&b, " · 패키지 %d개 확인\n", round.Packages)
+	names := map[string]string{"critical": "심각", "high": "높음", "medium": "중간", "low": "낮음", "unknown": "미평가"}
+	levels := []string{}
+	for _, level := range cvecheck.Severities {
+		if n := round.Severity[level]; n > 0 {
+			levels = append(levels, fmt.Sprintf("%s %d", names[level], n))
+		}
+	}
+	if len(levels) > 0 {
+		fmt.Fprintf(&b, "  %s\n", strings.Join(levels, " · "))
+	}
+	if c.Previous != nil {
+		fixed, change := 0, 0
+		for _, g := range round.Gone {
+			if g.Reason == cvecheck.GoneFixed {
+				fixed++
+			}
+		}
+		for _, n := range round.New {
+			if n.Reason == cvecheck.NewChange {
+				change++
+			}
+		}
+		fmt.Fprintf(&b, "  고쳐서 없어짐 %d · 고치면서 새로 들어옴 %d\n", fixed, change)
+		if withdrawn, advisory := len(round.Gone)-fixed, len(round.New)-change; withdrawn+advisory > 0 {
+			fmt.Fprintf(&b, "  프로그램은 그대로인데 권고가 바뀜: 빠짐 %d · 새로 나옴 %d\n", withdrawn, advisory)
+		}
+	}
+	return b.String()
 }
 
 type cliClient struct {
@@ -55,7 +112,7 @@ func newCLIClient() (*cliClient, error) {
 	if base == "" {
 		base = cliDefaultURL
 	}
-	return &cliClient{base: base, token: token, http: &http.Client{Timeout: 15 * time.Second}}, nil
+	return &cliClient{base: base, token: token, http: &http.Client{Timeout: time.Minute}}, nil
 }
 
 // do 는 요청을 보내고 응답을 out 에 푼다. 서버가 돌려준 오류 글을 그대로 오류로 만든다.
@@ -81,7 +138,7 @@ func (c *cliClient) do(method, path string, in, out any) error {
 		return fmt.Errorf("서버에 닿지 못했습니다(%s). 서버가 떠 있는지 확인하세요: %w", c.base, err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if resp.StatusCode >= 300 {
 		var fail struct {
 			Error string `json:"error"`
@@ -135,7 +192,9 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
   artex remote-access list
   artex remote-access add <주소 또는 대역> [-note 메모] [-hours 시간]
   artex remote-access remove <주소 또는 대역>
-  artex auth reset-password        새 비밀번호를 표준 입력으로 받습니다`)
+  artex auth reset-password        새 비밀번호를 표준 입력으로 받습니다
+  artex cve add -task <작업 번호> -target <대상> [-version 버전] [-note 고친 내용] [-db-updated 시각]
+                                   취약점 점검 결과(Trivy JSON)를 표준 입력으로 받습니다`)
 		return 2
 	}
 	if len(args) < 2 {
@@ -251,6 +310,34 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		} else {
 			fmt.Fprintln(stdout, "주의: 예전 로그인을 끊지 못했습니다. 화면의 「모든 기기에서 로그아웃」을 눌러 주세요.")
 		}
+		return 0
+	case "cve add":
+		fs := flag.NewFlagSet("cve add", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		task := fs.Int64("task", 0, "작업 번호")
+		target := fs.String("target", "", "점검한 프로그램의 이름")
+		version := fs.String("version", "", "점검한 버전")
+		note := fs.String("note", "", "지난 점검 뒤에 고친 내용")
+		dbUpdated := fs.String("db-updated", "", "취약점 DB 를 갱신한 시각(RFC 3339)")
+		if err := fs.Parse(args[2:]); err != nil || fs.NArg() > 0 || *task <= 0 || strings.TrimSpace(*target) == "" {
+			return usage()
+		}
+		report, err := io.ReadAll(io.LimitReader(stdin, cliMaxReport+1))
+		if err != nil {
+			return fail(err)
+		}
+		if len(report) > cliMaxReport || !json.Valid(report) {
+			return fail(errors.New("표준 입력이 JSON 점검 결과가 아니거나 너무 큽니다"))
+		}
+		in := map[string]any{"target": *target, "version": *version, "note": *note, "report": json.RawMessage(report)}
+		if at, err := time.Parse(time.RFC3339Nano, *dbUpdated); err == nil {
+			in["db_updated_at"] = at
+		}
+		var out cliCVECheck
+		if err := client.do(http.MethodPost, fmt.Sprintf("/api/tasks/%d/cve-checks", *task), in, &out); err != nil {
+			return fail(err)
+		}
+		fmt.Fprint(stdout, out.summary())
 		return 0
 	}
 	return usage()

@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { api } from "@/lib/api";
+import { translateBlockNotices } from "@/lib/block-notice";
 import type { Activity, InterceptPending } from "@/lib/types";
 
 // ---- per-agent lane color (planner + work#1/#2/#3 …) ---------------------------
@@ -713,8 +714,11 @@ function ExecView({
   // default detail fetcher: the task-scoped activity endpoint. The chat page passes
   // its own (conversation-scoped) fetcher instead.
   const getDetail = React.useCallback(
-    (seq: number) => (fetchDetail ? fetchDetail(seq) : api.activityDetail(seq, taskId).then((r) => r.detail ?? "")),
-    [fetchDetail, taskId],
+    async (seq: number) => {
+      const text = fetchDetail ? await fetchDetail(seq) : ((await api.activityDetail(seq, taskId)).detail ?? "");
+      return translateBlockNotices(text, (kind, reason) => t(`blocked.${kind}`, { reason }));
+    },
+    [fetchDetail, taskId, t],
   );
   return (
     <div className="flex flex-col">

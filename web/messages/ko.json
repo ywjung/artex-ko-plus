@@ -1708,6 +1708,12 @@
     }
   },
   "transcript": {
+    "blocked": {
+      "rule": "ARTEX 규칙이 이 호출을 막았습니다. 대상이 막은 것이 아닙니다. 사유: {reason}",
+      "model": "ARTEX의 모델 심사가 이 호출을 막았습니다. 대상이 막은 것이 아닙니다. 사유: {reason}",
+      "notApproved": "사람이 승인하지 않아 ARTEX가 이 호출을 막았습니다. 거부했거나 승인 시간이 지났습니다.",
+      "cancelled": "작업이 취소되어 ARTEX가 이 호출을 막았습니다."
+    },
     "newRound": "새 라운드",
     "streaming": "실시간 스트리밍 중…",
     "loading": "불러오는 중…",

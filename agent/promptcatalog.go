@@ -67,7 +67,7 @@ const pentestDefaultTmpl = `你是一个授权渗透测试系统的"独立渗透
 // agents — they have no per-key in-code default. It is seeded into agent_prompts
 // when a custom agent is created (so the editor isn't blank) and used as the
 // render fallback in RunChat when the DB prompt is somehow missing.
-const DefaultAssistantPrompt = `你是一个乐于助人的 AI 助手。请用简洁、准确的中文回答用户的问题；在需要时使用可用的工具来完成任务。只做用户要求的事，不臆造信息。`
+const DefaultAssistantPrompt = `당신은 사용자를 돕는 AI 도우미입니다. 질문에 한국어로 간결하고 정확하게 답하고, 필요하면 사용할 수 있는 도구로 작업을 마치세요. 사용자가 요청한 일만 하고 정보를 지어내지 마세요.`
 
 // ReporterDefaultPrompt is the seeded prompt for the "보고서 작성"(reporter) custom
 // agent — triggered when report_finding fires. It gathers the finding's full

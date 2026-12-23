@@ -1708,6 +1708,12 @@
     }
   },
   "transcript": {
+    "blocked": {
+      "rule": "ARTEX 规则拦截了此调用，并非目标的防御。原因：{reason}",
+      "model": "ARTEX 模型审核拦截了此调用，并非目标的防御。原因：{reason}",
+      "notApproved": "人工审批未通过（被拒绝或已超时），ARTEX 拦截了此调用。",
+      "cancelled": "任务已取消，ARTEX 拦截了此调用。"
+    },
     "newRound": "新一轮",
     "streaming": "实时流式中…",
     "loading": "加载中…",

@@ -1481,7 +1481,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		}{RecordedFinding: recorded, EvidenceStatus: "bound"}
 		if len(recorded.Traffic.Bindings) == 0 {
 			result.EvidenceStatus = "not_bound"
-			result.EvidenceNote = "漏洞已保存，未绑定流量。TCP/无包情形可正常继续；若已有核实的 HTTP 流量，请用可用的 bind_finding_traffic 或漏洞页面补绑，再完成证据交接。不要重复创建漏洞。"
+			result.EvidenceNote = "취약점을 저장했고, 연결된 트래픽은 없습니다. TCP 이거나 기록된 패킷이 없으면 그대로 진행하세요. 이미 확인한 HTTP 트래픽이 있으면 bind_finding_traffic 이나 취약점 화면으로 연결한 뒤 증거 인계를 마치세요. 취약점을 다시 등록하지 마세요."
 			if !findingTrafficBindingEnabled() {
 				result.EvidenceNote = "취약점이 저장되었습니다. Agent 자동 트래픽 바인딩이 꺼져 있으므로 페이지에서 트래픽을 수동으로 연결할 수 있습니다."
 			}

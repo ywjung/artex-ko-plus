@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -65,7 +66,17 @@ const (
 	// notifySendTimeout 是单次投递的超时。它同时决定上一条常量的取值，
 	// 两者相乘不能超过 notifyLease，见 TestNotifyTickBudgetFitsWithinLease。
 	notifySendTimeout = 30 * time.Second
+	// notifyStopGrace 는 앱이 종료될 때 이미 보내고 있던 메시지가 끝나기를 기다리는 시간이다.
+	// 신호와 함께 전송을 끊으면 상대가 받았는지 알 수 없어, 다음 실행에서 같은 알림이 또 나간다.
+	// Docker 는 신호를 보내고 10초 뒤 강제로 끝내므로, 결과를 기록할 시간(notifyRecordTimeout)까지
+	// 그 안에 들어야 한다(TestNotifierStopFitsDockerGrace).
+	notifyStopGrace = 5 * time.Second
+	// notifyRecordTimeout 은 전송 결과를 기록하는 데 주는 시간이다. 앱이 종료되는 중에도 기록한다.
+	notifyRecordTimeout = 3 * time.Second
 )
+
+// errNotifyStopping 은 종료를 기다려 주는 시간 안에 끝나지 않아 전송을 끊었다는 뜻이다.
+var errNotifyStopping = errors.New("앱이 종료되어 전송을 중단했습니다")
 
 // notifyBackoff 是失败重试的退避序列，下标为已尝试次数。
 // 3 次机会（含首次）与 db.MaxNotifyAttempts 对应，两者必须一起改。
@@ -88,6 +99,8 @@ const (
 	errDeliverySnapshotEmpty           = "전달 항목 #%d 의 이벤트 스냅샷이 비어 있습니다"
 	errDeliverySnapshotParse           = "전달 항목 #%d 의 이벤트 스냅샷을 해석하지 못했습니다: %w"
 	errDeliveryBatchAllUnparseable     = "요약 배치의 전달 %d건을 모두 해석하지 못했습니다"
+	errDeliveryStoppedBefore           = "보내기 전에 앱이 종료되어 다음 실행에서 보냅니다"
+	errDeliveryStoppedWhile            = "보내는 중에 앱이 종료되어 도착했는지 알 수 없습니다. 다음 실행에서 다시 보내므로 두 번 갈 수 있습니다"
 )
 
 // Notifier 是漏洞推送的投递引擎。
@@ -103,6 +116,8 @@ type Notifier struct {
 	// 不值得为它引入更细粒度的结构。
 	mu      sync.Mutex
 	buckets map[int64]*notifyBucket
+
+	stopGrace time.Duration // notifyStopGrace; 시험에서만 줄인다
 }
 
 // notifyBucket 是单渠道的令牌桶。
@@ -116,7 +131,7 @@ type notifyBucket struct {
 }
 
 func newNotifier(s *Server) *Notifier {
-	return &Notifier{s: s, pg: s.m.pg, buckets: map[int64]*notifyBucket{}}
+	return &Notifier{s: s, pg: s.m.pg, buckets: map[int64]*notifyBucket{}, stopGrace: notifyStopGrace}
 }
 
 // Run 循环直到 ctx 结束。由 server.New 启动一次。
@@ -217,8 +232,12 @@ func (n *Notifier) stepRealtime(ctx context.Context, ch *db.NotificationChannel,
 		_ = n.pg.FailDeliveries(ctx, deliveryIDs(deliveries), fmt.Sprintf(errDeliveryChannelKindUnregistered, ch.Kind))
 		return
 	}
-	for _, dl := range deliveries {
+	for i, dl := range deliveries {
 		msg, err := n.renderSingle(ctx, dl, baseURL)
+		if ctx.Err() != nil {
+			n.putBack(ctx, ch, deliveries[i:])
+			return
+		}
 		if err != nil {
 			// 渲染失败是本地数据问题，重试不会变好。
 			_ = n.pg.FailDeliveries(ctx, []int64{dl.ID}, err.Error())
@@ -253,6 +272,10 @@ func (n *Notifier) stepDigest(ctx context.Context, ch *db.NotificationChannel, a
 		return
 	}
 	msg, included, err := n.renderBatch(ctx, deliveries, baseURL, int(window.Minutes()))
+	if ctx.Err() != nil {
+		n.putBack(ctx, ch, deliveries)
+		return
+	}
 	if err != nil {
 		_ = n.pg.FailDeliveries(ctx, deliveryIDs(deliveries), err.Error())
 		return
@@ -272,6 +295,41 @@ func (n *Notifier) stepDigest(ctx context.Context, ch *db.NotificationChannel, a
 	n.send(ctx, channel, cfg, msg, included)
 }
 
+// putBack 은 가져왔지만 앱이 종료되어 보내지 않은 전달을 바로 다시 가져갈 수 있게 돌려놓는다.
+// 그대로 두면 임대(notifyLease)가 끝날 때까지 다음 실행에서도 보내지 못한다.
+func (n *Notifier) putBack(ctx context.Context, ch *db.NotificationChannel, deliveries []*db.NotificationDelivery) {
+	ctx, cancel := notifyRecordContext(ctx)
+	defer cancel()
+	if err := n.pg.DeferDeliveries(ctx, deliveryIDs(deliveries), errDeliveryStoppedBefore); err != nil {
+		log.Printf("[notify] 종료로 보내지 않은 전송을 돌려놓지 못함 channel=%d ids=%v: %v", ch.ID, deliveryIDs(deliveries), err)
+	}
+}
+
+// notifyRecordContext 는 전송 결과를 기록할 컨텍스트다. 앱이 종료되는 중이어도 취소되지 않는다. 보낸 것을
+// 보냈다고 적지 못하면 다음 실행에서 같은 알림이 또 나간다.
+func notifyRecordContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), notifyRecordTimeout)
+}
+
+// notifySendContext 는 메시지 하나를 보내는 컨텍스트다. 앱이 종료되면 바로 끊지 않고 grace 만큼 기다린 뒤
+// errNotifyStopping 으로 끊는다.
+func notifySendContext(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
+	stoppable, stop := context.WithCancelCause(context.WithoutCancel(ctx))
+	sendCtx, cancel := context.WithTimeout(stoppable, notifySendTimeout)
+	unhook := context.AfterFunc(ctx, func() {
+		select {
+		case <-time.After(grace):
+			stop(errNotifyStopping)
+		case <-sendCtx.Done():
+		}
+	})
+	return sendCtx, func() {
+		unhook()
+		cancel()
+		stop(nil)
+	}
+}
+
 // send 投递并按结果流转状态。
 //
 // 同一批投递（汇总模式下可能几十条）共享一个发送结果：要么送达、要么整批重试。
@@ -282,9 +340,12 @@ func (n *Notifier) stepDigest(ctx context.Context, ch *db.NotificationChannel, a
 // 那些漏洞既不在消息里、也不在失败列表里，彻底消失。
 func (n *Notifier) send(ctx context.Context, channel notify.Channel, cfg map[string]any, msg notify.Message, deliveries []*db.NotificationDelivery) {
 	// 单次投递设上限，避免某个渠道卡住把这一轮剩余渠道全部拖住。
-	sendCtx, cancel := context.WithTimeout(ctx, notifySendTimeout)
+	sendCtx, cancel := notifySendContext(ctx, n.stopGrace)
 	defer cancel()
 	delivered, err := channel.Send(sendCtx, cfg, msg)
+	// 여기부터는 결과를 기록한다. 그동안 앱이 종료되어도 끝까지 적는다.
+	ctx, recorded := notifyRecordContext(ctx)
+	defer recorded()
 	if err == nil && delivered > 0 {
 		if delivered > len(deliveries) {
 			// 渠道回报的条数不可能超过投递数；真发生了说明渲染层算错了，
@@ -305,6 +366,13 @@ func (n *Notifier) send(ctx context.Context, channel notify.Channel, cfg map[str
 				fmt.Sprintf(errDeliveryChannelLengthCapped, delivered)); err != nil {
 				log.Printf("[notify] 분할 후속 전송 대기열 등록 실패 channel=%s ids=%v: %v", channel.Kind(), deliveryIDs(rest), err)
 			}
+		}
+		return
+	}
+	if err != nil && errors.Is(context.Cause(sendCtx), errNotifyStopping) {
+		// 상대의 잘못이 아니므로 재시도 횟수를 쓰지 않는다. 빠뜨리는 것보다 두 번 가는 편이 낫다.
+		if dErr := n.pg.DeferDeliveries(ctx, deliveryIDs(deliveries), errDeliveryStoppedWhile); dErr != nil {
+			log.Printf("[notify] 종료로 끊은 전송을 돌려놓지 못함 channel=%s ids=%v: %v", channel.Kind(), deliveryIDs(deliveries), dErr)
 		}
 		return
 	}

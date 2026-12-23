@@ -219,7 +219,7 @@ cd artex-ko-plus
 | `3000`, `8791` | 앱이 실행되는 기기(`127.0.0.1`) | 실습 대상 Juice Shop(감사 프록시를 거쳐 열림) |
 | `9201`, `5602` | 앱이 실행되는 기기(OpenSearch를 켰을 때만) | OpenSearch API, OpenSearch Dashboards |
 
-이 포트를 이미 다른 프로그램이 쓰고 있으면 시작이 실패합니다. 그때는 환경 변수로 바꿉니다(예: `ARTEX_PRACTICE_PORT=3001 ./scripts/local-start.sh`). 변수 이름은 `docker-compose.local.yml`에 있습니다. 명령 앞에 적은 값은 그 실행에만 쓰이므로, 계속 쓰려면 `.env.local`에 적습니다. 앱(`ARTEX_LOCAL_PORT`)이나 OpenSearch(`ARTEX_PRACTICE_OS_PORT`, `ARTEX_PRACTICE_DASHBOARDS_PORT`)의 포트를 바꿨다면, 상태 확인·업데이트·OpenSearch 시작 스크립트를 실행할 때도 같은 변수를 셸에 지정합니다.
+이 포트를 이미 다른 프로그램이 쓰고 있으면 시작이 실패합니다. 그때는 환경 변수로 바꿉니다(예: `ARTEX_PRACTICE_PORT=3001 ./scripts/local-start.sh`). 바꿀 수 있는 변수의 전체 목록과 기본값은 [`.env.example`](.env.example)에 정리돼 있습니다(참고용 — 비밀값은 스크립트가 만들므로 그대로 `.env.local`로 복사하지 마세요). 명령 앞에 적은 값은 그 실행에만 쓰이므로, 계속 쓰려면 스크립트가 만든 `.env.local`에 적습니다. 앱(`ARTEX_LOCAL_PORT`)이나 OpenSearch(`ARTEX_PRACTICE_OS_PORT`, `ARTEX_PRACTICE_DASHBOARDS_PORT`)의 포트를 바꿨다면, 상태 확인·업데이트·OpenSearch 시작 스크립트를 실행할 때도 같은 변수를 셸에 지정합니다.
 
 ```sh
 # 변경된 소스를 빌드해 다시 실행
@@ -285,7 +285,7 @@ PLAYWRIGHT_CHANNEL=chrome npm run test:e2e
 
 화면 상단의 **버전**은 빌드한 소스의 커밋 날짜와 커밋 ID입니다(예: `20261220-381644b`). 커밋하지 않은 변경이 있으면 끝에 `-dirty`가 붙습니다. 서버에 어느 소스가 올라가 있는지 확인할 때 씁니다.
 
-루트의 `docker-compose.yml`과 `install.sh`는 기반 프로젝트의 설치 경로입니다. 이 확장의 로컬 실행 명령은 `./scripts/local-start.sh`입니다.
+이 확장의 기본 실행 명령은 `./scripts/local-start.sh`입니다. 처음이라면 `./install.sh`를 실행해 **①Docker 로 빌드·기동(권장)**을 고르면 됩니다. Docker 가 없으면 설치를 돕고(리눅스), 이어서 같은 `local-start.sh`로 소스에서 이미지를 빌드해 기동합니다. 루트의 `docker-compose.yml`은 내려간 상류 이미지(autumn27/artex)를 받는 기반 프로젝트 경로라 이 확장에서는 쓰지 않습니다.
 
 ### 다른 기기에 같은 구성 만들기
 

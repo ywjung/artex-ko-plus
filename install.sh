@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ARTEX 설치 스크립트: ① 전부 Docker  ② 로컬 컴파일 실행
+# ARTEX 설치 스크립트: ① Docker 로 빌드·기동(권장, scripts/local-start.sh)  ② 로컬 컴파일 실행
 set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)"
 
@@ -30,30 +30,14 @@ ensure_docker(){
   esac
 }
 
-# ── ① 전부 Docker ──────────────────────────────
+# ── ① Docker 로 빌드·기동 (권장) ──────────────────────────────
+# 이 확장은 내려간 상류 이미지(autumn27/artex)에 기대지 않고 소스에서 직접 이미지를 빌드한다.
+# 실제 기동은 scripts/local-start.sh 가 맡는다: .env.local 과 로그인 서명 키를 만들고,
+# docker-compose.local.yml 로 앱·DB·실습 대상을 한 번에 세운다. 여기서는 Docker 만 챙겨 넘긴다.
 install_docker(){
   ensure_docker
-  if [ ! -f .env ]; then
-    cp .env.example .env 2>/dev/null || true
-    local pw key
-    pw="$(ask 'Postgres 비밀번호 (엔터를 누르면 무작위 생성)' "$(rand)")"
-    key="$(ask 'ANTHROPIC_API_KEY (비워 둬도 되며 나중에 UI 에서 설정)' '')"
-    sed -i.bak "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${pw}|" .env
-    sed -i.bak "s|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=${key}|" .env
-    rm -f .env.bak
-    ok ".env 파일을 생성했습니다 (POSTGRES_PASSWORD 설정 완료)"
-  else
-    info "이미 있는 .env 파일을 그대로 사용합니다"
-  fi
-  info "이미지를 받아 기동합니다…"
-  docker compose pull || true
-  if ! docker compose up -d; then
-    warn "상류 이미지 autumn27/artex 를 Docker Hub 에서 받을 수 없어 기동에 실패했습니다(현재 상류에서 내려간 상태라 pull 이 거부됩니다)"
-    warn "한국어판 화면·출력은 이 스크립트를 다시 실행해 \"2) 로컬 실행 (go 컴파일)\" 을 고르거나, README \"소스에서 단일 바이너리 컴파일\" 경로로 빌드하세요"
-    die "Docker Compose(전부 Docker) 경로는 현재 상류 이미지를 받을 수 없어 사용할 수 없습니다"
-  fi
-  ok "기동을 완료했습니다 → http://localhost:8787"
-  info "로그 확인: docker compose logs -f artex"
+  info "소스에서 이미지를 빌드해 기동합니다(상류 이미지 불필요). scripts/local-start.sh 로 넘깁니다…"
+  exec ./scripts/local-start.sh
 }
 
 # ── ② 로컬 컴파일 실행 ────────────────────────────
@@ -116,7 +100,7 @@ JSON
 
 echo "=============================="
 echo "  ARTEX 설치"
-echo "  1) 전부 Docker 설치"
+echo "  1) Docker 로 빌드·기동 (권장)"
 echo "  2) 로컬 실행 (go 컴파일)"
 echo "=============================="
 case "$(ask '선택' 1)" in

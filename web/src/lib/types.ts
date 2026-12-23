@@ -558,6 +558,8 @@ export interface FindingStats {
   high: number;
   medium: number;
   low: number;
+  observed: number;
+  inferred: number;
   vulnclasses: string[];
   tasks: FindingTaskOption[];
 }

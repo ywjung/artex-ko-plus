@@ -1452,7 +1452,9 @@
     },
     "stat": {
       "total": "취약점 총계",
-      "pending": "처리 대기"
+      "pending": "처리 대기",
+      "observed": "재현 확인",
+      "inferred": "추정"
     },
     "search": {
       "placeholder": "취약점 내용 검색"

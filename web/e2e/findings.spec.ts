@@ -66,6 +66,8 @@ function backend() {
             high: 1,
             medium: 3,
             low: 0,
+            observed: 1,
+            inferred: 1,
             vulnclasses: ["실습"],
             tasks: [{ id: 7, name: "실습 진단", description: "", count: findings.length }],
           },

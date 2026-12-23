@@ -8,8 +8,10 @@ import {
   ArrowUpRightIcon,
   BugIcon,
   ChevronRightIcon,
+  CircleCheckIcon,
   ClockIcon,
   DownloadIcon,
+  FlaskConicalIcon,
   InfoIcon,
   RotateCcwIcon,
   SearchIcon,
@@ -127,6 +129,8 @@ const EMPTY_STATS: FindingStats = {
   high: 0,
   medium: 0,
   low: 0,
+  observed: 0,
+  inferred: 0,
   vulnclasses: [],
   tasks: [],
 };
@@ -812,6 +816,8 @@ export default function FindingsPage() {
     { label: t("severity.high"), value: stats.high, tone: "text-red-500", icon: TriangleAlertIcon },
     { label: t("severity.medium"), value: stats.medium, tone: "text-amber-500", icon: TriangleAlertIcon },
     { label: t("severity.low"), value: stats.low, tone: "text-slate-500", icon: InfoIcon },
+    { label: t("stat.observed"), value: stats.observed, tone: "text-emerald-600", icon: CircleCheckIcon },
+    { label: t("stat.inferred"), value: stats.inferred, tone: "text-amber-600", icon: FlaskConicalIcon },
   ];
 
   // 导出弹窗里「当前筛选」的条数:两个视图的筛选一致,只是统计口径来源不同。

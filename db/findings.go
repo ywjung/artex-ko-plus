@@ -536,6 +536,8 @@ type FindingStats struct {
 	High        int                 `json:"high"`
 	Medium      int                 `json:"medium"`
 	Low         int                 `json:"low"`
+	Observed    int                 `json:"observed"` // 재현 확인(직접 재현)
+	Inferred    int                 `json:"inferred"` // 추정(코드·동작 추론)
 	VulnClasses []string            `json:"vulnclasses"`
 	Tasks       []FindingTaskOption `json:"tasks"` // 有漏洞的任务(供「按任务」下拉)
 }
@@ -561,8 +563,10 @@ func (d *DB) FindingStats() (*FindingStats, error) {
 		COUNT(*) FILTER (WHERE severity = 'critical'),
 		COUNT(*) FILTER (WHERE severity = 'high'),
 		COUNT(*) FILTER (WHERE severity = 'medium'),
-		COUNT(*) FILTER (WHERE severity = 'low')
-		FROM findings`).Scan(&st.Total, &st.Pending, &st.Critical, &st.High, &st.Medium, &st.Low)
+		COUNT(*) FILTER (WHERE severity = 'low'),
+		COUNT(*) FILTER (WHERE confidence = 'observed'),
+		COUNT(*) FILTER (WHERE confidence = 'inferred')
+		FROM findings`).Scan(&st.Total, &st.Pending, &st.Critical, &st.High, &st.Medium, &st.Low, &st.Observed, &st.Inferred)
 	if err != nil {
 		return nil, err
 	}

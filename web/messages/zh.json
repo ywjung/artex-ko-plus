@@ -1452,7 +1452,9 @@
     },
     "stat": {
       "total": "发现总数",
-      "pending": "待处理"
+      "pending": "待处理",
+      "observed": "已复现",
+      "inferred": "推断"
     },
     "search": {
       "placeholder": "检索漏洞内容"

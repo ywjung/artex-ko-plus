@@ -139,3 +139,47 @@ func openTestDB(t *testing.T) *db.DB {
 	t.Cleanup(func() { store.Close() })
 	return store
 }
+
+// TestMaskedSubstitutionIsCaught verifies a masked command substitution (VAR=***
+// followed by more command text — a model self-censoring $(…) ) is blocked before
+// execution with the corrective message, while legitimate commands pass through.
+func TestMaskedSubstitutionIsCaught(t *testing.T) {
+	g := New()
+	run := func(tool, cmd string) (bool, string) {
+		field := "command"
+		if tool == "shell_send" {
+			field = "text"
+		}
+		input, _ := json.Marshal(map[string]string{field: cmd})
+		b, msg, _ := g.Hooks().PreToolUse(context.Background(), tool, input)
+		return b, msg
+	}
+	// The three real shapes from the task run, across the shell tools.
+	for _, tc := range []struct {
+		tool, cmd string
+	}{
+		{"Bash", `TOKEN=*** -o login_resp.txt | python3 -c "print(1)"`},
+		{"Bash", "cd /app && TOKEN=*** -s -X POST \"$B/login\""},
+		{"shell_open", `TOK=*** -c 'print(open("t.txt").read())'`},
+		{"shell_send", `PASSWORD=*** && echo "$PASSWORD"`},
+	} {
+		blocked, msg := run(tc.tool, tc.cmd)
+		if !blocked {
+			t.Errorf("masked substitution not caught: %q", tc.cmd)
+		}
+		if !strings.Contains(msg, "가리지 말고") {
+			t.Errorf("expected corrective message for %q, got %q", tc.cmd, msg)
+		}
+	}
+	// Legitimate commands — including a real substitution and an unrelated *** — pass.
+	for _, cmd := range []string{
+		`TOKEN=$(curl -s "$B/login") && echo "$TOKEN"`,
+		`echo "rating: ***" > note.txt`,
+		`grep -R "***" .`,
+		`chmod *** file 2>/dev/null; ls`,
+	} {
+		if blocked, _ := run("Bash", cmd); blocked {
+			t.Errorf("legitimate command wrongly blocked: %q", cmd)
+		}
+	}
+}

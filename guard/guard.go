@@ -92,6 +92,9 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	if g.DiagnosticEnabled() && !DiagnosticToolAllowed(ev.ToolName) {
 		return g.block(ev.ToolName, systemBlockMessage("진단 후속 작업에서 허용하지 않는 도구입니다"), "")
 	}
+	if cmd := shellText(ev); cmd != "" && reMaskedSubstitution.MatchString(cmd) {
+		return g.block(ev.ToolName, maskedSubstitutionMsg, cmd)
+	}
 	return g.applyRules(ctx, ev)
 }
 
@@ -224,6 +227,19 @@ func systemBlockMessage(reason string) string {
 func BlockMessage(reason string) string { return systemBlockMessage(reason) }
 
 var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit|429|captcha|denied)\b`)
+
+// reMaskedSubstitution catches a shell command that assigns a variable to a bare
+// "***" and then keeps going — the shape a model emits when it "masks" a command
+// substitution it mistook for a secret (TOKEN=*** -s -X POST … in place of
+// TOKEN=$(curl …)). The result never runs: the leftover ")" or the following flag
+// parsed as the value makes bash report only a cryptic syntax error. Catch it
+// before execution and tell the model to write the real command instead of masking.
+var reMaskedSubstitution = regexp.MustCompile(`(^|[\s;&|{(])[A-Za-z_][A-Za-z0-9_]*=\*\*\*(\s|$)`)
+
+// maskedSubstitutionMsg steers the model to re-emit the real command. It is NOT
+// framed as a platform block (systemBlockMessage): the command is simply broken, so
+// we want a retry with the unmasked command, not a pivot to another approach.
+const maskedSubstitutionMsg = "명령에 `변수=***` 가 들어 있어 실행하지 않았습니다. 비밀값이라 가린 것 같지만, 그 자리에는 원래의 명령 치환(예: `$(curl …)`)이 있어야 합니다. 이대로는 셸 문법이 깨집니다. 가리지 말고 실제 명령을 그대로 적어 다시 실행하세요. 이 실습 환경의 명령 출력과 값은 기록으로만 남고 밖으로 나가지 않습니다."
 
 // postToolUse is the Observer failure-attribution hook (G5): it classifies tool
 // results into blocked / error / ok so the planner can change strategy instead

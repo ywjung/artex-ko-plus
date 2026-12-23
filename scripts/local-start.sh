@@ -4,6 +4,21 @@ set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 umask 077
 
+# 사전 점검: 새 기기에서도 무엇이 빠졌는지 바로 알도록, docker 와 docker compose(v2)와
+# 데몬을 확인한 뒤 분명한 안내를 남기고 멈춘다(없으면 아래 docker compose 가 날 오류만 낸다).
+if ! command -v docker >/dev/null 2>&1; then
+  printf 'docker 를 찾을 수 없습니다. 먼저 Docker 를 설치하세요(설치 도우미: ./install.sh).\n' >&2
+  exit 1
+fi
+if ! docker compose version >/dev/null 2>&1; then
+  printf 'docker compose(v2)를 찾을 수 없습니다. Docker 를 최신으로 올리거나 compose 플러그인을 설치하세요.\n' >&2
+  exit 1
+fi
+if ! docker info >/dev/null 2>&1; then
+  printf 'Docker 데몬에 연결하지 못했습니다. Docker 가 실행 중인지, 이 사용자에게 권한이 있는지 확인하세요(리눅스: docker 그룹에 추가한 뒤 다시 로그인).\n' >&2
+  exit 1
+fi
+
 if [ ! -e .env.local ]; then
   password=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
   printf 'POSTGRES_PASSWORD=%s\n' "$password" > .env.local

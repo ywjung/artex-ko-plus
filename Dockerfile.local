@@ -71,6 +71,10 @@ COPY agentuser/image/ /usr/local/lib/artex/
 RUN chmod -R a+rX,go-w /usr/local/lib/artex && chmod 755 /usr/local/lib/artex/as-agent /usr/local/lib/artex/bin/*
 RUN --mount=type=bind,source=scripts/check-browser-tools.cjs,target=/mnt/check.cjs \
     /usr/local/lib/artex/as-agent node /mnt/check.cjs && rm -rf /home/agent/.cache /home/agent/.npm
+# 에이전트가 자주 쓰는 프로그램(requests·xxd)이 최종 이미지에 실제로 들어갔는지 빌드 때 단언한다. 위 apt 설치가
+# 조용히 빠지면 build 를 실패시켜, 다른 서버에 올렸을 때 비어 있는 일을 막는다(verify-agent.sh 와 같은 확인을 빌드에서).
+RUN /usr/local/lib/artex/as-agent python3 -c 'import requests' \
+    && /usr/local/lib/artex/as-agent sh -c 'command -v xxd >/dev/null'
 EXPOSE 8787 8788 8789
 ENTRYPOINT ["/app/start.sh"]
 CMD ["-addr", ":8787", "-proxy", ":8788"]

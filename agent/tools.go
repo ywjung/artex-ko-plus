@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Autumn-27/artex/db"
 	acperm "github.com/Autumn-27/norma/permission"
@@ -52,6 +53,8 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 // One ToolSet is created per planner/worker run; per-run signals live here.
 type ToolSet struct {
 	findingRecorder FindingRecorder
+	repeatMu        sync.Mutex
+	repeatTold      map[int64]bool   // findings this run was already told about (finding_repeat.go)
 	as              *db.AssetStore   // asset store (optional; nil = asset tools not available)
 	cs              *db.CompanyStore // company store (optional)
 	ts              *db.ExplorationStore
@@ -1431,6 +1434,9 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			if !confirmed {
 				return actool.Errorf("Planner는 추측한 요청이나 응답만으로 취약점을 보고할 수 없습니다. 현재 의도에는 아직 확인된 사실이나 검증된 트래픽 증거가 없습니다. Worker가 검증한 뒤 Worker가 보고하도록 기다리거나, 이 작업에서 검증된 evidence_hint_id/traffic_refs를 제공하세요."), nil
 			}
+		}
+		if notice := t.repeatedFinding(ctx, a.VulnClass, a.Name, a.Summary); notice != "" {
+			return actool.Errorf(notice), nil
 		}
 		// Korean output guard: name/summary are user-facing prose; re-render them
 		// in Korean if the model leaked Chinese. Evidence stays verbatim (it is the

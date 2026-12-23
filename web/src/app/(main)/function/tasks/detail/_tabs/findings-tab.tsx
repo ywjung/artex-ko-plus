@@ -8,6 +8,7 @@ import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, ChevronRightIcon } from "
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { DuplicateCandidates } from "@/components/duplicate-candidates";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -150,25 +151,24 @@ export function FindingsTab({ taskId }: { taskId: string }) {
     "desc",
   );
 
-  React.useEffect(() => {
-    let active = true;
-    const load = () => {
-      api
-        .findings(taskId)
-        .then((fs) => {
-          if (active) setFindings(fs);
-        })
-        .catch(() => {
-          // Keep the last successful snapshot during transient refresh failures.
-        });
-    };
-    load();
-    const t = setInterval(load, 3000);
-    return () => {
-      active = false;
-      clearInterval(t);
-    };
+  const current = React.useRef(taskId);
+  current.current = taskId;
+  const load = React.useCallback(() => {
+    api
+      .findings(taskId)
+      .then((fs) => {
+        if (current.current === taskId) setFindings(fs);
+      })
+      .catch(() => {
+        // Keep the last successful snapshot during transient refresh failures.
+      });
   }, [taskId]);
+
+  React.useEffect(() => {
+    load();
+    const timer = setInterval(load, 3000);
+    return () => clearInterval(timer);
+  }, [load]);
 
   const onStatus = React.useCallback(
     async (f: Finding, next: FindingStatus) => {
@@ -194,37 +194,43 @@ export function FindingsTab({ taskId }: { taskId: string }) {
       return b.id.localeCompare(a.id, undefined, { numeric: true });
     });
 
+  const own = findings.filter((f) => !f.inherited);
+  const fingerprint = own.map((f) => `${f.finding_id}:${f.status}`).join(",");
+
   return (
-    <Card className="overflow-hidden py-0">
-      <CardContent className="px-0">
-        <div className="flex items-center border-b px-4 py-2 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1">{t("columnFinding")}</span>
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 outline-none focus-visible:underline"
-            aria-label={t("sortAria", {
-              order: sortPreference.direction === "asc" ? t("orderAsc") : t("orderDesc"),
-            })}
-            onClick={() =>
-              setSortPreference((current) => ({
-                field: "time",
-                direction: current.direction === "asc" ? "desc" : "asc",
-              }))
-            }
-          >
-            <span>{t("sortTime")}</span>
-            {sortPreference.direction === "asc" ? (
-              <ArrowUpIcon className="size-3.5" />
-            ) : (
-              <ArrowDownIcon className="size-3.5" />
-            )}
-          </button>
-        </div>
-        {items.map((f) => (
-          <Row key={f.id} f={f} contextTaskId={taskId} onStatus={onStatus} />
-        ))}
-        {items.length === 0 && <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t("empty")}</p>}
-      </CardContent>
-    </Card>
+    <div className="flex flex-col gap-4">
+      <DuplicateCandidates taskId={taskId} refreshKey={fingerprint} onChanged={load} />
+      <Card className="overflow-hidden py-0">
+        <CardContent className="px-0">
+          <div className="flex items-center border-b px-4 py-2 text-xs text-muted-foreground">
+            <span className="min-w-0 flex-1">{t("columnFinding")}</span>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 outline-none focus-visible:underline"
+              aria-label={t("sortAria", {
+                order: sortPreference.direction === "asc" ? t("orderAsc") : t("orderDesc"),
+              })}
+              onClick={() =>
+                setSortPreference((current) => ({
+                  field: "time",
+                  direction: current.direction === "asc" ? "desc" : "asc",
+                }))
+              }
+            >
+              <span>{t("sortTime")}</span>
+              {sortPreference.direction === "asc" ? (
+                <ArrowUpIcon className="size-3.5" />
+              ) : (
+                <ArrowDownIcon className="size-3.5" />
+              )}
+            </button>
+          </div>
+          {items.map((f) => (
+            <Row key={f.id} f={f} contextTaskId={taskId} onStatus={onStatus} />
+          ))}
+          {items.length === 0 && <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t("empty")}</p>}
+        </CardContent>
+      </Card>
+    </div>
   );
 }

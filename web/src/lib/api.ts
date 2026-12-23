@@ -34,6 +34,7 @@ import type {
   DailyTokenBucket,
   DeleteTaskOptions,
   DeleteTaskResult,
+  DuplicateGroup,
   Edge,
   EvidenceBodyPreview,
   ExplorationNodePage,
@@ -555,6 +556,12 @@ export const api = {
   findingAssetTree: (q: Omit<FindingQuery, "page" | "pageSize">) =>
     get<FindingAssetTree>(`/exploration/findings/asset-tree?${findingFilterParams(q).toString()}`),
   findingStats: () => get<FindingStats>("/exploration/findings/stats"),
+  findingDuplicates: (taskId?: string) =>
+    get<{ groups: DuplicateGroup[] }>(
+      `/exploration/findings/duplicates${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ""}`,
+    ).then((r) => arr(r.groups)),
+  markFindingsDistinct: (ids: string[]) =>
+    post<{ ok: boolean }>("/exploration/findings/duplicates/distinct", { ids: ids.map(Number) }),
   // exportFindings 触发发现页导出并下载文件。scope=selected 时传 ids(finding_id 列表);
   // scope=filtered 时传当前筛选(沿用 FindingQuery 的筛选字段);scope=all 忽略筛选。
   exportFindings: async (opts: {

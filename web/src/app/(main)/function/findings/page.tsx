@@ -18,6 +18,7 @@ import {
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { DuplicateCandidates } from "@/components/duplicate-candidates";
 import { FindingRetestDialog } from "@/components/finding-retest-dialog";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
@@ -501,6 +502,25 @@ export default function FindingsPage() {
     [loadAssetTree, loadFlat, loadGroup, refreshGroups, view],
   );
 
+  // 여러 건이 한꺼번에 바뀐 뒤: 통계와 지금 보이는 목록을 모두 다시 읽는다.
+  const refreshAll = React.useCallback(() => {
+    api
+      .findingStats()
+      .then(setStats)
+      .catch(() => {
+        // The lists below are still refreshed.
+      });
+    if (view !== "grouped") {
+      void loadFlat();
+      if (view === "asset") void loadAssetTree();
+      return;
+    }
+    void refreshGroups();
+    for (const [key, state] of Object.entries(groupFindingsRef.current)) {
+      if (state.loaded) void loadGroup(key, state.page, state.pageSize);
+    }
+  }, [loadAssetTree, loadFlat, loadGroup, refreshGroups, view]);
+
   // Reset every view's pagination and expansion when a shared finding filter changes.
   React.useEffect(() => {
     void filterFingerprint;
@@ -848,6 +868,8 @@ export default function FindingsPage() {
             );
           })}
         </div>
+
+        <DuplicateCandidates refreshKey={`${stats.total}:${stats.pending}`} onChanged={refreshAll} />
 
         <div className="flex flex-wrap items-center gap-2">
           <InputGroup className="w-full sm:w-72">

@@ -1128,6 +1128,15 @@ CREATE INDEX IF NOT EXISTS idx_findings_status ON findings(status, created_at DE
 -- 「按资产」视图靠 asset_ids @> '[<id>]' 反查发现,没有这个 GIN 索引就是全表扫。
 CREATE INDEX IF NOT EXISTS idx_findings_asset_ids ON findings USING GIN(asset_ids jsonb_path_ops);
 
+-- 사람이 서로 다른 취약점이라고 정한 쌍. 중복 후보로 다시 묶지 않는다(finding_duplicates.go).
+CREATE TABLE IF NOT EXISTS finding_distinct_pairs (
+    low_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    high_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (low_id, high_id),
+    CHECK (low_id < high_id)
+);
+
 -- 手动复测属于独立会话；结论与原漏洞处置状态分开保存。
 CREATE TABLE IF NOT EXISTS finding_retests (
     id BIGSERIAL PRIMARY KEY,

@@ -1411,6 +1411,19 @@
     "prev": "上一页",
     "next": "下一页"
   },
+  "duplicates": {
+    "title": "疑似重复 {groups} 组 · {findings} 个漏洞",
+    "hint": "同一任务中类型与位置重叠的漏洞，请核对后决定。",
+    "groupAria": "#{id} 疑似重复",
+    "task": "任务 #{id}",
+    "wholeSite": "整个站点",
+    "detail": "详情",
+    "keepOne": "仅保留 #{id}，将其余 {count} 个标记为重复",
+    "distinct": "不是同一漏洞",
+    "marked": "已将 {count} 个标记为重复，保留 #{id}",
+    "markedDistinct": "不再作为重复提示",
+    "failed": "操作失败：{error}"
+  },
   "findings": {
     "title": "发现",
     "subtitle": "跨任务漏洞汇总",

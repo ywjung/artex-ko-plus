@@ -1945,6 +1945,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       tasks,
     };
   }
+  if (path === "/exploration/findings/duplicates") return { groups: [] };
   if (path === "/exploration/findings/asset-tree") {
     const list = mockApplyAssetScope(mockFilterFindings(q), null);
     return { nodes: mockBuildAssetTree(list), finding_total: list.length, truncated: false };

@@ -1411,6 +1411,19 @@
     "prev": "이전 페이지",
     "next": "다음 페이지"
   },
+  "duplicates": {
+    "title": "중복 후보 {groups}묶음 · 취약점 {findings}건",
+    "hint": "같은 작업에서 종류와 위치가 겹치는 취약점입니다. 내용을 보고 정하세요.",
+    "groupAria": "#{id} 중복 후보",
+    "task": "작업 #{id}",
+    "wholeSite": "사이트 전체",
+    "detail": "상세",
+    "keepOne": "#{id}만 남기고 {count}건을 중복으로 표시",
+    "distinct": "서로 다른 취약점",
+    "marked": "{count}건을 중복으로 표시하고 #{id}을(를) 남겼습니다",
+    "markedDistinct": "다시 묶어 제안하지 않습니다",
+    "failed": "처리하지 못했습니다: {error}"
+  },
   "findings": {
     "title": "취약점",
     "subtitle": "작업 전반 취약점 집계",

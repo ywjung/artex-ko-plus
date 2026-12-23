@@ -713,6 +713,21 @@ export interface AgentTrigger {
 }
 
 // ---- Conversations (chat page) ----
+// Findings of one task that look like the same vulnerability (db/finding_duplicates.go).
+export interface DuplicateGroup {
+  task_id: number;
+  path?: string; // where they meet; absent for a problem of the whole site
+  keep_id: number;
+  findings: {
+    id: number;
+    name: string;
+    vulnclass: string;
+    severity: Severity;
+    status: FindingStatus;
+    created_at: string;
+  }[];
+}
+
 export interface ActiveFindingRetest {
   id: number;
   finding_id: string;

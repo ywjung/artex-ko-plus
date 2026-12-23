@@ -75,6 +75,7 @@ import { PracticeBlockCard } from "./_components/practice-block";
 import { ReportButton } from "./_components/report";
 import { DetectorAlert, RetroBadge, RetroNote } from "./_components/retro";
 import { RuleExamplesButton } from "./_components/rule-examples";
+import { AnomalyGuide } from "./_components/rule-guide";
 import { type TraceQuery, TraceSheet } from "./_components/trace-sheet";
 import { TriageCard, type TriageSave } from "./_components/triage";
 
@@ -283,6 +284,7 @@ function AnomalyCard({
                   </div>
                   <div className="break-words text-muted-foreground">{anomalyDetail(t, a, interval)}</div>
                   <AnomalyOrigin anomaly={a} />
+                  <AnomalyGuide kind={a.kind} />
                 </div>
                 {canMute(a) ? (
                   <MuteButton

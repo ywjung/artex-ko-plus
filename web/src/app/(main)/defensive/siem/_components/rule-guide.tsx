@@ -5,8 +5,8 @@ import * as React from "react";
 import { useTranslations } from "next-intl";
 
 import { HelpLink } from "@/components/help-link";
-import type { SiemIncident, SiemRuleAbout } from "@/lib/siem-api";
-import { GUIDE_PARTS, incidentGuides, type RuleGuide } from "@/lib/siem-guide";
+import type { SiemAnomalyKind, SiemIncident, SiemRuleAbout } from "@/lib/siem-api";
+import { GUIDE_PARTS, incidentGuides, type RuleGuide, type RuleGuideKey } from "@/lib/siem-guide";
 
 function Part({ title, lines }: { title: string; lines: string[] }) {
   return (
@@ -23,18 +23,34 @@ function Part({ title, lines }: { title: string; lines: string[] }) {
   );
 }
 
+function Parts({ of }: { of: `rules.${RuleGuideKey}` | `anomalies.${SiemAnomalyKind}` }) {
+  const t = useTranslations("siem.guide");
+  return (
+    <div className="grid gap-3 lg:grid-cols-3">
+      {GUIDE_PARTS.map((part) => (
+        <Part key={part} title={t(part)} lines={t.raw(`${of}.${part}`) as string[]} />
+      ))}
+    </div>
+  );
+}
+
+// The same for an anomaly, by its kind; closed until asked for.
+export function AnomalyGuide({ kind }: { kind: SiemAnomalyKind }) {
+  const t = useTranslations("siem.guide");
+  return (
+    <details className="mt-1 text-[11px]">
+      <summary className="cursor-pointer text-muted-foreground">{t("title")}</summary>
+      <div className="pt-1.5 pb-1">
+        <Parts of={`anomalies.${kind}`} />
+      </div>
+    </details>
+  );
+}
+
 function Guide({ guide }: { guide: RuleGuide }) {
   const t = useTranslations("siem.guide");
   const { key, about } = guide;
-  if (key) {
-    return (
-      <div className="grid gap-3 lg:grid-cols-3">
-        {GUIDE_PARTS.map((part) => (
-          <Part key={part} title={t(part)} lines={t.raw(`rules.${key}.${part}`) as string[]} />
-        ))}
-      </div>
-    );
-  }
+  if (key) return <Parts of={`rules.${key}`} />;
   return (
     <div className="flex flex-col gap-2">
       <p className="text-muted-foreground">{t("written")}</p>

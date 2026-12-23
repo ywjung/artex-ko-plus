@@ -15,11 +15,23 @@ test("실습 규칙마다 대응 안내가 있고, 규칙 파일의 제목과 �
   assert.deepEqual({ ...RULE_GUIDES }, titles);
 });
 
+// The kinds the server reports (securitysource/opensearch_anomaly.go).
+const kinds = [
+  ...readFileSync(new URL("securitysource/opensearch_anomaly.go", root), "utf8").matchAll(/^\tAnomaly\w+ += "(\w+)"/gm),
+]
+  .map((m) => m[1])
+  .sort();
+
 test("안내는 두 언어 모두 확인할 것·막는 방법·오탐인 경우를 갖춘다", () => {
   for (const locale of ["ko", "zh"]) {
-    const { rules } = JSON.parse(readFileSync(new URL(`web/messages/${locale}.json`, root), "utf8")).siem.guide;
+    const { guide: guides, anomaly } = JSON.parse(
+      readFileSync(new URL(`web/messages/${locale}.json`, root), "utf8"),
+    ).siem;
+    const { rules, anomalies } = guides;
     assert.deepEqual(Object.keys(rules).sort(), Object.values(RULE_GUIDES).sort(), locale);
-    for (const [key, guide] of Object.entries(rules)) {
+    assert.deepEqual(Object.keys(anomalies).sort(), kinds, locale);
+    assert.deepEqual(Object.keys(anomaly.kind).sort(), kinds, locale);
+    for (const [key, guide] of [...Object.entries(rules), ...Object.entries(anomalies)]) {
       assert.deepEqual(Object.keys(guide), [...GUIDE_PARTS], `${locale} ${key}`);
       for (const part of GUIDE_PARTS) {
         assert.ok(

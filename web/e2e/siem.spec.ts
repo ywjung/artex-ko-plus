@@ -649,11 +649,24 @@ const rulesCard = (page: Page) =>
     .filter({ has: page.locator("[data-slot=card-title]", { hasText: /^탐지 규칙별$/ }) });
 
 test.describe("SIEM 개요", () => {
+  test("이상 징후마다 확인할 것·막는 방법·오탐인 경우를 펼쳐 본다", async ({ page }) => {
+    const { api } = await open(page);
+    const row = anomalyCard(page).locator("ul").first().locator("> li").filter({ hasText: "공격 도구 User-Agent" });
+    const guide = row.locator("details");
+    await expect(guide.getByText("확인할 것")).toBeHidden();
+    await guide.getByText("대응 안내").click();
+    for (const part of ["확인할 것", "막는 방법", "오탐인 경우"]) {
+      await expect(guide.getByText(part, { exact: true })).toBeVisible();
+    }
+    await expect(guide).toContainText("승인받은 점검인지 먼저 확인합니다");
+    expect(api.unexpected).toEqual([]);
+  });
+
   test("이상 징후를 기간을 정해 무시하고, 해제하면 다시 보인다", async ({ page }) => {
     const { api } = await open(page);
     const card = anomalyCard(page);
     await expect(card.locator("[data-slot=card-title]")).toHaveText("이상 징후3");
-    const rows = card.locator("ul").first().locator("li");
+    const rows = card.locator("ul").first().locator("> li");
     // Spikes have no subject to mute.
     await expect(rows.filter({ hasText: "요청 급증" }).getByRole("button", { name: "무시" })).toHaveCount(0);
 
@@ -1303,13 +1316,13 @@ test.describe("SIEM 개요", () => {
       },
     };
     const { api } = await open(page, undefined, undefined, base);
-    const rows = anomalyCard(page).locator("ul").first().locator("li");
+    const rows = anomalyCard(page).locator("ul").first().locator("> li");
     await expect(rows.nth(0)).toContainText("한 계정에 여러 출발지");
     await expect(rows.nth(0)).toContainText(
       `${account} 계정에 출발지 12곳에서 401·403 응답 36회 · 실패한 출발지 중 1곳은 이 계정으로 2xx 응답도 받음: 10.0.0.9`,
     );
     await expect(rows.nth(1)).toContainText("10.0.0.8 · 계정 24개로 401·403 응답 24회");
-    await expect(rows.nth(1)).not.toContainText("2xx");
+    await expect(rows.nth(1)).not.toContainText("2xx 응답도 받음");
     await expect(rows.nth(1).getByRole("button", { name: "무시" })).toBeVisible();
 
     await rows.nth(0).getByRole("button", { name: "추적" }).click();

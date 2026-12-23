@@ -1,4 +1,5 @@
-// What to do about a detection rule's matches. The practice rules
+// What to do about a detection rule's matches; an anomaly's guide goes by its
+// kind, under siem.guide.anomalies. The practice rules
 // (lab/practice-opensearch/siem-rules) have a guide in the app's words, under
 // siem.guide.rules in the messages; of any other rule the app shows what its
 // author wrote (securitysource/opensearch_rules.go, RuleAbout).

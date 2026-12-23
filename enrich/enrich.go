@@ -7,6 +7,7 @@
 package enrich
 
 import (
+	"context"
 	"crypto/tls"
 	"html"
 	"io"
@@ -43,6 +44,9 @@ type Engine struct {
 	as     *db.AssetStore
 	resolv *dnsx.DNSX
 	client *http.Client
+	// blocked says whether a URL belongs to a blocked asset. A rule may be added after
+	// the asset was registered, so it is asked again for every probe.
+	blocked func(ctx context.Context, rawURL string) bool
 
 	jobs   chan job
 	cool   sync.Map // dedup/cooldown: "kind:id" -> time.Time (last run)
@@ -59,9 +63,9 @@ const (
 
 // New builds the engine. proxy() returns the recording-proxy address to route HTTP
 // probes through (so they land in the traffic store), evaluated per request so the
-// runtime traffic-capture toggle takes effect live; "" = direct. Returns a usable
-// engine even if the resolver fails to init (DNS becomes a no-op).
-func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
+// runtime traffic-capture toggle takes effect live; "" = direct. blocked may be nil.
+// Returns a usable engine even if the resolver fails to init (DNS becomes a no-op).
+func New(as *db.AssetStore, proxy func() string, blocked func(ctx context.Context, rawURL string) bool, workers int) *Engine {
 	if workers <= 0 {
 		workers = 4
 	}
@@ -76,11 +80,12 @@ func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
 		resolv = nil
 	}
 	e := &Engine{
-		as:     as,
-		resolv: resolv,
-		client: buildClient(proxy),
-		jobs:   make(chan job, queueSize),
-		closed: make(chan struct{}),
+		as:      as,
+		resolv:  resolv,
+		client:  buildClient(proxy),
+		blocked: blocked,
+		jobs:    make(chan job, queueSize),
+		closed:  make(chan struct{}),
 	}
 	for i := 0; i < workers; i++ {
 		e.wg.Add(1)
@@ -247,7 +252,7 @@ var reTitle = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
 func (e *Engine) doHTTP(id int64, rawURL string) {
 	host := hostOf(rawURL)
-	if host == "" {
+	if host == "" || e.blocked != nil && e.blocked(context.Background(), rawURL) {
 		return
 	}
 	req, err := http.NewRequest("GET", rawURL, nil)

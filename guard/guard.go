@@ -35,7 +35,12 @@ type Guard struct {
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
 	diagnostic  *diagnosticScope       // nil for ordinary ARTEX tasks
+	taskID      int64                  // whose own asset block rules apply; 0 = global rules only
 }
+
+// SetTaskID binds the task whose asset block rules apply besides the global ones.
+// Call it before the guard is used.
+func (g *Guard) SetTaskID(id int64) { g.taskID = id }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
 // tasks where the Interceptor is not yet available).
@@ -55,35 +60,66 @@ func newGuard(ic *intercept.Interceptor) *Guard {
 // Hooks returns the hook registry to attach to an agent session.
 func (g *Guard) Hooks() *hook.Registry { return g.reg }
 
+// TargetHooks returns hooks that only keep the session away from blocked assets. The
+// planner and the main agent do not go through the intercept rules, but they hold
+// the same shell and web tools as a worker.
+func (g *Guard) TargetHooks() *hook.Registry {
+	return hook.NewRegistry().On(hook.PreToolUse, func(ctx context.Context, ev hook.Event) hook.Result {
+		res, _ := g.applyTargets(ctx, ev)
+		return res
+	})
+}
+
+// applyTargets denies a call that would reach an asset on the block list. The rules
+// are the user's own boundary, so no intercept rule or model verdict can allow it.
+func (g *Guard) applyTargets(ctx context.Context, ev hook.Event) (hook.Result, bool) {
+	if g.interceptor == nil {
+		return hook.Result{}, false
+	}
+	dec, hit := g.interceptor.CheckTargets(ctx, g.taskID, ev.ToolName, ev.Input)
+	if !hit {
+		return hook.Result{}, false
+	}
+	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
+	g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "denied")
+	return g.block(ev.ToolName, systemBlockMessage(dec.Message), shellText(ev)), true
+}
+
 func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	// Diagnostic follow-up has a code-owned, task-scoped execution boundary.
 	// It must run before DB rules or an LLM judge, whose fallback may allow.
 	if g.DiagnosticEnabled() && !DiagnosticToolAllowed(ev.ToolName) {
 		return g.block(ev.ToolName, systemBlockMessage("진단 후속 작업에서 허용하지 않는 도구입니다"), "")
 	}
-	// Extract the shell-command surface for the audit log: Bash + the interactive-shell
-	// tools (shell_open's command, shell_send's text). Destructive/exfil gating is no
-	// longer hard-coded here — it now lives in the DB intercept rules, evaluated by
-	// applyIntercept below. Other tools record an empty command.
-	var cmd string
+	if res, blocked := g.applyTargets(ctx, ev); blocked {
+		return res
+	}
+	if ev.ToolName != "scoped_http_get" && ev.ToolName != "diagnostic_read_artifact" {
+		g.record(ev.ToolName, "allow", "", shellText(ev))
+	}
+	return g.applyIntercept(ctx, ev)
+}
+
+// shellText extracts the shell-command surface for the audit log: Bash + the
+// interactive-shell tools (shell_open's command, shell_send's text). Destructive/exfil
+// gating is no longer hard-coded here — it now lives in the DB intercept rules,
+// evaluated by applyIntercept. Other tools record an empty command.
+func shellText(ev hook.Event) string {
 	switch ev.ToolName {
 	case "Bash", "shell_open":
 		var in struct {
 			Command string `json:"command"`
 		}
 		_ = json.Unmarshal(ev.Input, &in)
-		cmd = in.Command
+		return in.Command
 	case "shell_send":
 		var in struct {
 			Text string `json:"text"`
 		}
 		_ = json.Unmarshal(ev.Input, &in)
-		cmd = in.Text
+		return in.Text
 	}
-	if ev.ToolName != "scoped_http_get" && ev.ToolName != "diagnostic_read_artifact" {
-		g.record(ev.ToolName, "allow", "", cmd)
-	}
-	return g.applyIntercept(ctx, ev)
+	return ""
 }
 
 // Only graph/evidence tools and the bounded read-only HTTP tool are available
@@ -171,6 +207,9 @@ func systemBlockMessage(reason string) string {
 	return "【ARTEX 平台管控·非目标防御】此调用被平台拦截。" +
 		"原因：" + reason + "。此操作被禁止。"
 }
+
+// BlockMessage gives a denial made outside a hook the same framing.
+func BlockMessage(reason string) string { return systemBlockMessage(reason) }
 
 var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit|429|captcha|denied)\b`)
 

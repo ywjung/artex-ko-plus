@@ -26,7 +26,8 @@ const (
 // --- asset intercept rule CRUD ---
 //
 // Global asset blocklist: exact/fuzzy domain·ip·url + CIDR. This layer only
-// persists rules; the actual match/enforcement logic lives elsewhere.
+// persists rules. db.EvaluateAssetGate keeps blocked assets out of the asset store,
+// targetgate keeps commands and requests from reaching them.
 
 func (s *Server) assetInterceptListRules(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
@@ -63,6 +64,7 @@ func (s *Server) assetInterceptCreateRule(w http.ResponseWriter, r *http.Request
 		writeErr(w, 500, err.Error())
 		return
 	}
+	s.m.targets.Invalidate()
 	writeJSON(w, 200, rule)
 }
 
@@ -90,6 +92,7 @@ func (s *Server) assetInterceptUpdateRule(w http.ResponseWriter, r *http.Request
 		writeErr(w, 500, err.Error())
 		return
 	}
+	s.m.targets.Invalidate()
 	writeJSON(w, 200, rule)
 }
 
@@ -107,6 +110,7 @@ func (s *Server) assetInterceptDeleteRule(w http.ResponseWriter, r *http.Request
 		writeErr(w, 500, err.Error())
 		return
 	}
+	s.m.targets.Invalidate()
 	writeJSON(w, 200, map[string]any{"deleted": id})
 }
 
@@ -131,6 +135,7 @@ func (s *Server) assetInterceptToggleRule(w http.ResponseWriter, r *http.Request
 		writeErr(w, 500, err.Error())
 		return
 	}
+	s.m.targets.Invalidate()
 	writeJSON(w, 200, map[string]any{"ok": true, "enabled": req.Enabled})
 }
 

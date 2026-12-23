@@ -25,8 +25,14 @@ func WithDiagnosticGuard(ctx context.Context, g *Guard) context.Context {
 	return context.WithValue(ctx, diagnosticGuardKey{}, g)
 }
 
-func DiagnosticGuardFromContext(ctx context.Context) *Guard {
+// FromContext returns the task's Guard, whether or not the task is diagnostic.
+func FromContext(ctx context.Context) *Guard {
 	g, _ := ctx.Value(diagnosticGuardKey{}).(*Guard)
+	return g
+}
+
+func DiagnosticGuardFromContext(ctx context.Context) *Guard {
+	g := FromContext(ctx)
 	if g == nil || !g.DiagnosticEnabled() {
 		return nil
 	}

@@ -476,6 +476,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	}
 	if diagnosticGuard != nil {
 		opts.Hooks = diagnosticGuard.Hooks()
+	} else if g := guard.FromContext(ctx); g != nil {
+		opts.Hooks = g.TargetHooks()
 	}
 	if p.tx != nil { // persist raw LLM conversation; one accumulating file per task's planner
 		opts.Transcript = p.tx

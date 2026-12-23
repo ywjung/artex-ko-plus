@@ -234,7 +234,7 @@ const approvalRowColumns = `ip.id, ip.rule_id, ip.conversation_id, ip.task_id, i
        ip.tool_name, ip.tool_input, ip.status, ip.reason, ip.decided_at, ip.created_at, ` + approvalDecisionSource + `,
        COALESCE(c.title,'') AS conv_title,
        COALESCE(c.agent_key,'') AS conv_agent_key,
-       COALESCE(ir.name,'') AS rule_name`
+       COALESCE(ir.name, ip.audit->>'rule_name', '') AS rule_name`
 
 const approvalRowJoins = `
 FROM intercept_pending ip
@@ -245,7 +245,8 @@ const approvalRowSelect = `SELECT ` + approvalRowColumns + approvalRowJoins
 const approvalRowSelectWithAudit = `SELECT ` + approvalRowColumns + `, ip.audit` + approvalRowJoins
 
 func interceptSource(ruleID int64, reason string) string {
-	if ruleID != 0 {
+	// Asset block rules live in their own table, so they carry no rule_id here.
+	if ruleID != 0 || strings.HasPrefix(reason, AssetInterceptReasonPrefix) {
 		return "rule"
 	}
 	if strings.HasPrefix(reason, "[模型]") {

@@ -170,6 +170,51 @@ type Traffic struct {
 	// transparent-passthrough paths honor it (go-mitmproxy's getUpstreamConn),
 	// so no host escapes it. Hot-swappable at runtime via SetUpstreamProxy.
 	upstream atomic.Pointer[url.URL]
+	// block says why a request must not leave ("" = let it through). Nil until
+	// SetBlock; every path that reaches a target asks it first.
+	block atomic.Pointer[BlockFunc]
+	// refused holds the reason for each client connection whose CONNECT was refused,
+	// so the request inside the tunnel is answered even when it names another host.
+	refused sync.Map // *mproxy.ClientConn -> string
+	// blockLogged is when a refusal of a host was last logged, to keep a scan from
+	// flooding the log.
+	blockLogged sync.Map // host(string) -> time.Time
+}
+
+// BlockFunc returns why a request must not be sent, or "". For method CONNECT,
+// address is host:port; otherwise it is the absolute URL.
+type BlockFunc func(ctx context.Context, method, address string) string
+
+// SetBlock installs the check for blocked targets.
+func (t *Traffic) SetBlock(f BlockFunc) { t.block.Store(&f) }
+
+// blockedConnect returns why the host of req must not be connected to.
+func (t *Traffic) blockedConnect(req *http.Request) string {
+	host := req.Host
+	if req.Method != http.MethodConnect && req.URL != nil && req.URL.Host != "" {
+		host = req.URL.Host
+	}
+	return t.blockReason(req.Context(), http.MethodConnect, host)
+}
+
+func (t *Traffic) blockReason(ctx context.Context, method, address string) string {
+	f := t.block.Load()
+	if f == nil || *f == nil {
+		return ""
+	}
+	reason := (*f)(ctx, method, address)
+	if reason != "" {
+		host := address
+		if u, err := url.Parse(address); err == nil && u.Host != "" {
+			host = u.Host
+		}
+		host = hostOnly(host)
+		if last, ok := t.blockLogged.Load(host); !ok || time.Since(last.(time.Time)) > time.Minute {
+			t.blockLogged.Store(host, time.Now())
+			log.Printf("[traffic] %s 요청을 보내지 않고 막음: %s", host, reason)
+		}
+	}
+	return reason
 }
 
 // Open initializes the traffic tree, blob store and SQLite index under dir.
@@ -218,13 +263,22 @@ func Open(dir, addr string) (*Traffic, error) {
 	// a direct dial. When a global egress proxy IS configured (SetUpstreamProxy),
 	// every captured request — intercepted AND transparently tunneled — is
 	// forwarded through it instead, so no host leaks the real source IP.
-	p.SetUpstreamProxy(func(*http.Request) (*url.URL, error) { return t.upstream.Load(), nil })
+	//
+	// This runs right before every dial, tunneled ones included, so it is also the
+	// last place to stop a connection to a blocked target.
+	p.SetUpstreamProxy(func(req *http.Request) (*url.URL, error) {
+		if reason := t.blockedConnect(req); reason != "" {
+			return nil, errors.New(reason)
+		}
+		return t.upstream.Load(), nil
+	})
 	// Fail-open: MITM every host by default, EXCEPT ones a prior request proved we
 	// can't intercept without breaking (see maybePassthrough). Those are tunneled
 	// transparently so the request still reaches the target instead of being killed.
 	p.SetShouldInterceptRule(func(req *http.Request) bool {
 		_, tunnel := t.pass.Load(hostOnly(req.Host))
-		return !tunnel
+		// A blocked host is never tunneled: the client gets the reason instead.
+		return !tunnel || t.blockedConnect(req) != ""
 	})
 	p.AddAddon(&sink{t: t})
 	t.proxy = p
@@ -387,6 +441,56 @@ func (t *Traffic) DB() *sql.DB { return t.db }
 type sink struct {
 	mproxy.BaseAddon
 	t *Traffic
+}
+
+// Requestheaders runs before the proxy contacts anyone. A blocked request is answered
+// here with the reason, and is not recorded: the target never saw it.
+func (s *sink) Requestheaders(f *mproxy.Flow) {
+	if f.Request == nil || f.Request.URL == nil {
+		return
+	}
+	var client *mproxy.ClientConn
+	if f.ConnContext != nil {
+		client = f.ConnContext.ClientConn
+	}
+	ctx := context.Background()
+	if raw := f.Request.Raw(); raw != nil {
+		ctx = raw.Context()
+	}
+	if f.Request.Method == http.MethodConnect {
+		// Accept the tunnel without dialing, so that the reason can be sent as the
+		// answer to the request inside it. An error here would only show as a failed
+		// proxy connection.
+		if reason := s.t.blockReason(ctx, http.MethodConnect, f.Request.URL.Host); reason != "" && client != nil {
+			client.UpstreamCert = false
+			s.t.refused.Store(client, reason)
+		}
+		return
+	}
+	reason := s.t.blockReason(ctx, f.Request.Method, f.Request.URL.String())
+	if reason == "" && client != nil {
+		if v, ok := s.t.refused.Load(client); ok {
+			reason = v.(string)
+		}
+	}
+	if reason != "" {
+		f.Response = blockedResponse(reason)
+	}
+}
+
+func (s *sink) ClientDisconnected(c *mproxy.ClientConn) { s.t.refused.Delete(c) }
+
+// blockedResponse states that the platform refused the request, so that an agent does
+// not take it for a defense of the target and try to get around it.
+func blockedResponse(reason string) *mproxy.Response {
+	return &mproxy.Response{
+		StatusCode: http.StatusForbidden,
+		Header: http.Header{
+			"Content-Type":    {"text/plain; charset=utf-8"},
+			"X-Artex-Blocked": {"asset-rule"},
+		},
+		Body: []byte("ARTEX 가 이 요청을 보내지 않고 막았습니다. 대상 서버의 응답이 아닙니다.\n" + reason + "\n"),
+	}
 }
 
 func (s *sink) Response(f *mproxy.Flow) {

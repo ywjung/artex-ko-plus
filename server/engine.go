@@ -938,9 +938,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		}
 		t.refreshDiagnosticScope()
 		ectx = guard.WithDiagnosticGuard(ectx, t.Guard)
-		if t.Guard.DiagnosticEnabled() {
-			ectx = intercept.WithTaskContext(ectx, t.ID, "planner", emit)
-		}
+		ectx = intercept.WithTaskContext(ectx, t.ID, "planner", emit)
 		log.Printf("[planner] task %s 계획 수립 중…(%s 트리거)", t.ID, src)
 		// round marker: each Plan() is one planner round; emit a boundary so the
 		// UI can separate rounds in the transcript (kind='round').

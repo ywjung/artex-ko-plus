@@ -17,7 +17,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/targetgate"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -178,11 +182,11 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	var res actool.Result
 	switch req.Kind {
 	case "command":
-		res, _ = s.runCommandTool(ctx, req.Exec, params, tc)
+		res, _ = s.runCommandTool(ctx, "test", req.Exec, params, tc)
 	case "script":
 		res, _ = s.runScriptTool(ctx, "test", req.Exec, params, tc)
 	case "http":
-		res, _ = s.runHTTPTool(ctx, req.Exec, params, tc)
+		res, _ = s.runHTTPTool(ctx, "test", req.Exec, params, tc)
 	case "shell":
 		writeErr(w, 400, errCustomToolShellNoExec)
 		return
@@ -290,11 +294,11 @@ func (s *Server) buildCustomTool(t *db.Tool) actool.CoreTool {
 		}
 		switch kind {
 		case "command":
-			return s.runCommandTool(ctx, execRaw, params, tc)
+			return s.runCommandTool(ctx, key, execRaw, params, tc)
 		case "script":
 			return s.runScriptTool(ctx, key, execRaw, params, tc)
 		case "http":
-			return s.runHTTPTool(ctx, execRaw, params, tc)
+			return s.runHTTPTool(ctx, key, execRaw, params, tc)
 		default:
 			return actool.Errorf("알 수 없는 사용자 정의 도구 유형: " + kind), nil
 		}
@@ -343,13 +347,39 @@ func ensureSchema(raw json.RawMessage) map[string]any {
 
 // ---------- command:渲染命令 → 复用 Bash 底层 run ----------
 
-func (s *Server) runCommandTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+func (s *Server) targets() *targetgate.Gate {
+	if s.m == nil {
+		return nil
+	}
+	return s.m.targets
+}
+
+// denyTarget turns a verdict on a custom tool into its result. The hook before a tool
+// call only sees the parameters; where they lead is known once the template is filled.
+func (s *Server) denyTarget(ctx context.Context, key string, params map[string]any, v targetgate.Verdict) (actool.Result, bool) {
+	if !v.Blocked {
+		return actool.Result{}, false
+	}
+	input, _ := json.Marshal(params)
+	ctx = intercept.WithCall(ctx, key, input)
+	s.m.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), intercept.TargetDecision(v), key, input, "denied")
+	return actool.Errorf(guard.BlockMessage(v.Reason)), true
+}
+
+func (s *Server) runCommandTool(ctx context.Context, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
 	var spec commandExec
 	_ = json.Unmarshal(execRaw, &spec)
 	if strings.TrimSpace(spec.Command) == "" {
 		return actool.Errorf("command 가 비어 있습니다"), nil
 	}
 	cmd := renderTemplate(spec.Command, params, shellQuote)
+	workDir := ""
+	if tc != nil {
+		workDir = tc.WorkingDir
+	}
+	if res, blocked := s.denyTarget(ctx, key, params, s.targets().CheckCommand(ctx, agent.RunInfoFrom(ctx).TaskID, cmd, workDir)); blocked {
+		return res, nil
+	}
 	// 复用 Bash 也在用的底层 run(经 Bash CoreTool.Call):自动继承安全 floor/超时/
 	// 代理 env/输出溢出。工具与 Bash 平级、共用底层,不经过 Bash 这个工具让模型调。
 	bashIn, _ := json.Marshal(map[string]any{"command": cmd})
@@ -372,6 +402,13 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 	interp := s.pythonInterpreter()
 	if interp == "" {
 		return actool.Errorf("python 인터프리터가 설정되지 않았고 감지되지도 않았습니다(시스템 설정에서 지정하세요)"), nil
+	}
+	args := make([]string, 0, len(params))
+	for _, v := range params {
+		args = append(args, valToStr(v))
+	}
+	if res, blocked := s.denyTarget(ctx, key, params, s.targets().CheckScript(ctx, agent.RunInfoFrom(ctx).TaskID, spec.Code, args)); blocked {
+		return res, nil
 	}
 	workDir := s.m.dir
 	var sessionEnv []string
@@ -432,7 +469,7 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 
 // ---------- http:原生请求 + 代理 ----------
 
-func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
 	var spec httpExec
 	_ = json.Unmarshal(execRaw, &spec)
 	method := strings.ToUpper(strings.TrimSpace(spec.Method))
@@ -442,6 +479,9 @@ func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, param
 	rawURL := renderTemplate(spec.URL, params, identity)
 	if strings.TrimSpace(rawURL) == "" {
 		return actool.Errorf("http url 이 비어 있습니다"), nil
+	}
+	if res, blocked := s.denyTarget(ctx, key, params, s.targets().CheckRequest(ctx, agent.RunInfoFrom(ctx).TaskID, method, rawURL)); blocked {
+		return res, nil
 	}
 	var bodyReader io.Reader
 	if spec.Body != "" {

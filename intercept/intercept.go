@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/targetgate"
 )
 
 // 사용자에게 노출되는 가로채기 판정·승인 메시지(한국어). judge 판정 결과·규칙 메시지는
@@ -144,7 +145,28 @@ type Interceptor struct {
 	cached       []compiledRule  // sorted by priority DESC; nil means not loaded yet
 	enabledTools map[string]bool // nil means not loaded yet
 	pending      *pendingManager
-	reviewer     Reviewer // nil = LLM fallback judge not wired
+	reviewer     Reviewer         // nil = LLM fallback judge not wired
+	targets      *targetgate.Gate // nil = asset block rules are not applied to calls
+}
+
+// SetTargets applies the asset block rules to tool calls. Call it once at startup,
+// before any agent runs.
+func (i *Interceptor) SetTargets(g *targetgate.Gate) { i.targets = g }
+
+// CheckTargets reports whether a tool call would reach an asset on the block list.
+// It does not depend on which tools the user put under the intercept rules.
+func (i *Interceptor) CheckTargets(ctx context.Context, taskID int64, tool string, input []byte) (Decision, bool) {
+	if i.targets == nil {
+		return Decision{}, false
+	}
+	env, _ := ctx.Value(reviewContextKey{}).(reviewEnvironment)
+	v := i.targets.CheckTool(ctx, taskID, tool, input, env.workingDir)
+	return TargetDecision(v), v.Blocked
+}
+
+// TargetDecision is the denial recorded for a call to a blocked asset.
+func TargetDecision(v targetgate.Verdict) Decision {
+	return Decision{Action: "deny", Message: v.Reason, RuleName: v.RuleName}
 }
 
 // SetReviewer installs the LLM fallback judge callback. Passing nil disables it.

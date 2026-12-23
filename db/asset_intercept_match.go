@@ -11,6 +11,10 @@ import (
 // 「目标资产」的域名/IP/URL 与启用中的规则做匹配。供 agent 工具（add_intent、
 // insert_assets）在下发意图 / 插入资产前调用，命中则拒绝。
 
+// AssetInterceptReasonPrefix starts every reason that comes from an asset block rule.
+// The approval history uses it to file such a denial under rules.
+const AssetInterceptReasonPrefix = "자산 차단 규칙"
+
 // AssetInterceptKindLabel 返回 kind 的中文标签，用于给 agent 的说明消息。
 func AssetInterceptKindLabel(kind string) string {
 	switch kind {
@@ -34,7 +38,7 @@ func AssetInterceptKindLabel(kind string) string {
 
 // Reason 返回一条可读的命中原因，形如：命中资产拦截规则 [域名(模糊): .gov.cn]（备注）。
 func (r AssetInterceptRule) Reason() string {
-	s := fmt.Sprintf("자산 차단 규칙에 걸렸습니다 [%s: %s]", AssetInterceptKindLabel(r.Kind), r.Pattern)
+	s := fmt.Sprintf(AssetInterceptReasonPrefix+"에 걸렸습니다 [%s: %s]", AssetInterceptKindLabel(r.Kind), r.Pattern)
 	if note := strings.TrimSpace(r.Note); note != "" {
 		s += " (" + note + ")"
 	}

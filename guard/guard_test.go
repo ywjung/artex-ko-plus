@@ -3,8 +3,14 @@ package guard
 import (
 	"context"
 	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/targetgate"
 	"github.com/Autumn-27/norma/hook"
 )
 
@@ -52,3 +58,66 @@ func TestSystemBlockMessagePreservedIsBrainInput(t *testing.T) {
 }
 
 var _ = hook.PreToolUse
+
+type blockRules []db.AssetInterceptRule
+
+func (r blockRules) ListAssetInterceptRules() ([]db.AssetInterceptRule, error) { return r, nil }
+func (r blockRules) TaskInterceptRulesSplit(taskID int64) (block, allow []db.AssetInterceptRule, err error) {
+	if taskID == 7 {
+		block = []db.AssetInterceptRule{{Kind: "exact_domain", Pattern: "task.example", Enabled: true}}
+	}
+	return block, nil, nil
+}
+
+// A call to a blocked asset is denied by the full hooks of a worker and by the
+// target-only hooks of the planner and main agent, whatever the intercept rules say.
+func TestBlockedTargetsAreDeniedForEveryAgent(t *testing.T) {
+	store := openTestDB(t)
+	ic := intercept.New(store)
+	ic.SetTargets(targetgate.New(blockRules{{Kind: "exact_domain", Pattern: "blocked.example", Enabled: true}}, nil))
+	g := NewWithInterceptor(ic)
+	g.SetTaskID(7)
+
+	conv := time.Now().UnixNano()
+	call := func(reg *hook.Registry, command string) (bool, string) {
+		input, _ := json.Marshal(map[string]string{"command": command, "marker": strconv.FormatInt(conv, 10)})
+		blocked, reason, _ := reg.PreToolUse(context.Background(), "Bash", input)
+		return blocked, reason
+	}
+	for name, reg := range map[string]*hook.Registry{"worker": g.Hooks(), "planner": g.TargetHooks()} {
+		for _, host := range []string{"blocked.example", "task.example"} {
+			blocked, reason := call(reg, "curl https://"+host+"/")
+			if !blocked || !strings.Contains(reason, "平台管控") || !strings.Contains(reason, "대상: https://"+host) {
+				t.Errorf("%s, %s: blocked=%v %q", name, host, blocked, reason)
+			}
+		}
+	}
+	if blocked, reason := call(g.TargetHooks(), "rm -rf /tmp/x; curl https://open.example/"); blocked {
+		t.Errorf("target-only hooks must not apply other rules: %q", reason)
+	}
+
+	// The denials show up in the approval history as made by a rule.
+	var rows int
+	if err := store.QueryRow(`SELECT count(*) FROM intercept_pending WHERE tool_input->>'marker'=$1
+		AND status='denied' AND decision_source='rule' AND audit->>'rule_name' LIKE '%.example'`,
+		strconv.FormatInt(conv, 10)).Scan(&rows); err != nil || rows != 4 {
+		t.Errorf("history has %d denials by rule, want 4 (%v)", rows, err)
+	}
+	if _, err := store.Exec(`DELETE FROM intercept_pending WHERE tool_input->>'marker'=$1`, strconv.FormatInt(conv, 10)); err != nil {
+		t.Error(err)
+	}
+}
+
+func openTestDB(t *testing.T) *db.DB {
+	t.Helper()
+	dsn, _, err := db.DSN()
+	if err != nil {
+		t.Skipf("no database config (%v)", err)
+	}
+	store, err := db.Open(dsn)
+	if err != nil {
+		t.Skipf("postgres unavailable (%v)", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return store
+}

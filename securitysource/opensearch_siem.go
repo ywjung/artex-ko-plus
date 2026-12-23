@@ -135,6 +135,7 @@ type findingAlert struct {
 	index string
 	id    string
 	docID string // the matched document's own _id in index
+	retro bool   // found by checking the stored logs again, not by a detector
 }
 
 // openSearchFindingAlerts turns each matched document still present into one

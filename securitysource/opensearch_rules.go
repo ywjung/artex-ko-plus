@@ -1,0 +1,254 @@
+package securitysource
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+)
+
+// The rules of the enabled detectors, as Security Analytics keeps them: what
+// the coverage places by technique and what the stored logs are checked with
+// again (opensearch_retro.go).
+
+const (
+	coverageDetectors = 50  // detectors read
+	coverageRuleBatch = 500 // rule ids asked per search
+)
+
+// RuleDefinition is one detection rule. Query is what the detector runs, in
+// Lucene syntax; an aggregation rule counts the documents its query matches,
+// so the query alone is not the rule.
+type RuleDefinition struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Level       string   `json:"level"`
+	Tags        []string `json:"tags"`
+	Query       string   `json:"query,omitempty"`
+	Aggregation bool     `json:"aggregation,omitempty"`
+}
+
+// RuleDefinitions are rules someone else read, for a connection whose account
+// may not: the practice lab's setup script leaves its own with the app. They
+// are used by rule ID, so those of another cluster never apply.
+type RuleDefinitions func() ([]RuleDefinition, error)
+
+// ruleDetector is one enabled detector.
+type ruleDetector struct {
+	logType          string
+	custom, packaged []string // rule ids
+}
+
+// ruleBook is what is known of the enabled detectors' rules. note says why
+// they could not all be read; empty means they were.
+type ruleBook struct {
+	detectors []ruleDetector
+	defs      map[string]RuleDefinition
+	note      string
+}
+
+// of returns the rules of the log type's detectors, in the detectors' order.
+func (b *ruleBook) of(logType string) []RuleDefinition {
+	var out []RuleDefinition
+	seen := map[string]bool{}
+	for _, d := range b.detectors {
+		if d.logType != logType {
+			continue
+		}
+		for _, id := range slices.Concat(d.custom, d.packaged) {
+			if def, ok := b.defs[id]; ok && !seen[id] {
+				seen[id] = true
+				out = append(out, def)
+			}
+		}
+	}
+	return out
+}
+
+// readRuleBook reads the enabled detectors of the log types and their rules.
+// Reading either may fail or be refused; kept, when given, then stands in for
+// the rules the connection's account may not read.
+func readRuleBook(ctx context.Context, c Config, auth Credentials, types []string, kept RuleDefinitions) *ruleBook {
+	b := &ruleBook{defs: map[string]RuleDefinition{}}
+	var err error
+	if b.detectors, err = searchDetectors(ctx, c, auth, types); err != nil {
+		b.note = "탐지기 목록을 읽지 못했습니다: " + err.Error()
+		return b
+	}
+	var custom, packaged []string
+	add := func(list, ids []string) []string {
+		for _, id := range ids {
+			if !slices.Contains(list, id) {
+				list = append(list, id)
+			}
+		}
+		return list
+	}
+	for _, d := range b.detectors {
+		custom, packaged = add(custom, d.custom), add(packaged, d.packaged)
+	}
+	for _, set := range []struct {
+		ids      []string
+		packaged bool
+	}{{custom, false}, {packaged, true}} {
+		defs, err := searchRules(ctx, c, auth, set.ids, set.packaged)
+		if err != nil {
+			if defs = keptRules(kept, set.ids); defs == nil {
+				b.note = "규칙 정의를 읽지 못했습니다: " + err.Error()
+				if errors.Is(err, ErrOpenSearchPermission) {
+					b.note = "연결 계정에 규칙 정의를 읽을 권한(cluster:admin/opensearch/securityanalytics/rule/search)이 없습니다"
+				}
+				clear(b.defs)
+				return b
+			}
+		}
+		for _, d := range defs {
+			b.defs[d.ID] = d
+		}
+	}
+	return b
+}
+
+// keptRules returns the definitions of exactly these rules, or nil when any
+// is missing: a detector changed since they were left has other rules now.
+func keptRules(kept RuleDefinitions, ids []string) []RuleDefinition {
+	if kept == nil {
+		return nil
+	}
+	list, err := kept()
+	if err != nil {
+		return nil
+	}
+	out := []RuleDefinition{}
+	for _, d := range list {
+		if slices.Contains(ids, d.ID) && !slices.ContainsFunc(out, func(o RuleDefinition) bool { return o.ID == d.ID }) {
+			out = append(out, d)
+		}
+	}
+	if len(out) < len(ids) {
+		return nil
+	}
+	return out
+}
+
+// searchDetectors lists the enabled detectors of the log types.
+func searchDetectors(ctx context.Context, c Config, auth Credentials, types []string) ([]ruleDetector, error) {
+	body, err := json.Marshal(map[string]any{"size": coverageDetectors, "query": map[string]any{"nested": map[string]any{
+		"path": "detector", "query": map[string]any{"terms": map[string]any{"detector.detector_type": types}}}}})
+	if err != nil {
+		return nil, err
+	}
+	raw, err := openSearchRequest(ctx, c, auth, http.MethodPost, "/_plugins/_security_analytics/detectors/_search", body)
+	if err != nil {
+		return nil, err
+	}
+	type ruleRef struct {
+		ID string `json:"id"`
+	}
+	var payload struct {
+		Hits *struct {
+			Hits []struct {
+				Source struct {
+					Type    string `json:"detector_type"`
+					Enabled bool   `json:"enabled"`
+					Inputs  []struct {
+						Input struct {
+							Custom   []ruleRef `json:"custom_rules"`
+							Packaged []ruleRef `json:"pre_packaged_rules"`
+						} `json:"detector_input"`
+					} `json:"inputs"`
+				} `json:"_source"`
+			} `json:"hits"`
+		} `json:"hits"`
+	}
+	if json.Unmarshal(raw, &payload) != nil || payload.Hits == nil {
+		return nil, fmt.Errorf("%w: 탐지기 목록 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
+	}
+	ids := func(refs []ruleRef) (list []string) {
+		for _, r := range refs {
+			if r.ID != "" {
+				list = append(list, r.ID)
+			}
+		}
+		return list
+	}
+	var out []ruleDetector
+	for _, hit := range payload.Hits.Hits {
+		if !hit.Source.Enabled {
+			continue
+		}
+		d := ruleDetector{logType: hit.Source.Type}
+		for _, in := range hit.Source.Inputs {
+			d.custom = append(d.custom, ids(in.Input.Custom)...)
+			d.packaged = append(d.packaged, ids(in.Input.Packaged)...)
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// ruleSource is a rule's definition as the rule search returns it.
+type ruleSource struct {
+	Title string `json:"title"`
+	Level string `json:"level"`
+	Tags  []struct {
+		Value string `json:"value"`
+	} `json:"tags"`
+	Queries []struct {
+		Value string `json:"value"`
+	} `json:"queries"`
+	Aggregations []json.RawMessage `json:"aggregationQueries"`
+}
+
+// searchRules reads the rules' definitions. Only the fields used are asked
+// for: a pre-packaged rule is some 2 KB whole, and a detector may enable
+// hundreds. Asked for so, the rule comes under "rule" as stored; whole, the
+// search lifts it to the top.
+func searchRules(ctx context.Context, c Config, auth Credentials, ids []string, packaged bool) ([]RuleDefinition, error) {
+	var out []RuleDefinition
+	for start := 0; start < len(ids); start += coverageRuleBatch {
+		batch := ids[start:min(len(ids), start+coverageRuleBatch)]
+		body, err := json.Marshal(map[string]any{"size": len(batch),
+			"_source": []string{"rule.title", "rule.level", "rule.tags", "rule.queries.value", "rule.aggregationQueries"},
+			"query":   map[string]any{"ids": map[string]any{"values": batch}}})
+		if err != nil {
+			return nil, err
+		}
+		raw, err := openSearchRequest(ctx, c, auth, http.MethodPost,
+			fmt.Sprintf("/_plugins/_security_analytics/rules/_search?pre_packaged=%t", packaged), body)
+		if err != nil {
+			return nil, err
+		}
+		var payload struct {
+			Hits *struct {
+				Hits []struct {
+					ID     string `json:"_id"`
+					Source struct {
+						Rule *ruleSource `json:"rule"`
+						ruleSource
+					} `json:"_source"`
+				} `json:"hits"`
+			} `json:"hits"`
+		}
+		if json.Unmarshal(raw, &payload) != nil || payload.Hits == nil {
+			return nil, fmt.Errorf("%w: 규칙 목록 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
+		}
+		for _, hit := range payload.Hits.Hits {
+			src := hit.Source.ruleSource
+			if hit.Source.Rule != nil {
+				src = *hit.Source.Rule
+			}
+			d := RuleDefinition{ID: hit.ID, Title: src.Title, Level: src.Level, Aggregation: len(src.Aggregations) > 0}
+			for _, tag := range src.Tags {
+				d.Tags = append(d.Tags, tag.Value)
+			}
+			if len(src.Queries) > 0 {
+				d.Query = src.Queries[0].Value
+			}
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}

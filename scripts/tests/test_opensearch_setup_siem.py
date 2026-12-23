@@ -4,6 +4,7 @@
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import itertools
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -181,6 +182,28 @@ class RetireInsteadOfDelete(unittest.TestCase):
         self.assertEqual(len(queries), self.count)
         _, active = self.sa.active()
         self.assertEqual(sorted(q for _, _, q in queries), sorted(f"q-{i}" for i in self.sa.rule_ids(active)))
+
+
+class RulesFile(unittest.TestCase):
+    """앱이 지난 로그를 다시 검사할 때 읽는 규칙 파일: 지금 탐지기의 규칙만, 탐지기가 쓰는 쿼리 그대로."""
+
+    def test_current_rules_only(self):
+        node = FakeSecurityAnalytics()
+        setup.siem(node)
+        rule_id = next(iter(node.rules))
+        node.rules[rule_id]["aggregationQueries"] = [{"value": "{}"}]
+        node.rules[rule_id]["tags"] = [{"value": "attack.t1190"}]
+        node.rules["stale"] = {"title": "예전 판", "level": "low", "queries": [{"value": "a: b"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "practice-rules" / "rules.json"
+            for _ in range(2):  # 다시 실행해도 같은 파일로 바꿔 넣는다
+                setup.write_rules_file(path, setup.current_rules(node))
+            rules = {r["id"]: r for r in json.loads(path.read_text())["rules"]}
+            self.assertEqual([p.name for p in path.parent.iterdir()], ["rules.json"])
+            self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(set(rules), set(node.rules) - {"stale"})
+        self.assertEqual(rules[rule_id], {"id": rule_id, "title": node.rules[rule_id]["title"], "level": node.rules[rule_id]["level"],
+                                          "tags": ["attack.t1190"], "query": f"q-{rule_id}", "aggregation": True})
 
 
 if __name__ == "__main__":

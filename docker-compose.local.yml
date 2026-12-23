@@ -59,6 +59,8 @@ services:
       # 적용됐는지 확인한다(server/practice_block.go). 폴더는 practice_prepare 가 만든다.
       ARTEX_PRACTICE_BLOCKLIST: /app/data/practice-blocklist/blocklist.json
       ARTEX_PRACTICE_PROXY_URL: http://juice-shop:3000
+      # opensearch-start.sh 가 남긴 탐지 규칙. SIEM 개요가 저장된 로그를 지금 규칙으로 다시 검사할 때 쓴다.
+      ARTEX_PRACTICE_RULES: /app/data/practice-rules/rules.json
     ports:
       - "127.0.0.1:${ARTEX_LOCAL_PORT:-8787}:8787"
       - "127.0.0.1:${ARTEX_LOCAL_PROXY_PORT:-8788}:8788"

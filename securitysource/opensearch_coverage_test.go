@@ -54,7 +54,7 @@ func coverageFixture(t *testing.T, rules func(w http.ResponseWriter, r *http.Req
 func coverageRules(t *testing.T) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		body := decodeSearchBody(t, r)
-		if fmt.Sprint(body["_source"]) != "[rule.title rule.level rule.tags]" {
+		if fmt.Sprint(body["_source"]) != "[rule.title rule.level rule.tags rule.queries.value rule.aggregationQueries]" {
 			t.Errorf("rule search fields = %v", body["_source"])
 		}
 		// Asked for by field, a rule comes under "rule" as stored; the
@@ -116,7 +116,7 @@ func coverageIDs(list []CoverageTechnique) []string {
 
 func TestOverviewCoverage(t *testing.T) {
 	c, auth := coverageFixture(t, coverageRules(t))
-	got := overviewCoverage(t.Context(), c, auth, []string{"artex_web"}, coverageFiredRules())
+	got := overviewCoverage(readRuleBook(t.Context(), c, auth, []string{"artex_web"}, nil), coverageFiredRules())
 	if !got.Read || got.Note != "" || got.Detectors != 1 || got.Rules != 6 {
 		t.Fatalf("coverage = %+v", got)
 	}
@@ -141,7 +141,7 @@ func TestOverviewCoverageWithoutRules(t *testing.T) {
 	c, auth := coverageFixture(t, func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":{"type":"security_exception","reason":"no permissions"}}`, http.StatusForbidden)
 	})
-	got := overviewCoverage(t.Context(), c, auth, []string{"artex_web"}, coverageFiredRules())
+	got := overviewCoverage(readRuleBook(t.Context(), c, auth, []string{"artex_web"}, nil), coverageFiredRules())
 	if got.Read || !strings.Contains(got.Note, "rule/search") || got.Detectors != 1 || got.Rules != 3 {
 		t.Fatalf("coverage = %+v", got)
 	}
@@ -159,9 +159,30 @@ func TestOverviewCoverageWithoutDetectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := overviewCoverage(t.Context(), c, auth, []string{"artex_web"}, coverageFiredRules())
-	if got.Read || !strings.HasPrefix(got.Note, "탐지기 목록을 읽지 못해") || !strings.Contains(got.Note, "bad query") || got.Rules != 3 ||
+	got := overviewCoverage(readRuleBook(t.Context(), c, auth, []string{"artex_web"}, nil), coverageFiredRules())
+	if got.Read || !strings.HasPrefix(got.Note, "탐지기 목록을 읽지 못했습니다") || !strings.Contains(got.Note, "bad query") || got.Rules != 3 ||
 		len(got.Techniques) != 2 {
 		t.Fatalf("coverage = %+v", got)
+	}
+}
+
+// Rules left with the app stand in for the ones the account may not read,
+// but only when they are the detectors' own, every one of them.
+func TestOverviewCoverageKeptRules(t *testing.T) {
+	c, auth := coverageFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":{"type":"security_exception","reason":"no permissions"}}`, http.StatusForbidden)
+	})
+	kept := []RuleDefinition{{ID: "other", Title: "Another cluster's"}, {ID: "p1", Title: "Scanner", Level: "medium", Tags: []string{"attack.t1595"}}}
+	for _, id := range []string{"r1", "r2", "r3", "r4"} {
+		kept = append(kept, RuleDefinition{ID: id, Title: "rule " + id, Level: "high", Tags: []string{"attack.t1190"}})
+	}
+	read := func() ([]RuleDefinition, error) { return kept, nil }
+	got := overviewCoverage(readRuleBook(t.Context(), c, auth, []string{"artex_web"}, read), nil)
+	if !got.Read || got.Note != "" || got.Rules != 5 || !reflect.DeepEqual(coverageIDs(got.Techniques), []string{"T1190/rule/", "T1595/rule/"}) {
+		t.Fatalf("coverage = %+v", got)
+	}
+	kept = kept[:len(kept)-1] // r4 is the detector's and not among them
+	if got := overviewCoverage(readRuleBook(t.Context(), c, auth, []string{"artex_web"}, read), nil); got.Read || !strings.Contains(got.Note, "rule/search") || got.Rules != 0 {
+		t.Fatalf("coverage with a rule missing = %+v", got)
 	}
 }

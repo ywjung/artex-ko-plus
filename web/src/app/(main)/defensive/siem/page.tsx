@@ -73,6 +73,7 @@ import {
 } from "./_components/parts";
 import { PracticeBlockCard } from "./_components/practice-block";
 import { ReportButton } from "./_components/report";
+import { RetroBadge, RetroNote } from "./_components/retro";
 import { RuleExamplesButton } from "./_components/rule-examples";
 import { type TraceQuery, TraceSheet } from "./_components/trace-sheet";
 import { TriageCard, type TriageSave } from "./_components/triage";
@@ -550,10 +551,15 @@ export default function SiemOverviewPage() {
   const bar = (time: string) =>
     data ? barWindow(time, step, data.start, data.end) : { from: time, to: addMs(time, step) };
   const startTrace = (label: string, query: TraceQuery) => setTrace([{ ...query, label }]);
-  const detectionConfig = { total: { label: t("chart.detections"), theme: SERIES.detections } } satisfies ChartConfig;
+  const detectionConfig = {
+    found: { label: t("chart.detections"), theme: SERIES.detections },
+    retro: { label: t("detection.retro.badge"), theme: SERIES.retro },
+  } satisfies ChartConfig;
+  const retro = detections?.retro?.count ?? 0;
 
   let detectionHint: string | undefined;
-  if (data?.alerts) detectionHint = t("kpi.alertDocs", { n: count(data.alerts.total) });
+  if (retro > 0) detectionHint = t("detection.retro.hint", { n: count(retro) });
+  else if (data?.alerts) detectionHint = t("kpi.alertDocs", { n: count(data.alerts.total) });
   else if (data && !detections) detectionHint = t("noDetections");
 
   // A trend with nothing to plot shows the same message as the other panels
@@ -881,9 +887,13 @@ export default function SiemOverviewPage() {
                   <p className="text-muted-foreground text-xs">{detectionNote}</p>
                 ) : (
                   <TimelineChart
-                    data={detections.timeline.map((bucket) => ({ time: bucket.time, total: bucket.total }))}
+                    data={detections.timeline.map((bucket) => ({
+                      time: bucket.time,
+                      found: bucket.total - (bucket.retro ?? 0),
+                      retro: bucket.retro ?? 0,
+                    }))}
                     config={detectionConfig}
-                    keys={["total"]}
+                    keys={retro > 0 ? ["found", "retro"] : ["found"]}
                     range={data.range}
                   />
                 )}
@@ -892,6 +902,7 @@ export default function SiemOverviewPage() {
                     {t("detection.missing", { n: detections.missing.toLocaleString() })}
                   </p>
                 ) : null}
+                <RetroNote retro={detections?.retro} />
               </CardContent>
             </Card>
           </div>
@@ -932,6 +943,11 @@ export default function SiemOverviewPage() {
                                 {rule.sources?.length ? (
                                   <span className="font-mono">
                                     {rule.sources.map((s) => `${s.key} (${s.count.toLocaleString()})`).join(", ")}
+                                  </span>
+                                ) : null}
+                                {rule.retro ? (
+                                  <span title={t("detection.retro.title")}>
+                                    {t("detection.retro.badgeSome", { n: rule.retro.toLocaleString() })}
                                   </span>
                                 ) : null}
                                 {rule.artex ? (
@@ -1156,7 +1172,7 @@ export default function SiemOverviewPage() {
                           <LevelBadge level={finding.level} />
                         </TableCell>
                         <TableCell className="max-w-72 truncate text-xs" title={finding.rule}>
-                          {ruleName(finding.rule)}
+                          {ruleName(finding.rule)} {finding.retro ? <RetroBadge count={1} /> : null}
                         </TableCell>
                         <TableCell className="font-mono text-xs">{finding.source_ip || "—"}</TableCell>
                         <TableCell className="max-w-96 truncate font-mono text-xs" title={finding.path}>

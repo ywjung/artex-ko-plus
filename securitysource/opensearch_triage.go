@@ -59,6 +59,7 @@ type OverviewDetectionGroup struct {
 	Last       time.Time      `json:"last"`
 	Artex      int            `json:"artex,omitempty"`
 	Unverified int            `json:"unverified,omitempty"`
+	Retro      int            `json:"retro,omitempty"` // found by checking the stored logs again
 	Paths      []OverviewTerm `json:"paths,omitempty"`
 	State      string         `json:"state"`
 	// New counts the matches after the review's ReviewedThrough: what
@@ -131,7 +132,7 @@ type triageGroup struct {
 	paths overviewTally
 }
 
-func (t triageGroups) add(rule, level, sourceIP, path string, at time.Time, origin string) {
+func (t triageGroups) add(rule, level, sourceIP, path string, at time.Time, origin string, retro bool) {
 	key := [2]string{rule, sourceIP}
 	g := t[key]
 	if g == nil {
@@ -154,6 +155,9 @@ func (t triageGroups) add(rule, level, sourceIP, path string, at time.Time, orig
 	}
 	if path != "" {
 		g.paths[path]++
+	}
+	if retro {
+		g.Retro++
 	}
 	switch origin {
 	case OriginARTEX:

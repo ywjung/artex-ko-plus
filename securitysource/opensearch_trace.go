@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -53,6 +54,8 @@ type TraceRequest struct {
 	Now           time.Time
 	From, To      time.Time        // a window inside the range; zero means its edge
 	Runs          VerificationRuns // see OverviewRequest
+	Retro         bool             // a rule's requests include those of the stored logs, as in OverviewRequest
+	Rules         RuleDefinitions
 	// Events is how many requests to list, newest first: zero means the
 	// panel's 100, at most TraceEventsPage.
 	Events int
@@ -379,21 +382,10 @@ func traceRuleDocs(ctx context.Context, c Config, auth Credentials, req TraceReq
 	docs := traceDocs{}
 	seen := map[string]bool{}
 	read := map[string][]openSearchFinding{}
+	found := foundPairs{}
 	budget := overviewFindingsBudget
 	truncated, outside := false, 0
-	for _, plan := range plans {
-		findings, ok := read[plan.LogType]
-		if !ok {
-			raw, got, cut, err := openSearchFindings(ctx, c, auth, plan.LogType, time.UnixMilli(plan.StartTime), time.UnixMilli(plan.EndTime), maxOpenSearchFindings, budget)
-			if err != nil {
-				return nil, err
-			}
-			budget -= len(raw)
-			truncated = truncated || cut
-			findings = got
-			read[plan.LogType] = got
-		}
-		alerts, _ := openSearchFindingAlerts(c, plan, "", "", findings, true)
+	keep := func(alerts []findingAlert) {
 		for _, alert := range alerts {
 			if name, _ := alert.doc["rule_name"].(string); name != req.Rule || alert.at.Before(start) || !alert.at.Before(end) {
 				continue
@@ -408,6 +400,39 @@ func traceRuleDocs(ctx context.Context, c Config, auth Credentials, req TraceReq
 				continue
 			}
 			docs[alert.index] = append(docs[alert.index], alert.docID)
+		}
+	}
+	var types []string
+	for _, plan := range plans {
+		findings, ok := read[plan.LogType]
+		if !ok {
+			raw, got, cut, err := openSearchFindings(ctx, c, auth, plan.LogType, time.UnixMilli(plan.StartTime), time.UnixMilli(plan.EndTime), maxOpenSearchFindings, budget)
+			if err != nil {
+				return nil, err
+			}
+			budget -= len(raw)
+			truncated = truncated || cut
+			findings = got
+			read[plan.LogType] = got
+			types = append(types, plan.LogType)
+		}
+		alerts, _ := openSearchFindingAlerts(c, plan, "", "", findings, true)
+		found.add(findings)
+		keep(alerts)
+	}
+	// The overview counts the stored logs' matches too, only of this rule.
+	if req.Retro {
+		book := readRuleBook(ctx, c, auth, types, req.Rules)
+		maps.DeleteFunc(book.defs, func(_ string, d RuleDefinition) bool { return d.Title != req.Rule })
+		again, retro, err := retroAgain(ctx, c, auth, plans, book, start, end, nil, found, truncated)
+		if err != nil {
+			*warnings = append(*warnings, retro.Note)
+		}
+		if retro.Truncated {
+			*warnings = append(*warnings, fmt.Sprintf("지난 로그에서 이 규칙에 걸리는 요청이 많아 최근 %d건에서만 찾았습니다", retroHits))
+		}
+		for _, rows := range again {
+			keep(rows)
 		}
 	}
 	if truncated {

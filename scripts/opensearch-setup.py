@@ -578,18 +578,38 @@ def dashboard_query(compiled):
     return compiled.replace("_ws_", "\\ ")
 
 
-def detection_queries(node):
-    """Each document rule of the current detector as (short title, level, Lucene query),
-    as the detector compiled it. Retired detectors keep earlier versions; they are left out."""
+def current_rules(node):
+    """The current detector's rules as (id, stored rule). Retired detectors keep earlier
+    versions; they are left out."""
     active, _ = practice_detectors(node)
     current = set(detector_rule_ids(active[0])) if active else None
     _, found = node.call("POST", f"{SAP}/rules/_search?pre_packaged=false", {
         "size": 500, "query": {"nested": {"path": "rule", "query": {"term": {"rule.category": LOG_TYPE}}}}})
+    return [(hit["_id"], hit["_source"]) for hit in found["hits"]["hits"] if current is None or hit["_id"] in current]
+
+
+def write_rules_file(path, rules):
+    """앱이 저장된 로그를 지금 규칙으로 다시 검사할 때 읽을 규칙 (server/siem_overview.go). 조회 전용 계정은
+    규칙 정의를 읽을 권한이 없으므로, 권한을 늘리는 대신 여기서 파일로 넘긴다. 비밀값은 없다. 앱 컨테이너가
+    다른 사용자로 돌 수 있어 누구나 읽을 수 있게 두고, 바깥의 data(700)가 이 기기의 다른 사용자를 막는다."""
+    out = [{"id": rule_id, "title": source["title"], "level": source.get("level", ""),
+            "tags": [tag["value"] for tag in source.get("tags") or []],
+            "query": (source.get("queries") or [{"value": ""}])[0]["value"],
+            "aggregation": bool(source.get("aggregationQueries"))} for rule_id, source in rules]
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    path.parent.chmod(0o755)
+    # 앱이 반쯤 쓴 파일을 읽지 않게 새 파일로 바꿔 넣는다.
+    draft = path.with_name(path.name + ".tmp")
+    draft.write_text(json.dumps({"rules": sorted(out, key=lambda r: r["title"])}, ensure_ascii=False, indent=2) + "\n")
+    draft.chmod(0o644)
+    draft.replace(path)
+
+
+def detection_queries(node):
+    """Each document rule of the current detector as (short title, level, Lucene query),
+    as the detector compiled it."""
     rules = []
-    for hit in found["hits"]["hits"]:
-        if current is not None and hit["_id"] not in current:
-            continue
-        source = hit["_source"]
+    for _, source in current_rules(node):
         # An aggregation rule counts documents its selection matches; alone, the
         # selection is not the rule, so it is left to the detector's own findings.
         if source.get("aggregationQueries") or not source.get("queries"):
@@ -1034,6 +1054,7 @@ def main():
     p.add_argument("--dashboards-port", default=5602, type=int)
     p.add_argument("--step", choices=("cluster", "dashboards", "health", "ready", "shipping"), default="cluster")
     p.add_argument("--logs", type=Path, help="감사 프록시의 로그 폴더 (--step shipping)")
+    p.add_argument("--rules-file", type=Path, help="앱이 읽을 탐지 규칙 파일 (--step cluster)")
     a = p.parse_args()
     if a.sample_count:
         print(sum(1 for _ in sample_events(datetime.now(timezone.utc))))
@@ -1071,6 +1092,8 @@ def main():
     renew = templates(admin)
     samples = reseed(admin)
     rules = siem(admin, renew)
+    if a.rules_file:
+        write_rules_file(a.rules_file, current_rules(admin))
     single_node(admin)
 
     reader = admin.as_user(READER_USER, reader_password)

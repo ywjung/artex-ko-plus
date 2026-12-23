@@ -376,7 +376,7 @@ func TestOverviewDetectionsMarkARTEX(t *testing.T) {
 		{true, map[string][2]int{"SQL injection": {1, 1}, "Scanner": {1, 0}}},
 		{false, map[string][2]int{"SQL injection": {0, 0}, "Scanner": {0, 0}}},
 	} {
-		d := overviewDetections(t.Context(), c, auth, plans, out, tl, runs, tc.marking)
+		d := overviewDetections(t.Context(), c, auth, plans, out, tl, runs, tc.marking, nil)
 		got := map[string][2]int{}
 		only := map[string]bool{}
 		for _, rule := range d.Rules {

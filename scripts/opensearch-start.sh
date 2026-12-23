@@ -117,7 +117,8 @@ fi
 compose config --quiet
 compose up -d --wait --wait-timeout 240 opensearch
 # 데모 계정을 지우고, 계정·규칙·샘플을 준비한다. Dashboards 서버 계정의 비밀번호도 여기서 맞춘다.
-python3 -I scripts/opensearch-setup.py --secrets "$secrets" --port "$os_port"
+# 탐지기의 규칙은 앱도 읽을 수 있게 파일로 남긴다. SIEM 개요가 지난 로그를 다시 검사할 때 쓴다.
+python3 -I scripts/opensearch-setup.py --secrets "$secrets" --port "$os_port" --rules-file "$practice_rules"
 rm -f "$secrets/esnode.pem" "$secrets/root-ca.pem" # 데모 인증서 시절에 꺼내 두던 사본
 compose up -d log-shipper
 compose up -d --wait --wait-timeout 300 dashboards

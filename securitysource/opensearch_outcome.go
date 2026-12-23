@@ -145,7 +145,7 @@ func (a OverviewAttacker) ARTEXOnly() bool {
 type outcomeRecord struct {
 	rule, level, sourceIP, path, target, origin string
 	at                                          time.Time
-	recon                                       bool
+	recon, retro                                bool
 	outcome                                     string
 	size                                        int64 // -1 when the document has none
 	success, large                              bool

@@ -83,6 +83,11 @@ type OverviewIncident struct {
 	Cut     bool `json:"cut,omitempty"`
 	Ongoing bool `json:"ongoing,omitempty"`
 	Count   int  `json:"count"` // detections
+	// Retro counts those found by checking the stored logs again: no detector
+	// reported them at the time. Late: the first of them is one, so nobody
+	// could have taken the incident up when it began.
+	Retro int  `json:"retro,omitempty"`
+	Late  bool `json:"late,omitempty"`
 	// The furthest stage, its most severe detection's level, and when each
 	// stage was first seen.
 	Stage    string           `json:"stage"`
@@ -261,7 +266,7 @@ func (o *outcomeRecords) incidents(start, end time.Time) (list []OverviewInciden
 func newIncident(ip string, records []*outcomeRecord, start, end time.Time) OverviewIncident {
 	first, last := records[0].at, records[len(records)-1].at
 	out := OverviewIncident{SourceIP: ip, Start: first, End: last, Cut: first.Sub(start) < IncidentGap, Ongoing: end.Sub(last) < IncidentGap,
-		Count: len(records), Stage: StageRecon, Rules: []IncidentRule{}, State: TriageStateNew, Chain: incidentChain(records)}
+		Count: len(records), Stage: StageRecon, Rules: []IncidentRule{}, State: TriageStateNew, Chain: incidentChain(records), Late: records[0].retro}
 	once := func(dst **time.Time, at time.Time) {
 		if *dst == nil {
 			*dst = &at
@@ -272,6 +277,9 @@ func newIncident(ip string, records []*outcomeRecord, start, end time.Time) Over
 	rules := map[string]int{} // each rule's place in out.Rules
 	for _, r := range records {
 		out.times = append(out.times, r.at)
+		if r.retro {
+			out.Retro++
+		}
 		out.Outcomes.add(r)
 		risk.rule(r.rule, r.level)
 		risk.success, risk.large = risk.success || r.success, risk.large || r.large

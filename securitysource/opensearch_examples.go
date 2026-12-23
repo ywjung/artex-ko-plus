@@ -55,7 +55,9 @@ type RuleExamplesRequest struct {
 	Rule    string
 	Sources map[string]time.Time
 	Runs    VerificationRuns // see OverviewRequest
-	Now     time.Time        // zero means the current time
+	Retro   bool             // see TraceRequest
+	Rules   RuleDefinitions
+	Now     time.Time // zero means the current time
 }
 
 // OpenSearchRuleExamples reads the requests a rule matched from the named
@@ -65,7 +67,7 @@ func OpenSearchRuleExamples(ctx context.Context, c Config, auth Credentials, req
 	if req.Rule == "" || len(req.Sources) == 0 {
 		return nil, fmt.Errorf("%w: 탐지 규칙과 출발지를 골라 주세요", ErrInvalid)
 	}
-	plan, err := planTrace(ctx, c, auth, TraceRequest{Range: req.Range, Index: req.Index, Now: req.Now, Runs: req.Runs,
+	plan, err := planTrace(ctx, c, auth, TraceRequest{Range: req.Range, Index: req.Index, Now: req.Now, Runs: req.Runs, Retro: req.Retro, Rules: req.Rules,
 		TraceFilter: TraceFilter{Rule: req.Rule, Origin: OriginOther}})
 	if err != nil {
 		return nil, err

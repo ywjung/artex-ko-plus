@@ -4,6 +4,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -105,7 +108,7 @@ func TestSIEMReport(t *testing.T) {
 		"| 2026-12-20 | 0 | 0 | 0 | 0 | 0 |\n\n## 사건\n",
 		"| 2026-12-14 03:00 ~ 2026-12-14 04:00 | 10.0.0.7 | 성공 응답 · 공격 연쇄 | 98 | 3 | 2 (큰 응답 1) | ARTEX practice - SQL injection attempt (3) | 새 사건 | - | - |\n",
 		"처리를 시작하거나 종료한 사건이 없어 계산하지 않았습니다.\n\n종료하지 않은 사건 1건 중 가장 오래된 것은 첫 탐지 뒤 6일 지났습니다.",
-		"| ARTEX practice - SQL injection attempt | 높음 | 3 | 1 | 2xx 2 · 4xx 1 | 2 (큰 응답 1) | 10.0.0.7 (3) | 2026-12-14 04:00 |\n",
+		"| ARTEX practice - SQL injection attempt | 높음 | 3 | 0 | 1 | 2xx 2 · 4xx 1 | 2 (큰 응답 1) | 10.0.0.7 (3) | 2026-12-14 04:00 |\n",
 		"| 새 탐지 | 1 | 3 |\n| 닫힘 · 오탐 | 1 | 2 |\n| ARTEX 진단 | 1 | 1 |\n",
 		"| 2026-12-16 02:00 | Scanner | 10.0.0.8 | 2 | 닫힘 · 오탐 | 검색어에 \\| 가 들어감 |\n",
 		"| 10.0.0.7 | 98 | 성공 응답 | 2026-12-14 03:00 | - | 2026-12-14 04:00 | 3 | 2 (큰 응답 1) | 인증 실패 반복 |\n",
@@ -192,5 +195,51 @@ func TestSIEMReportGaps(t *testing.T) {
 		if strings.Contains(got, wrong) {
 			t.Errorf("a gap is reported as %q", wrong)
 		}
+	}
+}
+
+// What the detectors missed and checking the stored logs again found is
+// counted, marked, and left out of the response times.
+func TestSIEMReportRetro(t *testing.T) {
+	r := siemReportFixture()
+	if got := r.document().Markdown(); strings.Contains(got, "소급 탐지") {
+		t.Errorf("not checked again, but the report says so:\n%s", got)
+	}
+	d := r.overview.Detections
+	d.Retro = &securitysource.OverviewRetro{Rules: 8, Count: 1234}
+	d.Rules[0].Retro = 2
+	late := d.Incidents[0]
+	late.Late, late.State = true, securitysource.TriageStateClosed
+	late.Handling = &securitysource.IncidentHandling{Detected: late.Start, Closed: &r.generatedAt}
+	d.Incidents = append(d.Incidents, late)
+	got := r.document().Markdown()
+	for _, want := range []string{"| 탐지 결과 | 6 | - | - |\n| 그중 소급 탐지 | 1,234 | - | - |\n", "| 높음 | 3 | 2 | 1 | 2xx 2",
+		"| 종료 | 소급 탐지 | - |\n", "처리를 시작하거나 종료한 사건이 없어", "소급 탐지로 시작한 사건 1건은", "지금 규칙 8개로 저장된 로그를 다시 검사해"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	d.Retro = &securitysource.OverviewRetro{Note: "권한이 없습니다"}
+	if got := r.document().Markdown(); !strings.Contains(got, "다시 검사하지 못해, 남아 있는 탐지 결과만 셌습니다: 권한이 없습니다") || strings.Contains(got, "그중 소급 탐지") {
+		t.Errorf("a check that failed:\n%s", got)
+	}
+}
+
+func TestSIEMRules(t *testing.T) {
+	t.Setenv(practiceRulesEnv, "")
+	if got, err := siemRules(); got != nil || err != nil {
+		t.Fatalf("not set: %v, %v", got, err)
+	}
+	path := filepath.Join(t.TempDir(), "rules.json")
+	t.Setenv(practiceRulesEnv, path)
+	if _, err := siemRules(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no file: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"rules":[{"id":"r1","title":"SQL","level":"high","tags":["attack.t1190"],"query":"a: b","aggregation":false}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := siemRules()
+	if want := []securitysource.RuleDefinition{{ID: "r1", Title: "SQL", Level: "high", Tags: []string{"attack.t1190"}, Query: "a: b"}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("rules = %+v, %v", got, err)
 	}
 }

@@ -155,7 +155,7 @@ func TestOverviewDetectionsOutcomes(t *testing.T) {
 	plans := appendFindingsPlan(nil, LogStream{Index: "logs-web-*", Sourcetype: "web.audit", Kind: "alert", Findings: "artex_web"}, start, end)
 	out := &Overview{Start: start, End: end, Fields: OverviewFields{SourceIP: "source_ip", Path: "path", Status: "status", Action: "action"}}
 	tl := overviewTimeline{start: start, end: end, step: 30 * time.Minute}
-	d := overviewDetections(t.Context(), c, auth, plans, out, tl, nil, false)
+	d := overviewDetections(t.Context(), c, auth, plans, out, tl, nil, false, nil)
 	if sizes != 1 || d.SizeField != "response_bytes" || len(out.Warnings) != 0 {
 		t.Fatalf("size searches %d, field %q, warnings %v", sizes, d.SizeField, out.Warnings)
 	}
@@ -201,7 +201,7 @@ func TestOverviewDetectionsSizeFailure(t *testing.T) {
 	}
 	plans := appendFindingsPlan(nil, LogStream{Index: "logs-web-*", Kind: "alert", Findings: "artex_web"}, start, end)
 	out := &Overview{Start: start, End: end, Fields: OverviewFields{SourceIP: "source_ip", Path: "path", Status: "status"}}
-	d := overviewDetections(t.Context(), c, auth, plans, out, overviewTimeline{start: start, end: end, step: 30 * time.Minute}, nil, false)
+	d := overviewDetections(t.Context(), c, auth, plans, out, overviewTimeline{start: start, end: end, step: 30 * time.Minute}, nil, false, nil)
 	if d == nil || d.SizeField != "" || len(out.Warnings) != 1 || d.Rules[0].Outcomes != (OverviewOutcomes{OK: 1, Success: 1}) {
 		t.Fatalf("detections %+v, warnings %v", d, out.Warnings)
 	}

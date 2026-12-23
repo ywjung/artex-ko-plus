@@ -86,6 +86,12 @@ type OverviewRequest struct {
 	// Coverage also places the detectors' rules by ATT&CK technique (see
 	// opensearch_coverage.go): a detector search and a rule search or two.
 	Coverage bool
+	// Retro also runs the detectors' rules over the stored logs and adds the
+	// matches no finding names, marked (see opensearch_retro.go): the
+	// detector search, a rule search or two and a search per findings stream.
+	Retro bool
+	// Rules stands in for the rule definitions the account may not read.
+	Rules RuleDefinitions
 }
 
 type OverviewTerm struct {
@@ -99,6 +105,8 @@ type OverviewBucket struct {
 	ClientErrors int            `json:"client_errors,omitempty"`
 	ServerErrors int            `json:"server_errors,omitempty"`
 	Levels       map[string]int `json:"levels,omitempty"`
+	// Retro counts the detections among them found by checking again.
+	Retro int `json:"retro,omitempty"`
 	// ARTEX's own requests and unverified IDs, in all and among the 5xx;
 	// only the anomaly checks read them.
 	marks, serverMarks requestMarks
@@ -195,6 +203,8 @@ type OverviewRule struct {
 	// sent and those with an unverified verification ID, as for anomalies.
 	Artex      int `json:"artex,omitempty"`
 	Unverified int `json:"unverified,omitempty"`
+	// Retro counts the matches found by checking the stored logs again.
+	Retro int `json:"retro,omitempty"`
 	// Sources are the rule's top source addresses.
 	Sources []OverviewTerm `json:"sources,omitempty"`
 	// Verdicts count the rule's closed triage groups by verdict, over all
@@ -220,10 +230,12 @@ type OverviewFinding struct {
 	SourceIP string    `json:"source_ip,omitempty"`
 	Path     string    `json:"path,omitempty"`
 	Run      string    `json:"run,omitempty"`
+	Retro    bool      `json:"retro,omitempty"`
 }
 
 // OverviewDetections summarizes Security Analytics findings: one entry per
-// rule and matched document still present, placed at the document's time.
+// rule and matched document still present, placed at the document's time. With
+// Retro they include the matches in the stored logs that no finding names.
 type OverviewDetections struct {
 	Streams   []string `json:"streams"`
 	Total     int      `json:"total"`
@@ -256,6 +268,8 @@ type OverviewDetections struct {
 	SizeField string `json:"size_field,omitempty"`
 	// Coverage is the rules by technique, when asked for.
 	Coverage *OverviewCoverage `json:"coverage,omitempty"`
+	// Retro is what checking the stored logs again added, when asked for.
+	Retro *OverviewRetro `json:"retro,omitempty"`
 
 	records *outcomeRecords
 	fired   map[string]*firedRule // by rule id
@@ -490,7 +504,21 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 		}
 	}
 	if len(findings) > 0 {
-		out.Detections = overviewDetections(ctx, c, auth, findings, out, tl, runs, marking)
+		var book *ruleBook
+		if req.Coverage || req.Retro {
+			var types []string
+			for _, plan := range findings {
+				if !slices.Contains(types, plan.LogType) {
+					types = append(types, plan.LogType)
+				}
+			}
+			book = readRuleBook(ctx, c, auth, types, req.Rules)
+		}
+		retro := book
+		if !req.Retro {
+			retro = nil
+		}
+		out.Detections = overviewDetections(ctx, c, auth, findings, out, tl, runs, marking, retro)
 		if out.Detections != nil {
 			out.Detections.Streams = findingLabels
 			var anomalies []OverviewAnomaly
@@ -500,13 +528,7 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 			out.Detections.Attackers, out.Detections.AttackerTotal = out.Detections.records.attackers(anomalies)
 			out.Detections.Incidents, out.Detections.IncidentTotal = out.Detections.records.incidents(out.Start, out.End)
 			if req.Coverage {
-				var types []string
-				for _, plan := range findings {
-					if !slices.Contains(types, plan.LogType) {
-						types = append(types, plan.LogType)
-					}
-				}
-				out.Detections.Coverage = overviewCoverage(ctx, c, auth, types, out.Detections.fired)
+				out.Detections.Coverage = overviewCoverage(book, out.Detections.fired)
 			}
 		}
 	}
@@ -990,14 +1012,13 @@ func overviewText(doc map[string]any, name string) string {
 	return value
 }
 
-func overviewEvent(c Config, f OverviewFields, hit openSearchHit) (OverviewEvent, bool) {
-	var doc map[string]any
+// openSearchHitDocument reads a search hit's document and its time.
+func openSearchHitDocument(c Config, hit openSearchHit) (doc map[string]any, at time.Time, ok bool) {
 	decoder := json.NewDecoder(strings.NewReader(string(hit.Source)))
 	decoder.UseNumber()
 	if decoder.Decode(&doc) != nil || doc == nil {
-		return OverviewEvent{}, false
+		return nil, at, false
 	}
-	var at time.Time
 	if values := hit.Fields[c.TimestampField]; len(values) > 0 {
 		var s string
 		if json.Unmarshal(values[0], &s) == nil {
@@ -1005,10 +1026,17 @@ func overviewEvent(c Config, f OverviewFields, hit openSearchHit) (OverviewEvent
 		}
 	}
 	if at.IsZero() {
-		var ok bool
 		if at, ok = openSearchDocumentTime(field(doc, c.TimestampField)); !ok {
-			return OverviewEvent{}, false
+			return nil, at, false
 		}
+	}
+	return doc, at, true
+}
+
+func overviewEvent(c Config, f OverviewFields, hit openSearchHit) (OverviewEvent, bool) {
+	doc, at, ok := openSearchHitDocument(c, hit)
+	if !ok {
+		return OverviewEvent{}, false
 	}
 	return OverviewEvent{Time: at, Index: hit.Index, Method: overviewText(doc, f.Method), Path: overviewText(doc, f.Path), Query: overviewText(doc, f.Query),
 		Status: overviewText(doc, f.Status), SourceIP: overviewText(doc, f.SourceIP), UserAgent: overviewText(doc, f.UserAgent),
@@ -1060,9 +1088,10 @@ func overviewAlertDocs(ctx context.Context, c Config, auth Credentials, groups [
 // the window. A failure only empties this part: the plugin may be missing.
 //
 // Each rule also gets its latest match, its top sources and, with marking, how
-// many of its matches ARTEX's own diagnosis sent (runs, as for the logs).
+// many of its matches ARTEX's own diagnosis sent (runs, as for the logs). With
+// retro, its rules check the stored logs again.
 func overviewDetections(ctx context.Context, c Config, auth Credentials, plans []openSearchFindingsPlan, out *Overview, tl overviewTimeline,
-	runs []VerificationRun, marking bool) *OverviewDetections {
+	runs []VerificationRun, marking bool, retro *ruleBook) *OverviewDetections {
 	d := &OverviewDetections{Timeline: tl.buckets(), Rules: []OverviewRule{}, Levels: []OverviewTerm{}, Tactics: []OverviewTerm{},
 		Techniques: []OverviewTerm{}, Sources: []OverviewTerm{}, Recent: []OverviewFinding{}, Groups: []OverviewDetectionGroup{},
 		Attackers: []OverviewAttacker{}, Incidents: []OverviewIncident{}, records: &outcomeRecords{}, fired: map[string]*firedRule{}}
@@ -1070,17 +1099,20 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 	budget := overviewFindingsBudget
 	type ruleKey struct{ name, level string }
 	type ruleStats struct {
-		count, artex, unverified int
-		last                     time.Time
-		sources                  overviewTally
-		outcomes                 OverviewOutcomes
+		count, artex, unverified, retro int
+		last                            time.Time
+		sources                         overviewTally
+		outcomes                        OverviewOutcomes
 	}
 	rules := map[ruleKey]*ruleStats{}
 	groups := triageGroups{}
 	levels, tactics, techniques, sources := overviewTally{}, overviewTally{}, overviewTally{}, overviewTally{}
 	sourceFields := append([]string{out.Fields.SourceIP}, overviewFieldCandidates.sourceIP...)
 	pathFields := append([]string{out.Fields.Path}, overviewFieldCandidates.path...)
-	for _, plan := range plans {
+	rows := make([][]findingAlert, len(plans))
+	tags := map[string][]string{} // by rule id
+	found := foundPairs{}
+	for i, plan := range plans {
 		findings, ok := read[plan.LogType]
 		if !ok {
 			raw, got, truncated, err := openSearchFindings(ctx, c, auth, plan.LogType, time.UnixMilli(plan.StartTime), time.UnixMilli(plan.EndTime), maxOpenSearchFindings, budget)
@@ -1093,7 +1125,11 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 			findings = got
 			read[plan.LogType] = got
 		}
-		tags := map[string][]string{}
+		var missing int
+		rows[i], missing = openSearchFindingAlerts(c, plan, "", "", findings, true)
+		d.Missing += missing
+		// After the call above, which names the aggregation rules.
+		found.add(findings)
 		for _, finding := range findings {
 			for _, query := range finding.Queries {
 				for _, tag := range query.Tags {
@@ -1103,8 +1139,22 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 				}
 			}
 		}
-		matched, missing := openSearchFindingAlerts(c, plan, "", "", findings, true)
-		d.Missing += missing
+	}
+	if retro != nil {
+		again, retroOut, err := retroAgain(ctx, c, auth, plans, retro, out.Start, out.End, retroFields(out.Fields), found, d.Truncated)
+		if d.Retro = retroOut; err != nil {
+			out.Warnings = append(out.Warnings, retroOut.Note)
+		}
+		for i := range plans {
+			rows[i] = append(rows[i], again[i]...)
+		}
+		for id, def := range retro.defs {
+			if tags[id] == nil {
+				tags[id] = def.Tags
+			}
+		}
+	}
+	for _, matched := range rows {
 		for _, alert := range matched {
 			if alert.at.Before(out.Start) || !alert.at.Before(out.End) {
 				continue
@@ -1137,7 +1187,12 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 				slot.Levels = map[string]int{}
 			}
 			slot.Levels[level]++
-			finding := OverviewFinding{Time: alert.at, Rule: name, Level: level, Index: alert.index, Run: overviewText(alert.doc, out.Fields.Run)}
+			if alert.retro {
+				d.Retro.Count++
+				slot.Retro++
+				stats.retro++
+			}
+			finding := OverviewFinding{Time: alert.at, Rule: name, Level: level, Index: alert.index, Run: overviewText(alert.doc, out.Fields.Run), Retro: alert.retro}
 			for _, name := range sourceFields {
 				if finding.SourceIP = overviewText(alert.doc, name); finding.SourceIP != "" {
 					break
@@ -1162,10 +1217,13 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 			case OriginUnverified:
 				stats.unverified++
 			}
-			groups.add(name, level, finding.SourceIP, finding.Path, alert.at, origin)
-			coverageFired(d.fired, ruleID, name, level, tags[ruleID], origin == OriginARTEX)
+			groups.add(name, level, finding.SourceIP, finding.Path, alert.at, origin, alert.retro)
+			// The coverage says what the detectors are seen to catch.
+			if !alert.retro {
+				coverageFired(d.fired, ruleID, name, level, tags[ruleID], origin == OriginARTEX)
+			}
 			recon := slices.ContainsFunc(tags[ruleID], func(tag string) bool { return strings.EqualFold(tag, "attack.reconnaissance") })
-			d.records.add(alert.doc, out.Fields, name, level, finding.SourceIP, finding.Path, origin, alert.at, recon)
+			d.records.add(alert.doc, out.Fields, name, level, finding.SourceIP, finding.Path, origin, alert.at, recon).retro = alert.retro
 			d.Recent = append(d.Recent, finding)
 		}
 	}
@@ -1186,7 +1244,7 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 	}
 	for key, stats := range rules {
 		d.Rules = append(d.Rules, OverviewRule{Name: key.name, Level: key.level, Count: stats.count, Last: stats.last,
-			Artex: stats.artex, Unverified: stats.unverified, Sources: stats.sources.top(overviewRuleSources), Outcomes: stats.outcomes})
+			Artex: stats.artex, Unverified: stats.unverified, Retro: stats.retro, Sources: stats.sources.top(overviewRuleSources), Outcomes: stats.outcomes})
 	}
 	slices.SortFunc(d.Rules, func(a, b OverviewRule) int {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Level, b.Level))

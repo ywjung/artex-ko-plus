@@ -2,11 +2,6 @@ package securitysource
 
 import (
 	"cmp"
-	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 )
@@ -22,11 +17,6 @@ const (
 	CoverageValidated = "validated" // ARTEX's own diagnosis set off one of its rules in the range
 	CoverageDetected  = "detected"  // one of its rules matched in the range
 	CoverageRuleOnly  = "rule"      // it has rules, none matched in the range
-)
-
-const (
-	coverageDetectors = 50  // detectors read
-	coverageRuleBatch = 500 // rule ids asked per search
 )
 
 // CoverageRule is one detection rule and what it did in the range.
@@ -83,38 +73,17 @@ func coverageFired(fired map[string]*firedRule, id, name, level string, tags []s
 	}
 }
 
-// overviewCoverage places the rules by technique. Reading the detectors or
-// the rules may fail or be refused: the rules that matched are placed all
-// the same, and Note says what is missing.
-func overviewCoverage(ctx context.Context, c Config, auth Credentials, types []string, fired map[string]*firedRule) *OverviewCoverage {
-	out := &OverviewCoverage{Techniques: []CoverageTechnique{}, Untagged: []CoverageRule{}}
+// overviewCoverage places the rules by technique. When the detectors or the
+// rules could not be read, the rules that matched are placed all the same,
+// and Note says what is missing.
+func overviewCoverage(book *ruleBook, fired map[string]*firedRule) *OverviewCoverage {
+	out := &OverviewCoverage{Detectors: len(book.detectors), Read: book.note == "", Techniques: []CoverageTechnique{}, Untagged: []CoverageRule{}}
+	if !out.Read {
+		out.Note = book.note + ". 이 기간에 걸린 규칙만 넣었습니다"
+	}
 	rules := map[string]*firedRule{}
-	custom, packaged, detectors, err := coverageDetectorRules(ctx, c, auth, types)
-	out.Detectors = detectors
-	if err != nil {
-		out.Note = "탐지기 목록을 읽지 못해 이 기간에 걸린 규칙만 넣었습니다: " + err.Error()
-	} else {
-		out.Read = true
-		for _, set := range []struct {
-			ids      []string
-			packaged bool
-		}{{custom, false}, {packaged, true}} {
-			defs, err := coverageRuleDefs(ctx, c, auth, set.ids, set.packaged)
-			if err != nil {
-				out.Read = false
-				out.Note = "규칙 정의를 읽지 못해 이 기간에 걸린 규칙만 넣었습니다: " + err.Error()
-				if errors.Is(err, ErrOpenSearchPermission) {
-					out.Note = "연결 계정에 규칙 정의를 읽을 권한(cluster:admin/opensearch/securityanalytics/rule/search)이 없어 이 기간에 걸린 규칙만 넣었습니다"
-				}
-				break
-			}
-			for _, d := range defs {
-				rules[d.ID] = d
-			}
-		}
-		if !out.Read {
-			clear(rules)
-		}
+	for id, d := range book.defs {
+		rules[id] = &firedRule{CoverageRule: CoverageRule{ID: id, Name: d.Title, Level: d.Level}, tags: d.Tags}
 	}
 	for id, f := range fired {
 		if r := rules[id]; r != nil {
@@ -186,114 +155,4 @@ func overviewCoverage(ctx context.Context, c Config, auth Credentials, types []s
 	})
 	slices.SortFunc(out.Untagged, compareRules)
 	return out
-}
-
-// coverageDetectorRules lists the rule ids of the enabled detectors of the
-// log types, custom and pre-packaged apart.
-func coverageDetectorRules(ctx context.Context, c Config, auth Credentials, types []string) (custom, packaged []string, detectors int, err error) {
-	body, err := json.Marshal(map[string]any{"size": coverageDetectors, "query": map[string]any{"nested": map[string]any{
-		"path": "detector", "query": map[string]any{"terms": map[string]any{"detector.detector_type": types}}}}})
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	raw, err := openSearchRequest(ctx, c, auth, http.MethodPost, "/_plugins/_security_analytics/detectors/_search", body)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	type ruleRef struct {
-		ID string `json:"id"`
-	}
-	var payload struct {
-		Hits *struct {
-			Hits []struct {
-				Source struct {
-					Enabled bool `json:"enabled"`
-					Inputs  []struct {
-						Input struct {
-							Custom   []ruleRef `json:"custom_rules"`
-							Packaged []ruleRef `json:"pre_packaged_rules"`
-						} `json:"detector_input"`
-					} `json:"inputs"`
-				} `json:"_source"`
-			} `json:"hits"`
-		} `json:"hits"`
-	}
-	if json.Unmarshal(raw, &payload) != nil || payload.Hits == nil {
-		return nil, nil, 0, fmt.Errorf("%w: 탐지기 목록 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
-	}
-	add := func(list []string, refs []ruleRef) []string {
-		for _, r := range refs {
-			if r.ID != "" && !slices.Contains(list, r.ID) {
-				list = append(list, r.ID)
-			}
-		}
-		return list
-	}
-	for _, hit := range payload.Hits.Hits {
-		if !hit.Source.Enabled {
-			continue
-		}
-		detectors++
-		for _, in := range hit.Source.Inputs {
-			custom = add(custom, in.Input.Custom)
-			packaged = add(packaged, in.Input.Packaged)
-		}
-	}
-	return custom, packaged, detectors, nil
-}
-
-// coverageRuleSource is a rule's definition as the rule search returns it.
-type coverageRuleSource struct {
-	Title string `json:"title"`
-	Level string `json:"level"`
-	Tags  []struct {
-		Value string `json:"value"`
-	} `json:"tags"`
-}
-
-// coverageRuleDefs reads the rules' titles, levels and tags. Only those
-// fields are asked for: a pre-packaged rule is some 2 KB whole, and a
-// detector may enable hundreds. Asked for so, the rule comes under "rule"
-// as stored; whole, the search lifts it to the top.
-func coverageRuleDefs(ctx context.Context, c Config, auth Credentials, ids []string, packaged bool) ([]*firedRule, error) {
-	var out []*firedRule
-	for start := 0; start < len(ids); start += coverageRuleBatch {
-		batch := ids[start:min(len(ids), start+coverageRuleBatch)]
-		body, err := json.Marshal(map[string]any{"size": len(batch), "_source": []string{"rule.title", "rule.level", "rule.tags"},
-			"query": map[string]any{"ids": map[string]any{"values": batch}}})
-		if err != nil {
-			return nil, err
-		}
-		raw, err := openSearchRequest(ctx, c, auth, http.MethodPost,
-			fmt.Sprintf("/_plugins/_security_analytics/rules/_search?pre_packaged=%t", packaged), body)
-		if err != nil {
-			return nil, err
-		}
-		var payload struct {
-			Hits *struct {
-				Hits []struct {
-					ID     string `json:"_id"`
-					Source struct {
-						Rule *coverageRuleSource `json:"rule"`
-						coverageRuleSource
-					} `json:"_source"`
-				} `json:"hits"`
-			} `json:"hits"`
-		}
-		if json.Unmarshal(raw, &payload) != nil || payload.Hits == nil {
-			return nil, fmt.Errorf("%w: 규칙 목록 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
-		}
-		for _, hit := range payload.Hits.Hits {
-			src := hit.Source.coverageRuleSource
-			if hit.Source.Rule != nil {
-				src = *hit.Source.Rule
-			}
-			r := &firedRule{CoverageRule: CoverageRule{ID: hit.ID, Name: src.Title, Level: src.Level}}
-			for _, tag := range src.Tags {
-				r.tags = append(r.tags, tag.Value)
-			}
-			out = append(out, r)
-		}
-	}
-	return out, nil
 }

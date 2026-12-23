@@ -378,9 +378,9 @@ const STATE_OF = { open: "new", in_progress: "in_progress", closed: "closed" } a
 
 // The overview as the server answers once reviews are saved: each group takes
 // its review, and a rule counts its closed groups' verdicts.
-function reviewed(reviews: Map<string, SiemTriageSaved>): SiemOverview {
-  const detections = overview.detections;
-  if (!detections || reviews.size === 0) return overview;
+function reviewed(base: SiemOverview, reviews: Map<string, SiemTriageSaved>): SiemOverview {
+  const detections = base.detections;
+  if (!detections || reviews.size === 0) return base;
   const groups = detections.groups.map((g) => {
     const r = reviews.get(g.source_ip);
     if (!r) return g;
@@ -390,7 +390,7 @@ function reviewed(reviews: Map<string, SiemTriageSaved>): SiemOverview {
   const verdicts: Partial<Record<SiemVerdict, number>> = {};
   for (const r of reviews.values()) if (r.verdict) verdicts[r.verdict] = (verdicts[r.verdict] ?? 0) + 1;
   return {
-    ...overview,
+    ...base,
     detections: { ...detections, groups, rules: detections.rules.map((rule) => ({ ...rule, verdicts })) },
   };
 }
@@ -448,7 +448,12 @@ function withIncident(o: SiemOverview, saved?: SiemIncidentSaved): SiemOverview 
   return { ...o, detections: { ...o.detections, incidents } };
 }
 
-function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>, blocks: SiemPracticeBlocks) {
+function siemApi(
+  mutes: SiemAnomalyMute[],
+  reviews: Map<string, SiemTriageSaved>,
+  blocks: SiemPracticeBlocks,
+  base: SiemOverview,
+) {
   let incident: SiemIncidentSaved | undefined;
   const kept: SiemReports = { schedule: { weekly: false, monthly: false }, reports: [] };
   return (call: ApiCall) => {
@@ -478,7 +483,7 @@ function siemApi(mutes: SiemAnomalyMute[], reviews: Map<string, SiemTriageSaved>
     }
     if (method === "GET" && path === "/purple/sources") return { json: { sources: [source] } };
     if (method === "GET" && path === "/purple/sources/1/overview") {
-      return { json: withIncident(reviewed(reviews), incident) };
+      return { json: withIncident(reviewed(base, reviews), incident) };
     }
     if (method === "PUT" && path === "/purple/sources/1/triage") {
       const body = call.body as SiemTriageRequest;
@@ -623,11 +628,12 @@ async function open(
   page: Page,
   search = "?source=1&range=24h",
   blocks: SiemPracticeBlocks = { enabled: false, blocks: [] },
+  base = overview,
 ) {
   const mutes: SiemAnomalyMute[] = [];
   const reviews = new Map<string, SiemTriageSaved>();
   await page.clock.setFixedTime(NOW);
-  const api = await fakeApi(page, siemApi(mutes, reviews, blocks));
+  const api = await fakeApi(page, siemApi(mutes, reviews, blocks, base));
   await page.goto(`/defensive/siem/${search}`);
   return { api, mutes, reviews };
 }
@@ -1309,5 +1315,64 @@ test.describe("SIEM 개요", () => {
     expect(call?.query.get("rule")).toBe("Scanner user agent");
     expect(call?.query.get("source_ip")).toBe("10.0.0.9");
     expect(api.unexpected).toEqual([]);
+  });
+
+  test("탐지기가 놓쳐 지난 로그에서 다시 찾은 것을 소급 탐지로 구분한다", async ({ page }) => {
+    const found = overview.detections as NonNullable<SiemOverview["detections"]>;
+    const [chain, closed] = found.incidents ?? [];
+    const base: SiemOverview = {
+      ...overview,
+      detections: {
+        ...found,
+        total: 5,
+        timeline: found.timeline.map((b, i) => (i === 40 ? { ...b, total: 5, retro: 2 } : b)),
+        rules: found.rules.map((rule) => ({ ...rule, count: 5, retro: 2 })),
+        groups: found.groups.map((g) => (g.source_ip === "10.0.0.7" ? { ...g, retro: 2 } : g)),
+        incidents: [
+          { ...chain, retro: 2 },
+          { ...closed, retro: 1, late: true },
+        ],
+        recent: [
+          {
+            time: iso(SPIKE),
+            rule: "Scanner user agent",
+            level: "medium",
+            index: "web-audit",
+            path: "/a",
+            retro: true,
+          },
+          { time: iso(SPIKE), rule: "Scanner user agent", level: "medium", index: "web-audit", path: "/b" },
+        ],
+        retro: { rules: 8, count: 2, until: iso(NOW - 10 * MIN) },
+      },
+    };
+    const { api } = await open(page, undefined, undefined, base);
+    await expect(page.getByTestId("siem-retro")).toContainText("이 중 2건은 소급 탐지입니다");
+    await expect(page.getByTestId("siem-retro")).toContainText("지금 규칙 8개로");
+    await expect(page.getByText("소급 탐지 2건 포함")).toBeVisible();
+    await expect(rulesCard(page).locator("ul").first().locator("li")).toContainText("소급 탐지 2건");
+    const groups = triageCard(page).locator("tbody tr");
+    await expect(groups.filter({ hasText: "10.0.0.7" })).toContainText("소급 탐지"); // both of its matches
+    await expect(groups.filter({ hasText: "10.0.0.9" })).not.toContainText("소급 탐지");
+    const recent = page.locator("tbody tr").filter({ hasText: "Scanner user agent" });
+    await expect(recent.filter({ hasText: "/a" })).toContainText("소급 탐지");
+    await expect(recent.filter({ hasText: "/b" })).not.toContainText("소급 탐지");
+    const incidents = page.getByTestId("siem-incidents");
+    await expect(incidents.locator("li").filter({ hasText: "10.0.0.7" }).first()).toContainText("소급 탐지 2건");
+    // Nobody could take it up when it began, so no time to its close is given.
+    await incidents.getByRole("button", { name: /^전체/ }).click();
+    const late = incidents.locator("li").filter({ hasText: "10.0.0.9" }).first();
+    await expect(late).toContainText("소급 탐지");
+    await expect(late).not.toContainText("종료까지");
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("지난 로그를 다시 검사하지 못했으면 까닭을 적는다", async ({ page }) => {
+    const found = overview.detections as NonNullable<SiemOverview["detections"]>;
+    const retro = { rules: 0, count: 0, until: iso(NOW), note: "연결 계정에 권한이 없습니다" };
+    await open(page, undefined, undefined, { ...overview, detections: { ...found, retro } });
+    await expect(page.getByTestId("siem-retro")).toContainText("다시 검사하지 못해");
+    await expect(page.getByTestId("siem-retro")).toContainText("연결 계정에 권한이 없습니다.");
+    await expect(rulesCard(page)).not.toContainText("소급 탐지");
   });
 });

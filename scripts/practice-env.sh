@@ -15,6 +15,7 @@ practice_secrets=.local-runtime/practice-opensearch
 practice_tls=$practice_secrets/tls
 practice_logs=evidence-local/juice-shop-defense/logs
 practice_blocklist=data/practice-blocklist
+practice_rules=data/practice-rules/rules.json
 
 # 감사 프록시가 기록 폴더에 쓸 수 있게 폴더를 만들고, 컨테이너를 지금 사용자로 실행하게 한다.
 # 컨테이너에 파일 하나씩 붙여 쓰는 스크립트·설정·인증서의 내용 표시도 함께 내보낸다. compose 는 이 값을

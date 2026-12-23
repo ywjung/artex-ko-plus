@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,6 +85,34 @@ func (s *Server) siemRuns(ctx context.Context) securitysource.VerificationRuns {
 	}
 }
 
+// practiceRulesEnv names the file the practice lab's setup script leaves its
+// detectors' rules in: the lab's connection account may not read them from
+// OpenSearch, and needs no wider role for it.
+const practiceRulesEnv = "ARTEX_PRACTICE_RULES"
+
+const practiceRulesMax = 4 << 20 // bytes
+
+// siemRules reads the rules the practice lab left. They stand in only for the
+// rules a connection's own detectors use, told by their IDs.
+func siemRules() ([]securitysource.RuleDefinition, error) {
+	path := strings.TrimSpace(os.Getenv(practiceRulesEnv))
+	if path == "" {
+		return nil, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out struct {
+		Rules []securitysource.RuleDefinition `json:"rules"`
+	}
+	if err := json.NewDecoder(io.LimitReader(f, practiceRulesMax)).Decode(&out); err != nil {
+		return nil, err
+	}
+	return out.Rules, nil
+}
+
 func writeSIEM(w http.ResponseWriter, out any, err error) {
 	if err != nil {
 		if errors.Is(err, securitysource.ErrInvalid) {
@@ -117,7 +146,8 @@ func (s *Server) securitySourceOverview(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	out, err := securitysource.OpenSearchOverview(ctx, config, auth, securitysource.OverviewRequest{Range: query.Get("range"),
-		Index: query.Get("index"), OffsetMinutes: offset, Runs: s.siemRuns(ctx), Ingest: true, Coverage: true})
+		Index: query.Get("index"), OffsetMinutes: offset, Runs: s.siemRuns(ctx), Ingest: true, Coverage: true,
+		Retro: true, Rules: siemRules})
 	if err == nil {
 		id, _ := pathInt(r, "sourceID")
 		s.joinSIEMTriage(ctx, id, out)
@@ -181,7 +211,7 @@ func siemTraceRequest(w http.ResponseWriter, r *http.Request) (securitysource.Tr
 		return securitysource.TraceRequest{}, false
 	}
 	query := r.URL.Query()
-	req := securitysource.TraceRequest{Range: query.Get("range"), Index: query.Get("index"), OffsetMinutes: offset,
+	req := securitysource.TraceRequest{Range: query.Get("range"), Index: query.Get("index"), OffsetMinutes: offset, Retro: true, Rules: siemRules,
 		TraceFilter: securitysource.TraceFilter{SourceIP: query.Get("source_ip"), UserAgent: query.Get("user_agent"),
 			Path: query.Get("path"), Status: query.Get("status"), Origin: query.Get("origin"), Rule: query.Get("rule")}}
 	for _, p := range []struct {

@@ -37,6 +37,7 @@ import { untilLabel } from "./anomaly-mute";
 import { OutcomeLine, RiskBadge, Step, SuccessBadge } from "./outcome";
 import { LevelBadge, stampLabel } from "./parts";
 import { BlockButton, BlockStatusBadge } from "./practice-block";
+import { RetroBadge } from "./retro";
 import { ReviewDialog } from "./triage";
 
 // Incidents: what one source address did in one sitting, as one piece of work
@@ -277,7 +278,8 @@ export function IncidentCard({
             const expanded = open.has(key);
             const blocked = blocking ? practiceBlockFor(blocking.blocks, i.source_ip) : undefined;
             const named = anomalies(i.source_ip);
-            const took = handlingText(t, span, i.handling);
+            // Nobody could take up at the time what no detector reported.
+            const took = i.late ? "" : handlingText(t, span, i.handling);
             return (
               <li
                 key={key}
@@ -321,6 +323,7 @@ export function IncidentCard({
                     </Badge>
                   ) : null}
                   <RiskBadge risk={i.risk} />
+                  <RetroBadge count={i.retro} total={i.count} />
                   {i.ongoing && i.state !== "closed" ? (
                     <Badge variant="outline" className="font-normal" title={t("ongoingTitle")}>
                       {t("ongoing")}

@@ -29,6 +29,7 @@ export const SERIES = {
   client: { light: "#f2a600", dark: "#d28e05" },
   server: { light: "#ec4647", dark: "#d93f40" },
   detections: { light: "#f47230", dark: "#e76624" },
+  retro: { light: "#4a3aa7", dark: "#9085e9" },
 };
 
 export const LEVELS = ["critical", "high", "medium", "low", "informational"];

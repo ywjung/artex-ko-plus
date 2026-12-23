@@ -153,6 +153,7 @@ func (s *Server) readSIEMReport(ctx context.Context, source *db.SecuritySource, 
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	req.Runs, req.Ingest, req.Coverage = s.siemRuns(ctx), true, true
+	req.Retro, req.Rules = true, siemRules
 	overview, err := securitysource.OpenSearchOverview(ctx, source.Config, auth, req)
 	if err != nil {
 		return nil, err
@@ -293,6 +294,20 @@ func (r *siemReport) document() *report.Document {
 		"대응 시간은 ARTEX에 사건 분류를 저장한 시각으로 잽니다. 처리 시작은 처음 조사 중이나 종료로 바꾼 때이고, 다시 이어져 또 종료했으면 마지막 종료까지입니다. 탐지 분류의 묶음만 모두 닫은 사건은 마지막 묶음을 닫은 때를 종료로 봅니다.",
 		"로그와 탐지 결과는 보관 기간이 지나면 지워집니다. 지난 기간의 보고서는 그때 남아 있는 로그로만 만듭니다.",
 	}
+	if d != nil && d.Retro != nil {
+		switch {
+		case d.Retro.Rules > 0:
+			notes = append(notes, fmt.Sprintf("소급 탐지는 탐지기가 놓쳤거나 탐지 결과가 지워진 요청을, 보고서를 만들 때 지금 규칙 %d개로 저장된 로그를 다시 검사해 찾은 것입니다.", d.Retro.Rules))
+			if d.Retro.Truncated {
+				notes = append(notes, "규칙에 걸리는 요청이 많아 소급 탐지는 최근 것부터 일부만 셌습니다. 기간을 좁혀 다시 만들면 정확해집니다.")
+			}
+			if d.Retro.Note != "" {
+				notes = append(notes, "소급 탐지: "+d.Retro.Note)
+			}
+		default:
+			notes = append(notes, "저장된 로그를 지금 규칙으로 다시 검사하지 못해, 남아 있는 탐지 결과만 셌습니다: "+cmp.Or(d.Retro.Note, "검사할 규칙이 없습니다"))
+		}
+	}
 	if o.Approximate {
 		notes = append(notes, "필드 구성이 다른 인덱스를 나눠 조회해 더했으므로 상위 목록과 고유 값 수는 근삿값입니다.")
 	}
@@ -409,8 +424,11 @@ func (r *siemReport) numbers(doc *report.Document) {
 		}
 	}
 	if d := o.Detections; d != nil {
-		rows = append(rows, []string{"탐지 결과", siemCount(d.Total), "-", "-"},
-			[]string{"사건", siemCount(d.IncidentTotal), "-", "-"})
+		rows = append(rows, []string{"탐지 결과", siemCount(d.Total), "-", "-"})
+		if d.Retro != nil && d.Retro.Count > 0 {
+			rows = append(rows, []string{"그중 소급 탐지", siemCount(d.Retro.Count), "-", "-"})
+		}
+		rows = append(rows, []string{"사건", siemCount(d.IncidentTotal), "-", "-"})
 	}
 	if len(rows) == 0 {
 		doc.Para("읽을 수 있는 감사 로그와 탐지 결과가 없습니다.")
@@ -547,9 +565,13 @@ func (r *siemReport) incidents(doc *report.Document, d *securitysource.OverviewD
 			review = &i.Review.DetectionTriage
 			note = cmp.Or(review.Note, "-")
 		}
+		took := siemReportHandling(i.Handling)
+		if i.Late {
+			took = "소급 탐지"
+		}
 		rows = append(rows, []string{r.at(i.Start) + " ~ " + r.at(i.End), i.SourceIP, stage, siemCount(i.Risk.Score), siemCount(i.Count),
 			siemReportSuccess(i.Outcomes), siemReportTerms(rules), siemReportState(siemIncidentStateLabels, i.State, review),
-			siemReportHandling(i.Handling), note})
+			took, note})
 	}
 	doc.Table([]report.Column{{Name: "시간"}, {Name: "출발지"}, {Name: "진행"}, {Name: "위험도", Right: true}, {Name: "탐지", Right: true},
 		{Name: "성공 응답", Right: true}, {Name: "규칙"}, {Name: "상태"}, {Name: "첫 탐지부터"}, {Name: "메모"}}, rows)
@@ -581,11 +603,16 @@ func siemReportElapsed(d time.Duration) string {
 
 // handling is how long the incidents listed took to be taken up and closed,
 // and how long the oldest still open has waited. The median rather than the
-// mean: one incident left over a holiday would hide how the rest went.
+// mean: one incident left over a holiday would hide how the rest went. One
+// no detector reported when it began is left out: nobody could have known.
 func (r *siemReport) handling(doc *report.Document, incidents []securitysource.OverviewIncident) {
 	var started, closed, chains []time.Duration
-	open, oldest := 0, r.generatedAt
+	open, oldest, late := 0, r.generatedAt, 0
 	for _, i := range incidents {
+		if i.Late {
+			late++
+			continue
+		}
 		detected := i.Start
 		if h := i.Handling; h != nil {
 			detected = h.Detected
@@ -630,6 +657,9 @@ func (r *siemReport) handling(doc *report.Document, incidents []securitysource.O
 		doc.Para(fmt.Sprintf("종료하지 않은 사건 %s건 중 가장 오래된 것은 첫 탐지 뒤 %s 지났습니다.", siemCount(open),
 			siemReportElapsed(r.generatedAt.Sub(oldest))))
 	}
+	if late > 0 {
+		doc.Para(fmt.Sprintf("소급 탐지로 시작한 사건 %s건은 탐지된 때를 알 수 없어 대응 시간에서 뺐습니다.", siemCount(late)))
+	}
 }
 
 func (r *siemReport) rules(doc *report.Document, d *securitysource.OverviewDetections) {
@@ -639,10 +669,10 @@ func (r *siemReport) rules(doc *report.Document, d *securitysource.OverviewDetec
 	}
 	rows := make([][]string, 0, len(d.Rules))
 	for _, rule := range d.Rules {
-		rows = append(rows, []string{rule.Name, cmp.Or(siemLevelLabels[rule.Level], "알 수 없음"), siemCount(rule.Count), siemCount(rule.Artex),
+		rows = append(rows, []string{rule.Name, cmp.Or(siemLevelLabels[rule.Level], "알 수 없음"), siemCount(rule.Count), siemCount(rule.Retro), siemCount(rule.Artex),
 			siemReportOutcomes(rule.Outcomes), siemReportSuccess(rule.Outcomes), siemReportTerms(rule.Sources), r.at(rule.Last)})
 	}
-	doc.Table([]report.Column{{Name: "규칙"}, {Name: "등급"}, {Name: "탐지", Right: true}, {Name: "그중 ARTEX 진단", Right: true},
+	doc.Table([]report.Column{{Name: "규칙"}, {Name: "등급"}, {Name: "탐지", Right: true}, {Name: "그중 소급", Right: true}, {Name: "그중 ARTEX 진단", Right: true},
 		{Name: "응답"}, {Name: "성공 응답", Right: true}, {Name: "많이 걸린 출발지"}, {Name: "마지막"}}, rows)
 }
 

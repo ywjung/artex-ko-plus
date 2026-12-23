@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 
 import { OutcomeLine, SuccessBadge } from "./outcome";
 import { LevelBadge } from "./parts";
+import { RetroBadge } from "./retro";
 
 // The triage queue (server/siem_triage.go): the range's detections grouped by
 // rule and source address. An analyst marks a group in progress or closes it
@@ -215,6 +216,7 @@ export function TriageCard({
                           </span>
                         ) : null}
                         <span className="mt-0.5 flex flex-wrap items-center gap-1">
+                          <RetroBadge count={group.retro} total={group.count} />
                           <SuccessBadge outcomes={group.outcomes} />
                           <OutcomeLine outcomes={group.outcomes} />
                         </span>

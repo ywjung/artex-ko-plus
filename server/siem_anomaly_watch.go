@@ -269,7 +269,8 @@ func (w *siemAnomalyWatch) failed(source *db.SecuritySource, err error) {
 }
 
 // sourceOverview is the SIEM overview the screen shows by default: every
-// stream, ARTEX's own runs told apart.
+// stream, ARTEX's own runs told apart. The stored logs are not checked again
+// for it: a notice says what a detector just reported.
 func (w *siemAnomalyWatch) sourceOverview(ctx context.Context, source *db.SecuritySource, ingest bool) (*securitysource.Overview, error) {
 	auth, err := w.s.securitySourceCredentials(source)
 	if err != nil {

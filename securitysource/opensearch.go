@@ -359,6 +359,8 @@ type openSearchHit struct {
 	ID     string                       `json:"_id"`
 	Source json.RawMessage              `json:"_source"`
 	Fields map[string][]json.RawMessage `json:"fields"`
+	// Matched names the named queries the document matches.
+	Matched []string `json:"matched_queries"`
 }
 
 type openSearchSearchResponse struct {

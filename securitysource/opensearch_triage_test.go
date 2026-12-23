@@ -10,7 +10,7 @@ import (
 func triageFixture(at time.Time) OverviewDetectionGroup {
 	groups := triageGroups{}
 	for i := range 3 {
-		groups.add("SQL injection", "high", "10.0.0.7", "/s", at.Add(time.Duration(i)*time.Minute), "")
+		groups.add("SQL injection", "high", "10.0.0.7", "/s", at.Add(time.Duration(i)*time.Minute), "", false)
 	}
 	list, _ := groups.list()
 	return list[0]
@@ -54,9 +54,9 @@ func TestApplyTriage(t *testing.T) {
 func TestApplyTriageARTEX(t *testing.T) {
 	at := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
 	groups := triageGroups{}
-	groups.add("Scanner", "low", "10.0.0.8", "/", at, OriginARTEX)
-	groups.add("Scanner", "low", "10.0.0.9", "/", at, OriginARTEX)
-	groups.add("Scanner", "low", "10.0.0.9", "/", at, OriginUnverified)
+	groups.add("Scanner", "low", "10.0.0.8", "/", at, OriginARTEX, false)
+	groups.add("Scanner", "low", "10.0.0.9", "/", at, OriginARTEX, false)
+	groups.add("Scanner", "low", "10.0.0.9", "/", at, OriginUnverified, false)
 	list, _ := groups.list()
 	states := map[string]string{}
 	for _, g := range list {
@@ -96,9 +96,9 @@ func TestSortTriageGroups(t *testing.T) {
 
 	many := triageGroups{}
 	for i := range overviewTriageGroups + 5 {
-		many.add("r", "low", fmt.Sprintf("10.0.%d.%d", i/250, i%250), "", at.Add(time.Duration(i)*time.Second), "")
+		many.add("r", "low", fmt.Sprintf("10.0.%d.%d", i/250, i%250), "", at.Add(time.Duration(i)*time.Second), "", false)
 	}
-	many.add("r", "high", "10.9.9.9", "", at, "")
+	many.add("r", "high", "10.9.9.9", "", at, "", false)
 	list, truncated := many.list()
 	if !truncated || len(list) != overviewTriageGroups || list[0].SourceIP != "10.9.9.9" || !list[1].Last.Equal(at.Add(time.Duration(overviewTriageGroups+4)*time.Second)) {
 		t.Fatalf("truncated %v, %d groups, first %+v, second %+v", truncated, len(list), list[0], list[1])

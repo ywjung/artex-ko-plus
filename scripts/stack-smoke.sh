@@ -211,9 +211,13 @@ elif what == "siem":
         need(view["logs"]["total"] > 0 and len(found.get("rules", [])) == want_rules and view["ingest"],
              f"개요({period}): 요청 {view['logs']['total']}건, 걸린 규칙 {len(found.get('rules', []))}개(기대 {want_rules}개), 수집 스트림 {len(view['ingest'])}개")
         need(sum(b["total"] for b in found["timeline"]) == found["total"], f"개요({period}): 추이의 합이 탐지 {found['total']}건과 다릅니다")
+        # 조회 전용 계정은 규칙을 읽을 권한이 없다. 준비 스크립트가 남긴 규칙 파일로 지난 로그를 다시 검사해야 한다.
+        retro = found.get("retro") or {}
+        need(retro.get("rules") == want_rules and not retro.get("note") and found["coverage"]["read"],
+             f"개요({period}): 지난 로그를 다시 검사한 규칙 {retro.get('rules')}개(기대 {want_rules}개), {retro.get('note') or found['coverage'].get('note')}")
         if period == "24h":
             day = found
-    print(f"개요 1시간·24시간·7일·30일: 걸린 규칙 {want_rules}개, 경고 없음")
+    print(f"개요 1시간·24시간·7일·30일: 걸린 규칙 {want_rules}개, 모두로 지난 로그를 다시 검사, 경고 없음")
     risky = [a["source_ip"] for a in day["attackers"] if a["risk"]["score"] >= 60]
     incident = next((i for i in day["incidents"] if i.get("chain")), None)
     need(incident and incident["source_ip"] in risky and incident["state"] == "new",

@@ -18,6 +18,7 @@ export interface SiemBucket {
   client_errors?: number;
   server_errors?: number;
   levels?: Record<string, number>;
+  retro?: number; // of the detections, found by checking the stored logs again
 }
 
 // Whose request it was, by its verification ID: "artex" when ARTEX issued the
@@ -250,6 +251,7 @@ export interface SiemRule {
   last: string; // when it last matched in the range
   artex?: number; // of count, ARTEX's own diagnosis requests
   unverified?: number; // of count, requests with a verification ID ARTEX did not issue
+  retro?: number; // of count, found by checking the stored logs again
   sources?: SiemTerm[]; // the source IPs it matched most, at most three
   verdicts?: Partial<Record<SiemVerdict, number>>; // its closed triage groups, over all time
   outcomes?: SiemOutcomes; // how its matched requests were answered
@@ -263,6 +265,7 @@ export interface SiemFinding {
   source_ip?: string;
   path?: string;
   run?: string;
+  retro?: boolean;
 }
 
 export interface SiemDetections {
@@ -285,6 +288,17 @@ export interface SiemDetections {
   incident_total?: number;
   size_field?: string; // the response size field 2xx answers were compared by
   coverage?: SiemCoverage; // the detectors' rules by ATT&CK technique
+  retro?: SiemRetro; // what checking the stored logs again added to all of the above
+}
+
+// Checking the stored logs again (securitysource/opensearch_retro.go): the
+// matches of the current rules that no detector reported.
+export interface SiemRetro {
+  rules: number; // rules run; 0 when it could not be done, and note says why
+  count: number;
+  until: string; // the detector reports what came later
+  truncated?: boolean; // only the latest matches were read
+  note?: string;
 }
 
 // ATT&CK coverage (securitysource/opensearch_coverage.go): how far each
@@ -370,6 +384,7 @@ export interface SiemDetectionGroup {
   last: string;
   artex?: number;
   unverified?: number;
+  retro?: number;
   paths?: SiemTerm[];
   state: SiemTriageState;
   new?: number; // matches after the review's reviewed_through
@@ -503,6 +518,8 @@ export interface SiemIncident {
   cut?: boolean; // it may have begun before the range
   ongoing?: boolean; // it ended under an hour before the range does
   count: number; // detections
+  retro?: number; // of them, found by checking the stored logs again
+  late?: boolean; // the first of them was: no detector reported it when it began
   stage: SiemAttackStage;
   level: string;
   recon?: string;

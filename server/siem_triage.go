@@ -170,7 +170,7 @@ func (s *Server) siemRuleExamples(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := securitysource.OpenSearchRuleExamples(ctx, config, auth, securitysource.RuleExamplesRequest{
-		Range: query.Get("range"), Index: query.Get("index"), Rule: rule, Sources: sources, Runs: s.siemRuns(ctx)})
+		Range: query.Get("range"), Index: query.Get("index"), Rule: rule, Sources: sources, Runs: s.siemRuns(ctx), Retro: true, Rules: siemRules})
 	writeSIEM(w, out, err)
 }
 

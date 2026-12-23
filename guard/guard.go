@@ -27,6 +27,9 @@ type AuditEntry struct {
 	Command string `json:"command,omitempty"`
 }
 
+// msgApprovalClosed goes to the agent and to the approval history alike.
+const msgApprovalClosed = "작업 시간이 끝나 승인을 기다리지 않고 막았습니다"
+
 // Guard enforces the side-effect policy via agent-core hooks.
 type Guard struct {
 	mu          sync.Mutex
@@ -60,14 +63,12 @@ func newGuard(ic *intercept.Interceptor) *Guard {
 // Hooks returns the hook registry to attach to an agent session.
 func (g *Guard) Hooks() *hook.Registry { return g.reg }
 
-// TargetHooks returns hooks that only keep the session away from blocked assets. The
-// planner and the main agent do not go through the intercept rules, but they hold
-// the same shell and web tools as a worker.
-func (g *Guard) TargetHooks() *hook.Registry {
-	return hook.NewRegistry().On(hook.PreToolUse, func(ctx context.Context, ev hook.Event) hook.Result {
-		res, _ := g.applyTargets(ctx, ev)
-		return res
-	})
+// RuleHooks returns the hooks for the planner and the main agent of a task. They hold
+// the same shell and web tools as a worker, so the same asset block rules and
+// intercept rules apply. The tool list of a diagnostic task does not: it is made for
+// workers, and the main agent needs its own tools to steer such a task.
+func (g *Guard) RuleHooks() *hook.Registry {
+	return hook.NewRegistry().On(hook.PreToolUse, g.applyRules)
 }
 
 // applyTargets denies a call that would reach an asset on the block list. The rules
@@ -91,6 +92,12 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	if g.DiagnosticEnabled() && !DiagnosticToolAllowed(ev.ToolName) {
 		return g.block(ev.ToolName, systemBlockMessage("진단 후속 작업에서 허용하지 않는 도구입니다"), "")
 	}
+	return g.applyRules(ctx, ev)
+}
+
+// applyRules applies what the user configured: the asset block list first, then the
+// intercept rules.
+func (g *Guard) applyRules(ctx context.Context, ev hook.Event) hook.Result {
 	if res, blocked := g.applyTargets(ctx, ev); blocked {
 		return res
 	}
@@ -183,6 +190,11 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 			return g.block(ev.ToolName, systemBlockMessage("工作已取消，平台安全管控阻止执行"), "")
 		}
 		convID := intercept.ConvIDFromContext(ctx)
+		if intercept.ApprovalClosed(ctx) {
+			dec.Message = msgApprovalClosed
+			g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "denied")
+			return g.block(ev.ToolName, systemBlockMessage(dec.Message), "")
+		}
 		if !g.interceptor.HandleAsk(ctx, convID, dec, ev.ToolName, ev.Input) {
 			return g.block(ev.ToolName, systemBlockMessage("人工审批未通过（用户拒绝或审批超时）"), "")
 		}

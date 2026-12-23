@@ -10,7 +10,6 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 )
 
@@ -254,7 +253,7 @@ func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
 	}
 	// 独立 ctx(不挂 execCancel,避免 pause/硬 cancel 打断这最后一轮),带 Final 注入任务超时词。
 	t.refreshDiagnosticScope()
-	fctx := guard.WithDiagnosticGuard(e.clockCtx(ctx, t, true), t.Guard)
+	fctx := e.clockCtx(ctx, t, true)
 	if !e.beginTaskOperation(t.ID) {
 		return false
 	}
@@ -264,7 +263,9 @@ func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
 		Summary: fmt.Sprintf(timeoutFinalRoundSummaryFmt, e.nextPlannerRound(t.ID))})
 	tTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	e.BeginLLMCall(t.ID)
-	fctx = intercept.WithTaskContext(fctx, t.ID, "planner", emit)
+	// Neither a pause nor the deadline cancels this round, so an approval nobody
+	// answers would keep the task from ever ending.
+	fctx = intercept.WithoutApproval(withTaskRules(fctx, t, "planner", emit))
 	met, reason, err := planner.Plan(fctx, tTaskID, e.m.assets, t.Store, t.Goal, t.drainTriggers(), emit)
 	e.EndLLMCall(t.ID)
 	if err != nil {

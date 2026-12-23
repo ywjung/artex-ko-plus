@@ -858,6 +858,16 @@ func resetPlannerTimer(timer *time.Timer, d time.Duration) {
 	timer.Reset(d)
 }
 
+// withTaskRules binds the guard of t to a run of its planner or main agent. The
+// approval requests of the run appear in the session of that agent, which the screens
+// find by the worker name.
+func withTaskRules(ctx context.Context, t *Task, worker string, emit func(db.Activity)) context.Context {
+	return intercept.WithTaskContext(guard.WithDiagnosticGuard(ctx, t.Guard), t.ID, worker, func(a db.Activity) {
+		a.Worker = worker
+		emit(a)
+	})
+}
+
 func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	interval := plannerHeartbeatInterval(t)
 	// 心跳定时器在 loop 入口臂 = 从任务 start 计时:即使是跳过首轮 planner 的 seed 任务
@@ -937,8 +947,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			return
 		}
 		t.refreshDiagnosticScope()
-		ectx = guard.WithDiagnosticGuard(ectx, t.Guard)
-		ectx = intercept.WithTaskContext(ectx, t.ID, "planner", emit)
+		ectx = withTaskRules(ectx, t, "planner", emit)
 		log.Printf("[planner] task %s 계획 수립 중…(%s 트리거)", t.ID, src)
 		// round marker: each Plan() is one planner round; emit a boundary so the
 		// UI can separate rounds in the transcript (kind='round').

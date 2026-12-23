@@ -66,6 +66,7 @@ type taskCtxKey int
 const (
 	taskInfoCtxKey taskCtxKey = 1
 	taskEmitCtxKey taskCtxKey = 2
+	noApprovalKey  taskCtxKey = 3
 )
 
 type taskCtxInfo struct{ taskID, agentName string }
@@ -79,6 +80,18 @@ func WithTaskContext(ctx context.Context, taskID, agentName string, emit func(db
 		ctx = context.WithValue(ctx, taskEmitCtxKey, emit)
 	}
 	return ctx
+}
+
+// WithoutApproval marks a run that must not wait for a person: nothing would end the
+// wait if nobody answers.
+func WithoutApproval(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noApprovalKey, true)
+}
+
+// ApprovalClosed reports whether ctx was marked by WithoutApproval.
+func ApprovalClosed(ctx context.Context) bool {
+	closed, _ := ctx.Value(noApprovalKey).(bool)
+	return closed
 }
 
 func taskInfoFromCtx(ctx context.Context) (taskID, agentName string) {

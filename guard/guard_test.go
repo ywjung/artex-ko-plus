@@ -69,8 +69,8 @@ func (r blockRules) TaskInterceptRulesSplit(taskID int64) (block, allow []db.Ass
 	return block, nil, nil
 }
 
-// A call to a blocked asset is denied by the full hooks of a worker and by the
-// target-only hooks of the planner and main agent, whatever the intercept rules say.
+// A call to a blocked asset is denied by the hooks of a worker and by those of the
+// planner and main agent.
 func TestBlockedTargetsAreDeniedForEveryAgent(t *testing.T) {
 	store := openTestDB(t)
 	ic := intercept.New(store)
@@ -84,7 +84,7 @@ func TestBlockedTargetsAreDeniedForEveryAgent(t *testing.T) {
 		blocked, reason, _ := reg.PreToolUse(context.Background(), "Bash", input)
 		return blocked, reason
 	}
-	for name, reg := range map[string]*hook.Registry{"worker": g.Hooks(), "planner": g.TargetHooks()} {
+	for name, reg := range map[string]*hook.Registry{"worker": g.Hooks(), "planner": g.RuleHooks()} {
 		for _, host := range []string{"blocked.example", "task.example"} {
 			blocked, reason := call(reg, "curl https://"+host+"/")
 			if !blocked || !strings.Contains(reason, "平台管控") || !strings.Contains(reason, "대상: https://"+host) {
@@ -92,8 +92,13 @@ func TestBlockedTargetsAreDeniedForEveryAgent(t *testing.T) {
 			}
 		}
 	}
-	if blocked, reason := call(g.TargetHooks(), "rm -rf /tmp/x; curl https://open.example/"); blocked {
-		t.Errorf("target-only hooks must not apply other rules: %q", reason)
+	for name, reg := range map[string]*hook.Registry{"worker": g.Hooks(), "planner": g.RuleHooks()} {
+		if blocked, _ := call(reg, "rm -rf /tmp/x; curl https://open.example/"); !blocked {
+			t.Errorf("%s: the intercept rules must apply", name)
+		}
+		if blocked, reason := call(reg, "curl https://open.example/"); blocked {
+			t.Errorf("%s: an ordinary command must run: %q", name, reason)
+		}
 	}
 
 	// The denials show up in the approval history as made by a rule.
@@ -105,6 +110,19 @@ func TestBlockedTargetsAreDeniedForEveryAgent(t *testing.T) {
 	}
 	if _, err := store.Exec(`DELETE FROM intercept_pending WHERE tool_input->>'marker'=$1`, strconv.FormatInt(conv, 10)); err != nil {
 		t.Error(err)
+	}
+}
+
+// The tool list of a diagnostic task is for its workers. The main agent steers such a
+// task with tools of its own.
+func TestDiagnosticToolListIsForWorkers(t *testing.T) {
+	g := New()
+	g.diagnostic = &diagnosticScope{}
+	if blocked, _, _ := g.Hooks().PreToolUse(context.Background(), "set_goals", []byte(`{}`)); !blocked {
+		t.Error("a worker must be held to the tool list")
+	}
+	if blocked, reason, _ := g.RuleHooks().PreToolUse(context.Background(), "set_goals", []byte(`{}`)); blocked {
+		t.Errorf("the main agent must keep its tools: %s", reason)
 	}
 }
 

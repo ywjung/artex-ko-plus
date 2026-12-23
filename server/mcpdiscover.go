@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/Autumn-27/artex/agentuser"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/mcphttp"
 	"github.com/Autumn-27/norma/mcp"
@@ -43,7 +44,9 @@ func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 		if m.Command == "" {
 			return nil, errors.New(errMCPStdioNoCommand)
 		}
-		return mcp.NewStdioClient(ctx, m.Name, m.Command, jsonStrMap(m.Env), jsonStrSlice(m.Args)...)
+		// Agents drive the server, so it runs with their rights.
+		command, args := agentuser.Command(m.Command, jsonStrSlice(m.Args)...)
+		return mcp.NewStdioClient(ctx, m.Name, command, jsonStrMap(m.Env), args...)
 	case "http":
 		if m.URL == "" {
 			return nil, errors.New(errMCPHTTPNoURL)

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/agentuser"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/selfupdate"
 	"github.com/Autumn-27/artex/server"
@@ -108,11 +109,15 @@ func run() int {
 	ctx, shutdown := shutdownContext(sigCtx)
 	defer shutdown(agent.AbortShutdown)
 
+	// From here on nothing the app starts inherits its credentials.
+	config.HideSecrets()
 	mgr, err := server.NewManager(*dataDir, *proxy)
 	if err != nil {
 		log.Fatalf("open stores: %v", err)
 	}
 	defer mgr.Close()
+
+	agentuser.Setup(*dataDir)
 
 	// Surviving this long means a freshly swapped-in build actually works, so drop
 	// the upgrade marker and stop counting attempts. Until it fires, every boot
@@ -125,7 +130,7 @@ func run() int {
 		skillDir = abs
 	}
 	log.Printf("[config] skill 디렉터리: %s", skillDir)
-	srv := server.New(ctx, mgr, skillDir, *dataDir, config.BaseDir())
+	srv := server.New(ctx, mgr, skillDir, *dataDir, config.KeyDir())
 	// Drain the server's background goroutines and per-task runtimes before the DB
 	// is closed. Deferred AFTER mgr.Close() above, so (LIFO) it runs first — and
 	// after the explicit httpSrv.Shutdown below — so nothing writes to a closed DB.

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/agentuser"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/skill"
@@ -38,7 +39,12 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			for _, n := range names {
 				nameSet[n] = true
 			}
-			if allReg, err := skill.LoadDir(skillDir); err == nil && allReg != nil {
+			var allReg *skill.Registry
+			var err error
+			// An agent may be able to write here, and what it reads back must not be a link
+			// to a file only the app can open.
+			agentuser.As(func() { allReg, err = skill.LoadDir(skillDir) })
+			if err == nil && allReg != nil {
 				reg = skill.NewRegistry()
 				for _, s := range allReg.List() {
 					// match by directory name (Base of Dir), not by skill display Name
@@ -94,7 +100,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 					log.Printf("[mcp] %s tools/list 실패: %v", m.Name, err)
 					continue
 				}
-				for _, t := range ts {
+				for _, t := range agentuser.Tools(ts) {
 					extra = append(extra, t)
 					allNames = append(allNames, t.Name())
 					serverTools[m.Name] = append(serverTools[m.Name], t.Name())
@@ -311,7 +317,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		// dangles when off. See docs/交互式shell设计.md §14.2.
 		if !actool.InteractiveShellDisabled() {
 			if a, err := pg.GetAgentByKey(agentKey); err == nil && a != nil && a.InteractiveShell {
-				out = append(out, actool.ShellSessionTools()...)
+				out = append(out, agentuser.Tools(actool.ShellSessionTools())...)
 				for i, t := range out {
 					if t.Name() == "Bash" {
 						out[i] = agent.DecorateTool(t, t.Description()+bashInteractiveShellNote, t.InputSchema())

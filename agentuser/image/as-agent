@@ -1,0 +1,16 @@
+#!/bin/sh
+# 에이전트가 시킨 프로그램을 사용자 agent 로 실행한다(agentuser 패키지). 사용법: as-agent <프로그램> [인자…]
+#
+# root 의 권한은 모두 버리고, nmap 같은 도구가 쓰는 원시 소켓과 1024 아래 포트만 남긴다. 컨테이너가
+# 그 권한마저 뺏겨 있으면 권한 없이 실행한다. 한번 버린 권한은 setuid 프로그램으로도 되찾지 못한다.
+PATH=${PATH#/usr/local/lib/artex/bin:}
+[ "$(id -u)" = 0 ] || exec "$@"
+export PATH HOME=/home/agent USER=agent LOGNAME=agent
+drop='--reuid=agent --regid=agent --clear-groups --no-new-privs'
+net='+net_raw,+net_bind_service'
+keep="--inh-caps=-all,$net --ambient-caps=$net --bounding-set=-all,$net"
+if setpriv $drop $keep true 2>/dev/null; then
+	export NMAP_PRIVILEGED=1
+	exec setpriv $drop $keep "$@"
+fi
+exec setpriv $drop --inh-caps=-all --bounding-set=-all "$@"

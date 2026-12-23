@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/agentuser"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
@@ -178,7 +180,13 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
-	tc := &actool.ToolContext{WorkingDir: s.m.dir} // run in the project dir, like a real call
+	// A folder of its own, because the agent user cannot write to the data folder itself.
+	workDir := filepath.Join(s.m.dir, "drafts", "tool-test")
+	if err := agentuser.Dir(workDir); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	tc := &actool.ToolContext{WorkingDir: workDir}
 	var res actool.Result
 	switch req.Kind {
 	case "command":
@@ -388,7 +396,7 @@ func (s *Server) runCommandTool(ctx context.Context, key string, execRaw json.Ra
 		ctx, cancel = context.WithTimeout(ctx, timeoutOr(spec.TimeoutMs, 120000))
 		defer cancel()
 	}
-	return actool.NewBash().Call(ctx, bashIn, tc)
+	return agentuser.Tools([]actool.CoreTool{actool.NewBash()})[0].Call(ctx, bashIn, tc)
 }
 
 // ---------- script(仅 Python):临时文件 + stdin JSON + env ----------
@@ -422,7 +430,16 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 	if err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
-	return actool.Text(actool.Capture(tc, body)), nil
+	return actool.Text(agentuser.Capture(tc, body)), nil
+}
+
+func writeScript(dir, key, code string) (string, error) {
+	f, err := os.CreateTemp(dir, key+"-*.py")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(code)
+	return f.Name(), errors.Join(err, f.Close())
 }
 
 // execPython writes the code to a temp .py under workDir/.tools, runs it via interp
@@ -430,24 +447,21 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 // returns combined stdout+stderr (with a timeout/exit note). Standalone + testable.
 func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration) (string, error) {
 	toolsDir := filepath.Join(workDir, ".tools")
-	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
+	if err := agentuser.Dir(toolsDir); err != nil {
 		return "", err
 	}
-	f, err := os.CreateTemp(toolsDir, key+"-*.py")
+	var tmp string
+	var err error
+	agentuser.As(func() { tmp, err = writeScript(toolsDir, key, code) })
 	if err != nil {
 		return "", err
 	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if _, err := f.WriteString(code); err != nil {
-		f.Close()
-		return "", err
-	}
-	f.Close()
+	defer agentuser.As(func() { os.Remove(tmp) })
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	c := exec.CommandContext(runCtx, interp, tmp)
+	name, args := agentuser.Command(interp, tmp)
+	c := exec.CommandContext(runCtx, name, args...)
 	c.Dir = workDir
 	c.Env = append(os.Environ(), sessionEnv...) // 会话代理 env
 	for k, v := range params {                  // 标量参数镜像成 TOOL_<NAME>
@@ -508,7 +522,7 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	out := map[string]any{"status": resp.StatusCode, "body": string(respBody)}
 	b, _ := json.Marshal(out)
-	return actool.Text(actool.Capture(tc, string(b))), nil
+	return actool.Text(agentuser.Capture(tc, string(b))), nil
 }
 
 // httpProxyTransport builds a Transport for the http tool's proxy config, or nil

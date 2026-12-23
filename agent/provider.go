@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/ollamaendpoint"
 	"github.com/Autumn-27/norma/agentcore"
@@ -168,8 +169,8 @@ func compactionConfig(windowTokens int) *compaction.Config {
 //	ARTEX_OLLAMA_REMOTE_TOKEN = optional remote gateway token (never inherits cloud keys)
 func FromEnv() (Config, bool) {
 	prov := strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_LLM_PROVIDER")))
-	anthKey := os.Getenv("ANTHROPIC_API_KEY")
-	oaiKey := os.Getenv("OPENAI_API_KEY")
+	anthKey := config.Secret("ANTHROPIC_API_KEY")
+	oaiKey := config.Secret("OPENAI_API_KEY")
 
 	if prov == "" {
 		switch {
@@ -186,7 +187,7 @@ func FromEnv() (Config, bool) {
 		ProviderID: prov,
 		BaseURL:    os.Getenv("ARTEX_LLM_BASE_URL"),
 		Model:      os.Getenv("ARTEX_LLM_MODEL"),
-		Proxy:      strings.TrimSpace(os.Getenv("ARTEX_LLM_PROXY")),
+		Proxy:      strings.TrimSpace(config.Secret("ARTEX_LLM_PROXY")),
 		// 默认流式;ARTEX_LLM_STREAM=false/0/off 显式关闭走非流式。
 		Stream: !isFalsy(os.Getenv("ARTEX_LLM_STREAM")),
 	}
@@ -196,17 +197,17 @@ func FromEnv() (Config, bool) {
 		c.Model = strings.TrimSpace(c.Model)
 		c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
 		c.MaxTokens = defaultBedrockMaxTokens
-		c.APIKey = strings.TrimSpace(os.Getenv("BEDROCK_API_KEY"))
+		c.APIKey = strings.TrimSpace(config.Secret("BEDROCK_API_KEY"))
 		if c.APIKey == "" {
-			c.APIKey = strings.TrimSpace(os.Getenv("AWS_BEARER_TOKEN_BEDROCK"))
+			c.APIKey = strings.TrimSpace(config.Secret("AWS_BEARER_TOKEN_BEDROCK"))
 		}
 	case "bedrock-marketplace":
 		c.Format = llm.Format("bedrock-marketplace")
 		c.ContextWindowK = minWindowK
 		c.Model = strings.TrimSpace(c.Model)
-		c.APIKey = strings.TrimSpace(os.Getenv("BEDROCK_API_KEY"))
+		c.APIKey = strings.TrimSpace(config.Secret("BEDROCK_API_KEY"))
 		if c.APIKey == "" {
-			c.APIKey = strings.TrimSpace(os.Getenv("AWS_BEARER_TOKEN_BEDROCK"))
+			c.APIKey = strings.TrimSpace(config.Secret("AWS_BEARER_TOKEN_BEDROCK"))
 		}
 		c.InvokeSchema = strings.TrimSpace(os.Getenv("ARTEX_LLM_INVOKE_SCHEMA"))
 		c.PromptStyle = strings.TrimSpace(os.Getenv("ARTEX_LLM_PROMPT_STYLE"))
@@ -216,16 +217,16 @@ func FromEnv() (Config, bool) {
 		c.Model = strings.TrimSpace(c.Model)
 		c.BaseURL = bedrockBaseURL(c.BaseURL)
 		c.MaxTokens = defaultBedrockMaxTokens
-		c.APIKey = strings.TrimSpace(os.Getenv("BEDROCK_API_KEY"))
+		c.APIKey = strings.TrimSpace(config.Secret("BEDROCK_API_KEY"))
 		if c.APIKey == "" {
-			c.APIKey = strings.TrimSpace(os.Getenv("AWS_BEARER_TOKEN_BEDROCK"))
+			c.APIKey = strings.TrimSpace(config.Secret("AWS_BEARER_TOKEN_BEDROCK"))
 		}
 	case "orcarouter":
 		// Named first-class provider. OpenAI chat-completions wire format; the
 		// default endpoint is OrcaRouter's own API origin, and the model list is
 		// discovered from that same origin (see OrcaRouterModelsURL).
 		c.Format = llm.FormatOpenAI
-		c.APIKey = strings.TrimSpace(os.Getenv(OrcaRouterAPIKeyEnv))
+		c.APIKey = strings.TrimSpace(config.Secret(OrcaRouterAPIKeyEnv))
 		if strings.TrimSpace(c.BaseURL) == "" {
 			c.BaseURL = OrcaRouterAPIBase
 		}
@@ -236,7 +237,7 @@ func FromEnv() (Config, bool) {
 	case "ollama-remote":
 		c.Format = llm.FormatOpenAI
 		c.ContextWindowK = minWindowK
-		c.APIKey = strings.TrimSpace(os.Getenv("ARTEX_OLLAMA_REMOTE_TOKEN"))
+		c.APIKey = strings.TrimSpace(config.Secret("ARTEX_OLLAMA_REMOTE_TOKEN"))
 		if c.APIKey != "" {
 			c.OllamaRemote.AuthMode = "bearer"
 		}

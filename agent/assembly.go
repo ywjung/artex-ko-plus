@@ -7,6 +7,9 @@ import (
 	"log"
 	"runtime/debug"
 
+	"github.com/Autumn-27/artex/agentuser"
+
+	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -83,5 +86,13 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 			res, err = actool.Errorf(fmt.Sprintf("도구 %s 내부 오류: %v(이번 호출은 실패했습니다. 다른 파라미터로 다시 시도하거나 다른 도구를 사용하세요)", g.Name(), r)), nil
 		}
 	}()
-	return g.CoreTool.Call(ctx, in, tc)
+	res, err = g.CoreTool.Call(ctx, in, tc)
+	// The SDK saves long results in the working folder, where an agent can plant links.
+	// Done here with the rights of the agent, there is nothing left for it to save.
+	for i, b := range res.Content {
+		if b.Type == llm.BlockText {
+			res.Content[i].Text = agentuser.Capture(tc, b.Text)
+		}
+	}
+	return res, err
 }

@@ -72,7 +72,7 @@ services:
       - ./skills:/app/skills
       - type: bind
         source: ./.local-runtime/jwt.key
-        target: /app/jwt.key
+        target: /app/private/jwt.key
         read_only: true
         bind:
           create_host_path: false

@@ -187,6 +187,9 @@ elif what == "block-effect":
         sys.exit(block["effect_error"])
     effect = block.get("effect") or {}
     print(effect.get("blocked", 0), effect.get("passed", 0))
+elif what == "agent-command":
+    # 사용자 정의 도구의 테스트 실행. 에이전트가 시킨 명령과 같은 길로 실행된다.
+    print(call("POST", "/api/tools/custom/test", {"kind": "command", "exec": {"command": sys.argv[4]}})[1].get("output", "").strip())
 elif what == "unblock":
     print(call("DELETE", f"/api/purple/practice-blocks/{sys.argv[4]}")[0])
 elif what == "siem":
@@ -385,6 +388,11 @@ phase_start() {
     *) fail '앱이 정상 상태를 알리지 않습니다' ;;
   esac
   expect '처음 설정 화면' 200 "$(http "http://127.0.0.1:$app_port/setup/")"
+  # 시험 대상의 내용에 속은 에이전트가 어떤 명령을 돌려도 앱의 비밀값과 앱 자신에는 닿지 못해야 한다.
+  expect '에이전트 명령의 사용자' agent "$(app_api agent-command 'id -un')"
+  expect '에이전트 명령 → 로그인 서명 키' blocked "$(app_api agent-command 'cat /app/private/jwt.key >/dev/null 2>&1 && echo open || echo blocked')"
+  expect '에이전트 명령 → 앱의 환경 변수' blocked "$(app_api agent-command 'for p in /proc/[0-9]*; do grep -qs ARTEX_PG_DSN= $p/environ && echo open && exit; done; echo blocked')"
+  expect '에이전트 명령 → 앱 실행 파일' blocked "$(app_api agent-command '[ -w /app/artex ] || [ -w /app ] && echo open || echo blocked')"
 }
 
 phase_target() {

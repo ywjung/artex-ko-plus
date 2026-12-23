@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"io"
+	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -62,6 +63,25 @@ func (s *Server) wsRel(abs string) string {
 	return filepath.ToSlash(rel)
 }
 
+// wsOpen opens the work dir as a root for the request. Agents work in there and can leave
+// links behind; through the root, none of them leads the app to a file outside.
+func (s *Server) wsOpen(w http.ResponseWriter) (*os.Root, bool) {
+	root, err := os.OpenRoot(s.m.dir)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return nil, false
+	}
+	return root, true
+}
+
+// wsName is abs as a name inside the root.
+func (s *Server) wsName(abs string) string {
+	if rel := s.wsRel(abs); rel != "" {
+		return rel
+	}
+	return "."
+}
+
 type wsEntry struct {
 	Name  string `json:"name"`
 	Path  string `json:"path"`
@@ -77,7 +97,12 @@ func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errWsIllegalPath)
 		return
 	}
-	fi, err := os.Stat(abs)
+	root, ok := s.wsOpen(w)
+	if !ok {
+		return
+	}
+	defer root.Close()
+	fi, err := root.Stat(s.wsName(abs))
 	if err != nil {
 		writeErr(w, 404, errWsPathNotFound)
 		return
@@ -86,7 +111,7 @@ func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errWsNotDir)
 		return
 	}
-	ents, err := os.ReadDir(abs)
+	ents, err := fs.ReadDir(root.FS(), s.wsName(abs))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -123,7 +148,12 @@ func (s *Server) wsRead(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errWsIllegalPath)
 		return
 	}
-	fi, err := os.Stat(abs)
+	root, ok := s.wsOpen(w)
+	if !ok {
+		return
+	}
+	defer root.Close()
+	fi, err := root.Stat(s.wsName(abs))
 	if err != nil {
 		writeErr(w, 404, errWsFileNotFound)
 		return
@@ -136,7 +166,7 @@ func (s *Server) wsRead(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "size": fi.Size(), "too_large": true, "binary": true})
 		return
 	}
-	data, err := os.ReadFile(abs)
+	data, err := root.ReadFile(s.wsName(abs))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -163,15 +193,20 @@ func (s *Server) wsWrite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errWsIllegalPath)
 		return
 	}
-	if fi, err := os.Stat(abs); err == nil && fi.IsDir() {
+	root, ok := s.wsOpen(w)
+	if !ok {
+		return
+	}
+	defer root.Close()
+	if fi, err := root.Stat(s.wsName(abs)); err == nil && fi.IsDir() {
 		writeErr(w, 400, errWsTargetIsDir)
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+	if err := root.MkdirAll(s.wsName(filepath.Dir(abs)), 0o755); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if err := os.WriteFile(abs, []byte(req.Content), 0o644); err != nil {
+	if err := root.WriteFile(s.wsName(abs), []byte(req.Content), 0o644); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -192,7 +227,12 @@ func (s *Server) wsMkdir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errWsIllegalPath)
 		return
 	}
-	if err := os.MkdirAll(abs, 0o755); err != nil {
+	root, ok := s.wsOpen(w)
+	if !ok {
+		return
+	}
+	defer root.Close()
+	if err := root.MkdirAll(s.wsName(abs), 0o755); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -211,11 +251,16 @@ func (s *Server) wsDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errWsCannotDeleteRoot)
 		return
 	}
-	if _, err := os.Stat(abs); err != nil {
+	root, ok := s.wsOpen(w)
+	if !ok {
+		return
+	}
+	defer root.Close()
+	if _, err := root.Lstat(s.wsName(abs)); err != nil {
 		writeErr(w, 404, errWsPathNotFound)
 		return
 	}
-	if err := os.RemoveAll(abs); err != nil {
+	if err := root.RemoveAll(s.wsName(abs)); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -229,7 +274,18 @@ func (s *Server) wsDownload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errWsIllegalPath)
 		return
 	}
-	fi, err := os.Stat(abs)
+	root, ok := s.wsOpen(w)
+	if !ok {
+		return
+	}
+	defer root.Close()
+	file, err := root.Open(s.wsName(abs))
+	if err != nil {
+		writeErr(w, 404, errWsFileNotFound)
+		return
+	}
+	defer file.Close()
+	fi, err := file.Stat()
 	if err != nil || fi.IsDir() {
 		writeErr(w, 404, errWsFileNotFound)
 		return
@@ -237,7 +293,7 @@ func (s *Server) wsDownload(w http.ResponseWriter, r *http.Request) {
 	name := filepath.Base(abs)
 	// RFC 5987 filename* keeps non-ASCII names intact; plain filename is the fallback.
 	w.Header().Set("Content-Disposition", "attachment; filename=\""+sanitizeFilename(name)+"\"; filename*=UTF-8''"+url.PathEscape(name))
-	http.ServeFile(w, r, abs)
+	http.ServeContent(w, r, name, fi.ModTime(), file)
 }
 
 // POST /api/workspace/upload?path=<dir> — multipart form field "file" (one or more).
@@ -247,7 +303,12 @@ func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errWsIllegalPath)
 		return
 	}
-	if fi, err := os.Stat(dirAbs); err != nil || !fi.IsDir() {
+	root, ok := s.wsOpen(w)
+	if !ok {
+		return
+	}
+	defer root.Close()
+	if fi, err := root.Stat(s.wsName(dirAbs)); err != nil || !fi.IsDir() {
 		writeErr(w, 400, errWsUploadDirMissing)
 		return
 	}
@@ -271,7 +332,7 @@ func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
 		if !okd {
 			continue
 		}
-		if err := saveUpload(hdr, destAbs); err != nil {
+		if err := saveUpload(hdr, func() (*os.File, error) { return root.Create(s.wsName(destAbs)) }); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -280,13 +341,13 @@ func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"uploaded": saved})
 }
 
-func saveUpload(hdr *multipart.FileHeader, dest string) error {
+func saveUpload(hdr *multipart.FileHeader, create func() (*os.File, error)) error {
 	src, err := hdr.Open()
 	if err != nil {
 		return err
 	}
 	defer src.Close()
-	out, err := os.Create(dest)
+	out, err := create()
 	if err != nil {
 		return err
 	}

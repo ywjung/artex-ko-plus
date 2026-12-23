@@ -71,6 +71,24 @@ func isGoRunDir(dir string) bool {
 	return false
 }
 
+// KeyDir is the folder of the login key: private/ in BaseDir where the image has it,
+// closed to the user that agent commands run as. A key that only exists next to the
+// executable stays in use.
+func KeyDir() string {
+	base := BaseDir()
+	private := filepath.Join(base, "private")
+	if st, err := os.Stat(private); err != nil || !st.IsDir() {
+		return base
+	}
+	if _, err := os.Stat(filepath.Join(private, "jwt.key")); err == nil {
+		return private
+	}
+	if _, err := os.Stat(filepath.Join(base, "jwt.key")); err == nil {
+		return base
+	}
+	return private
+}
+
 // Path returns the config file path. Resolution order:
 //  1. env ARTEX_CONFIG (explicit override)
 //  2. ./config.json in the current working directory (running from the project
@@ -135,7 +153,7 @@ func SkillDir() string {
 // instead of silently connecting to a wrong default. source describes where the
 // DSN came from (for startup logging).
 func PostgresDSN() (dsn, source string, err error) {
-	if v := strings.TrimSpace(os.Getenv("ARTEX_PG_DSN")); v != "" {
+	if v := strings.TrimSpace(Secret("ARTEX_PG_DSN")); v != "" {
 		return v, "환경 변수 ARTEX_PG_DSN", nil
 	}
 	db := Load().Database

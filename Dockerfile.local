@@ -60,6 +60,11 @@ COPY --from=go-build /out/artex ./artex
 COPY start.sh ./start.sh
 COPY skills/ ./skills/
 RUN chmod +x ./artex ./start.sh
+# 에이전트가 시킨 명령은 앱과 다른 사용자로 실행한다(agentuser 패키지). private/ 는 로그인 서명 키를 두는 곳이고
+# 그 사용자는 들어가지 못한다. Docker Desktop 의 공유 폴더는 파일 권한을 지켜 주지 않으므로 폴더로 막는다.
+RUN useradd --create-home --uid 10001 --shell /bin/bash agent && install -d -m 700 /app/private
+COPY agentuser/image/ /usr/local/lib/artex/
+RUN chmod -R a+rX,go-w /usr/local/lib/artex && chmod 755 /usr/local/lib/artex/as-agent /usr/local/lib/artex/bin/*
 EXPOSE 8787 8788 8789
 ENTRYPOINT ["/app/start.sh"]
 CMD ["-addr", ":8787", "-proxy", ":8788"]

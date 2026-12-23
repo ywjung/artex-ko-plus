@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Autumn-27/artex/agentuser"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -90,7 +92,7 @@ func (s *Server) chatUpload(w http.ResponseWriter, r *http.Request) {
 		defer s.engine.decInflight(id)
 	}
 	dir := filepath.Join(s.m.dir, sub, id, "uploads")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := errors.Join(agentuser.Dir(filepath.Dir(dir)), agentuser.Dir(dir)); err != nil {
 		writeErr(w, 500, errChatUploadMkdir+err.Error())
 		return
 	}
@@ -110,8 +112,13 @@ func (s *Server) chatUpload(w http.ResponseWriter, r *http.Request) {
 		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 			continue
 		}
-		dest := uniqueUploadPath(dir, name)
-		if err := saveUpload(hdr, dest); err != nil {
+		var dest string
+		var err error
+		agentuser.As(func() {
+			dest = uniqueUploadPath(dir, name)
+			err = saveUpload(hdr, func() (*os.File, error) { return os.Create(dest) })
+		})
+		if err != nil {
 			writeErr(w, 500, errChatUploadSaveFailed+err.Error())
 			return
 		}

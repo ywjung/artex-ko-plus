@@ -56,6 +56,23 @@ if [ -n "$target_id" ] && running "$target_id"; then
   fi
 fi
 
+# 에이전트가 시킨 명령은 앱과 다른 사용자로 돌고, 로그인 서명 키와 앱의 환경 변수를 읽지 못해야 한다.
+app_id=$(compose ps -q artex 2>/dev/null || true)
+if [ -n "$app_id" ] && running "$app_id"; then
+  # docker exec 는 컨테이너의 환경 변수를 이 점검에도 넣어 준다. 그것을 앱의 것으로 잘못 보지 않게 비우고 시작한다.
+  # shellcheck disable=SC2016 # 컨테이너 안에서 풀린다.
+  agent_view=$(docker exec "$app_id" env -i PATH=/usr/bin:/bin /usr/local/lib/artex/as-agent sh -c '
+    id -un
+    { cat /app/private/jwt.key || cat /app/jwt.key; } >/dev/null 2>&1 && echo key
+    cat /proc/[0-9]*/environ 2>/dev/null | tr "\0" "\n" | grep -q "^ARTEX_PG_DSN=" && echo env
+    true' 2>/dev/null | sort -u | tr '\n' ' ')
+  if [ "$agent_view" = 'agent ' ]; then
+    printf '  에이전트 명령은 별도 사용자로 실행되고 앱의 비밀값을 읽지 못합니다.\n'
+  else
+    problem '에이전트가 시킨 명령이 앱의 비밀값과 분리되어 있지 않습니다. ./scripts/local-start.sh 로 이미지를 다시 만들어 띄우세요.'
+  fi
+fi
+
 . scripts/practice-env.sh
 
 # OpenSearch 가 떠 있을 때 더 보는 것: 클러스터 상태, 로그 수집기, 저장해 둔 로그 연결의 인증서 지문.

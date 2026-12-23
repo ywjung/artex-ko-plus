@@ -104,7 +104,7 @@ type cliClient struct {
 }
 
 func newCLIClient() (*cliClient, error) {
-	token, err := server.SignCLIToken(config.BaseDir())
+	token, err := server.SignCLIToken(config.KeyDir())
 	if err != nil {
 		return nil, fmt.Errorf("서명 키를 읽지 못했습니다: %w", err)
 	}

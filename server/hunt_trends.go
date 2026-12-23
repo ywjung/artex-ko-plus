@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -73,7 +74,11 @@ func (s *Server) runHuntTrendCollection(parent context.Context) {
 	if err := s.m.pg.FinishHuntTrendCollection(persistCtx, reports, message); err != nil {
 		log.Printf("[hunting] trend report persistence: %v", err)
 	} else {
-		log.Printf("[hunting] trend reports collected: %d, source warnings: %d", len(reports), len(warnings))
+		line := fmt.Sprintf("[hunting] 위협 동향 보고 %d건을 수집했습니다", len(reports))
+		if len(warnings) > 0 {
+			line += fmt.Sprintf(" (경고 %d건)", len(warnings))
+		}
+		log.Print(line)
 	}
 }
 

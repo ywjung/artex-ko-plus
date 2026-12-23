@@ -224,8 +224,7 @@ def build_release(root, output, name, *, github=False):
     root = Path(root).resolve()
     output = Path(output).absolute()
     if github:
-        for required in ("README.md", GITHUB_README_TEMPLATE, GITHUB_GUIDE,
-                         GITHUB_DIAGNOSIS_GUIDE, GITHUB_HUNTING_GUIDE):
+        for required in ("README.md", GITHUB_GUIDE, GITHUB_DIAGNOSIS_GUIDE, GITHUB_HUNTING_GUIDE):
             if checked_source(root, required) is None:
                 raise ReleaseError(f"Required GitHub distribution file is missing: {required}")
     release = output / name
@@ -235,6 +234,9 @@ def build_release(root, output, name, *, github=False):
         if os.path.lexists(path):
             raise ReleaseError(f"Output already exists; choose a new name: {path}")
     included, excluded = inventory(root, github=github)
+    # A README written for the distribution replaces the repository's own, when there is one.
+    templated = github and checked_source(root, GITHUB_README_TEMPLATE) is not None
+    readme = GITHUB_README_TEMPLATE if templated else "README.md"
     output.mkdir(parents=True, exist_ok=True)
     published = []
     with tempfile.TemporaryDirectory(prefix=f".{name}-", dir=output) as temporary:
@@ -242,7 +244,7 @@ def build_release(root, output, name, *, github=False):
         source_folder = staging / name
         source_folder.mkdir()
         for relative in included:
-            source = GITHUB_README_TEMPLATE if github and relative == "README.md" else relative
+            source = readme if relative == "README.md" else relative
             copy_source(root, source, source_folder / relative)
         removed_links = 0
         if github:

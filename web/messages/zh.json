@@ -3910,7 +3910,7 @@
         },
         "body_template": {
           "label": "请求体模板",
-          "help": "留空用内置默认模板。默认模板为每一项附带类型 kind（finding_created·finding_status_changed·siem_anomaly·siem_detection·access_alert·test）以及未设置链接基础地址时也会填写的应用内路径 detail_path。变量：'{{.Title}} {{.Batch}} {{.Count}} {{.HomeURL}} {{.SentAt}}'，以及 range .Items 下的 .Kind/.Name/.VulnClass/.Severity/.Summary/.Assets/.DetailURL/.DetailPath/.StatusLabel。插入字符串请用 '{{json .Xxx}}' 而不是 '{{.Xxx}}'，否则标题里的引号会破坏 JSON。"
+          "help": "留空用内置默认模板。默认模板为每一项附带类型 kind（finding_created·finding_status_changed·siem_anomaly·siem_detection·siem_incident·siem_report·access_alert·test）以及未设置链接基础地址时也会填写的应用内路径 detail_path。变量：'{{.Title}} {{.Batch}} {{.Count}} {{.HomeURL}} {{.SentAt}}'，以及 range .Items 下的 .Kind/.Name/.VulnClass/.Severity/.Summary/.Assets/.DetailURL/.DetailPath/.StatusLabel。插入字符串请用 '{{json .Xxx}}' 而不是 '{{.Xxx}}'，否则标题里的引号会破坏 JSON。"
         }
       },
       "telegram": {

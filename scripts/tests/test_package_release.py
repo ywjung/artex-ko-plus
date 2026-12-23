@@ -120,6 +120,14 @@ class PackageReleaseTests(unittest.TestCase):
         ):
             self.assertFalse((folder / relative).exists(), relative)
 
+    def test_github_distribution_without_its_own_readme_uses_the_repository_one(self):
+        self.write("README.md", "[가이드](docs/OFFENSIVE_DIAGNOSIS_KO.md) [변경](CHANGELOG.md)\n", tracked=True)
+        for guide in ("FINDING_DEFENSE_INVESTIGATION", "OFFENSIVE_DIAGNOSIS", "AUTONOMOUS_HUNTING"):
+            self.write(f"docs/{guide}_KO.md", "Guide\n")
+        self.write("CHANGELOG.md", "Old changes\n", tracked=True)
+        folder = self.build(github=True)["folder"]
+        self.assertEqual((folder / "README.md").read_text(), "[가이드](docs/OFFENSIVE_DIAGNOSIS_KO.md) 변경\n")
+
     def test_github_distribution_requires_diagnosis_guide(self):
         self.write("scripts/release-readme.md", "Release README\n")
         self.write("docs/FINDING_DEFENSE_INVESTIGATION_KO.md", "Current guide\n")

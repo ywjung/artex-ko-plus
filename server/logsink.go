@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -210,8 +211,11 @@ func parseLog(line string) LogLine {
 	return LogLine{TS: time.Now().Format(time.RFC3339), Level: levelOf(msg), Tag: tag, Text: msg}
 }
 
+// zeroCount is a count of no trouble ("warnings: 0", "실패 0건"), which is not trouble.
+var zeroCount = regexp.MustCompile(`(errors?|warnings?|failed|skipped|실패|오류|경고|거부|건너뜀)\s*[:=]?\s*0(건|개|\s|[,;)]|$)`)
+
 func levelOf(msg string) string {
-	low := strings.ToLower(msg)
+	low := zeroCount.ReplaceAllString(strings.ToLower(msg), "")
 	// 한국어 로그(실패·오류·거부…)와 아직 남은 중국어 원문 로그를 모두 분류한다.
 	for _, k := range []string{"fatal", "panic", "error", "err:", "실패", "오류", "거부", "버림", "폐기", "도달할 수 없", "연결할 수 없", "✕", "失败", "丢弃", "拒绝", "不可达"} {
 		if strings.Contains(low, k) {

@@ -7,11 +7,11 @@ import "testing"
 func TestNormalizeConfidence(t *testing.T) {
 	cases := map[string]string{
 		// observed 계열
-		"observed":   "observed",
-		"reproduced": "observed",
-		"verified":   "observed",
-		"confirmed":  "observed",
-		"OBSERVED":   "observed",
+		"observed":    "observed",
+		"reproduced":  "observed",
+		"verified":    "observed",
+		"confirmed":   "observed",
+		"OBSERVED":    "observed",
 		"  observed ": "observed",
 		// inferred 계열
 		"inferred":    "inferred",

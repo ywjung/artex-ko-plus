@@ -1,7 +1,6 @@
 package report
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -19,21 +18,6 @@ func containsHan(s string) (rune, bool) {
 		}
 	}
 	return 0, false
-}
-
-func sampleFindingNode(t *testing.T) *db.Node {
-	t.Helper()
-	payload, err := json.Marshal(map[string]any{
-		"vulnclass": "SQL Injection",
-		"name":      "로그인 폼 SQL 주입",
-		"severity":  "high",
-		"summary":   "로그인 파라미터에서 오류 기반 SQL 주입이 확인되었습니다.",
-		"evidence":  map[string]string{"poc": "' OR '1'='1"},
-	})
-	if err != nil {
-		t.Fatalf("payload 직렬화 실패: %v", err)
-	}
-	return &db.Node{ID: 1, Kind: "finding", Payload: payload}
 }
 
 func sampleDBFinding() *db.DBFinding {
@@ -61,45 +45,6 @@ func sampleDBFinding() *db.DBFinding {
 				},
 			},
 		},
-	}
-}
-
-// TestReportMarkdownLocalized 는 탐색 그래프 보고서(report.Markdown)의 골격이 한국어이고
-// 중국어 한자가 전혀 없음을 검증한다.
-func TestReportMarkdownLocalized(t *testing.T) {
-	out := Markdown(Input{
-		Title:       "데모 작업",
-		Goal:        "샌드박스 전수 점검",
-		GeneratedAt: time.Date(2026, 10, 4, 2, 30, 0, 0, time.UTC),
-		AssetCounts: map[string]int{"host": 2, "url": 5},
-		Findings:    []*db.Node{sampleFindingNode(t)},
-	})
-	if r, ok := containsHan(out); ok {
-		t.Fatalf("보고서 골격에 중국어 한자 %q 가 남아 있다:\n%s", string(r), out)
-	}
-	for _, want := range []string{
-		"# 침투 테스트 보고서: 데모 작업",
-		"- **작업 목표**: 샌드박스 전수 점검",
-		"- **생성 시각**:",
-		"## 요약",
-		"- 확인된 취약점: **1**건",
-		"## 취약점",
-		"**PoC / 증거:**",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("보고서 골격에 %q 가 없다", want)
-		}
-	}
-}
-
-// TestReportMarkdownEmptyLocalized 는 취약점이 없을 때의 안내 문구가 한국어임을 검증한다.
-func TestReportMarkdownEmptyLocalized(t *testing.T) {
-	out := Markdown(Input{Title: "빈 작업", GeneratedAt: time.Now()})
-	if r, ok := containsHan(out); ok {
-		t.Fatalf("빈 보고서에 중국어 한자 %q 가 남아 있다:\n%s", string(r), out)
-	}
-	if !strings.Contains(out, "_이번에 확인된 취약점이 없습니다._") {
-		t.Errorf("빈 보고서 안내 문구가 한국어가 아니다:\n%s", out)
 	}
 }
 

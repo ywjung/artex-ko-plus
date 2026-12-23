@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,12 +21,20 @@ import (
 // sortFindingsForExport 는 심각도 내림차순, 그다음 시각 역순으로 정렬한다. 요약 보고서의 그룹화와 동일하다.
 func sortFindingsForExport(fs []*db.DBFinding) {
 	sort.SliceStable(fs, func(i, j int) bool {
-		ri, rj := sevRank[fs[i].Severity], sevRank[fs[j].Severity]
+		ri, rj := severityRank(fs[i].Severity), severityRank(fs[j].Severity)
 		if ri != rj {
-			return ri < rj // sevRank 는 값이 작을수록 심각하다
+			return ri < rj // 값이 작을수록 심각하다
 		}
 		return fs[i].CreatedAt.After(fs[j].CreatedAt)
 	})
+}
+
+// severityRank places a level, the worst first and any it does not know last.
+func severityRank(level string) int {
+	if i := slices.Index(severityLevels, level); i >= 0 {
+		return i
+	}
+	return len(severityLevels)
 }
 
 // findingTitle 은 취약점의 사람이 읽을 수 있는 제목을 고른다: 이름 → 유형 → 「미분류」.

@@ -2004,6 +2004,16 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
         })),
     };
   }
+  if (path === "/exploration/findings/retests" && m === "POST") {
+    const ids = b.ids as number[];
+    let started = 0;
+    for (const id of ids) {
+      const one = `/exploration/findings/${id}/retests`;
+      const { created } = route("POST", one, one.split("/").filter(Boolean), q, b) as { created: boolean };
+      if (created) started++;
+    }
+    return { started, already_running: ids.length - started, missing: 0 };
+  }
   if (seg[0] === "exploration" && seg[1] === "findings" && seg[3] === "retests") {
     const finding = mockFindings.find((item) => item.id === seg[2]);
     if (!finding) throw new Error("취약점이 존재하지 않습니다");

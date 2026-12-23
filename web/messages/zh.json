@@ -851,7 +851,18 @@
         "inconclusive": "无法确认"
       }
     },
+    "progress": {
+      "title": "复测执行中 {running} 个 · 等待 {waiting} 个",
+      "hint": "逐个执行。关闭本页面后仍会继续。",
+      "stopAll": "全部停止",
+      "stopped": "已停止 {count} 个复测",
+      "stopFailed": "停止失败：{error}"
+    },
     "dialog": {
+      "batchTitle": "复测 {count} 个漏洞",
+      "batchLead": "按所选顺序逐个执行。每个漏洞都会开启独立会话，并向目标发送真实请求。补充说明会同样传给每个漏洞。",
+      "batchStarted": "已开始复测 {count} 个漏洞，将逐个执行",
+      "batchStartedSome": "已开始复测 {count} 个漏洞，跳过 {skipped} 个（正在复测或已删除）",
       "startedNew": "复测已启动，可点击「复测中」查看会话",
       "alreadyRunning": "该漏洞正在复测，可查看已有会话",
       "startFailed": "发起复测失败：{message}",
@@ -1465,6 +1476,7 @@
       "severity": "按严重度",
       "time": "按时间"
     },
+    "retestSelected": "复测所选",
     "selectedCount": "已选 {count} 条",
     "export": "导出",
     "selectAllPage": "选择当前页全部",
@@ -1538,6 +1550,8 @@
       "unclassified": "未分类",
       "trafficEvidence": "流量证据 {count} 条",
       "retestingTitle": "查看正在进行的复测会话",
+      "retestWaiting": "等待复测",
+      "lastRetest": "复测{result} · {time}",
       "retesting": "复测中",
       "retestTitle": "在独立会话中复测该漏洞",
       "retest": "复测",

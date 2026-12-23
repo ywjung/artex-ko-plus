@@ -88,6 +88,26 @@ export function fmtTime(ts: string) {
 
 const COLUMN_COUNT = 9;
 
+// How the last finished retest ended, leading to its session while that exists.
+function LastRetest({ retest }: { retest: NonNullable<Finding["last_retest"]> }) {
+  const t = useTranslations("findings");
+  const tPanel = useTranslations("retest.panel");
+  const verdict = retest.status === "completed" ? retest.verdict : "";
+  const label = t("table.lastRetest", {
+    result: verdict ? tPanel(`verdict.${verdict}`) : tPanel(`status.${retest.status}`),
+    time: fmtTime(retest.finished_at),
+  });
+  const variant = verdict === "reproduced" ? "destructive" : "secondary";
+  if (retest.conversation_id == null) return <Badge variant={variant}>{label}</Badge>;
+  return (
+    <Badge asChild variant={variant}>
+      <Link href={`/chat?c=${retest.conversation_id}`} onClick={(event) => event.stopPropagation()}>
+        {label}
+      </Link>
+    </Badge>
+  );
+}
+
 interface FindingsTableProps {
   items: Finding[];
   selectedIds: Set<string>;
@@ -216,7 +236,10 @@ export function FindingsTable({
                       <span className="truncate font-medium">{f.name || f.vulnclass || t("table.unclassified")}</span>
                     )}
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
-                    <Badge variant="outline">{t("table.trafficEvidence", { count: f.traffic_count ?? 0 })}</Badge>
+                    <div className="flex flex-wrap gap-1">
+                      <Badge variant="outline">{t("table.trafficEvidence", { count: f.traffic_count ?? 0 })}</Badge>
+                      {f.last_retest ? <LastRetest retest={f.last_retest} /> : null}
+                    </div>
                   </div>
                 </TableCell>
                 <TableCell>
@@ -278,8 +301,8 @@ export function FindingsTable({
                     {retest ? (
                       <Button asChild size="sm" variant="ghost">
                         <Link href={`/chat?c=${retest.conversation_id}`} title={t("table.retestingTitle")}>
-                          <Spinner data-icon="inline-start" />
-                          {t("table.retesting")}
+                          {retest.status === "running" ? <Spinner data-icon="inline-start" /> : null}
+                          {retest.status === "running" ? t("table.retesting") : t("table.retestWaiting")}
                         </Link>
                       </Button>
                     ) : null}

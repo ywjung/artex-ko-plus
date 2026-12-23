@@ -73,6 +73,34 @@ func (d *DB) ListActiveFindingRetests(ctx context.Context) ([]ActiveFindingRetes
 	return items, rows.Err()
 }
 
+// LastFindingRetest is how the last finished retest of a finding ended.
+type LastFindingRetest struct {
+	Status         string    `json:"status"`
+	Verdict        string    `json:"verdict"`
+	ConversationID *int64    `json:"conversation_id"`
+	FinishedAt     time.Time `json:"finished_at"`
+}
+
+// LastFindingRetests returns the last finished retest of each finding that has one.
+func (d *DB) LastFindingRetests(ctx context.Context, findingIDs []int64) (map[int64]*LastFindingRetest, error) {
+	rows, err := d.QueryContext(ctx, `SELECT DISTINCT ON (finding_id) finding_id, status, verdict, conversation_id, finished_at
+	FROM finding_retests WHERE finding_id = ANY($1::bigint[]) AND finished_at IS NOT NULL ORDER BY finding_id, id DESC`, findingIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]*LastFindingRetest{}
+	for rows.Next() {
+		var id int64
+		r := &LastFindingRetest{}
+		if err := rows.Scan(&id, &r.Status, &r.Verdict, &r.ConversationID, &r.FinishedAt); err != nil {
+			return nil, err
+		}
+		out[id] = r
+	}
+	return out, rows.Err()
+}
+
 func scanRetest(row interface{ Scan(...any) error }) (*FindingRetest, error) {
 	r := &FindingRetest{}
 	err := row.Scan(&r.ID, &r.FindingID, &r.ConversationID, &r.Status, &r.Verdict, &r.Notes,
@@ -174,12 +202,12 @@ func createFindingRetestTx(ctx context.Context, tx *sql.Tx, findingID int64, not
 }
 
 func (r *FindingRetest) InitialMessage() string {
-	msg := fmt.Sprintf("请复测漏洞 #%d。先调用 get_finding_retest_context 读取本会话关联的原始证据与约束，再执行针对性验证，最后调用 record_finding_retest_result 保存结论。", r.FindingID)
+	msg := fmt.Sprintf("취약점 #%d 을(를) 재검증하세요. 먼저 get_finding_retest_context 로 이 세션에 연결된 원본 증거와 제약을 읽고, 표적 검증을 수행한 뒤, 마지막에 record_finding_retest_result 로 결론을 저장하세요.", r.FindingID)
 	if r.Notes != "" {
-		msg += "\n\n本次复测补充说明：\n" + r.Notes
+		msg += "\n\n이번 재검증 추가 설명:\n" + r.Notes
 	}
 	if r.defenseCorrelationID != "" {
-		msg += "\n\n本次复测已关联防御验证执行。先从 get_finding_retest_context 读取服务端提供的 defense_execution。只给已授权原目标上实际复现原漏洞触发条件的 HTTP 请求添加关联头 X-ARTEX-Verification-ID: " + r.defenseCorrelationID + "。登录、会话准备与良性对照请求不得附加这个关联 ID；它们仍应按原复测流程执行并单独记录。保留原身份、认证、请求条件和任务约束；不得为了打标扩大目标范围或改变漏洞关键条件。非 HTTP 或无法可靠附加关联头时如实说明，不伪造日志、请求、告警或阻断证明。关联标记本身不证明安全设备检测成功；检测结论由独立的安全日志采集与证据判定完成。"
+		msg += "\n\n이번 재검증은 방어 검증 실행과 연결되어 있습니다. 먼저 get_finding_retest_context 에서 서버가 준 defense_execution 을 읽으세요. 연결 헤더 X-ARTEX-Verification-ID: " + r.defenseCorrelationID + " 는 승인된 원래 대상에서 원래 취약점의 유발 조건을 실제로 재현하는 HTTP 요청에만 붙이세요. 로그인, 세션 준비, 정상 대조 요청에는 이 연결 ID 를 붙이지 말고, 원래 재검증 절차대로 수행해 따로 기록하세요. 원래의 신원, 인증, 요청 조건, 작업 제약을 유지하세요. 표시를 붙이려고 대상 범위를 넓히거나 취약점의 핵심 조건을 바꾸면 안 됩니다. HTTP 가 아니거나 연결 헤더를 확실히 붙일 수 없으면 사실대로 설명하고, 로그·요청·경보·차단 증거를 지어내지 마세요. 연결 표시 자체는 보안 장비가 탐지했다는 증거가 아닙니다. 탐지 결론은 별도의 보안 로그 수집과 증거 판정으로 내립니다."
 	}
 	return msg
 }

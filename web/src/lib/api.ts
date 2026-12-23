@@ -687,6 +687,12 @@ export const api = {
     post<{ retest: FindingRetest; created: boolean }>(`/exploration/findings/${encodeURIComponent(id)}/retests`, {
       notes,
     }),
+  // Queues a retest of each finding; the server runs them one after another.
+  startFindingRetests: (ids: string[], notes: string) =>
+    post<{ started: number; already_running: number; missing: number }>("/exploration/findings/retests", {
+      ids: ids.map(Number),
+      notes,
+    }),
   deepenFinding: (id: string, description: string) =>
     post<FindingDeepenResponse>(`/exploration/findings/${id}/deepen`, { description }),
   intents: (task?: string) => get<TaskNode[]>(`/exploration/intents${tq(task)}`).then(arr),

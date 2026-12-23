@@ -144,6 +144,8 @@ type Server struct {
 	// cleared alongside chatBusy under chatMu. Aborting a run does NOT touch the P3
 	// trigger queue — the drain goroutine simply proceeds to the next queued fire.
 	chatCancel map[string]context.CancelCauseFunc
+	// retestTail closes when the last retest in line has ended (finding_retest_batch.go).
+	retestTail chan struct{}
 
 	// Historical investigations have a separate, bounded read-only runtime.
 	investigationMu     sync.Mutex
@@ -346,7 +348,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
-		s.localizeToolDocsKo() // 기존 DB 의 내장 도구 중국어 설명을 한국어 기본값으로 갱신(1회성, 모든 도구 seed 뒤)
+		s.localizeRetesterPrompt() // 기본값 그대로인 재검증 프롬프트를 한국어 판으로(1회성)
+		s.localizeToolDocsKo()     // 기존 DB 의 내장 도구 중국어 설명을 한국어 기본값으로 갱신(1회성, 모든 도구 seed 뒤)
 		s.goTracked(func(c context.Context) { s.evidenceStore().RunGC(c) })
 		// 실습 감사 프록시가 읽는 차단 목록 파일을 저장된 승인과 맞춘다(practice_block.go).
 		s.goTracked(func(c context.Context) { s.syncPracticeBlocklist(c) })
@@ -1030,6 +1033,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/exploration/findings/{id}/deepen", s.deepenFinding)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/retests", s.listFindingRetests)
 	mux.HandleFunc("GET /api/exploration/findings/retests/active", s.listActiveFindingRetests)
+	mux.HandleFunc("POST /api/exploration/findings/retests", s.startFindingRetests)
 	mux.HandleFunc("POST /api/exploration/findings/{id}/retests", s.startFindingRetest)
 	mux.HandleFunc("PATCH /api/exploration/findings/{id}", s.patchFinding)
 	mux.HandleFunc("DELETE /api/exploration/findings/{id}", s.deleteFinding)
@@ -2282,6 +2286,10 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		out := make([]FindingDTO, 0, len(fs))
 		for _, f := range fs {
 			out = append(out, findingFromDB(f, assets))
+		}
+		if err := s.addLastRetests(r, out); err != nil {
+			writeErr(w, 500, err.Error())
+			return
 		}
 		writeJSON(w, 200, map[string]any{"items": out, "total": total, "page": page, "page_size": limit})
 		return

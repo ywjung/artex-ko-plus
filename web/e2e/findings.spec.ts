@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import type { DuplicateGroup, Finding } from "../src/lib/types";
+import type { ActiveFindingRetest, DuplicateGroup, Finding } from "../src/lib/types";
 import { type ApiCall, type ApiReply, fakeApi } from "./fake-api";
 
 // The findings list against a fake API that keeps the state of each finding.
@@ -27,6 +27,7 @@ function backend() {
     ts: "2026-12-23T01:00:00Z",
     traffic_count: 0,
   })) as Finding[];
+  const retests: ActiveFindingRetest[] = [];
   let distinct = false;
   const groups = (): DuplicateGroup[] => {
     const open = findings.slice(0, 2).filter((finding) => finding.status !== "duplicate");
@@ -65,7 +66,7 @@ function backend() {
           },
         };
       if (call.path === `${base}/duplicates`) return { json: { groups: groups() } };
-      if (call.path === `${base}/retests/active`) return { json: { retests: [] } };
+      if (call.path === `${base}/retests/active`) return { json: { retests } };
     }
     const id = call.path.match(/^\/exploration\/findings\/(\d+)$/)?.[1];
     if (call.method === "PATCH" && id) {
@@ -73,13 +74,36 @@ function backend() {
       Object.assign(finding, call.body);
       return { json: finding };
     }
+    if (call.method === "POST" && call.path === `${base}/retests`) {
+      const { ids } = call.body as { ids: number[] };
+      for (const [index, finding] of ids.entries())
+        retests.push({
+          id: index + 1,
+          finding_id: String(finding),
+          conversation_id: 100 + finding,
+          status: index === 0 ? "running" : "pending",
+        });
+      return { status: 202, json: { started: ids.length, already_running: 0, missing: 0 } };
+    }
+    const stopped = call.path.match(/^\/conversations\/(\d+)\/stop$/)?.[1];
+    if (call.method === "POST" && stopped) {
+      const index = retests.findIndex((retest) => retest.conversation_id === Number(stopped));
+      const [retest] = retests.splice(index, 1);
+      findings[Number(retest.finding_id) - 1].last_retest = {
+        status: "stopped",
+        verdict: "",
+        conversation_id: retest.conversation_id,
+        finished_at: "2026-12-23T02:00:00Z",
+      };
+      return { json: { status: "stopping" } };
+    }
     if (call.method === "POST" && call.path === `${base}/duplicates/distinct`) {
       distinct = true;
       return { json: { ok: true } };
     }
     return undefined;
   };
-  return { findings, handle };
+  return { findings, retests, handle };
 }
 
 async function open(page: Page) {
@@ -113,5 +137,36 @@ test("서로 다른 취약점이라고 하면 아무 상태도 바꾸지 않고 
   await expect(page.getByRole("button", { name: /중복 후보/ })).toHaveCount(0);
   expect(calls.find((call) => call.path.endsWith("/distinct"))?.body).toEqual({ ids: [1, 2] });
   expect(findings.every((finding) => finding.status === "pending")).toBe(true);
+  expect(unexpected).toEqual([]);
+});
+
+test("고른 취약점을 차례로 재검증하고, 모두 중지하면 결과가 목록에 남는다", async ({ page }) => {
+  const { calls, unexpected } = await open(page);
+  const row = (index: number) => page.locator("tr").filter({ hasText: NAMES[index] });
+  await row(2).getByRole("checkbox").click();
+  await row(0).getByRole("checkbox").click();
+  await page.getByRole("button", { name: "선택 항목 재검증" }).click();
+  const dialog = page.getByRole("dialog", { name: "취약점 2건 재검증" });
+  await dialog.getByRole("textbox").fill("수정 버전 v2");
+  await dialog.getByRole("button", { name: "재검증 시작" }).click();
+
+  await expect(dialog).toHaveCount(0);
+  expect(calls.find((call) => call.path === "/exploration/findings/retests")?.body).toEqual({
+    ids: [3, 1],
+    notes: "수정 버전 v2",
+  });
+  await expect(page.getByText("재검증 실행 중 1건 · 대기 1건")).toBeVisible();
+  await expect(row(2).getByRole("link", { name: "재검증 중" })).toBeVisible();
+  await expect(row(0).getByRole("link", { name: "재검증 대기" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "선택 항목 재검증" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "모두 중지" }).click();
+  await expect(page.getByText(/재검증 실행 중/)).toHaveCount(0);
+  // The waiting one stops first, or it would start in between.
+  expect(calls.filter((call) => call.path.endsWith("/stop")).map((call) => call.path)).toEqual([
+    "/conversations/101/stop",
+    "/conversations/103/stop",
+  ]);
+  await expect(row(2).getByRole("link", { name: /재검증 중지됨/ })).toHaveAttribute("href", /\/chat\/?\?c=103/);
   expect(unexpected).toEqual([]);
 });

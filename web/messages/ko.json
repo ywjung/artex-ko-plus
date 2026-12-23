@@ -851,7 +851,18 @@
         "inconclusive": "확인 불가"
       }
     },
+    "progress": {
+      "title": "재검증 실행 중 {running}건 · 대기 {waiting}건",
+      "hint": "한 건씩 차례로 실행합니다. 이 화면을 닫아도 계속됩니다.",
+      "stopAll": "모두 중지",
+      "stopped": "{count}건의 재검증을 중지했습니다",
+      "stopFailed": "중지하지 못했습니다: {error}"
+    },
     "dialog": {
+      "batchTitle": "취약점 {count}건 재검증",
+      "batchLead": "고른 순서대로 한 건씩 실행합니다. 취약점마다 독립된 세션이 열리고, 대상에 실제 요청이 나갑니다. 추가 설명은 모든 건에 똑같이 전달됩니다.",
+      "batchStarted": "{count}건의 재검증을 시작했습니다. 한 건씩 차례로 실행합니다",
+      "batchStartedSome": "{count}건의 재검증을 시작했습니다. 이미 재검증 중이거나 삭제된 {skipped}건은 건너뛰었습니다",
       "startedNew": "재검증을 시작했습니다. 「재검증 중」을 눌러 세션을 볼 수 있습니다",
       "alreadyRunning": "이 취약점은 이미 재검증 중입니다. 기존 세션을 확인하세요",
       "startFailed": "재검증을 시작하지 못했습니다: {message}",
@@ -1465,6 +1476,7 @@
       "severity": "심각도순",
       "time": "시간순"
     },
+    "retestSelected": "선택 항목 재검증",
     "selectedCount": "{count}건 선택됨",
     "export": "내보내기",
     "selectAllPage": "현재 페이지 전체 선택",
@@ -1538,6 +1550,8 @@
       "unclassified": "미분류",
       "trafficEvidence": "트래픽 증거 {count}건",
       "retestingTitle": "진행 중인 재검증 세션 보기",
+      "retestWaiting": "재검증 대기",
+      "lastRetest": "재검증 {result} · {time}",
       "retesting": "재검증 중",
       "retestTitle": "별도 세션에서 이 취약점 재검증",
       "retest": "재검증",

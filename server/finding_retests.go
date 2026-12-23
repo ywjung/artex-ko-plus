@@ -127,6 +127,11 @@ func (s *Server) findingRetestReady(w http.ResponseWriter, r *http.Request, pg *
 		writeErr(w, 404, "finding not found")
 		return false
 	}
+	return s.retesterReady(w, pg)
+}
+
+// retesterReady is the part of findingRetestReady that no single finding decides.
+func (s *Server) retesterReady(w http.ResponseWriter, pg *db.DB) bool {
 	a, err := pg.GetAgentByKey(db.FindingRetestAgentKey)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -274,6 +279,15 @@ func (s *Server) seedFindingRetester() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+const retesterPromptKoFlag = "retester_prompt_ko_v1"
+
+// retesterPromptZhSum 은 "使用简洁中文答复"로 끝나던 이전 기본 프롬프트의 SHA-256 이다.
+const retesterPromptZhSum = "d08326aa9fbd9a1367e716cf7ef46533e9096e9a56493f77d364efbf696f7fe0"
+
+func (s *Server) localizeRetesterPrompt() {
+	s.renewDefaultPrompt(db.FindingRetestAgentKey, retesterPromptKoFlag, retesterPromptZhSum, agent.RetesterDefaultPrompt, "지시와 답변을 한국어로")
 }
 
 func (s *Server) finishRetest(id int64, status, reason string) {

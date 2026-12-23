@@ -794,34 +794,38 @@ const reporterPromptKoFlag = "reporter_prompt_ko_v1"
 // reporterPromptZhSum 은 보고서 소제목이 중국어이던 이전 기본 프롬프트의 SHA-256 이다.
 const reporterPromptZhSum = "8ba98208f6c5f2ccb103c88ef13239c4264733400c0e3dfec96d3a3572d78d39"
 
-// localizeReporterPrompt 는 기존 DB 의 reporter 프롬프트가 이전 기본값 그대로일 때만 한국어
-// 소제목으로 쓰는 새 기본값을 새 버전으로 덧붙인다. 이전 버전은 이력에 남고, 사용자가 고친
-// 프롬프트는 건드리지 않는다. 한 번 끝나면 다시 하지 않아, 이전 버전으로 되돌려도 그대로 둔다.
 func (s *Server) localizeReporterPrompt() {
-	if v, _, _ := s.m.pg.GetSetting(reporterPromptKoFlag); v == "true" {
+	s.renewDefaultPrompt("reporter", reporterPromptKoFlag, reporterPromptZhSum, agent.ReporterDefaultPrompt, "보고서 소제목과 본문을 한국어로")
+}
+
+// renewDefaultPrompt 는 기존 DB 의 에이전트 프롬프트가 이전 기본값(SHA-256 이 oldSum) 그대로일
+// 때만 새 기본값을 새 버전으로 덧붙인다. 이전 버전은 이력에 남고, 사용자가 고친 프롬프트는
+// 건드리지 않는다. 한 번 끝나면 다시 하지 않아, 이전 버전으로 되돌려도 그대로 둔다.
+func (s *Server) renewDefaultPrompt(key, flag, oldSum, prompt, note string) {
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	a, err := s.m.pg.GetAgentByKey("reporter")
+	a, err := s.m.pg.GetAgentByKey(key)
 	if err != nil {
-		log.Printf("[reporter] agent 읽기 실패: %v", err)
+		log.Printf("[%s] agent 읽기 실패: %v", key, err)
 		return
 	}
 	if a != nil {
 		cur, err := s.m.pg.CurrentPrompt(a.ID)
 		if err != nil {
-			log.Printf("[reporter] 프롬프트 읽기 실패: %v", err)
+			log.Printf("[%s] 프롬프트 읽기 실패: %v", key, err)
 			return
 		}
-		if fmt.Sprintf("%x", sha256.Sum256([]byte(cur))) == reporterPromptZhSum {
-			ver, err := s.m.pg.SavePrompt(a.ID, agent.ReporterDefaultPrompt, "보고서 소제목과 본문을 한국어로", "system")
+		if fmt.Sprintf("%x", sha256.Sum256([]byte(cur))) == oldSum {
+			ver, err := s.m.pg.SavePrompt(a.ID, prompt, note, "system")
 			if err != nil {
-				log.Printf("[reporter] 프롬프트 한국어화 실패: %v", err)
+				log.Printf("[%s] 프롬프트 한국어화 실패: %v", key, err)
 				return
 			}
-			log.Printf("[reporter] 프롬프트에 한국어 보고서 기본값을 %d번째 버전으로 덧붙임", ver)
+			log.Printf("[%s] 프롬프트에 한국어 기본값을 %d번째 버전으로 덧붙임", key, ver)
 		}
 	}
-	_ = s.m.pg.SetSetting(reporterPromptKoFlag, "true")
+	_ = s.m.pg.SetSetting(flag, "true")
 }
 
 // reporterAgentName·reporterAgentDescription 은 시드되는 reporter 에이전트의 표시 전용

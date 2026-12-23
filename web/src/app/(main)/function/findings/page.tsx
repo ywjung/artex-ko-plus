@@ -11,6 +11,7 @@ import {
   ClockIcon,
   DownloadIcon,
   InfoIcon,
+  RotateCcwIcon,
   SearchIcon,
   ShieldAlertIcon,
   TriangleAlertIcon,
@@ -19,7 +20,7 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
 import { DuplicateCandidates } from "@/components/duplicate-candidates";
-import { FindingRetestDialog } from "@/components/finding-retest-dialog";
+import { FindingRetestBatchDialog, FindingRetestDialog } from "@/components/finding-retest-dialog";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
@@ -65,6 +66,7 @@ import {
   SEVERITIES,
   UNASSIGNED_TASK,
 } from "./_components/findings-table";
+import { RetestProgress } from "./_components/retest-progress";
 
 const FINDING_LIST_PREFERENCE_KEY = "artex_finding_list_preferences";
 
@@ -158,6 +160,7 @@ export default function FindingsPage() {
   const [pageSize, setPageSize] = React.useState(10);
   const [deepenFinding, setDeepenFinding] = React.useState<Finding | null>(null);
   const [retestFinding, setRetestFinding] = React.useState<Finding | null>(null);
+  const [retestIds, setRetestIds] = React.useState<string[] | null>(null);
   const [activeRetests, setActiveRetests] = React.useState<Record<string, ActiveFindingRetest>>({});
   const activeRetestFingerprint = Object.values(activeRetests)
     .map((item) => item.id)
@@ -168,6 +171,15 @@ export default function FindingsPage() {
   const filterFingerprint = JSON.stringify([severity, status, vulnclass, task, sort, query]);
   const activeFilterFingerprint = React.useRef(filterFingerprint);
   activeFilterFingerprint.current = filterFingerprint;
+
+  // 여러 건을 시작하거나 멈춘 직후에는 다음 주기를 기다리지 않고 바로 읽는다.
+  const readActiveRetests = React.useCallback(async () => {
+    const version = ++retestRefreshVersion.current;
+    const rows = await api.activeFindingRetests().catch(() => null);
+    if (rows && version === retestRefreshVersion.current) {
+      setActiveRetests(Object.fromEntries(rows.map((item) => [item.finding_id, item])));
+    }
+  }, []);
 
   // 一个轻量请求覆盖所有行/视图，避免逐行拉取完整复测历史；等待上一轮完成再轮询。
   React.useEffect(() => {
@@ -869,6 +881,8 @@ export default function FindingsPage() {
           })}
         </div>
 
+        <RetestProgress active={Object.values(activeRetests)} onStopped={readActiveRetests} />
+
         <DuplicateCandidates refreshKey={`${stats.total}:${stats.pending}`} onChanged={refreshAll} />
 
         <div className="flex flex-wrap items-center gap-2">
@@ -975,9 +989,14 @@ export default function FindingsPage() {
 
           <div className="ml-auto flex items-center gap-3">
             {selectedIds.size > 0 && (
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {t("selectedCount", { count: selectedIds.size })}
-              </span>
+              <>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {t("selectedCount", { count: selectedIds.size })}
+                </span>
+                <Button size="sm" variant="outline" onClick={() => setRetestIds(Array.from(selectedIds))}>
+                  <RotateCcwIcon /> {t("retestSelected")}
+                </Button>
+              </>
             )}
             <Button size="sm" variant="outline" onClick={openExport}>
               <DownloadIcon /> {t("export")}
@@ -1156,6 +1175,16 @@ export default function FindingsPage() {
         )}
       </div>
 
+      {retestIds ? (
+        <FindingRetestBatchDialog
+          findingIds={retestIds}
+          onStarted={() => {
+            setSelectedIds(new Set());
+            void readActiveRetests();
+          }}
+          onClose={() => setRetestIds(null)}
+        />
+      ) : null}
       {retestFinding?.finding_id ? (
         <FindingRetestDialog
           key={retestFinding.finding_id}

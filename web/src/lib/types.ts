@@ -510,6 +510,7 @@ export interface Finding {
   inherited?: boolean;
   assets?: FindingAsset[];
   ts: string;
+  last_retest?: Pick<FindingRetest, "status" | "verdict" | "conversation_id"> & { finished_at: string };
 }
 
 // FindingsPage 是发现列表的服务端分页响应。

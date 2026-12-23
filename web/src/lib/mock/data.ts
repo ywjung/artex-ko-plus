@@ -592,6 +592,7 @@ export const findings: Finding[] = [
     name: "공식 사이트 검색 엔드포인트의 오류 기반 SQL 인젝션",
     severity: "high",
     status: "pending",
+    confidence: "observed",
     report:
       '## 취약점 개요\n\n`www.acme.com/search` 의 `q` 파라미터에 **오류 기반 SQL 인젝션**(MSSQL)이 존재하며, 데이터베이스 버전과 스키마는 물론 민감 데이터까지 읽을 수 있습니다.\n\n## 영향\n\n- `acme_prod` 데이터베이스의 테이블 구조와 사용자/주문 데이터를 읽을 수 있음\n- 오류 메시지가 그대로 노출되어 익스플로잇을 빠르게 구성할 수 있어 위험이 높음\n\n## 재현 절차\n\n1. 오류 기반 인젝션을 유발합니다:\n\n```\nGET /search?q=1\' AND 1=CONVERT(int,@@version)--\n```\n\n2. 응답에 MSSQL 버전 오류가 노출되어 인젝션이 가능함을 확인합니다\n3. 데이터베이스를 추가로 열거합니다: `sqlmap -u "https://www.acme.com/search?q=1" --dbs`\n\n## 조치 권고\n\n- 모든 쿼리를 파라미터화 쿼리/프리페어드 스테이트먼트로 바꿔 문자열 연결을 없앱니다\n- 운영 환경의 상세 오류 노출을 끕니다\n- 데이터베이스 계정 권한을 최소화하고 `xp_cmdshell` 같은 위험한 확장을 비활성화합니다\n',
     summary: "www.acme.com/search 의 q 파라미터에 오류 기반 SQL 인젝션 존재",
@@ -620,6 +621,7 @@ export const findings: Finding[] = [
     assets: [assetRef(3)],
     vulnclass: "Weak JWT",
     severity: "high",
+    confidence: "inferred",
     status: "pending",
     summary: "API JWT 가 약한 키를 사용해 오프라인에서 크랙·위조 가능",
     evidence: "HS256, 키 'secret', john 으로 5초 만에 크랙 → 임의의 sub 를 위조해 권한을 우회할 수 있습니다.",

@@ -499,6 +499,7 @@ export interface Finding {
   name?: string; // 漏洞名称;为空时展示回退到 vulnclass
   severity: Severity;
   status: FindingStatus;
+  confidence?: "observed" | "inferred" | ""; // observed=직접 재현, inferred=추론; 빈 값=미표시
   summary: string;
   evidence: string;
   report?: string; // 详细报告(Markdown);仅详情接口返回,列表为空

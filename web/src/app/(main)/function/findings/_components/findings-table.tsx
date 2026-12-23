@@ -238,6 +238,23 @@ export function FindingsTable({
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
                     <div className="flex flex-wrap gap-1">
                       <Badge variant="outline">{t("table.trafficEvidence", { count: f.traffic_count ?? 0 })}</Badge>
+                      {f.confidence === "inferred" ? (
+                        <Badge
+                          variant="outline"
+                          className="border-amber-500/50 text-amber-600 dark:text-amber-400"
+                          title={t("table.confidenceInferredTitle")}
+                        >
+                          {t("table.confidenceInferred")}
+                        </Badge>
+                      ) : f.confidence === "observed" ? (
+                        <Badge
+                          variant="outline"
+                          className="text-muted-foreground"
+                          title={t("table.confidenceObservedTitle")}
+                        >
+                          {t("table.confidenceObserved")}
+                        </Badge>
+                      ) : null}
                       {f.last_retest ? <LastRetest retest={f.last_retest} /> : null}
                     </div>
                   </div>

@@ -24,6 +24,7 @@ function backend() {
     summary: name,
     evidence: "HTTP 200",
     status: "pending",
+    confidence: index === 2 ? "observed" : index === 3 ? "inferred" : "",
     ts: "2026-12-23T01:00:00Z",
     traffic_count: 0,
   })) as Finding[];
@@ -113,6 +114,18 @@ async function open(page: Page) {
   await expect(page.getByText(NAMES[2]).first()).toBeVisible();
   return { ...state, ...api };
 }
+
+test("재현 여부를 취약점 행에 배지로 보여 준다", async ({ page }) => {
+  await open(page);
+  const reproduced = page.locator("tr").filter({ hasText: NAMES[2] });
+  await expect(reproduced).toContainText("재현 확인");
+  const inferred = page.locator("tr").filter({ hasText: NAMES[3] });
+  await expect(inferred).toContainText("추정");
+  // 표시가 없는 취약점에는 어느 배지도 달리지 않는다.
+  const unmarked = page.locator("tr").filter({ hasText: NAMES[0] });
+  await expect(unmarked).not.toContainText("추정");
+  await expect(unmarked).not.toContainText("재현 확인");
+});
 
 test("중복 후보에서 남길 것을 고르면 나머지만 중복이 된다", async ({ page }) => {
   const { findings, calls, unexpected } = await open(page);

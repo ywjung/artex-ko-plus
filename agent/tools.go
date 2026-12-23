@@ -1366,16 +1366,17 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		"vulnclass": str("취약점 분류"), "name": str("취약점 이름"), "severity": str("critical|high|medium|low"), "summary": str("발견 요약"),
 		"intent_id": idp("현재 작업의 의도 id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "영향받는 자산 id"},
 		"evidence":         str("증거/PoC 텍스트"),
+		"confidence":       str("observed = 명령 출력·화면에서 직접 재현해 확인함 | inferred = 코드나 동작으로 추론함(직접 재현하지 않음). DOM XSS처럼 브라우저로만 확인되는 취약점을 재현 없이 보고할 때는 inferred 로 표시하세요."),
 		"evidence_hint_id": idp("선택: 이 작업에서 이 취약점에 대응하는 힌트 노드 ID 이며, 그 힌트의 구조화된 traffic_refs 를 자동으로 가져옵니다. 상속된 힌트나 다른 취약점의 힌트는 참조할 수 없습니다"),
 		"traffic_refs": map[string]any{"type": "array", "description": "선택. HTTP/HTTPS 취약점은 먼저 검색해 요청/응답이 실제로 취약점 결론을 뒷받침하는지 하나씩 확인한 뒤, 재현 순서대로 실제 ID 를 넣으세요. TCP 등 비 HTTP 취약점이거나 수집되지 않았거나 정확한 기록을 찾지 못한 경우에는 생략하거나 [] 를 전달하면 되며, 보고가 막히지 않습니다. 그 경우 evidence 에 이유를 설명하고 다른 검증 가능한 증거를 제공하세요. ID 를 추측하거나, 도메인/시간으로 연관을 추정하거나, 패킷을 채우려고 탐지를 반복하지 마세요. 용도: baseline 정상 대조 / proof 취약점 증명 / verification 추가 검증 / supporting 보조 증거.",
 			"items": obj(map[string]any{"traffic_id": str("traffic_search 가 반환한 실제 트래픽 ID"), "role": map[string]any{"type": "string", "enum": []string{"baseline", "proof", "verification", "supporting"}}, "note": str("이 트래픽이 취약점 결론을 어떻게 뒷받침하는지")}, "traffic_id")},
 	}, "vulnclass", "severity", "summary"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 		var a struct {
-			VulnClass, Name, Severity, Summary, Evidence string
-			IntentID                                     json.RawMessage   `json:"intent_id"`
-			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
-			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
-			EvidenceHintID                               json.RawMessage   `json:"evidence_hint_id"`
+			VulnClass, Name, Severity, Summary, Evidence, Confidence string
+			IntentID                                                 json.RawMessage   `json:"intent_id"`
+			AssetIDs                                                 []json.RawMessage `json:"asset_ids"`
+			TrafficRefs                                              []db.TrafficRef   `json:"traffic_refs"`
+			EvidenceHintID                                           json.RawMessage   `json:"evidence_hint_id"`
 		}
 		if err := json.Unmarshal(in, &a); err != nil {
 			return actool.Errorf(err.Error()), nil
@@ -1447,7 +1448,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		a.Name = t.guardKo(gctx, a.Name)
 		a.Summary = t.guardKo(gctx, a.Summary)
 		gcancel()
-		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
+		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Confidence: normalizeConfidence(a.Confidence), Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
 			recorded, err = t.findingRecorder.Record(ctx, input, refs)

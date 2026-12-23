@@ -17,6 +17,7 @@ import type {
   SiemPracticeBlock,
   SiemPracticeBlockRequest,
   SiemPracticeProxy,
+  SiemRuleAbout,
   SiemTriageStatus,
   SiemVerdict,
 } from "@/lib/siem-api";
@@ -38,6 +39,7 @@ import { OutcomeLine, RiskBadge, Step, SuccessBadge } from "./outcome";
 import { LevelBadge, stampLabel } from "./parts";
 import { BlockButton, BlockStatusBadge } from "./practice-block";
 import { RetroBadge } from "./retro";
+import { IncidentGuides } from "./rule-guide";
 import { ReviewDialog } from "./triage";
 
 // Incidents: what one source address did in one sitting, as one piece of work
@@ -192,6 +194,7 @@ export function IncidentCard({
   total,
   sourceId,
   ruleName,
+  about,
   anomalies,
   onTrace,
   onSave,
@@ -201,6 +204,7 @@ export function IncidentCard({
   total: number;
   sourceId: string;
   ruleName: (name: string) => string;
+  about?: Record<string, SiemRuleAbout>;
   // The range's anomalies naming an address, already labeled: they have no
   // time that would place them in one incident.
   anomalies: (ip: string) => string[];
@@ -356,6 +360,7 @@ export function IncidentCard({
                 {expanded ? (
                   <div className="flex flex-col gap-2 pl-6">
                     <RuleTimeline incident={i} ruleName={ruleName} onTraceRule={onTrace} />
+                    <IncidentGuides incident={i} about={about} ruleName={ruleName} />
                     {i.paths.length ? (
                       <p className="break-all text-[11px] text-muted-foreground">
                         {t("paths")}{" "}

@@ -813,6 +813,7 @@ export default function SiemOverviewPage() {
               total={detections.incident_total ?? detections.incidents.length}
               sourceId={sourceId}
               ruleName={ruleName}
+              about={detections.about}
               anomalies={(ip) =>
                 (detections.attackers?.find((a) => a.source_ip === ip)?.anomalies ?? []).map(anomalyName)
               }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -29,6 +30,13 @@ type RuleDefinition struct {
 	Tags        []string `json:"tags"`
 	Query       string   `json:"query,omitempty"`
 	Aggregation bool     `json:"aggregation,omitempty"`
+	RuleAbout
+}
+
+// RuleAbout is what a rule's author wrote for whoever handles its matches.
+type RuleAbout struct {
+	Description    string   `json:"description,omitempty"`
+	FalsePositives []string `json:"false_positives,omitempty"`
 }
 
 // RuleDefinitions are rules someone else read, for a connection whose account
@@ -100,6 +108,25 @@ func (b *ruleBook) of(logType string) []RuleDefinition {
 				seen[id] = true
 				out = append(out, def)
 			}
+		}
+	}
+	return out
+}
+
+// about returns what the authors wrote about the incidents' rules, by title;
+// a rule nothing was written about, or whose definition was not read, is left
+// out.
+func (b *ruleBook) about(incidents []OverviewIncident) map[string]RuleAbout {
+	named := map[string]bool{}
+	for _, incident := range incidents {
+		for _, rule := range incident.Rules {
+			named[rule.Rule] = true
+		}
+	}
+	out := map[string]RuleAbout{}
+	for _, def := range b.defs {
+		if named[def.Title] && (def.Description != "" || len(def.FalsePositives) > 0) {
+			out[def.Title] = def.RuleAbout
 		}
 	}
 	return out
@@ -234,11 +261,15 @@ func searchDetectors(ctx context.Context, c Config, auth Credentials, types []st
 
 // ruleSource is a rule's definition as the rule search returns it.
 type ruleSource struct {
-	Title string `json:"title"`
-	Level string `json:"level"`
-	Tags  []struct {
+	Title       string `json:"title"`
+	Level       string `json:"level"`
+	Description string `json:"description"`
+	Tags        []struct {
 		Value string `json:"value"`
 	} `json:"tags"`
+	FalsePositives []struct {
+		Value string `json:"value"`
+	} `json:"false_positives"`
 	Queries []struct {
 		Value string `json:"value"`
 	} `json:"queries"`
@@ -254,8 +285,9 @@ func searchRules(ctx context.Context, c Config, auth Credentials, ids []string, 
 	for start := 0; start < len(ids); start += coverageRuleBatch {
 		batch := ids[start:min(len(ids), start+coverageRuleBatch)]
 		body, err := json.Marshal(map[string]any{"size": len(batch),
-			"_source": []string{"rule.title", "rule.level", "rule.tags", "rule.queries.value", "rule.aggregationQueries"},
-			"query":   map[string]any{"ids": map[string]any{"values": batch}}})
+			"_source": []string{"rule.title", "rule.level", "rule.tags", "rule.queries.value", "rule.aggregationQueries",
+				"rule.description", "rule.false_positives"},
+			"query": map[string]any{"ids": map[string]any{"values": batch}}})
 		if err != nil {
 			return nil, err
 		}
@@ -286,6 +318,12 @@ func searchRules(ctx context.Context, c Config, auth Credentials, ids []string, 
 			d := RuleDefinition{ID: hit.ID, Title: src.Title, Level: src.Level, Aggregation: len(src.Aggregations) > 0}
 			for _, tag := range src.Tags {
 				d.Tags = append(d.Tags, tag.Value)
+			}
+			d.Description = strings.TrimSpace(src.Description)
+			for _, fp := range src.FalsePositives {
+				if fp.Value = strings.TrimSpace(fp.Value); fp.Value != "" {
+					d.FalsePositives = append(d.FalsePositives, fp.Value)
+				}
 			}
 			if len(src.Queries) > 0 {
 				d.Query = src.Queries[0].Value

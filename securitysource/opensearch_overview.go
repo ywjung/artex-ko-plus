@@ -267,6 +267,9 @@ type OverviewDetections struct {
 	// overviewIncidents of IncidentTotal (see opensearch_incident.go).
 	Incidents     []OverviewIncident `json:"incidents"`
 	IncidentTotal int                `json:"incident_total"`
+	// About is what the incidents' rules say of themselves, by rule name,
+	// where their definitions were read.
+	About map[string]RuleAbout `json:"about,omitempty"`
 	// SizeField is the response size field 2xx answers were compared by;
 	// empty when the documents have none or the comparison failed.
 	SizeField string `json:"size_field,omitempty"`
@@ -547,6 +550,9 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 			}
 			out.Detections.Attackers, out.Detections.AttackerTotal = out.Detections.records.attackers(anomalies)
 			out.Detections.Incidents, out.Detections.IncidentTotal = out.Detections.records.incidents(out.Start, out.End)
+			if book != nil {
+				out.Detections.About = book.about(out.Detections.Incidents)
+			}
 			if req.Coverage {
 				out.Detections.Coverage = overviewCoverage(book, out.Detections.fired)
 			}

@@ -54,7 +54,7 @@ func coverageFixture(t *testing.T, rules func(w http.ResponseWriter, r *http.Req
 func coverageRules(t *testing.T) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		body := decodeSearchBody(t, r)
-		if fmt.Sprint(body["_source"]) != "[rule.title rule.level rule.tags rule.queries.value rule.aggregationQueries]" {
+		if fmt.Sprint(body["_source"]) != "[rule.title rule.level rule.tags rule.queries.value rule.aggregationQueries rule.description rule.false_positives]" {
 			t.Errorf("rule search fields = %v", body["_source"])
 		}
 		// Asked for by field, a rule comes under "rule" as stored; the
@@ -64,7 +64,12 @@ func coverageRules(t *testing.T) func(w http.ResponseWriter, r *http.Request) {
 			for _, tag := range tags {
 				values = append(values, map[string]any{"value": tag})
 			}
-			rule := map[string]any{"title": title, "level": level, "tags": values}
+			rule := map[string]any{"title": title, "level": level, "tags": values, "description": " About " + title + "\n",
+				"false_positives": []map[string]any{{"value": "Testing " + title}, {"value": " "}}}
+			if id == "r2" {
+				delete(rule, "description")
+				delete(rule, "false_positives")
+			}
 			if strings.HasPrefix(id, "p") {
 				return map[string]any{"_id": id, "_source": rule}
 			}
@@ -132,6 +137,31 @@ func TestOverviewCoverage(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Untagged, []CoverageRule{{ID: "r4", Name: "Odd header", Level: "low"}}) {
 		t.Fatalf("untagged = %+v", got.Untagged)
+	}
+}
+
+// What the authors wrote comes for the incidents' rules only, by title.
+func TestRuleBookAbout(t *testing.T) {
+	c, auth := coverageFixture(t, coverageRules(t))
+	book := readRuleBook(t.Context(), c, auth, []string{"artex_web"}, nil)
+	incident := func(rules ...string) OverviewIncident {
+		var out OverviewIncident
+		for _, rule := range rules {
+			out.Rules = append(out.Rules, IncidentRule{Rule: rule})
+		}
+		return out
+	}
+	// XSS says nothing of itself; the last rule is of no enabled detector.
+	got := book.about([]OverviewIncident{incident("SQL injection", "XSS"), incident("Scanner", "SQL injection", "Login failure")})
+	want := map[string]RuleAbout{
+		"SQL injection": {Description: "About SQL injection", FalsePositives: []string{"Testing SQL injection"}},
+		"Scanner":       {Description: "About Scanner", FalsePositives: []string{"Testing Scanner"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("about = %+v, want %+v", got, want)
+	}
+	if got := (&ruleBook{}).about([]OverviewIncident{incident("SQL injection")}); len(got) != 0 {
+		t.Fatalf("about without rules = %+v", got)
 	}
 }
 

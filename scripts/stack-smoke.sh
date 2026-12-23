@@ -223,6 +223,10 @@ elif what == "siem":
     need(incident and incident["source_ip"] in risky and incident["state"] == "new",
          f"공격 연쇄가 있는 새 사건이나 위험 높음 출발지가 없습니다: 사건 {len(day['incidents'])}건, 위험 높음 {risky}")
     print(f"사건: {incident['source_ip']} 의 공격 연쇄(탐지 {incident['count']}건, 위험도 {incident['risk']['score']})")
+    about = day.get("about") or {}
+    silent = [r["rule"] for r in incident["rules"] if not (about.get(r["rule"], {}).get("description") and about[r["rule"]].get("false_positives"))]
+    need(not silent, f"작성자의 설명과 오탐 예가 오지 않은 규칙: {silent}")
+    print(f"대응 안내: 사건의 규칙 {len(incident['rules'])}개마다 작성자의 설명과 오탐 예가 옴")
 
     window = {"range": "24h", "source_ip": incident["source_ip"], "from": incident["start"], "to": after(incident["end"])}
     trace = get("/trace", **window)

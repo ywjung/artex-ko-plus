@@ -270,6 +270,12 @@ export interface SiemRule {
   outcomes?: SiemOutcomes; // how its matched requests were answered
 }
 
+// What a rule's author wrote for whoever handles its matches.
+export interface SiemRuleAbout {
+  description?: string;
+  false_positives?: string[];
+}
+
 export interface SiemFinding {
   time: string;
   rule: string;
@@ -299,6 +305,7 @@ export interface SiemDetections {
   attacker_total?: number;
   incidents?: SiemIncident[]; // what each address did in one sitting, those to look at first; the first of incident_total
   incident_total?: number;
+  about?: Record<string, SiemRuleAbout>; // what the incidents' rules say of themselves, by rule name
   size_field?: string; // the response size field 2xx answers were compared by
   coverage?: SiemCoverage; // the detectors' rules by ATT&CK technique
   retro?: SiemRetro; // what checking the stored logs again added to all of the above

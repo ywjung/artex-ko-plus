@@ -728,6 +728,8 @@ test.describe("SIEM 개요", () => {
     await expect(flow).toHaveCount(2);
     await expect(flow.nth(1)).toContainText("SQL injection attempt");
     await expect(row).toContainText("많이 걸린 경로: /rest/products/search (4)");
+    // Neither rule here has a guide or says anything of itself.
+    await expect(row.getByRole("region", { name: "대응 안내" })).toHaveCount(0);
 
     // The hunt is filled with the incident's scope, and starts nothing here.
     const href = await row.getByRole("link", { name: "AI 조사" }).getAttribute("href");
@@ -1093,6 +1095,60 @@ test.describe("SIEM 개요", () => {
     await sheet.getByRole("button", { name: "조건 빼기" }).click();
     await expect.poll(() => api.calls.filter((c) => c.path === "/purple/sources/1/trace").length).toBe(2);
     expect(api.calls.filter((c) => c.path === "/purple/sources/1/trace")[1].query.get("rule")).toBeNull();
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("사건을 펼치면 규칙마다 확인할 것·막는 방법·오탐인 경우를 보이고, 안내가 없는 규칙은 작성자의 설명을 보인다", async ({
+    page,
+  }) => {
+    const found = overview.detections;
+    const [chain, ...rest] = found?.incidents ?? [];
+    if (!found || !chain) throw new Error("the fake overview has no incident");
+    const [scanner, injection] = chain.rules;
+    const { api } = await open(page, "", undefined, {
+      ...overview,
+      detections: {
+        ...found,
+        incidents: [
+          {
+            ...chain,
+            rules: [
+              { ...scanner, rule: "ARTEX practice - Scanner user agent" },
+              { ...injection, rule: "ARTEX practice - SQL injection attempt" },
+              { ...scanner, rule: "Web shell", level: "low" },
+            ],
+          },
+          ...rest,
+        ],
+        about: { "Web shell": { description: "A known web shell was requested.", false_positives: ["Admin tools"] } },
+      },
+    });
+    const row = page.getByTestId("siem-incidents").locator("li[data-state]").first();
+    const guide = row.getByRole("region", { name: "대응 안내" });
+    await expect(guide).toHaveCount(0);
+    await row.getByRole("button", { name: "자세히" }).click();
+
+    // The rule that got furthest comes first, open; the others open by hand.
+    const rules = guide.locator("details");
+    await expect(rules).toHaveCount(3);
+    await expect(rules.nth(0).locator("summary")).toContainText("SQL injection attempt");
+    await expect(rules.nth(0)).toHaveAttribute("open", "");
+    for (const part of ["확인할 것", "막는 방법", "오탐인 경우"]) {
+      await expect(rules.nth(0).getByText(part, { exact: true })).toBeVisible();
+    }
+    await expect(rules.nth(0)).toContainText("매개변수 바인딩");
+    await expect(rules.nth(1)).not.toHaveAttribute("open");
+    await rules.nth(1).locator("summary").click();
+    await expect(rules.nth(1).getByText("승인받은 취약점 점검입니다.", { exact: false })).toBeVisible();
+    await expect(rules.nth(0)).toHaveAttribute("open", "");
+
+    await rules.nth(2).locator("summary").click();
+    await expect(rules.nth(2)).toContainText("규칙 작성자가 적어 둔 설명");
+    await expect(rules.nth(2).getByText("A known web shell was requested.")).toBeVisible();
+    await expect(rules.nth(2).getByText("Admin tools")).toBeVisible();
+    await expect(rules.nth(2).getByText("확인할 것", { exact: true })).toHaveCount(0);
+    await rules.nth(0).locator("summary").click();
+    await expect(rules.nth(0)).not.toHaveAttribute("open");
     expect(api.unexpected).toEqual([]);
   });
 

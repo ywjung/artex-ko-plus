@@ -595,7 +595,9 @@ def write_rules_file(path, rules):
     out = [{"id": rule_id, "title": source["title"], "level": source.get("level", ""),
             "tags": [tag["value"] for tag in source.get("tags") or []],
             "query": (source.get("queries") or [{"value": ""}])[0]["value"],
-            "aggregation": bool(source.get("aggregationQueries"))} for rule_id, source in rules]
+            "aggregation": bool(source.get("aggregationQueries")),
+            "description": source.get("description") or "",
+            "false_positives": [fp["value"] for fp in source.get("false_positives") or []]} for rule_id, source in rules]
     path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     path.parent.chmod(0o755)
     # 앱이 반쯤 쓴 파일을 읽지 않게 새 파일로 바꿔 넣는다.

@@ -193,6 +193,8 @@ class RulesFile(unittest.TestCase):
         rule_id = next(iter(node.rules))
         node.rules[rule_id]["aggregationQueries"] = [{"value": "{}"}]
         node.rules[rule_id]["tags"] = [{"value": "attack.t1190"}]
+        node.rules[rule_id]["description"] = "무엇을 찾는지"
+        node.rules[rule_id]["false_positives"] = [{"value": "점검"}]
         node.rules["stale"] = {"title": "예전 판", "level": "low", "queries": [{"value": "a: b"}]}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "practice-rules" / "rules.json"
@@ -203,7 +205,8 @@ class RulesFile(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o644)
         self.assertEqual(set(rules), set(node.rules) - {"stale"})
         self.assertEqual(rules[rule_id], {"id": rule_id, "title": node.rules[rule_id]["title"], "level": node.rules[rule_id]["level"],
-                                          "tags": ["attack.t1190"], "query": f"q-{rule_id}", "aggregation": True})
+                                          "tags": ["attack.t1190"], "query": f"q-{rule_id}", "aggregation": True,
+                                          "description": "무엇을 찾는지", "false_positives": ["점검"]})
 
 
 if __name__ == "__main__":

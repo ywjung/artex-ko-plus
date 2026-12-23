@@ -2,91 +2,289 @@
 
 import * as React from "react";
 
-import { CheckIcon, CopyIcon, FileTextIcon } from "lucide-react";
+import Link from "next/link";
+
+import { CopyIcon, DownloadIcon, FileCodeIcon, FileTextIcon, PrinterIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
-import { Markdown } from "@/components/markdown";
+import { HelpLink } from "@/components/help-link";
+import { StatusBadge } from "@/components/status-badge";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
+import { dropPrintPage, printPage } from "@/lib/print-page";
+import { downloadSecurityJSON } from "@/lib/security-api";
+import { type ReportCve, reportFileName, severityCounts, type TaskReport } from "@/lib/task-report";
 import { copyText } from "@/lib/utils";
 
-export function ReportTab({ taskId }: { taskId: string }) {
+import { stamp } from "./cve-parts";
+import { reportPage } from "./report-document";
+import { ReportFindings } from "./report-findings";
+
+type Output = "html" | "md" | "print" | "copy";
+
+function DownloadMenu({ taskId, report }: { taskId: string; report: TaskReport }) {
   const t = useTranslations("taskDetail.report");
-  const [report, setReport] = React.useState<string>("");
-  const [loading, setLoading] = React.useState(true);
-  const [copied, setCopied] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  React.useEffect(() => dropPrintPage, []);
 
-  React.useEffect(() => {
-    let active = true;
-    setLoading(true);
-    api
-      .report(taskId)
-      .then((text) => {
-        if (active) setReport(text);
-      })
-      .catch(() => {
-        if (active) setReport("");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [taskId]);
-
-  async function copy() {
-    if (!report) return;
-    const ok = await copyText(report);
-    if (ok) {
-      setCopied(true);
-      toast.success(t("copySuccess"));
-      setTimeout(() => setCopied(false), 1500);
-    } else {
-      toast.error(t("copyError"));
+  // Each is made anew, so it holds what was found since the screen was opened.
+  async function make(output: Output) {
+    setBusy(true);
+    try {
+      const markdown = await api.taskReportMarkdown(taskId);
+      const title = t("documentTitle", { title: report.title });
+      if (output === "copy") {
+        if (await copyText(markdown)) toast.success(t("copied"));
+        else toast.error(t("copyError"));
+      } else if (output === "print") {
+        printPage(await reportPage(markdown, title), title);
+      } else {
+        const text = output === "html" ? await reportPage(markdown, title) : markdown;
+        const type = output === "html" ? "text/html" : "text/markdown";
+        downloadSecurityJSON(
+          new Blob([text], { type: `${type};charset=utf-8` }),
+          reportFileName(report, new Date(), output),
+        );
+        toast.success(t("downloaded"));
+      }
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
-  let content: React.ReactNode;
-  if (loading) {
-    content = (
-      <div className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-muted-foreground text-sm">
-        <FileTextIcon className="size-8 opacity-40" />
-        {t("loading")}
-      </div>
-    );
-  } else if (report) {
-    content = (
-      <div className="max-h-[60vh] overflow-auto rounded-md border bg-muted/20 p-4">
-        <Markdown text={report} />
-      </div>
-    );
-  } else {
-    content = (
-      <div className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-muted-foreground text-sm">
-        <FileTextIcon className="size-8 opacity-40" />
-        {t("empty")}
-      </div>
-    );
-  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" disabled={busy}>
+          {busy ? <Spinner /> : <DownloadIcon />}
+          {t("download")}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuItem onSelect={() => void make("html")}>
+          <FileCodeIcon />
+          {t("asHTML")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void make("md")}>
+          <FileTextIcon />
+          {t("asMarkdown")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void make("print")}>
+          <PrinterIcon />
+          {t("print")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => void make("copy")}>
+          <CopyIcon />
+          {t("copy")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <dt className="text-muted-foreground text-xs">{label}</dt>
+      <dd className="text-sm tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+function Count({ label, total, handled }: { label: React.ReactNode; total: number; handled: number }) {
+  const t = useTranslations("taskDetail.report");
+  return (
+    <li className="flex grow basis-24 flex-col gap-1 bg-card px-4 py-3">
+      <span className="flex h-6 items-center">{label}</span>
+      <span className={`font-semibold text-2xl tabular-nums ${total === 0 ? "text-muted-foreground/60" : ""}`}>
+        {total}
+      </span>
+      <span className="text-muted-foreground text-xs">{total > 0 ? t("handled", { n: handled }) : t("none")}</span>
+    </li>
+  );
+}
+
+function Overview({ taskId, report }: { taskId: string; report: TaskReport }) {
+  const t = useTranslations("taskDetail.report");
+  const counts = severityCounts(report.findings);
+  const handled = counts.reduce((sum, count) => sum + count.handled, 0);
   return (
     <Card>
-      <CardHeader className="flex-row items-center justify-between">
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <FileTextIcon className="size-4" /> {t("title")}
-        </CardTitle>
-        <div className="flex gap-2">
-          {report && (
-            <Button size="sm" variant="outline" onClick={copy}>
-              {copied ? <CheckIcon /> : <CopyIcon />} {t("copy")}
-            </Button>
-          )}
-        </div>
+      <CardHeader>
+        <CardDescription className="flex items-center gap-2">
+          {t("title")}
+          <HelpLink doc="screens" section="작업-보고서" />
+        </CardDescription>
+        <CardTitle className="text-xl leading-snug [overflow-wrap:anywhere]">{report.title}</CardTitle>
+        <CardAction>
+          <DownloadMenu taskId={taskId} report={report} />
+        </CardAction>
       </CardHeader>
-      <CardContent>{content}</CardContent>
+      <CardContent className="flex flex-col gap-6">
+        {report.goal ? (
+          <p className="max-w-4xl whitespace-pre-line text-muted-foreground text-sm leading-relaxed [overflow-wrap:anywhere]">
+            {report.goal}
+          </p>
+        ) : null}
+        <dl className="flex flex-wrap gap-x-10 gap-y-3">
+          <Fact label={t("period")}>
+            {stamp(report.started_at)} ~ {report.finished_at ? stamp(report.finished_at) : t("running")}
+          </Fact>
+          {report.assets > 0 ? <Fact label={t("scope")}>{t("assets", { n: report.assets })}</Fact> : null}
+          <Fact label={t("generatedAt")}>{stamp(report.generated_at)}</Fact>
+        </dl>
+        <ul className="flex flex-wrap gap-px overflow-hidden rounded-lg border bg-border" data-testid="report-counts">
+          <Count
+            label={<span className="font-medium text-sm">{t("total")}</span>}
+            total={report.findings.length}
+            handled={handled}
+          />
+          {counts.map((count) => (
+            <Count
+              key={count.severity}
+              label={<StatusBadge domain="severity" value={count.severity} dot />}
+              total={count.total}
+              handled={count.handled}
+            />
+          ))}
+        </ul>
+      </CardContent>
     </Card>
+  );
+}
+
+function Cve({ cve, onOpen }: { cve: ReportCve[]; onOpen: () => void }) {
+  const t = useTranslations("taskDetail.report");
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">{t("cve")}</CardTitle>
+        <CardDescription>{t("cveHint")}</CardDescription>
+        <CardAction>
+          <Button size="sm" variant="outline" onClick={onOpen}>
+            {t("cveOpen")}
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        <ul className="divide-y border-t">
+          {cve.map((c) => (
+            <li key={c.target} className="flex flex-wrap items-baseline gap-x-6 gap-y-1 px-2 py-3 text-sm">
+              <span className="min-w-0 basis-60 font-medium [overflow-wrap:anywhere]">
+                {c.target} <span className="font-normal text-muted-foreground">{c.version}</span>
+              </span>
+              <span className="tabular-nums">
+                {c.rounds > 1
+                  ? t("cveChange", { first: c.first.toLocaleString(), now: c.now.toLocaleString() })
+                  : t("cveNow", { now: c.now.toLocaleString() })}
+              </span>
+              <span className="text-muted-foreground text-xs tabular-nums">
+                {t("cveRounds", { n: c.rounds, at: stamp(c.scanned_at) })}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
+// A task's report to read here or to take along: what was found, the worst
+// first, and what each finding is.
+export function ReportTab({ taskId, onOpenCve }: { taskId: string; onOpenCve: () => void }) {
+  const t = useTranslations("taskDetail.report");
+  const [report, setReport] = React.useState<TaskReport | null>(null);
+  const [error, setError] = React.useState("");
+  const asked = React.useRef(0);
+
+  const load = React.useCallback(() => {
+    const id = ++asked.current;
+    setError("");
+    setReport(null);
+    api.taskReport(taskId).then(
+      (next) => {
+        if (id === asked.current) setReport(next);
+      },
+      (e) => {
+        if (id === asked.current) setError((e as Error).message);
+      },
+    );
+  }, [taskId]);
+  React.useEffect(() => {
+    load();
+    return () => {
+      asked.current++;
+    };
+  }, [load]);
+
+  if (error)
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>{t("loadError")}</AlertTitle>
+        <AlertDescription>
+          <p>{error}</p>
+          <Button size="sm" variant="outline" className="mt-2" onClick={load}>
+            {t("retry")}
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  if (!report)
+    return (
+      <div className="flex flex-col gap-4" role="status" aria-label={t("loading")}>
+        <Skeleton className="h-64" />
+        <Skeleton className="h-96" />
+      </div>
+    );
+  return (
+    <div className="flex flex-col gap-4">
+      <Overview taskId={taskId} report={report} />
+      {report.findings.length > 0 ? (
+        <ReportFindings findings={report.findings} />
+      ) : (
+        <Card>
+          <CardContent className="py-10 text-center text-muted-foreground text-sm">{t("noFindings")}</CardContent>
+        </Card>
+      )}
+      {report.cve.length > 0 ? <Cve cve={report.cve} onOpen={onOpenCve} /> : null}
+      {report.excluded.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{t("excluded", { n: report.excluded.length })}</CardTitle>
+            <CardDescription>{t("excludedHint")}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="flex flex-col gap-2 text-sm">
+              {report.excluded.map((f) => (
+                <li key={f.id} className="flex items-center gap-2">
+                  <StatusBadge domain="finding" value={f.status} />
+                  <Link
+                    href={`/function/findings/detail?id=${f.id}`}
+                    className="[overflow-wrap:anywhere] hover:underline"
+                  >
+                    {f.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      ) : null}
+    </div>
   );
 }

@@ -476,7 +476,7 @@ function TaskDetailInner() {
           <InterceptTab taskId={id} />
         </TabsContent>
         <TabsContent value="report" className="mt-0">
-          <ReportTab taskId={id} />
+          <ReportTab taskId={task.id} onOpenCve={() => setTab("cve")} />
         </TabsContent>
       </div>
     </Tabs>

@@ -20,6 +20,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
+import { dropPrintPage, printPage } from "@/lib/print-page";
 import { downloadSecurityJSON } from "@/lib/security-api";
 import { type SiemRange, type SiemReportFormat, type SiemReports, siemApi } from "@/lib/siem-api";
 import {
@@ -37,28 +38,6 @@ import { AutoReports } from "./report-auto";
 // The period report (server/siem_report.go): one document of what this screen
 // shows for a period, as Markdown or through the browser's print dialog, which
 // also saves it as PDF.
-
-const FRAME_ID = "siem-report-print";
-
-// printPage prints a page of its own from a hidden frame. The page holds
-// logged values, so the frame runs no script; it stays until the next report,
-// as the print dialog may still be reading it.
-function printPage(html: string, title: string) {
-  document.getElementById(FRAME_ID)?.remove();
-  const frame = document.createElement("iframe");
-  frame.id = FRAME_ID;
-  frame.title = title;
-  frame.setAttribute("sandbox", "allow-same-origin allow-modals");
-  frame.setAttribute("aria-hidden", "true");
-  frame.tabIndex = -1;
-  Object.assign(frame.style, { position: "fixed", right: "0", bottom: "0", width: "0", height: "0", border: "0" });
-  frame.addEventListener("load", () => {
-    frame.contentWindow?.focus();
-    frame.contentWindow?.print();
-  });
-  frame.srcdoc = html;
-  document.body.append(frame);
-}
 
 // How long to wait before looking whether the report being made is ready.
 const MAKING_MS = 5000;
@@ -86,7 +65,7 @@ export function ReportButton({
   const today = dayOf(new Date());
   const period = reportPeriod(span, day, new Date());
 
-  React.useEffect(() => () => document.getElementById(FRAME_ID)?.remove(), []);
+  React.useEffect(() => dropPrintPage, []);
 
   const loadKept = React.useCallback(() => {
     if (!sourceId) return;

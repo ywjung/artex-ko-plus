@@ -825,7 +825,7 @@ test.describe("SIEM 개요", () => {
     await page.getByRole("button", { name: "보고서", exact: true }).click();
     await popover.getByRole("button", { name: "인쇄 · PDF 저장" }).click();
     // The printed page is a frame of its own that may run no script.
-    const frame = page.locator("#siem-report-print");
+    const frame = page.locator("#print-page");
     await expect(frame).toHaveAttribute("sandbox", "allow-same-origin allow-modals");
     await expect(frame.contentFrame().locator("h1")).toHaveText("SIEM 기간 보고서");
     const printed = api.calls.filter((c) => c.path === "/purple/sources/1/report")[1];

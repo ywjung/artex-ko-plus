@@ -2,6 +2,8 @@
 // 未命中的一律返回安全默认（[] / {} / {ok:true}），保证任何页面都不崩。
 // 只在 NEXT_PUBLIC_MOCK=1 时经由 api.ts 的 http() 短路进入这里。
 
+import type { TaskReport } from "@/lib/task-report";
+
 import {
   classifyCompanyScopeLine,
   companyScopeErrorText,
@@ -1017,6 +1019,43 @@ function parseBody(body?: BodyInit | null): Record<string, unknown> {
   }
 }
 
+// The real document is written by the server (report/report.go); this is a short stand-in.
+function mockTaskReport(taskID: string, markdown: boolean): TaskReport | Blob {
+  const task = mockTasks.find((item) => item.id === taskID);
+  if (!task) throw new Error("작업을 찾을 수 없습니다");
+  const rank = ["critical", "high", "medium", "low"];
+  const findings = mockFindings
+    .filter((finding) => finding.task_id === taskID)
+    .sort((a, b) => rank.indexOf(a.severity) - rank.indexOf(b.severity))
+    .map((finding) => ({
+      id: mockFindings.indexOf(finding) + 1,
+      name: finding.name || finding.vulnclass,
+      vulnclass: finding.vulnclass,
+      severity: finding.severity,
+      status: finding.status,
+      summary: finding.summary,
+      evidence: finding.evidence,
+      report: finding.report ?? "",
+      found_at: finding.ts,
+    }));
+  const wrong = (finding: { status: string }) => ["false_positive", "duplicate"].includes(finding.status);
+  const report: TaskReport = {
+    id: 0,
+    title: task.name || task.description,
+    goal: task.goal,
+    status: task.status,
+    started_at: task.created_at,
+    generated_at: new Date().toISOString(),
+    findings: findings.filter((finding) => !wrong(finding)),
+    excluded: findings.filter(wrong),
+    assets: mockAssets.filter((asset) => asset.task_ids.includes(mockTaskAssetID(taskID) ?? -1)).length,
+    cve: [],
+  };
+  if (!markdown) return report;
+  const body = report.findings.map((finding, i) => `### ${i + 1}. ${finding.name}\n\n${finding.summary}\n`);
+  return new Blob([`# 침투 테스트 보고서: ${report.title}\n\n(데모 데이터)\n\n${body.join("\n")}`]);
+}
+
 export async function mockHandle<T>(method: string, rawPath: string, body?: BodyInit | null): Promise<T> {
   advanceMockRetests();
   await delay();
@@ -1375,6 +1414,9 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const task = mockTasks.find((item) => item.id === seg[1]);
     if (!task) throw new Error("작업을 찾을 수 없습니다");
     return publicMockTask(task);
+  }
+  if (seg[0] === "tasks" && seg.length === 3 && seg[2] === "report" && m === "GET") {
+    return mockTaskReport(seg[1], q.get("format") === "md");
   }
   if (seg[0] === "tasks" && seg.length === 2 && m === "PATCH") {
     const task = mockTasks.find((item) => item.id === seg[1]);

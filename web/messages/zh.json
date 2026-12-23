@@ -693,6 +693,13 @@
         "rerun": "重跑",
         "truncated": "仅显示前 20 条，点「全部重跑」处理剩余 {rest} 条。"
       },
+      "exhausted": {
+        "title": "因达到上限中断的调查",
+        "hint": "（共 {count} 条，因时间·步数上限被截断，可续跑）",
+        "rerunAll": "全部续跑",
+        "rerun": "续跑",
+        "truncated": "仅显示前 20 条，点「全部续跑」处理剩余 {rest} 条。"
+      },
       "stat": {
         "pending": "待领意图",
         "pendingSub": "frontier 开放",

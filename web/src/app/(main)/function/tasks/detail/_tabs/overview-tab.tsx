@@ -18,6 +18,7 @@ import {
   TargetIcon,
   Trash2Icon,
   XIcon,
+  ZapOffIcon,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 
@@ -333,6 +334,21 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }
   };
 
+  // 시간·단계 제한에 걸려 중단된(exhausted) 의도를 전부 이어서 조사. blocked 와 달리 일괄
+  // 엔드포인트가 없어 한 건씩 재실행 엔드포인트를 호출한다(각 호출이 의도를 open 으로 되돌리고
+  // 작업을 재개한다). worker 가 다시 가져가 같은 방향을 이어서 판다(그래프에 쓴 데이터는 유지).
+  const rerunExhaustedAll = async () => {
+    markRerun("__exhausted_all__", true);
+    try {
+      for (const i of exhausted) await api.rerunIntent(taskId, i.id);
+      setIntents((prev) => prev.map((i) => (i.state === "exhausted" ? { ...i, state: "open" } : i)));
+    } catch {
+      // 실패 무시: 다음 폴링에서 다시 exhausted 로 보여 사용자가 다시 누를 수 있다
+    } finally {
+      markRerun("__exhausted_all__", false);
+    }
+  };
+
   React.useEffect(() => {
     let cancelled = false;
     let loading = false;
@@ -401,6 +417,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   const running = intents.filter((i) => i.state === "running");
   const open = intents.filter((i) => i.state === "open");
   const blocked = intents.filter((i) => i.state === "blocked");
+  const exhausted = intents.filter((i) => i.state === "exhausted");
   const taskFindings = findings.filter((f) => f.task_id === taskId);
   const goalsPct = task?.goals_total ? Math.round(((task.goals_met ?? 0) / task.goals_total) * 100) : 0;
   // token 합계(모든 모델 합산), 카드 머리말 총괄에 쓴다.
@@ -1022,6 +1039,53 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             ))}
             {blocked.length > 20 && (
               <p className="text-xs text-muted-foreground">{t("blocked.truncated", { rest: blocked.length - 20 })}</p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Exhausted intents — 시간·단계 제한에 걸려 중간에 끊긴 조사. 이어서 조사하면 open 으로 되돌아가
+          worker 가 같은 방향을 이어서 판다(그래프에 쓴 데이터는 유지). 작업이 종료 상태·일시정지면 자동으로 재개된다. */}
+      {exhausted.length > 0 && (
+        <Card className="border-violet-500/30">
+          <CardHeader className="flex-row items-center justify-between gap-2 space-y-0">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <ZapOffIcon className="size-4 text-violet-500" /> {t("exhausted.title")}
+              <span className="text-xs font-normal text-muted-foreground">
+                {t("exhausted.hint", { count: exhausted.length })}
+              </span>
+            </CardTitle>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={rerunning.has("__exhausted_all__")}
+              onClick={() => void rerunExhaustedAll()}
+            >
+              <RefreshCwIcon className={`size-3.5 ${rerunning.has("__exhausted_all__") ? "animate-spin" : ""}`} />
+              {t("exhausted.rerunAll")}
+            </Button>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-2">
+            {exhausted.slice(0, 20).map((i) => (
+              <div key={i.id} className="flex items-center gap-2 text-sm">
+                <StatusBadge domain="intent" value={i.state} />
+                <span className="min-w-0 flex-1 truncate">{i.payload}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 shrink-0 px-2 text-xs"
+                  disabled={rerunning.has(i.id) || rerunning.has("__exhausted_all__")}
+                  onClick={() => void rerunOne(i.id)}
+                >
+                  <RefreshCwIcon className={`size-3 ${rerunning.has(i.id) ? "animate-spin" : ""}`} />
+                  {t("exhausted.rerun")}
+                </Button>
+              </div>
+            ))}
+            {exhausted.length > 20 && (
+              <p className="text-xs text-muted-foreground">
+                {t("exhausted.truncated", { rest: exhausted.length - 20 })}
+              </p>
             )}
           </CardContent>
         </Card>

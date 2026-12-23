@@ -332,3 +332,48 @@ func TestNodesPageQueryMatchesID(t *testing.T) {
 		t.Fatalf("non-existent id: total=%d nodes=%+v, want empty", total, nodes)
 	}
 }
+
+// TestReopenIntentExhausted 는 시간·단계 상한으로 중단된(exhausted) 의도를 다시 열 수
+// 있고(이어서 조사), 정상 완료된(done) 의도는 다시 열리지 않음을 확인한다.
+func TestReopenIntentExhausted(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+
+	task, err := d.CreateTask("reopen-exhausted", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.DeleteTask(task.ID)
+	store := d.Exploration(task.ExplorationID)
+
+	exhaustedID, err := store.AddNode(KindIntent, map[string]any{"summary": "cut off"}, 5, "exhausted", "worker", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doneID, err := store.AddNode(KindIntent, map[string]any{"summary": "finished"}, 5, "done", "worker", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ok, err := store.ReopenIntent(exhaustedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatal("exhausted 의도는 다시 열려야 한다")
+	}
+	if n, _ := store.GetNode(exhaustedID); n == nil || n.State != "open" {
+		t.Fatalf("reopen 후 state=open 이어야 한다: %+v", n)
+	}
+
+	ok, err = store.ReopenIntent(doneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Fatal("done 의도는 다시 열리면 안 된다")
+	}
+}

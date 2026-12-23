@@ -693,6 +693,13 @@
         "rerun": "재실행",
         "truncated": "앞 20개만 표시합니다. 「전체 재실행」을 누르면 나머지 {rest}개를 처리합니다."
       },
+      "exhausted": {
+        "title": "제한에 걸려 중단된 조사",
+        "hint": "(총 {count}개 · 시간·단계 상한으로 끊김, 이어서 조사 가능)",
+        "rerunAll": "전체 이어서 조사",
+        "rerun": "이어서 조사",
+        "truncated": "앞 20개만 표시합니다. 「전체 이어서 조사」를 누르면 나머지 {rest}개를 처리합니다."
+      },
       "stat": {
         "pending": "대기 의도",
         "pendingSub": "frontier 열림",

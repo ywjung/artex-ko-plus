@@ -18,16 +18,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates ripgrep curl wget vim git jq unzip \
       dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
-    && apt-get install -y --no-install-recommends nodejs \
+    && apt-get install -y --no-install-recommends nodejs xxd \
+    && pip install --no-cache-dir requests==2.34.2 \
     && rm -rf /var/lib/apt/lists/*
 # Playwright MCP 와 CLI 를 전역으로 미리 설치한다(런타임에 npx 로 네트워크 다운로드하지 않도록).
 # @playwright/mcp: browser MCP 는 `npx @playwright/mcp` 로 바로 실행한다(전역 설치 완료, -y/@latest 불필요).
-# @playwright/cli: playwright-cli 를 제공하며, 설치 후 --help 로 실행 가능 여부를 확인한다.
+# @playwright/cli: playwright-cli 를 제공한다. 설치한 뒤 check-browser-tools 로 셋 다 브라우저가 뜨는지 확인한다.
 # 다음으로 playwright(브라우저 관리 제공)를 설치하고, --with-deps 로 chromium 과 그 시스템 의존성을 미리 깔아 둔다.
 # 이렇게 하면 컨테이너 안의 MCP/CLI 가 최초 기동 시 바로 쓸 수 있고, 브라우저를 네트워크로 내려받지 않는다.
-RUN npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@latest \
-    && playwright-cli --help \
+# mcp 와 cli 는 저마다 playwright 를 품고 그 버전의 Chromium 만 찾으므로 셋을 같은 playwright 로 맞춘다
+# (Dockerfile.local 과 같은 버전). 두 도구의 기본 브라우저는 Google Chrome 이라 Chromium 으로 바꾼다.
+ENV PLAYWRIGHT_MCP_BROWSER=chromium
+RUN --mount=type=bind,source=scripts/check-browser-tools.cjs,target=/mnt/check.cjs \
+    npm install -g @playwright/mcp@0.0.83 @playwright/cli@0.1.22 playwright@1.64.0-alpha-1790635538000 \
     && playwright install --with-deps chromium \
+    && node /mnt/check.cjs \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 # 미리 컴파일한 해당 아키텍처 바이너리(dist/amd64/artex 또는 dist/arm64/artex)

@@ -209,7 +209,8 @@ playwright-cli list --json
 
 ## Open parameters
 ```bash
-# Use specific browser when creating session
+# Use specific browser when creating session. In the ARTEX container only Chromium is
+# installed and it is the default: run plain `playwright-cli open` there.
 playwright-cli open --browser=chrome
 playwright-cli open --browser=firefox
 playwright-cli open --browser=webkit

@@ -57,7 +57,7 @@ func (f foundPairs) add(findings []openSearchFinding) {
 // retroFields are the document fields overviewDetections reads, by the names
 // found in the audit streams and the conventional ones.
 func retroFields(f OverviewFields) []string {
-	return slices.Concat([]string{f.SourceIP, f.Path, f.Status, f.Action, f.Run, f.Target}, overviewFieldCandidates.sourceIP,
+	return slices.Concat([]string{f.SourceIP, f.Path, f.Status, f.Action, f.Run, f.Target, f.User}, overviewFieldCandidates.sourceIP,
 		overviewFieldCandidates.path, overviewFieldCandidates.status, overviewFieldCandidates.target, outcomeSizeFields)
 }
 

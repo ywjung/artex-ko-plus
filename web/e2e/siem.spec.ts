@@ -750,6 +750,44 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  test("비밀번호 대입 뒤 로그인에 성공한 사건을 표시하고, 로그인한 뒤의 요청을 추적한다", async ({ page }) => {
+    const found = overview.detections;
+    const [chain, ...rest] = found?.incidents ?? [];
+    const [attacker, ...others] = found?.attackers ?? [];
+    if (!found || !chain || !attacker) throw new Error("the fake overview has no incident or address");
+    const signIns = [
+      { account: "admin@lab.test", at: iso(SPIKE + 3 * MIN), failures: 24 },
+      { account: "jim@lab.test", at: iso(SPIKE + 4 * MIN), failures: 14, accounts: 13 },
+    ];
+    const { api } = await open(page, "", undefined, {
+      ...overview,
+      detections: {
+        ...found,
+        incidents: [{ ...chain, chain: undefined, sign_ins: signIns }, ...rest],
+        attackers: [{ ...attacker, sign_ins: signIns }, ...others],
+      },
+    });
+    const card = page.getByTestId("siem-incidents");
+    await expect(card.locator("[data-slot=card-title]")).toContainText("사건1로그인 성공 1건");
+    const row = card.locator("li[data-state]").first();
+    await expect(row.getByText("비밀번호 대입 뒤 로그인", { exact: true })).toBeVisible();
+    const lines = row.getByRole("list", { name: "비밀번호 대입 뒤 로그인" }).getByRole("listitem");
+    await expect(lines).toHaveCount(2);
+    await expect(lines.nth(0)).toContainText("admin@lab.test 계정에 24번 실패한 뒤 로그인했습니다");
+    await expect(lines.nth(1)).toContainText("계정 13개에 14번 실패한 뒤 jim@lab.test 계정으로 로그인했습니다");
+    // The address says the same; its own trace covers the whole range.
+    const address = page.getByTestId("siem-attackers").locator("tr[data-stage]").first();
+    await expect(address).toContainText("admin@lab.test 계정에 24번 실패한 뒤 로그인했습니다");
+
+    await lines.nth(0).getByRole("button", { name: "로그인 뒤 요청" }).click();
+    await expect(page.locator("[data-slot=sheet-content]")).toContainText("admin@lab.test 로그인 뒤 · 10.0.0.7");
+    const traced = api.calls.find((c) => c.path === "/purple/sources/1/trace")?.query;
+    expect(traced?.get("source_ip")).toBe("10.0.0.7");
+    expect(traced?.get("from")).toBe(iso(SPIKE + 3 * MIN));
+    expect(traced?.get("to")).toBeNull();
+    expect(api.unexpected).toEqual([]);
+  });
+
   test("기간과 마지막 날을 골라 보고서를 내려받거나 인쇄용으로 연다", async ({ page }) => {
     const { api } = await open(page);
     await page.getByRole("button", { name: "보고서", exact: true }).click();

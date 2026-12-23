@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 
 import { MuteButton, MuteRules, untilLabel } from "./anomaly-mute";
 import { BlockButton, BlockStatusBadge } from "./practice-block";
+import { SignInLines } from "./sign-in";
 
 // How detected requests were answered, and how far each source address got
 // (securitysource/opensearch_outcome.go).
@@ -269,6 +270,11 @@ export function AttackerCard({
                             <SuccessBadge outcomes={a.outcomes} />
                             <OutcomeLine outcomes={a.outcomes} />
                           </span>
+                        ) : null}
+                        {a.sign_ins?.length ? (
+                          <div className="text-[11px]">
+                            <SignInLines signIns={a.sign_ins} />
+                          </div>
                         ) : null}
                         {a.rules.length ? (
                           <span

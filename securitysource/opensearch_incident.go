@@ -11,7 +11,9 @@ import (
 // says what one visit did. An incident is an address's detections with no
 // pause of IncidentGap or longer between them: what it tried in that sitting,
 // in order, and how it was answered. ARTEX's own diagnosis requests are left
-// out. The app keeps each incident's review and joins it here.
+// out. A sign-in that ended a password attack (see opensearch_signin.go) is
+// part of it, though no rule matched it. The app keeps each incident's review
+// and joins it here.
 
 const (
 	// IncidentGap is the silence that ends an incident: a detection from the
@@ -25,7 +27,7 @@ const (
 )
 
 // IncidentChain is reconnaissance, an attack attempt and an attempt answered
-// 2xx, in that order and within incidentChainWindow.
+// 2xx (or a guessed sign-in), in that order and within incidentChainWindow.
 type IncidentChain struct {
 	Recon   time.Time `json:"recon"`
 	Attempt time.Time `json:"attempt"`
@@ -100,8 +102,11 @@ type OverviewIncident struct {
 	// opensearch_risk.go); anomalies have no time to place them by.
 	Risk  OverviewRisk   `json:"risk"`
 	Chain *IncidentChain `json:"chain,omitempty"`
-	Rules []IncidentRule `json:"rules"` // in the order they first matched
-	Paths []OverviewTerm `json:"paths"`
+	// SignIns are the accounts it got into after guessing, in order. Count
+	// and Rules leave them out.
+	SignIns []SignIn       `json:"sign_ins,omitempty"`
+	Rules   []IncidentRule `json:"rules"` // in the order they first matched
+	Paths   []OverviewTerm `json:"paths"`
 	// Target is the asset most of its requests went to; a hunt is scoped to
 	// one. Empty when the documents name none.
 	Target string `json:"target,omitempty"`
@@ -118,7 +123,7 @@ type OverviewIncident struct {
 	History  []IncidentChange  `json:"history,omitempty"`
 	Handling *IncidentHandling `json:"handling,omitempty"`
 
-	times []time.Time // of its detections, in order
+	times []time.Time // of its detections and sign-ins, in order
 }
 
 // SameIncident reports whether two spans of one address's detections belong
@@ -161,7 +166,8 @@ func (i *OverviewIncident) ApplyReviews(reviews []IncidentReview, group func(rul
 }
 
 func (i *OverviewIncident) applyGroups(others []IncidentReview, group func(rule string) *DetectionTriage) {
-	if group == nil || len(i.Rules) == 0 {
+	// A closed group is about failures: nobody was shown the sign-in there.
+	if group == nil || len(i.Rules) == 0 || len(i.SignIns) > 0 {
 		return
 	}
 	review := IncidentReview{StartedAt: i.Start, DetectionTriage: DetectionTriage{Status: TriageClosed, ReviewedThrough: i.End}}
@@ -225,12 +231,12 @@ func (i *OverviewIncident) ApplyHistory(changes []IncidentChange) {
 }
 
 // SortIncidents puts the incidents in the order to look at them: closed ones
-// last, then a whole chain, the furthest stage, the highest risk, the most
-// severe and the latest first.
+// last, then a whole chain or a guessed sign-in, the furthest stage, the
+// highest risk, the most severe and the latest first.
 func SortIncidents(list []OverviewIncident) {
 	slices.SortStableFunc(list, func(a, b OverviewIncident) int {
 		return cmp.Or(cmp.Compare(boolRank(a.State == TriageStateClosed), boolRank(b.State == TriageStateClosed)),
-			cmp.Compare(boolRank(a.Chain == nil), boolRank(b.Chain == nil)),
+			cmp.Compare(boolRank(a.Chain == nil && len(a.SignIns) == 0), boolRank(b.Chain == nil && len(b.SignIns) == 0)),
 			cmp.Compare(slices.Index(attackStages, a.Stage), slices.Index(attackStages, b.Stage)),
 			cmp.Compare(b.Risk.Score, a.Risk.Score),
 			cmp.Compare(slices.Index(findingLevels, b.Level), slices.Index(findingLevels, a.Level)),
@@ -238,24 +244,35 @@ func SortIncidents(list []OverviewIncident) {
 	})
 }
 
-// incidents splits each source address's detections, ARTEX's own left out,
-// where it paused for IncidentGap. start and end are the range's.
-func (o *outcomeRecords) incidents(start, end time.Time) (list []OverviewIncident, total int) {
+// sittings splits each source address's records, ARTEX's own left out, where
+// it paused for IncidentGap. Each is in time order.
+func (o *outcomeRecords) sittings() map[string][][]*outcomeRecord {
 	by := map[string][]*outcomeRecord{}
 	for _, r := range o.list {
 		if r.sourceIP != "" && r.origin != OriginARTEX {
 			by[r.sourceIP] = append(by[r.sourceIP], r)
 		}
 	}
-	list = []OverviewIncident{}
+	out := map[string][][]*outcomeRecord{}
 	for ip, records := range by {
 		slices.SortStableFunc(records, func(a, b *outcomeRecord) int { return a.at.Compare(b.at) })
 		from := 0
 		for n := range records {
 			if n+1 == len(records) || records[n+1].at.Sub(records[n].at) >= IncidentGap {
-				list = append(list, newIncident(ip, records[from:n+1], start, end))
+				out[ip] = append(out[ip], records[from:n+1])
 				from = n + 1
 			}
+		}
+	}
+	return out
+}
+
+// incidents sums up each sitting. start and end are the range's.
+func (o *outcomeRecords) incidents(start, end time.Time) (list []OverviewIncident, total int) {
+	list = []OverviewIncident{}
+	for ip, sittings := range o.sittings() {
+		for _, records := range sittings {
+			list = append(list, newIncident(ip, records, start, end))
 		}
 	}
 	SortIncidents(list)
@@ -266,7 +283,7 @@ func (o *outcomeRecords) incidents(start, end time.Time) (list []OverviewInciden
 func newIncident(ip string, records []*outcomeRecord, start, end time.Time) OverviewIncident {
 	first, last := records[0].at, records[len(records)-1].at
 	out := OverviewIncident{SourceIP: ip, Start: first, End: last, Cut: first.Sub(start) < IncidentGap, Ongoing: end.Sub(last) < IncidentGap,
-		Count: len(records), Stage: StageRecon, Rules: []IncidentRule{}, State: TriageStateNew, Chain: incidentChain(records), Late: records[0].retro}
+		Stage: StageRecon, Rules: []IncidentRule{}, State: TriageStateNew, Chain: incidentChain(records), Late: records[0].retro}
 	once := func(dst **time.Time, at time.Time) {
 		if *dst == nil {
 			*dst = &at
@@ -277,6 +294,13 @@ func newIncident(ip string, records []*outcomeRecord, start, end time.Time) Over
 	rules := map[string]int{} // each rule's place in out.Rules
 	for _, r := range records {
 		out.times = append(out.times, r.at)
+		if r.signIn != nil {
+			once(&out.Success, r.at)
+			out.Stage, risk.signIn = StageSuccess, true
+			out.SignIns = append(out.SignIns, *r.signIn)
+			continue
+		}
+		out.Count++
 		if r.retro {
 			out.Retro++
 		}

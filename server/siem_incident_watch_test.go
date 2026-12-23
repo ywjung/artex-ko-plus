@@ -72,6 +72,42 @@ func TestSIEMIncidentNotices(t *testing.T) {
 	}
 }
 
+// signInIncident is an address's incident without a chain whose guessing got
+// it into the accounts, a minute apart from ten minutes in.
+func signInIncident(ip string, start time.Time, accounts ...string) securitysource.OverviewIncident {
+	i := chainIncident(ip, start)
+	i.Chain = nil
+	for n, account := range accounts {
+		i.SignIns = append(i.SignIns, securitysource.SignIn{Account: account, At: start.Add(time.Duration(10+n) * time.Minute), Failures: 24})
+	}
+	return i
+}
+
+func TestSIEMSignInNotice(t *testing.T) {
+	zone := time.Local
+	time.Local = time.FixedZone("KST", 9*3600)
+	t.Cleanup(func() { time.Local = zone })
+	start := time.Date(2026, 12, 22, 6, 0, 0, 0, time.UTC)
+	key, snap := siemSignInNotice(7, "실습 OpenSearch", signInIncident("10.210.1.1", start, "admin@lab.test"))
+	if key != "signin:10.210.1.1" || snap.Kind != notify.EventSIEMIncident || snap.Name != "비밀번호 대입 뒤 로그인 성공 · 10.210.1.1" || snap.Severity != "high" ||
+		!strings.HasPrefix(snap.Summary, "실습 OpenSearch: admin@lab.test 계정에 24번 실패한 뒤 12/22 15:10 KST에 로그인 · 위험도 85/100") {
+		t.Fatalf("notice = %q %+v", key, snap)
+	}
+	// The sign-in completed the chain: one notice tells both.
+	i := signInIncident("10.210.1.1", start, "admin@lab.test")
+	i.Chain = &securitysource.IncidentChain{Recon: start, Attempt: start.Add(3 * time.Minute), Success: i.SignIns[0].At}
+	if _, snap := siemSignInNotice(7, "s", i); !signInChain(i) || !strings.Contains(snap.Summary, "에 로그인 · 공격 연쇄: 정찰 12/22 15:00 KST → 공격 시도 15:03 → 성공 응답 15:10, 10분 ·") {
+		t.Fatalf("with a chain = %q", snap.Summary)
+	}
+	// The latest first, and no more than three.
+	list := signInIncident("ip", start, "a", "b", "c", "d").SignIns
+	list[3].Accounts = 13
+	want := "계정 13개에 24번 실패한 뒤 15:13에 d 계정으로 로그인, c 계정에 24번 실패한 뒤 15:12에 로그인, b 계정에 24번 실패한 뒤 15:11에 로그인 외 1개 계정"
+	if got := siemSignIns(list, func(at time.Time) string { return at.In(time.Local).Format("15:04") }); got != want {
+		t.Fatalf("sign-ins = %q\nwant %q", got, want)
+	}
+}
+
 // TestSIEMIncidentWatchQueuesOnce: a channel that takes incidents hears of an
 // attack chain once an incident, not of an incident without one, of one an
 // analyst closed or of an address whose notices are muted, and of a closed
@@ -161,15 +197,31 @@ func TestSIEMIncidentWatchQueuesOnce(t *testing.T) {
 		t.Fatalf("closed again and went on queued %d, want 1", n)
 	}
 
+	// A guessed sign-in: once, again when another account is got into, and in
+	// place of the chain it completed.
+	taken := signInIncident("10.0.0.4", now.Add(-40*time.Minute), "admin@lab.test")
+	taken.Chain = &securitysource.IncidentChain{Recon: taken.Start, Attempt: taken.Start, Success: taken.SignIns[0].At}
+	list = []securitysource.OverviewIncident{taken}
+	for step, want := range []int{1, 0} {
+		if n := w.notifyIncidents(t.Context(), source, list); n != want {
+			t.Fatalf("signed in, step %d queued %d, want %d", step, n, want)
+		}
+	}
+	list[0].SignIns = append(list[0].SignIns, securitysource.SignIn{Account: "jim@lab.test", At: time.Now().Add(time.Second), Failures: 12})
+	if n := w.notifyIncidents(t.Context(), source, list); n != 1 {
+		t.Fatalf("another account queued %d, want 1", n)
+	}
+
 	f.deliver(t, ch, "https://artex.example.com")
-	if hook.count() != 4 {
-		t.Fatalf("channel got %d messages, want 4", hook.count())
+	if hook.count() != 6 {
+		t.Fatalf("channel got %d messages, want 6", hook.count())
 	}
 	var all string
 	for i := range hook.count() {
 		all += markdownText(t, hook.body(t, i)) + "\n"
 	}
-	for _, want := range []string{"공격 연쇄 · 10.210.1.1", "정찰 ", "종료한 사건 다시 이어짐 · 10.0.0.5", "에 종료(오탐)한 사건에 새 탐지 4건"} {
+	for _, want := range []string{"공격 연쇄 · 10.210.1.1", "정찰 ", "종료한 사건 다시 이어짐 · 10.0.0.5", "에 종료(오탐)한 사건에 새 탐지 4건",
+		"비밀번호 대입 뒤 로그인 성공 · 10.0.0.4", "jim@lab.test 계정에 12번 실패한 뒤"} {
 		if !strings.Contains(strings.ReplaceAll(all, `\`, ""), want) {
 			t.Fatalf("messages lack %q:\n%s", want, all)
 		}

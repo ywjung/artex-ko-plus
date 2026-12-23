@@ -319,6 +319,18 @@ elif what == "siem":
     need(spray.get("accounts", 0) >= 12 and spray["severity"] == "high" and [t["key"] for t in spray.get("succeeded_by", [])] == [known],
          f"한 출발지가 여러 계정 이상 징후 {spray}")
     print(f"로그인 공격: {spray['subject']} 가 계정 {spray['accounts']}개에 실패하고 {known} 로 들어간 것을 찾고, 그 계정으로 추적")
+    # 실패는 탐지 결과(탐지기가 1분마다, 또는 지난 로그 다시 검사)로 사건이 되고, 성공은 로그에서 찾아 그 사건에 붙는다.
+    until = time.monotonic() + 240
+    while True:
+        taken = [i for i in get("/overview", range="1h", tz=540)["detections"]["incidents"]
+                 if any(s["account"] == known and s.get("accounts", 0) >= 10 for s in i.get("sign_ins", []))]
+        if taken:
+            break
+        need(time.monotonic() < until, "비밀번호를 대입한 뒤 로그인한 것이 240초 안에 사건에 붙지 않음")
+        time.sleep(10)
+    need(taken[0]["source_ip"] == spray["subject"] and taken[0]["stage"] == "success" and taken[0]["risk"]["level"] == "high"
+         and taken[0]["state"] != "closed", f"로그인에 성공한 사건 {taken[0]}")
+    print(f"로그인에 성공한 사건: {taken[0]['source_ip']} 의 사건이 성공 단계, 위험도 {taken[0]['risk']['score']}, 상태 {taken[0]['state']}")
 PY
 }
 

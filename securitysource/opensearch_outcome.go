@@ -129,6 +129,8 @@ type OverviewAttacker struct {
 	Rules      []OverviewTerm   `json:"rules"`
 	// Anomaly kinds that name it (see opensearch_anomaly.go).
 	Anomalies []string `json:"anomalies,omitempty"`
+	// SignIns are the accounts it got into after guessing.
+	SignIns []SignIn `json:"sign_ins,omitempty"`
 	// Of Detections, those ARTEX's own diagnosis sent.
 	Artex int `json:"artex,omitempty"`
 	// Risk is how much it all calls for a look (see opensearch_risk.go).
@@ -144,11 +146,15 @@ func (a OverviewAttacker) ARTEXOnly() bool {
 // outcomeRecord is one matched request, kept until the path sizes are known.
 type outcomeRecord struct {
 	rule, level, sourceIP, path, target, origin string
+	account, status, docID                      string
 	at                                          time.Time
 	recon, retro                                bool
 	outcome                                     string
 	size                                        int64 // -1 when the document has none
 	success, large                              bool
+	// signIn is set on the one kind of record no rule matched: a sign-in that
+	// ended a password attack (see opensearch_signin.go). It has no rule.
+	signIn *SignIn
 }
 
 // outcomeRecords collects the matched requests while the overview reads the
@@ -170,6 +176,7 @@ func (o *outcomeRecords) add(doc map[string]any, f OverviewFields, rule, level, 
 		}
 	}
 	r := &outcomeRecord{rule: rule, level: level, sourceIP: sourceIP, path: path, origin: origin, at: at, recon: recon,
+		account: overviewText(doc, f.User), status: status,
 		outcome: requestOutcome(status, overviewText(doc, f.Action)), size: -1}
 	for _, name := range outcomeSizeFields {
 		if n, err := strconv.ParseInt(overviewText(doc, name), 10, 64); err == nil && n >= 0 {
@@ -305,6 +312,16 @@ func (o *outcomeRecords) attackers(anomalies []OverviewAnomaly) (list []Overview
 			continue
 		}
 		a := get(r.sourceIP)
+		if a.Last == nil || r.at.After(*a.Last) {
+			t := r.at
+			a.Last = &t
+		}
+		if r.signIn != nil {
+			first(&a.Success, r.at)
+			a.risk.signIn = true
+			a.SignIns = append(a.SignIns, *r.signIn)
+			continue
+		}
 		a.Detections++
 		a.rules[r.rule]++
 		a.Outcomes.add(r)
@@ -317,10 +334,6 @@ func (o *outcomeRecords) attackers(anomalies []OverviewAnomaly) (list []Overview
 		}
 		if slices.Index(findingLevels, r.level) > slices.Index(findingLevels, a.Level) {
 			a.Level = r.level
-		}
-		if a.Last == nil || r.at.After(*a.Last) {
-			t := r.at
-			a.Last = &t
 		}
 		switch {
 		case r.recon:

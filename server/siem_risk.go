@@ -89,6 +89,9 @@ func siemRiskNotice(sourceID int64, sourceName string, a securitysource.Overview
 	// Short and telling first: a channel may clip a long summary, and the
 	// rules come last.
 	detail += " · 진행 " + siemStage(a.Stage)
+	if len(a.SignIns) > 0 {
+		detail += " · " + siemSignIns(a.SignIns, siemClock)
+	}
 	if o := a.Outcomes; o.Success > 0 {
 		detail += fmt.Sprintf(" · 성공 응답(2xx) %s건", siemCount(o.Success))
 		if o.Large > 0 {

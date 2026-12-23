@@ -824,6 +824,12 @@ export default function SiemOverviewPage() {
                   ...incidentWindow(i),
                 })
               }
+              onTraceSignIn={(i, s) =>
+                startTrace(`${t("signIn.traceName", { account: s.account })} · ${i.source_ip}`, {
+                  source_ip: i.source_ip,
+                  from: s.at,
+                })
+              }
               onSave={saveIncident}
               blocking={blocks?.enabled ? { blocks: blocks.blocks, proxy: blocks.proxy, onBlock: block } : undefined}
             />

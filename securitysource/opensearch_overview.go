@@ -548,6 +548,12 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 			if out.Logs != nil {
 				anomalies = out.Logs.Anomalies
 			}
+			if err := out.Detections.addSignIns(ctx, c, auth, findings, out.Fields, anomalies); err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				out.Warnings = append(out.Warnings, "비밀번호 대입이 로그인으로 이어졌는지 확인하지 못했습니다: "+err.Error())
+			}
 			out.Detections.Attackers, out.Detections.AttackerTotal = out.Detections.records.attackers(anomalies)
 			out.Detections.Incidents, out.Detections.IncidentTotal = out.Detections.records.incidents(out.Start, out.End)
 			if book != nil {
@@ -1273,7 +1279,8 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 				coverageFired(d.fired, ruleID, name, level, tags[ruleID], origin == OriginARTEX)
 			}
 			recon := slices.ContainsFunc(tags[ruleID], func(tag string) bool { return strings.EqualFold(tag, "attack.reconnaissance") })
-			d.records.add(alert.doc, out.Fields, name, level, finding.SourceIP, finding.Path, origin, alert.at, recon).retro = alert.retro
+			record := d.records.add(alert.doc, out.Fields, name, level, finding.SourceIP, finding.Path, origin, alert.at, recon)
+			record.retro, record.docID = alert.retro, alert.docID
 			d.Recent = append(d.Recent, finding)
 		}
 	}

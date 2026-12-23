@@ -28,6 +28,9 @@ const (
 	// A suspected success, and a large one, add these once per address.
 	riskSuccess = 30
 	riskLarge   = 20
+	// A guessed sign-in adds this instead of riskSuccess: high by itself,
+	// as an account in someone else's hands is, whatever else was done.
+	riskSignIn = RiskHigh
 )
 
 // riskRulePoints are a detection rule's points by its level.
@@ -58,10 +61,10 @@ func riskRule(level string, count int) int {
 
 // riskTally sums one address's points as its findings are read.
 type riskTally struct {
-	rules          map[string]int    // matches per rule, ARTEX's left out
-	levels         map[string]string // each rule's level
-	anomalies      int
-	success, large bool
+	rules                  map[string]int    // matches per rule, ARTEX's left out
+	levels                 map[string]string // each rule's level
+	anomalies              int
+	success, large, signIn bool
 }
 
 func (r *riskTally) rule(name, level string) {
@@ -79,7 +82,10 @@ func (r *riskTally) risk() OverviewRisk {
 	for name, count := range r.rules {
 		out.Detections += riskRule(r.levels[name], count)
 	}
-	if r.success {
+	switch {
+	case r.signIn:
+		out.Success += riskSignIn
+	case r.success:
 		out.Success += riskSuccess
 	}
 	if r.large {

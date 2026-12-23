@@ -454,6 +454,16 @@ export interface SiemRisk {
   success: number;
 }
 
+// An account an address got into after guessing passwords
+// (securitysource/opensearch_signin.go): how often it had failed on it or,
+// with accounts, on that many of them.
+export interface SiemSignIn {
+  account: string;
+  at: string;
+  failures: number;
+  accounts?: number;
+}
+
 // How far one source address got: when each stage was first seen (none for a
 // stage only an anomaly shows).
 export interface SiemAttacker {
@@ -468,6 +478,7 @@ export interface SiemAttacker {
   outcomes: SiemOutcomes;
   rules: SiemTerm[];
   anomalies?: string[];
+  sign_ins?: SiemSignIn[];
   artex?: number;
   risk: SiemRisk;
 }
@@ -549,6 +560,7 @@ export interface SiemIncident {
   risk: SiemRisk;
   // Reconnaissance, then an attempt, then one answered 2xx, within 30 minutes.
   chain?: { recon: string; attempt: string; success: string };
+  sign_ins?: SiemSignIn[]; // in order; count and rules leave them out
   rules: SiemIncidentRule[]; // in the order they first matched
   paths: SiemTerm[];
   target?: string; // the asset most requests went to

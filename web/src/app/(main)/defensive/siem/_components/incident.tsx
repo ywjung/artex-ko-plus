@@ -18,6 +18,7 @@ import type {
   SiemPracticeBlockRequest,
   SiemPracticeProxy,
   SiemRuleAbout,
+  SiemSignIn,
   SiemTriageStatus,
   SiemVerdict,
 } from "@/lib/siem-api";
@@ -40,6 +41,7 @@ import { LevelBadge, stampLabel } from "./parts";
 import { BlockButton, BlockStatusBadge } from "./practice-block";
 import { RetroBadge } from "./retro";
 import { IncidentGuides } from "./rule-guide";
+import { SignInBadge, SignInLines } from "./sign-in";
 import { ReviewDialog } from "./triage";
 
 // Incidents: what one source address did in one sitting, as one piece of work
@@ -197,6 +199,7 @@ export function IncidentCard({
   about,
   anomalies,
   onTrace,
+  onTraceSignIn,
   onSave,
   blocking,
 }: {
@@ -209,6 +212,7 @@ export function IncidentCard({
   // time that would place them in one incident.
   anomalies: (ip: string) => string[];
   onTrace: (incident: SiemIncident, rule?: string) => void;
+  onTraceSignIn: (incident: SiemIncident, signIn: SiemSignIn) => void;
   onSave: (incident: SiemIncident, status: SiemTriageStatus, verdict: SiemVerdict | "", note: string) => Promise<void>;
   blocking?: {
     blocks: SiemPracticeBlock[];
@@ -226,6 +230,7 @@ export function IncidentCard({
   const [editing, setEditing] = React.useState<SiemIncident | null>(null);
   const counts = incidentCounts(incidents);
   const chains = incidents.filter((i) => i.chain && i.state !== "closed").length;
+  const signedIn = incidents.filter((i) => i.sign_ins?.length && i.state !== "closed").length;
   const shown = incidents.filter((i) => incidentShown(i, filter));
   const page = shown.slice(0, limit);
   const span = (from: string, to: string) => {
@@ -252,6 +257,7 @@ export function IncidentCard({
           <Badge variant={counts.todo > 0 ? "default" : "secondary"} className="tabular-nums">
             {counts.todo.toLocaleString()}
           </Badge>
+          {signedIn > 0 ? <Badge variant="destructive">{t("signInCount", { n: signedIn })}</Badge> : null}
           {chains > 0 ? <Badge variant="destructive">{t("chainCount", { n: chains })}</Badge> : null}
           <HelpLink doc="opensearch-siem" section="출발지별-사건" />
         </CardTitle>
@@ -314,6 +320,7 @@ export function IncidentCard({
                     {when(i)} ({span(i.start, i.end)})
                   </span>
                   <StateBadge incident={i} />
+                  <SignInBadge signIns={i.sign_ins} />
                   {i.chain ? (
                     <Badge
                       variant="destructive"
@@ -357,6 +364,11 @@ export function IncidentCard({
                     <OutcomeLine outcomes={i.outcomes} />
                   </span>
                 </div>
+                {i.sign_ins?.length ? (
+                  <div className="pl-6 text-[11px]">
+                    <SignInLines signIns={i.sign_ins} onTrace={(s) => onTraceSignIn(i, s)} />
+                  </div>
+                ) : null}
                 {expanded ? (
                   <div className="flex flex-col gap-2 pl-6">
                     <RuleTimeline incident={i} ruleName={ruleName} onTraceRule={onTrace} />

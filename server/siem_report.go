@@ -291,6 +291,7 @@ func (r *siemReport) document() *report.Document {
 	notes := []string{
 		"성공 응답은 정찰이 아닌 중간 등급 이상의 공격 시도가 2xx로 응답받은 수입니다. 침해가 확정됐다는 뜻은 아닙니다.",
 		"공격 연쇄는 정찰, 공격 시도, 성공 응답이 30분 안에 차례로 이어진 사건입니다.",
+		"비밀번호 대입 뒤 로그인은 한 출발지가 같은 계정에 10번 이상(여러 출발지가 함께 노린 계정이면 3번 이상), 또는 계정 10개 이상에 실패한 뒤 로그인한 것입니다. 비밀번호를 맞힌 것인지 계정 주인인지는 로그만으로 가릴 수 없습니다.",
 		"위험도는 탐지·이상 징후·성공 응답을 더한 0~100점이고, 60점부터 높음입니다.",
 		"대응 시간은 ARTEX에 사건 분류를 저장한 시각으로 잽니다. 처리 시작은 처음 조사 중이나 종료로 바꾼 때이고, 다시 이어져 또 종료했으면 마지막 종료까지입니다. 탐지 분류의 묶음만 모두 닫은 사건은 마지막 묶음을 닫은 때를 종료로 봅니다.",
 		"로그와 탐지 결과는 보관 기간이 지나면 지워집니다. 지난 기간의 보고서는 그때 남아 있는 로그로만 만듭니다.",
@@ -336,12 +337,15 @@ func (r *siemReport) points() []string {
 		}
 	}
 	if d := o.Detections; d != nil {
-		chains, open, groups, risky := 0, 0, 0, 0
+		chains, signIns, open, groups, risky := 0, 0, 0, 0, 0
 		for _, i := range d.Incidents {
 			if i.State != securitysource.TriageStateClosed {
 				open++
 				if i.Chain != nil {
 					chains++
+				}
+				if len(i.SignIns) > 0 {
+					signIns++
 				}
 			}
 		}
@@ -355,6 +359,7 @@ func (r *siemReport) points() []string {
 				risky++
 			}
 		}
+		add(signIns, "비밀번호 대입 뒤 로그인에 성공한 사건 %s건")
 		add(chains, "종료하지 않은 공격 연쇄 %s건")
 		add(open, "종료하지 않은 사건 %s건")
 		add(groups, "닫지 않은 탐지 묶음 %s개")
@@ -708,6 +713,9 @@ func (r *siemReport) incidents(doc *report.Document, d *securitysource.OverviewD
 		if i.Chain != nil {
 			stage += " · 공격 연쇄"
 		}
+		if len(i.SignIns) > 0 {
+			stage += " · " + siemSignIns(i.SignIns, r.at)
+		}
 		rules := make([]securitysource.OverviewTerm, len(i.Rules))
 		for n, rule := range i.Rules {
 			rules[n] = securitysource.OverviewTerm{Key: rule.Rule, Count: rule.Count}
@@ -895,11 +903,14 @@ func (r *siemReport) attackers(doc *report.Document, d *securitysource.OverviewD
 	}
 	rows := make([][]string, 0, len(d.Attackers))
 	for _, a := range d.Attackers {
-		ip := a.SourceIP
+		ip, stage := a.SourceIP, siemStage(a.Stage)
 		if a.ARTEXOnly() {
 			ip += " (ARTEX 진단)"
 		}
-		rows = append(rows, []string{ip, siemCount(a.Risk.Score), siemStage(a.Stage), r.atOrDash(a.Recon), r.atOrDash(a.Attempt),
+		if len(a.SignIns) > 0 {
+			stage += " · 비밀번호 대입 뒤 로그인"
+		}
+		rows = append(rows, []string{ip, siemCount(a.Risk.Score), stage, r.atOrDash(a.Recon), r.atOrDash(a.Attempt),
 			r.atOrDash(a.Success), siemCount(a.Detections), siemReportSuccess(a.Outcomes), siemAnomalyNames(a.Anomalies)})
 	}
 	doc.Table([]report.Column{{Name: "출발지"}, {Name: "위험도", Right: true}, {Name: "진행"}, {Name: "정찰"}, {Name: "공격 시도"},

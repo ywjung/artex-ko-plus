@@ -78,7 +78,8 @@ func siemReportFixture() siemReport {
 			Incidents: []securitysource.OverviewIncident{{SourceIP: "10.0.0.7", Start: at(3), End: at(4), Count: 3,
 				Stage: securitysource.StageSuccess, Outcomes: outcomes, Risk: securitysource.OverviewRisk{Score: 98},
 				Chain: &securitysource.IncidentChain{}, State: securitysource.TriageStateNew,
-				Rules: []securitysource.IncidentRule{{Rule: sql, Count: 3}}}},
+				SignIns: []securitysource.SignIn{{Account: "admin@lab.test", At: at(4), Failures: 24}},
+				Rules:   []securitysource.IncidentRule{{Rule: sql, Count: 3}}}},
 			IncidentTotal: 1,
 			Watch:         &securitysource.OverviewWatch{Detectors: 1, Since: ptr(at(-24))},
 			Coverage: &securitysource.OverviewCoverage{Detectors: 1, Rules: 8, Read: true, Techniques: []securitysource.CoverageTechnique{
@@ -100,7 +101,7 @@ func TestSIEMReport(t *testing.T) {
 		"- 기간: 2026-12-14 00:00 ~ 2026-12-21 00:00 (7일, UTC+09:00)\n",
 		"- 로그 연결: 실습 OpenSearch\n",
 		// What is still open, and nothing that is not.
-		"- 종료하지 않은 공격 연쇄 1건\n- 종료하지 않은 사건 1건\n- 닫지 않은 탐지 묶음 1개\n- 위험도가 높은 출발지 1곳\n" +
+		"- 비밀번호 대입 뒤 로그인에 성공한 사건 1건\n- 종료하지 않은 공격 연쇄 1건\n- 종료하지 않은 사건 1건\n- 닫지 않은 탐지 묶음 1개\n- 위험도가 높은 출발지 1곳\n" +
 			"- 로그 수집이 멈춘 스트림: 웹 감사\n- 10.0.0.7: 차단한 뒤에도 막히지 않은 요청 1건\n",
 		"| 요청 | 1,200 | 1,000 | +200 |\n",
 		"| 출발지 IP | 4 | 4 | 0 |\n",
@@ -111,7 +112,7 @@ func TestSIEMReport(t *testing.T) {
 		// One without logs has no detections to speak of, not zero.
 		"| 2026-12-14 | 150 | 10 | 0 | 6 | 4 | 실시간 |\n| 2026-12-15 | 7 | 0 | 0 | 0 | 0 | 실시간 |\n| 2026-12-16 | 0 |",
 		"| 2026-12-20 | 0 | 0 | 0 | - | - | 로그 없음 |\n\n검사 범위: 기간 내내 탐지기가 켜져 있었습니다.\n\n## 사건\n",
-		"| 2026-12-14 03:00 ~ 2026-12-14 04:00 | 10.0.0.7 | 성공 응답 · 공격 연쇄 | 98 | 3 | 2 (큰 응답 1) | ARTEX practice - SQL injection attempt (3) | 새 사건 | - | - |\n",
+		"| 2026-12-14 03:00 ~ 2026-12-14 04:00 | 10.0.0.7 | 성공 응답 · 공격 연쇄 · admin@lab.test 계정에 24번 실패한 뒤 2026-12-14 04:00에 로그인 | 98 | 3 | 2 (큰 응답 1) | ARTEX practice - SQL injection attempt (3) | 새 사건 | - | - |\n",
 		"처리를 시작하거나 종료한 사건이 없어 계산하지 않았습니다.\n\n종료하지 않은 사건 1건 중 가장 오래된 것은 첫 탐지 뒤 6일 지났습니다.",
 		"| ARTEX practice - SQL injection attempt | 높음 | 3 | 0 | 1 | 2xx 2 · 4xx 1 | 2 (큰 응답 1) | 10.0.0.7 (3) | 2026-12-14 04:00 |\n",
 		"| 새 탐지 | 1 | 3 |\n| 닫힘 · 오탐 | 1 | 2 |\n| ARTEX 진단 | 1 | 1 |\n",

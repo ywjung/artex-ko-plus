@@ -19,19 +19,23 @@ import (
 
 // Incident notices, for the channels that opted in (notify.Filter
 // .OnSIEMIncident): one when an incident (securitysource/opensearch_incident.go)
-// becomes an attack chain, and one when an incident an analyst closed goes on.
-// A detection notice says a rule matched and a risk notice that an address
-// adds up; these say that one sitting got as far as an answered attempt, or
-// that a finished piece of work is not finished.
+// becomes an attack chain, one when guessing passwords got it into an account,
+// and one when an incident an analyst closed goes on. A detection notice says
+// a rule matched and a risk notice that an address adds up; these say that one
+// sitting got as far as an answered attempt, or that a finished piece of work
+// is not finished.
 
 const (
-	// The two notices' key prefixes. An incident has no ID and its start moves
+	// The notices' key prefixes. An incident has no ID and its start moves
 	// as the range slides past it, so the key is the address alone and the
 	// cooldown reaches back to what makes the notice news: see queueIncidents.
 	siemChainKeyPrefix    = "chain:"
+	siemSignInKeyPrefix   = "signin:"
 	siemReopenedKeyPrefix = "reopened:"
 	// siemIncidentRules caps the rules a notice names.
 	siemIncidentRules = 3
+	// siemSignInsNamed caps the accounts a notice or a report cell names.
+	siemSignInsNamed = 3
 )
 
 // queueIncidents queues a connection's incident notices and reports how many.
@@ -58,9 +62,11 @@ func (w *siemAnomalyWatch) queueIncidents(ctx context.Context, source *db.Securi
 // notifyIncidents queues a notice for each reviewed incident that is news:
 //   - an attack chain, unless one was notified for the address since the
 //     incident started (for one longer than the range, within the range).
+//   - a guessed sign-in, unless notified since its latest. One that also
+//     completes the chain is told of once, as the sign-in.
 //   - a closed incident that went on, unless notified since it was closed.
 //
-// An address whose risk notices an analyst muted is left out of both.
+// An address whose risk notices an analyst muted is left out of all.
 func (w *siemAnomalyWatch) notifyIncidents(ctx context.Context, source *db.SecuritySource, incidents []securitysource.OverviewIncident) int {
 	mutes, err := w.pg.ListSIEMAnomalyMutes(ctx, source.ID)
 	if err != nil {
@@ -87,7 +93,11 @@ func (w *siemAnomalyWatch) notifyIncidents(ctx context.Context, source *db.Secur
 		if i.State == securitysource.TriageStateClosed || siemRiskMuted(mutes, i.SourceIP) {
 			continue
 		}
-		if i.Chain != nil {
+		if n := len(i.SignIns); n > 0 {
+			key, snap := siemSignInNotice(source.ID, source.Name, i)
+			queue(key, i.SignIns[n-1].At, n, snap)
+		}
+		if i.Chain != nil && !signInChain(i) {
 			key, snap := siemChainNotice(source.ID, source.Name, i)
 			queue(key, i.Start, i.Count, snap)
 		}
@@ -99,18 +109,58 @@ func (w *siemAnomalyWatch) notifyIncidents(ctx context.Context, source *db.Secur
 	return n
 }
 
-// siemChainNotice is an attack chain's dedupe key and notification: when each
-// stage came, then what the incident holds.
-func siemChainNotice(sourceID int64, sourceName string, i securitysource.OverviewIncident) (string, notify.Snapshot) {
-	c := i.Chain
+// signInChain reports whether a guessed sign-in is what completed the chain.
+func signInChain(i securitysource.OverviewIncident) bool {
+	return i.Chain != nil && slices.ContainsFunc(i.SignIns, func(s securitysource.SignIn) bool { return s.At.Equal(i.Chain.Success) })
+}
+
+// siemSignInNotice is a guessed sign-in's dedupe key and notification: which
+// account after how many failures, then what the incident holds.
+func siemSignInNotice(sourceID int64, sourceName string, i securitysource.OverviewIncident) (string, notify.Snapshot) {
+	detail := siemSignIns(i.SignIns, siemClock)
+	if signInChain(i) {
+		detail += " · 공격 연쇄: " + siemChainSteps(i.Chain)
+	}
+	return siemIncidentNotice(sourceID, sourceName, i, siemSignInKeyPrefix, notify.Snapshot{
+		VulnClass: "SIEM 로그인 공격 성공", Name: "비밀번호 대입 뒤 로그인 성공", Severity: "high", Summary: detail})
+}
+
+// siemSignIns says how an incident's accounts were got into, the latest first.
+func siemSignIns(list []securitysource.SignIn, at func(time.Time) string) string {
+	parts := make([]string, 0, siemSignInsNamed)
+	for _, s := range slices.Backward(list) {
+		if len(parts) == siemSignInsNamed {
+			break
+		}
+		account := clipRunes(strings.ToValidUTF8(strings.ReplaceAll(s.Account, "\x00", ""), ""), siemAnomalyTitleSubject)
+		if s.Accounts > 0 {
+			parts = append(parts, fmt.Sprintf("계정 %s개에 %s번 실패한 뒤 %s에 %s 계정으로 로그인", siemCount(s.Accounts), siemCount(s.Failures), at(s.At), account))
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s 계정에 %s번 실패한 뒤 %s에 로그인", account, siemCount(s.Failures), at(s.At)))
+	}
+	text := strings.Join(parts, ", ")
+	if more := len(list) - len(parts); more > 0 {
+		text += fmt.Sprintf(" 외 %d개 계정", more)
+	}
+	return text
+}
+
+// siemChainSteps is when each stage of a chain came and how long it took.
+func siemChainSteps(c *securitysource.IncidentChain) string {
 	took := "1분 안"
 	if d := c.Success.Sub(c.Recon); d >= time.Minute {
 		took = siemElapsed(d)
 	}
-	detail := fmt.Sprintf("정찰 %s → 공격 시도 %s → 성공 응답 %s, %s", siemClock(c.Recon),
+	return fmt.Sprintf("정찰 %s → 공격 시도 %s → 성공 응답 %s, %s", siemClock(c.Recon),
 		c.Attempt.In(time.Local).Format("15:04"), c.Success.In(time.Local).Format("15:04"), took)
+}
+
+// siemChainNotice is an attack chain's dedupe key and notification: when each
+// stage came, then what the incident holds.
+func siemChainNotice(sourceID int64, sourceName string, i securitysource.OverviewIncident) (string, notify.Snapshot) {
 	return siemIncidentNotice(sourceID, sourceName, i, siemChainKeyPrefix, notify.Snapshot{
-		VulnClass: "SIEM 공격 연쇄", Name: "공격 연쇄", Severity: "high", Summary: detail})
+		VulnClass: "SIEM 공격 연쇄", Name: "공격 연쇄", Severity: "high", Summary: siemChainSteps(i.Chain)})
 }
 
 // siemReopenedNotice is the same for a closed incident that went on: how it

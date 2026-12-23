@@ -11,7 +11,7 @@
 ## 규칙: [`artex.rules`](artex.rules)
 
 - **sid 1000001**: `ARTEX enrichment prober User-Agent`. User-Agent 가 `artex-enrich/` 로 시작하는
-  인바운드 HTTP `GET` 입니다(자산 보강 프로버 `enrich/enrich.go:233`). 단건 요청 존재 지표입니다.
+  인바운드 HTTP `GET` 입니다(자산 보강 프로버 `enrich/enrich.go`). 단건 요청 존재 지표입니다.
   `classtype: attempted-recon`.
 - **sid 1000002**: `ARTEX enrichment prober high-rate enumeration`. 같은 User-Agent 가
   `detection_filter` 임계인 **출처당 300초에 30요청** 을 넘는 경우입니다. 단건 규칙이 놓치는, 기계
@@ -26,7 +26,7 @@
 ## 범위와 정직함: 배포 전에 읽으십시오
 
 - **두 가지 ARTEX User-Agent 가 네트워크에서 관측됩니다.** 보강 프로버는 정찰 단계에서
-  `artex-enrich/1.0`(`enrich/enrich.go:233`)을, norma SDK 의 WebFetch 도구는 공격 단계에서
+  `artex-enrich/1.0`(`enrich/enrich.go`)을, norma SDK 의 WebFetch 도구는 공격 단계에서
   `norma/0.4`(`github.com/Autumn-27/norma/tool/webfetch.go`)를 보냅니다. 기록 프록시(`traffic/traffic.go`)는 요청 헤더를
   변경하지 않으므로 두 UA 모두 대상 와이어에 도달합니다. 그 외 worker 도구(Bash 하위 프로세스인
   `curl`, `nmap` 등)는 자체 User-Agent 를 사용하므로, 일반 스캐너 시그니처와
@@ -74,7 +74,8 @@ detections/tests/suricata/run.sh
 ```
 
 sid 1000001 이 프로브마다 정확히 한 번씩 발화하고(35플로 캡처에서 35회), sid 1000002 가 300초에 30
-임계를 넘으며(Suricata 8.0.7 에서 **5**회 경보, 31~35번째 플로), 같은 캡처를 양성(benign) 브라우저
+임계를 넘으며(Suricata 8.0.7 에서 **5**회 경보, 31~35번째 플로), sid 1000003 이 `norma/` 요청마다
+한 번씩 발화하고(8플로에서 8회), 같은 캡처를 양성(benign) 브라우저
 User-Agent 로 돌리면 경보가 **0** 임을 단언합니다. 시그니처가 특이함을 확인하는 것입니다.
 [`../tests/README.ko.md`](../tests/README.ko.md)를 참조하십시오. 대신 자신의 트래픽으로 확인하려면, 로컬
 서버에 대해 루프백 `curl -A 'artex-enrich/1.0'` 을 캡처해 경보를 읽으십시오.
@@ -88,5 +89,5 @@ suricata -r enrich.pcap -S artex.rules -l out && \
 
 탐지 기여를 환영합니다. 새 규칙은 모든 지표를 관측 가능한 사실에 근거해 두고, 한계를 주석에
 밝히며, `suricata -T` 를 깨끗이 통과하고, 공격 안내로 읽히는 내용을 담지 않아야 합니다.
-`../../CONTRIBUTING.md`와 [`../sigma/`](../sigma/)의 Sigma 계층 /
+[`../sigma/`](../sigma/)의 Sigma 계층 /
 [`../README.ko.md`](../README.ko.md)를 참조하십시오.

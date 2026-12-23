@@ -46,7 +46,7 @@ carries the same honest caveat as the matching Sigma rule or indicator row.
 - **Process env injection** — a running process whose environment carries a proxy var (`HTTP_PROXY` /
   `HTTPS_PROXY` / `ALL_PROXY`) **together with** a toolchain CA-trust var (`SSL_CERT_FILE` /
   `CURL_CA_BUNDLE` / `REQUESTS_CA_BUNDLE` / `GIT_SSL_CAINFO` / `NODE_EXTRA_CA_CERTS`) pointing at a
-  `mitmproxy-ca-cert.pem`. ARTEX injects exactly these into every worker tool it spawns
+  `mitmproxy-ca-cert.pem`. While traffic capture is on (off by default), ARTEX injects exactly these into every worker tool it spawns
   ([`agent/worker.go`](../../agent/worker.go) `proxyEnv`, asserted by
   [`agent/proxyenv_test.go`](../../agent/proxyenv_test.go)). The variable **names are hard-coded** in the
   source (only the values are configurable), so this tell survives an operator renaming the binary or

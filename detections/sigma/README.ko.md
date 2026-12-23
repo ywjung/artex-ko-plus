@@ -21,7 +21,8 @@ SIEM·EDR 질의 언어로 변환해 씁니다. 모든 지표는 추정이 아�
   대상 측에서 관측하는 보조 지표입니다. `level: high`.
 - **[`artex_selfupdate_egress.yml`](artex_selfupdate_egress.yml)**: *ARTEX Self-Update Egress
   User-Agent*. 자가 업데이트 루틴(`selfupdate/github.go`)이 내보내는 아웃바운드 `artex-selfupdate`
-  User-Agent 입니다. 호스트·포렌식 egress 지표입니다. `level: medium`.
+  User-Agent 입니다. 호스트·포렌식 egress 지표입니다. 자가 업데이트를 끈 배포판(이 저장소 포함)은
+  이 요청을 보내지 않습니다. `level: medium`.
 - **[`artex_guard_audit_framing.yml`](artex_guard_audit_framing.yml)**: *ARTEX Platform Guard
   Audit-Log Framing*. 도구 호출이 차단될 때 감사 로그에 기록되는 플랫폼 가드 통제 마커입니다
   (`guard/guard.go`). 호스트·포렌식 지표입니다. `level: high`.
@@ -36,7 +37,8 @@ SIEM·EDR 질의 언어로 변환해 씁니다. 모든 지표는 추정이 아�
 ## 상관(correlation) 규칙 (행동 기반) · [`correlation/`](correlation/)
 
 정적 문자열은 바꿀 수 있지만 행동은 숨기기가 더 어렵습니다. 이 Sigma **상관** 규칙들은 방어 가이드
-4.1~4.2절과 4.4절의 행동 기반 계층을 정식화합니다. 각 규칙은 위의 원자 규칙 하나를 `id` 로 참조하므로,
+4.1~4.2절과 4.4절의 행동 기반 계층을 정식화합니다. 각 규칙은 위의 원자 규칙 하나(가드 마커와
+파괴 명령을 묶는 규칙은 둘)를 `id` 로 참조하므로,
 상관 파일 하나가 아니라 **`sigma/` 트리 전체를 변환해야** 참조가 풀립니다([Sigma 테스트](../tests/sigma/)가
 바로 이 의존 관계를 단언합니다).
 
@@ -119,6 +121,6 @@ sigma convert -t splunk --without-pipeline detections/sigma/
 탐지 기여를 환영합니다. 새 규칙은 모든 지표를 관측 가능한 사실에 근거해 두고, 한계를 `description` 에
 밝히며, SigmaHQ 검증기 기준선을 깨끗이 통과하고
 (`sigma check --validation-config ../tests/sigma_lint/validators.yml .`), 공격 안내로 읽히는 내용을
-담지 않아야 합니다. `../../CONTRIBUTING.md`와
+담지 않아야 합니다.
 [`../suricata/`](../suricata/)의 네트워크 계층, 그리고 [`../README.ko.md`](../README.ko.md)를
 참조하십시오.

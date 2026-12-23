@@ -17,7 +17,7 @@ under [`../sigma/`](../sigma/); the defense guide ([Korean](../../docs/defense-k
 ## Rules — [`artex.rules`](artex.rules)
 
 - **sid 1000001** — `ARTEX enrichment prober User-Agent`. An inbound HTTP `GET` whose User-Agent starts with
-  `artex-enrich/` — the asset-enrichment prober (`enrich/enrich.go:233`). The single-request presence
+  `artex-enrich/` — the asset-enrichment prober (`enrich/enrich.go`). The single-request presence
   indicator. `classtype: attempted-recon`.
 - **sid 1000002** — `ARTEX enrichment prober high-rate enumeration`. The same User-Agent crossing a
   `detection_filter` rate of **30 requests in 300 s per source** — the machine-speed velocity a single-hit
@@ -31,7 +31,7 @@ under [`../sigma/`](../sigma/); the defense guide ([Korean](../../docs/defense-k
 ## Scope and honesty — read before deploying
 
 - **Two ARTEX User-Agents are network-observable.** The enrich prober sends `artex-enrich/1.0`
-  (`enrich/enrich.go:233`) during reconnaissance; the norma SDK's WebFetch tool sends `norma/0.4`
+  (`enrich/enrich.go`) during reconnaissance; the norma SDK's WebFetch tool sends `norma/0.4`
   (`github.com/Autumn-27/norma/tool/webfetch.go`) during the attack phase. The recording proxy (`traffic/traffic.go`) does not
   modify request headers, so both UAs reach the target on the wire. Other worker tools (Bash subprocesses
   like `curl`, `nmap`) use their own User-Agents — detect those with generic scanner signatures and the
@@ -94,5 +94,5 @@ suricata -r enrich.pcap -S artex.rules -l out && \
 
 Detection contributions are welcome. New rules should keep every indicator grounded in an observable fact,
 state limitations in a comment, pass `suricata -T` cleanly, and avoid any content that reads as attack
-guidance. See `../../CONTRIBUTING.en.md` and the Sigma layer in
+guidance. See the Sigma layer in
 [`../sigma/`](../sigma/) / [`../README.md`](../README.md).

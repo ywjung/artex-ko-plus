@@ -44,7 +44,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 ## ARTEX에 연결 등록
 
-**Defensive → 로그 연결 → 새 연결**에서 다음과 같이 입력합니다.
+**Defensive → 로그 연결**의 **연결 추가** 양식에 다음과 같이 입력합니다.
 
 | 항목 | 값 |
 | --- | --- |
@@ -56,7 +56,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 | 검증 ID 필드 · 차단·허용 결과 필드 | 기본값 `artex_verification_id` · `action` |
 | Dashboards 주소 (선택) | `http://127.0.0.1:5602` — SIEM 상세 추적의 **Discover에서 열기**에 씁니다 |
 
-로그 스트림은 다음 다섯 개를 등록합니다. 마지막 스트림은 **경보 스트림 추가** 후 **탐지 로그 유형**에 `artex_web`을 입력합니다.
+로그 스트림은 다음 다섯 개를 등록합니다. 마지막 스트림은 **경보 추가**를 누른 뒤 **탐지 로그 유형 (선택)**에 `artex_web`을 입력합니다.
 
 | 인덱스·패턴 | 데이터셋 | 종류 | 내용 |
 | --- | --- | --- | --- |
@@ -70,11 +70,11 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 ## 조사로 확인
 
-**Defensive → 조사**에서 **로그 연결 직접 조회 (Splunk·OpenSearch)**를 고르고 위 연결을 선택합니다.
+취약점 상세의 **침해 조사** 탭에서 **로그 연결 직접 조회 (Splunk·OpenSearch)**를 고르고 위 연결을 선택합니다.
 
 - 대상 `juice-shop:3000`, 경로 범위 `/ftp`, 기간은 최근 3시간으로 지정합니다.
 - **로그 연결 조회 조건 미리보기**에서 실제로 실행될 OpenSearch 검색식(JSON)을 확인한 뒤 **연결 로그 근거 조회·저장**을 누릅니다.
-- **sourcetype 범위**는 비워 둡니다. 비어 있으면 연결의 모든 스트림을 조회하고, 값을 넣으면 그 데이터셋의 스트림만 조회하므로 데이터셋이 없는 탐지 결과 스트림은 빠집니다. 탐지 결과가 포함되면 미리보기에 `findings` 항목이 나옵니다.
+- **데이터셋 범위**는 비워 둡니다. 비어 있으면 연결의 모든 스트림을 조회하고, 값을 넣으면 그 데이터셋의 스트림만 조회하므로 데이터셋이 없는 탐지 결과 스트림은 빠집니다. 탐지 결과가 포함되면 미리보기에 `findings` 항목이 나옵니다.
 - 샘플만 있다면 `/ftp` 요청 8건과 경보 8건이 근거로 저장됩니다. `/ftp` 밖의 요청은 경로 범위로 제외됩니다.
 - 샘플 시각은 스크립트를 실행한 때를 기준으로 최근 3시간 안에 흩어져 있습니다. 시간이 꽤 지났다면 `./scripts/opensearch-start.sh`를 다시 실행해 샘플을 새로 만들거나 조사 기간을 넓히세요.
 
@@ -82,7 +82,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 ## 실제 Juice Shop 로그 쌓기
 
-실습 대상 Juice Shop과 그 앞의 감사 프록시는 스택과 함께 기본으로 뜹니다. 따로 켤 것이 없습니다. ARTEX가 `http://juice-shop:3000`으로 보내는 요청은 항상 감사 프록시 → Juice Shop 경로로 갑니다. 호스트에서 직접 요청을 보내 보려면 `http://127.0.0.1:8791`(감사 프록시)을 사용합니다. 이후 ARTEX의 진단·방어 검증 요청이 `evidence-local/juice-shop-defense/logs`에 기록되고, 수집기가 몇 초 안에 `practice-juice-shop-YYYY.MM.dd`로 보냅니다. 인제스트 파이프라인이 `@timestamp`, `target`(`juice-shop:3000`), `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
+실습 대상 Juice Shop과 그 앞의 감사 프록시는 스택과 함께 기본으로 뜹니다. 따로 켤 것이 없습니다. ARTEX가 `http://juice-shop:3000`으로 보내는 요청은 항상 감사 프록시 → Juice Shop 경로로 갑니다. 호스트에서 직접 요청을 보내 보려면 `http://127.0.0.1:8791`(감사 프록시)을 사용합니다. 이후 ARTEX의 진단·방어 검증 요청이 `evidence-local/juice-shop-defense/logs`에 기록되고, 수집기가 몇 초 안에 별칭 `practice-juice-shop`의 쓰기 인덱스(`practice-juice-shop-YYYY.MM.dd-00000N`)로 보냅니다. 인제스트 파이프라인이 `@timestamp`, `target`(`juice-shop:3000`), `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
 
 프록시는 요청마다 `method`, `path`, `status`, `action`, `source_ip`(출발지 주소, 아래 참고), `user_agent`(출력 가능한 문자 256자까지), `artex_verification_id`(ARTEX 실행 UUID 헤더가 올바를 때)를 기록합니다. 실습 대상이 응답했으면 넘겨준 응답 본문의 크기(바이트)도 `response_bytes`에 적습니다. 내용은 남기지 않습니다. SIEM 개요는 이 값과 상태 코드로 공격이 거부됐는지, 평소보다 큰 응답을 받아 갔는지 가릅니다([공격 시도와 성공 응답](OPENSEARCH_SIEM_GUIDE_KO.md#공격-시도와-성공-응답)). 이 필드가 없던 예전 프록시라면 `./scripts/local-start.sh`가 컨테이너를 다시 만들고, `./scripts/opensearch-start.sh`가 이미 있는 인덱스에 매핑(`long`)을 더합니다. 쿼리 문자열은 `query`에 기록하되, 이름에 token·password·secret·key·session·jwt·code 등이 들어간 파라미터의 값은 `***`로 가립니다(`token=***&q=hello`). 공격 구문이 담기는 `q=` 같은 값은 그대로 남습니다. 요청 본문은 기록하지 않습니다. 다만 공격이 본문에 담기는 두 요청은 정해 둔 필드 하나만 `body_fields`에 `이름=값` 꼴로 남깁니다. 로그인(`POST /rest/user/login`)은 `email`(SQL 인젝션 로그인 우회), 피드백(`POST /api/Feedbacks`)은 `comment`(저장형 XSS)입니다. 비밀번호와 그 밖의 필드는 남지 않습니다. 로그인 `email`이 이메일 주소 꼴이면 소문자로 바꿔 `user`(계정)에도 적습니다. SIEM 개요가 [계정을 노린 로그인 공격](OPENSEARCH_SIEM_GUIDE_KO.md#계정을-노린-로그인-공격)을 찾는 필드이며, SQL 인젝션처럼 주소가 아닌 값은 계정으로 적지 않습니다. JSON이 아니거나 16KiB가 넘는 본문은 필드를 읽지 않고, 넘는 경우 `body_too_large: true`만 적습니다. 남길 요청과 필드는 `scripts/practice-audit-proxy.mjs`의 `BODY_FIELDS`에 있습니다.
 
@@ -107,7 +107,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
   ./scripts/local-start.sh        # 연습이 끝나면 기본값(아무도 믿지 않음)으로
   ```
 
-  프록시 로그(`docker logs artex-ko-plus-test-observer-1`)의 첫 줄에 지금 믿는 주소가 나옵니다.
+  프록시 로그(`docker compose --env-file .env.local -f docker-compose.local.yml logs test-observer`)의 `X-Forwarded-For` 줄에 지금 믿는 주소가 나옵니다.
 - 프록시는 헤더를 바꾸지 않고 Juice Shop에 그대로 넘깁니다. 실습 대상이 보는 요청은 클라이언트가 보낸 그대로입니다.
 - **승인한 출발지 차단**: ARTEX의 SIEM 개요에서 막도록 승인한 출발지는 프록시가 Juice Shop에 넘기지 않고 `403`으로 돌려보내며, 로그에 `action: blocked`, `observed_from: proxy_block`, `block_id`(ARTEX의 차단 번호)로 남깁니다. 프록시는 앱이 쓰는 `data/practice-blocklist/blocklist.json`을 읽기 전용으로 붙여 2초마다 바뀌었는지 보고, 끝나는 시각이 지난 항목은 스스로 건너뜁니다. 파일이 깨지면 그 전 목록으로 계속 막고 상태 응답(`/__artex_health`)에 오류를 적습니다. 상태 응답에는 차단 번호와 적용 시각, 게이트웨이만 나오고 막은 주소는 나오지 않습니다. 막는 기준은 위 `source_ip`라서, 믿는 앞단을 켠 동안에는 헤더가 정한 출발지를 막고 헤더를 바꾸면 피할 수 있습니다. 사용법은 [실습 프록시 차단](OPENSEARCH_SIEM_GUIDE_KO.md#실습-프록시-차단)에 있습니다.
 
@@ -120,7 +120,7 @@ python3 -I scripts/practice-sectest.py --no-auth-noise  # 로그인 실패 만�
 python3 -I scripts/practice-sectest.py --forwarded-for 198.51.100.7  # X-Forwarded-For 붙이기
 ```
 
-- 점검 항목은 SQL 인젝션 로그인 우회, SQL 오류 노출, `/ftp` 노출, 관리 설정 노출, `/metrics` 노출, 보안 헤더, 검색어 반사(XSS), 로그인 실패 만들기(5회)입니다. 읽기 위주이고 계정을 만들거나 바꾸지 않습니다. 일부러 취약하게 만든 실습 대상에만 쓰세요.
+- 점검 항목은 버전 노출, SQL 인젝션 로그인 우회, SQL 오류 노출, `/ftp` 노출, 관리 설정 노출, `/metrics` 노출, 보안 헤더, 검색어 반사(XSS), 로그인 실패 만들기(5회)입니다. 읽기 위주이고 계정을 만들거나 바꾸지 않습니다. 일부러 취약하게 만든 실습 대상에만 쓰세요.
 - 모든 요청의 User-Agent는 `artex-sectest/1.0 (practice; run=<실행 ID>)`입니다. 실행할 때 출력되는 `user_agent:"…"` 검색식을 Discover에 넣으면 그 실행의 요청만 보이고, `user_agent:artex-sectest*`로는 모든 점검 요청이 보입니다.
 - SQL 인젝션 로그인 우회는 프록시가 남기는 로그인 `email`(`body_fields`)로 규칙 *SQL injection attempt*에 걸립니다. SQL 오류 노출 점검의 따옴표 하나(`'`)는 걸리지 않습니다.
 - 대상에 닿지 못하면 종료 코드 2로 끝납니다. 그 밖에는 취약점이 있어도 0입니다(점검은 보고서이며 통과·실패 기준이 아닙니다).
@@ -181,7 +181,7 @@ sqlmap 실습 요청 10개 가운데 둘은 일부러 걸리지 않게 둡니다
 
 규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/opensearch-start.sh`를 다시 실행하면 적용됩니다. 스크립트는 지금 탐지기의 규칙을 `data/practice-rules/rules.json`에도 남겨, 조회 전용 계정으로 연결한 ARTEX가 규칙을 읽을 수 있게 합니다. 규칙이 바뀌면 탐지기를 새로 만들고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다. 바뀐 규칙은 Security Analytics에서 고칠 수 없어 새 규칙 문서가 됩니다. 이전 탐지기는 지우지 않고 꺼서 `artex-practice-juice-shop-old-<UTC 시각>`이라는 이름으로 남기며, 그 탐지기가 쓰던 규칙도 그대로 둡니다. 탐지 결과 API는 꺼진 탐지기의 탐지 결과도 돌려주므로 ARTEX의 조사·방어 검증·SIEM 개요에서 바꾸기 전 탐지 결과가 계속 보입니다. 이전 탐지기는 최근 3개만 남기고, 더 오래된 것은 지웁니다. 지운 탐지기의 탐지 결과는 ARTEX에서 더 이상 조회되지 않습니다(Dashboards의 탐지 패널에는 보존 기간 동안 남습니다). 어느 탐지기도 쓰지 않는 규칙 문서는 그때 함께 지웁니다.
 
-횟수·임계치를 세는 집계 규칙(`count() by ... > N`)은 실습 규칙에 넣지 않았습니다. 이 실습 구성(Security Analytics 2.19.7)에서는 규칙의 `timeframe`이 탐지기의 검색에 시간 범위로 들어가지 않아, 조건이 한 번 충족되면 탐지기가 1분마다 같은 탐지 결과를 계속 만드는 것을 확인했기 때문입니다. 반복 로그인 실패는 SIEM 대시보드의 **인증** 구역에서 출발지별로 확인합니다.
+횟수·임계치를 세는 집계 규칙(`count() by ... > N`)은 실습 규칙에 넣지 않았습니다. 이 실습 구성에서는(Security Analytics 2.19.7에서 확인) 규칙의 `timeframe`이 탐지기의 검색에 시간 범위로 들어가지 않아, 조건이 한 번 충족되면 탐지기가 1분마다 같은 탐지 결과를 계속 만드는 것을 확인했기 때문입니다. 반복 로그인 실패는 SIEM 대시보드의 **인증** 구역에서 출발지별로 확인합니다.
 
 ARTEX는 **탐지 로그 유형**을 입력한 경보 스트림에서 인덱스를 검색하는 대신 이 탐지 결과를 읽습니다. 탐지된 원본 문서 하나가 경보 하나가 되며, 원본 문서의 필드(대상·경로·출발지·실행 UUID·시각)에 `rule_id`, `rule_name`, `matched_rules`, `severity`, `alert_id`, `audit_event_id`, `alert_created_at`, `detection_engine`(`opensearch-security-analytics`)이 더해집니다. 규칙 여러 개에 걸린 문서는 수준이 가장 높은 규칙이 `rule_name`·`severity`가 되고, 걸린 규칙은 모두 `matched_rules`에 적힙니다. 조사 화면의 검색식 미리보기에는 `findings` 항목으로 표시됩니다. 앱의 **SIEM 개요**는 규칙별로 세므로, 이런 문서를 걸린 규칙마다 한 건씩 셉니다.
 
@@ -192,7 +192,7 @@ ARTEX는 **탐지 로그 유형**을 입력한 경보 스트림에서 인덱스�
 
 ### 규칙 검사
 
-규칙을 적용하기 전에 규칙 검사를 돌립니다. Docker 안에서 고정한 버전의 pySigma(2.0.0)로 규칙을 읽으므로 호스트에 따로 설치할 것이 없습니다. 푸시와 PR마다 CI(`.github/workflows/ci.yml`의 **실습 탐지 규칙** 단계)도 같은 스크립트를 돌립니다.
+규칙을 적용하기 전에 규칙 검사를 돌립니다. Docker 안에서 고정한 버전의 pySigma(2.0.0)로 규칙을 읽으므로 호스트에 따로 설치할 것이 없습니다. `main`에 푸시할 때와 PR마다 CI(`.github/workflows/ci.yml`의 **실습 탐지 규칙** 단계)도 같은 스크립트를 돌립니다.
 
 ```bash
 lab/practice-opensearch/tests/run.sh
@@ -255,7 +255,7 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 - **지역·출처** 구역은 공개 IP와 위치(`geo.*`)를 넣은 샘플 데이터로만 채워집니다. 실제 실습 트래픽은 Docker 내부 주소에서 오므로 위치가 없습니다.
 - 대시보드는 시작 스크립트를 실행할 때마다 덮어씁니다. 화면에서 고친 내용을 남기려면 다른 이름으로 저장하세요.
 
-ARTEX에서도 **Defensive → SIEM 개요**로 같은 연결의 요약·추이·상위 목록·탐지 결과·진단 실행·최근 이벤트를 볼 수 있습니다. Dashboards 로그인이 필요 없고 원격 접속 기기에서도 보입니다. 규칙 조건 일치·지역·출처 패널은 Dashboards에만 있습니다. 자세한 내용은 [앱 안의 SIEM 개요](OPENSEARCH_SIEM_GUIDE_KO.md#앱-안의-siem-개요)를 보세요.
+ARTEX에서도 **Defensive → SIEM 개요**로 같은 연결의 로그와 탐지 결과를 볼 수 있습니다. 이상 징후, 사건, 출발지별 위험도, 탐지 분류, ATT&CK 커버리지, 기간 보고서는 앱에만 있습니다. Dashboards 로그인이 필요 없고 원격 접속 기기에서도 보입니다. 규칙 조건 일치·지역·출처 패널은 Dashboards에만 있습니다. 자세한 내용은 [앱 안의 SIEM 개요](OPENSEARCH_SIEM_GUIDE_KO.md#앱-안의-siem-개요)를 보세요.
 
 **Discover**에서 인덱스 패턴 `practice-juice-shop-*`(감사 프록시 실제 로그) 또는 `practice-sample-web`(샘플)을 고릅니다. 예를 들어 `event.dataset:juice_shop.alert`로 경보만, `path:/ftp*`로 `/ftp` 요청만 볼 수 있습니다. 실습에서는 테넌트 선택 없이 바로 쓰도록 멀티 테넌시를 껐습니다.
 
@@ -270,7 +270,7 @@ ARTEX에서도 **Defensive → SIEM 개요**로 같은 연결의 요약·추이�
 
   끈 뒤로는 `local-start.sh`가 OpenSearch를 띄우지 않습니다. 다시 켜려면 `./scripts/opensearch-start.sh`를 실행합니다.
 
-- 초기화: OpenSearch 데이터, 수집 위치 기록, `.local-runtime/practice-opensearch/`의 비밀번호 파일을 지웁니다. 되돌릴 수 없습니다.
+- 초기화: OpenSearch 데이터, 수집 위치 기록, `.local-runtime/practice-opensearch/`의 비밀번호·인증서·연결 정보 파일을 지웁니다. 되돌릴 수 없습니다. 다시 켜면 비밀번호와 인증서를 새로 만들므로, **로그 연결**에 저장한 연결의 비밀번호와 인증서 SHA-256을 새 `connection.txt`의 값으로 고쳐야 합니다.
 
   ```bash
   ./scripts/opensearch-stop.sh --delete-data

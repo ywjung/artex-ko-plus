@@ -12,9 +12,9 @@ Reproducible regression tests that prove the rules under [`../`](../) actually f
 important, stay silent on benign traffic. A detection rule you cannot run is a claim; these tests turn the
 claims in the rule files and the defense guide into something a reviewer can re-run from source.
 
-> This distribution does not ship the CI workflow (`.github/workflows/detections.yml`) or the pre-commit
-> configuration (`.pre-commit-config.yaml`). Where the text below mentions CI or pre-commit, it describes the
-> upstream repository; here, run the same suites directly with [`run-all.sh`](run-all.sh).
+> The CI workflow (`.github/workflows/detections.yml`) and the pre-commit configuration
+> (`.pre-commit-config.yaml`) were rebuilt for this repository. CI runs when `detections/` or a source file the
+> rules are grounded in changes; locally, run the same suites with [`run-all.sh`](run-all.sh).
 
 No binary packet capture is committed. The capture is **synthesized deterministically on every run** and
 removed afterwards, so the test ships as readable source, not as an opaque fixture, and never bloats the
@@ -275,8 +275,8 @@ signal to update the pin and the README matrix together.
 
 ## SigmaHQ convention lint — [`sigma_lint/`](sigma_lint/)
 
-[`sigma_lint/run.sh`](sigma_lint/run.sh) makes the "passes `sigma check` cleanly" promise in the README and
-`CONTRIBUTING.md` cover SigmaHQ's conventions, not just pySigma's core checks. Plain `sigma check` does not
+[`sigma_lint/run.sh`](sigma_lint/run.sh) makes the "passes `sigma check` cleanly" promise in the README
+cover SigmaHQ's conventions, not just pySigma's core checks. Plain `sigma check` does not
 load the `pySigma-validators-sigmahq` plugin, so title casing, field-name taxonomy, logsource taxonomy, and
 reference-link conventions go unchecked. This suite installs that plugin and runs the full set against the
 documented baseline in [`sigma_lint/validators.yml`](sigma_lint/validators.yml). It asserts two properties:
@@ -353,7 +353,7 @@ Override the image with `PYTHON_IMAGE` if you mirror it internally.
 
 ## Indicator source-of-truth — [`indicators/`](indicators/)
 
-[`indicators/run.sh`](indicators/run.sh) proves the one thing the three tests above do not: that each rule's
+[`indicators/run.sh`](indicators/run.sh) proves the one thing the six suites above do not: that each rule's
 pinned indicator is still the string ARTEX's own source actually emits. The Sigma test proves an indicator
 survives rule→query *compilation*; the ATT&CK test proves the layer matches the rules' tags; the Suricata
 test proves the network rule *fires* on a synthesized capture. None of them look back at the source file the
@@ -387,7 +387,7 @@ each indicator, bidirectionally:
   even though the hook promises "the same source scope as CI".
 
 This turns [`../README.md`](../README.md)'s promise — "every indicator here is grounded in a string verified
-in this repository's source, not inferred" — and CONTRIBUTING's first contribution contract into a guard a
+in this repository's source, not inferred" — into a guard a
 reviewer can re-run. Like the ATT&CK test it needs no detection backend, only the Python standard library;
 [`indicators/check.py`](indicators/check.py) reads the rule tree, the published indicator list, the pinned
 source packages, and the two gates that fire it (the CI workflow and the pre-commit config) mounted read-only
@@ -458,11 +458,11 @@ library with `PYMISP_VERSION` if you mirror them internally.
 A new detection rule is stronger with a test that shows it firing. Tests should synthesize their own input
 deterministically, assert engine-version-independent properties exactly (and softer ones as floors with a
 recorded reference), and avoid any content that reads as attack guidance. See
-`../../CONTRIBUTING.en.md` and the rule indexes in [`../README.md`](../README.md).
+the rule indexes in [`../README.md`](../README.md).
 
 All eight suites run in CI (see `../../.github/workflows/detections.yml`)
-on every push or pull request that touches `detections/` — and the indicator test also runs when the upstream
-source files it pins (`enrich/`, `selfupdate/`, `guard/`, `db/`, `cmd/artex/main.go`) change — so a rule
+on every push to `main` and every pull request that touches `detections/` — and the indicator test also runs when the upstream
+source files it pins (`enrich/`, `selfupdate/`, `guard/`, `db/`, `traffic/`, `cmd/artex/main.go`) change — so a rule
 change that drops an indicator, drifts from the ATT&CK layer, stops converting on a documented backend,
 breaks a SigmaHQ convention, falls out of sync with the source, lets the MISP event drift from the CSV, or
 pins a new source the workflow does not yet watch turns the build red before it can merge.

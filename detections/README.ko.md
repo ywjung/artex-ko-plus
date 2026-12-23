@@ -14,6 +14,7 @@
   `artex-enrich/1.0` User-Agent 입니다. 대상 측에서 관측하는 보조 지표입니다. `level: high`.
 - **`sigma/artex_selfupdate_egress.yml`**: 자가 업데이트 루틴(`selfupdate/github.go`)이 내보내는
   아웃바운드 `artex-selfupdate` User-Agent 입니다. 호스트·포렌식 관점의 송신(egress) 지표입니다.
+  자가 업데이트를 끈 배포판(이 저장소 포함)은 이 요청을 보내지 않습니다.
   `level: medium`.
 - **`sigma/artex_guard_audit_framing.yml`**: 도구 호출이 차단될 때 감사 로그에 기록되는 플랫폼
   가드 통제 마커(`guard/guard.go`)입니다. 호스트·포렌식 지표입니다. `level: high`.
@@ -95,7 +96,7 @@ SIEM 없이 의심 호스트 한 대의 셸 앞에 선 사람을 위해 [`triage
 상태만으로 "여기서 ARTEX 가 돌았는가"를 답하는 읽기 전용 스크립트입니다. 같은 지문을 점검하고, 여기에 더해
 **CSV 가 의도적으로 Sigma 규칙 없이 둔 세 가지 호스트·DB 지표**(서버 리슨 포트, 기록 프록시 엔드포인트,
 PostgreSQL 탐색 스키마)까지 점검합니다. 이 세 가지는 로그나 네트워크로 관측되지 않아 호스트에서 직접 확인할
-수밖에 없습니다. 또한 기록기가 자식 프로세스에 주입하는 환경변수 흔적, 곧 실행 중인 프로세스가 프록시 변수와
+수밖에 없습니다. 또한 트래픽 캡처를 켠 동안 기록기가 자식 프로세스에 주입하는 환경변수 흔적, 곧 실행 중인 프로세스가 프록시 변수와
 mitmproxy CA 신뢰 변수를 함께 지니는지(`agent/worker.go`)를 `/proc` 나 `--proc-from` 덤프에서 확인합니다.
 각 발견은 해당 침해지표 행과 같은 한계를 지닌 분류 단서입니다. 자세한 내용은
 [`triage/README.ko.md`](triage/README.ko.md)에 있고, 내장된 `--self-test` 가 아래 머지 게이트로 돌아갑니다.
@@ -129,7 +130,7 @@ mitmproxy CA 신뢰 변수를 함께 지니는지(`agent/worker.go`)를 `/proc` 
 - **지표 근거(source-of-truth)** ([`tests/indicators/run.sh`](tests/indicators/run.sh)): 각 규칙이
   고정한 지표가 여전히 상류 소스가 내보내는 바로 그 문자열인지 확인합니다. `enrich/enrich.go` 의
   `artex-enrich/1.0`, `selfupdate/` 의 `artex-selfupdate`, `guard/guard.go` 의 가드 마커, `db/db.go`
-  의 파괴 토큰이 규칙에도 여전히 고정돼 있는지 봅니다. 다른 세 테스트가 놓치는 드리프트, 즉 모든
+  의 파괴 토큰이 규칙에도 여전히 고정돼 있는지 봅니다. 다른 테스트가 놓치는 드리프트, 즉 모든
   규칙이 컴파일되고 발화하는 와중에 상류 재동기화가 User-Agent 나 마커를 바꿔 버리는 경우를
   잡습니다. 같은 테스트가 기계가 읽는 [`indicators/artex_indicators.csv`](indicators/artex_indicators.csv)
   를 다시 읽어, 발행된 모든 행이 여전히 소스와 규칙에 근거함을 단언하므로 방어자가 가져오는 산출물도
@@ -224,7 +225,8 @@ sigma convert -t splunk --without-pipeline detections/sigma/
 `sigma/correlation/` 규칙은 원자 기본 규칙을 `id` 로 참조하므로, Sigma 상관 변환을 지원하는
 백엔드에서만 변환됩니다. 그 지원은 백엔드마다 다르므로 `-t` 선택이 중요합니다. 아래 표는 고정한
 기준(`sigma-cli` 3.1.0, 호환되는 최신 백엔드)에 맞춰 측정했고
-[`tests/sigma_backends/run.sh`](tests/sigma_backends/run.sh)가 재현합니다.
+[`tests/sigma_backends/run.sh`](tests/sigma_backends/run.sh)가 재현합니다(OpenSearch 대상만은
+손으로 측정했고 테스트에 들어 있지 않습니다).
 
 - **트리 전체(원자 + 상관) 변환:** Splunk(`-t splunk`), Elasticsearch EQL(`-t eql`),
   Grafana Loki(`-t loki`). `detections/sigma/` 를 바로 변환하면 상관 질의까지 함께 얻습니다.
@@ -246,7 +248,7 @@ sigma convert -t kusto --without-pipeline \
 ```
 
 고정한 버전에서 알려진 경계: Elasticsearch ES|QL 타깃(`-t esql`)은 가드 마커 규칙을 거부하므로
-(`String value expressions are not supported`) 거기서는 나머지 세 원자 규칙을 변환하십시오. 그리고
+(`String value expressions are not supported`) 거기서는 나머지 네 원자 규칙을 변환하십시오. 그리고
 IBM QRadar 플러그인(`ibm-qradar-aql`)은 고정한 pySigma 와 호환되지 않아 `--force-install` 이
 필요하므로 테스트에서 다루지 않습니다. 환경에 설치된 백엔드는 `sigma list targets` 로 확인하십시오.
 
@@ -262,4 +264,4 @@ IBM QRadar 플러그인(`ibm-qradar-aql`)은 고정한 pySigma 와 호환되지 
 탐지와 하드닝 기여를 환영합니다. 새 규칙은 모든 지표를 관측 가능한 사실에 근거해 두고, 한계를
 `description` 에 밝히며, SigmaHQ 검증기 기준선을 깨끗이 통과하고
 (`sigma check --validation-config tests/sigma_lint/validators.yml`), 공격 안내로 읽히는 내용을
-담지 않아야 합니다. `../CONTRIBUTING.md`를 참조하십시오.
+담지 않아야 합니다. 새 규칙에는 발화함을 보이는 테스트를 함께 넣으십시오([`tests/README.ko.md`](tests/README.ko.md)).

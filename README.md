@@ -33,7 +33,7 @@ flowchart TB
 
 ## 모델 선택과 출력 언어
 
-**시스템 → LLM → 새 프로필**에서 모델 연결을 직접 선택할 수 있습니다. 화면에서 제공하는 형식은 **Anthropic**, **OpenAI (Chat Completions)**, **OpenAI (Responses API)**, **Ollama (로컬)**, **Ollama (원격 서버)**, **Amazon Bedrock (Converse · 범용)**, **OrcaRouter Cyber Inference**입니다. 프로필마다 모델 ID와 연결 주소를 지정할 수 있으며, 여러 프로필을 저장해 작업의 **LLM 설정 체인**에서 선택할 수도 있습니다.
+**시스템 → LLM → 새로 만들기**에서 모델 연결을 직접 선택할 수 있습니다. 화면에서 제공하는 형식은 **Anthropic**, **OpenAI (Chat Completions)**, **OpenAI (Responses API)**, **Ollama (로컬)**, **Ollama (원격 서버)**, **Amazon Bedrock (Converse · 범용)**, **OrcaRouter Cyber Inference**입니다. 프로필마다 모델 ID와 연결 주소를 지정할 수 있으며, 여러 프로필을 저장해 작업의 **LLM 설정 체인**에서 선택할 수도 있습니다.
 
 ![새 프로필의 LLM 제공자 선택 목록](docs/guide-images/llm-model-selection-20261220.jpg)
 
@@ -179,7 +179,9 @@ flowchart LR
 | 공격·탐지 시나리오 | 취약점 근거에서 AI가 단계별 공격 흐름, 장비·로그 후보, SPL 초안 생성 | 장비 배치와 로그 연동은 별도 확인 |
 | 방어 검증 | ARTEX 재검증과 같은 실행의 감사·경보 파일 또는 Splunk·OpenSearch 로그를 연결 | 재현·탐지·차단을 독립적으로 판정 |
 | 침해 조사 | 지정한 자산·기간·경로의 로그를 준비하고 AI 조사 실행 | 관측·추정·자료 부족을 구분하고 원문 확인 |
-| Defensive SIEM 개요 | 저장한 OpenSearch 연결의 감사 로그·탐지 결과를 기간별로 집계하고, 요청·5xx 급증, 인증 실패 반복, 경로 탐색, 공격 도구 User-Agent 같은 이상 징후를 표시. 이상 징후·막대·목록에서 실제 요청까지 좁혀 가는 상세 추적(조회 전용) | 이상 징후는 탐지 규칙이 아닌 통계·패턴 신호. 필드가 없는 검사는 건너뛰고, 여러 인덱스를 합친 값은 근사치 |
+| CVE 점검 | 이미지나 소스 폴더의 라이브러리를 알려진 취약점(CVE)과 맞춰 보고, 고칠 때마다 줄어드는 과정을 작업에 회차로 기록 | 0건은 점검한 날의 결과. 직접 쓴 코드의 취약점은 나오지 않음 |
+| 작업 보고서 | 작업 하나의 취약점·검증·CVE 결과를 한 문서로 모아 화면에서 읽고, Markdown이나 웹 문서 파일로 내려받거나 PDF로 인쇄 | 재현 명령과 응답 원문이 들어 있으므로 밖으로 보내기 전에 확인 |
+| Defensive SIEM 개요 | 저장한 OpenSearch 연결의 감사 로그·탐지 결과를 기간별로 집계. 이어진 탐지를 사건으로 묶고, 출발지별 위험도와 이상 징후(요청·5xx 급증, 로그인 공격, 경로 탐색, 공격 도구 등)를 보여 주며, 실제 요청까지 좁혀 가는 상세 추적, 분류와 처리 기록, 기간 보고서, 알림을 제공. OpenSearch에는 쓰지 않음 | 이상 징후는 탐지 규칙이 아닌 통계·패턴 신호. 필드가 없는 검사는 건너뛰고, 여러 인덱스를 합친 값은 근사치 |
 | Defensive 자율헌팅 | 취약점·공격 기법과 허용한 로그 조회 범위에서 리서치·설계·조사·판정 | 단계별 근거 참조와 자료 부족 사유를 검토 |
 | 로그 연결 | Splunk·OpenSearch를 로그 근거의 출처로 등록하고 스트림별 인덱스와 필드를 지정 | **연결 테스트**와 **스트림 확인**이 모두 성공하는지 확인 |
 | Closed-loop 평가 | 기준 실행과 개선 후 재실행의 로그·규칙 결과 비교 | 후보 규칙의 일치와 실제 SIEM 경보를 구분 |
@@ -193,7 +195,7 @@ flowchart LR
 - **Docker Desktop 또는 Docker Engine과 Docker Compose v2.** Docker에 메모리를 6 GB 이상 주는 것을 권합니다(OpenSearch까지 켜면 8 GB 이상).
 - **git.** 소스를 받고, 화면에 표시할 버전을 정하는 데 씁니다.
 - **python3와 openssl.** 원격 접속과 OpenSearch를 켜는 스크립트가 씁니다. macOS에서는 `xcode-select --install`로 git과 함께 설치됩니다.
-- **인터넷 연결.** 처음 실행할 때 이미지와 의존성을 받습니다. 기본 구성은 약 3 GB이고 빌드에 몇 분이 걸립니다. OpenSearch를 켜면 약 4.5 GB를 더 받습니다.
+- **인터넷 연결.** 처음 실행할 때 이미지와 의존성을 받습니다. 기본 구성은 약 3 GB이고 빌드에 몇 분이 걸립니다. OpenSearch를 켜면 약 4.6 GB를 더 받습니다.
 
 ```sh
 git clone https://github.com/ywjung/artex-ko-plus.git
@@ -212,11 +214,12 @@ cd artex-ko-plus
 |---|---|---|
 | `8787` | 앱이 실행되는 기기(`127.0.0.1`) | 화면과 API |
 | `8788` | 앱이 실행되는 기기(`127.0.0.1`) | 요청을 기록하는 프록시 |
+| `8789` | 앱이 실행되는 기기(`127.0.0.1`) | 원격 접속 포워더가 앱에 접속을 넘기는 곳. 직접 쓰지 않습니다 |
 | `8790` | 다른 기기(포워더를 켰을 때만) | 원격 접속(HTTPS). 허용 목록에 등록한 주소만 통과 |
 | `3000`, `8791` | 앱이 실행되는 기기(`127.0.0.1`) | 실습 대상 Juice Shop(감사 프록시를 거쳐 열림) |
 | `9201`, `5602` | 앱이 실행되는 기기(OpenSearch를 켰을 때만) | OpenSearch API, OpenSearch Dashboards |
 
-이 포트를 이미 다른 프로그램이 쓰고 있으면 시작이 실패합니다. 그때는 환경 변수로 바꿉니다(예: `ARTEX_PRACTICE_PORT=3001 ./scripts/local-start.sh`). 변수 이름은 `docker-compose.local.yml`에 있습니다.
+이 포트를 이미 다른 프로그램이 쓰고 있으면 시작이 실패합니다. 그때는 환경 변수로 바꿉니다(예: `ARTEX_PRACTICE_PORT=3001 ./scripts/local-start.sh`). 변수 이름은 `docker-compose.local.yml`에 있습니다. 명령 앞에 적은 값은 그 실행에만 쓰이므로, 계속 쓰려면 `.env.local`에 적습니다. 앱(`ARTEX_LOCAL_PORT`)이나 OpenSearch(`ARTEX_PRACTICE_OS_PORT`, `ARTEX_PRACTICE_DASHBOARDS_PORT`)의 포트를 바꿨다면, 상태 확인·업데이트·OpenSearch 시작 스크립트를 실행할 때도 같은 변수를 셸에 지정합니다.
 
 ```sh
 # 변경된 소스를 빌드해 다시 실행
@@ -255,11 +258,18 @@ cd artex-ko-plus
 ./scripts/pre-push-check.sh web
 ```
 
-검사마다 통과·실패를 한 줄로 알리고, 실패한 것은 기록 끝부분을 함께 보입니다. DB 시험은 빈 PostgreSQL을 임시 포트에 띄웠다가 지우므로 앱의 데이터베이스와 `.env.local`은 건드리지 않습니다. Docker와 Go, Node.js, Python 3이 필요하고, 처음 한 번은 `cd web && npm ci`를 해 둡니다. 스택을 처음부터 띄우는 통합 시험(`stack.yml`)과 알려진 취약점 조회는 돌리지 않습니다.
+검사마다 통과·실패를 한 줄로 알리고, 실패한 것은 기록 끝부분을 함께 보입니다. DB 시험은 빈 PostgreSQL을 임시 포트에 띄웠다가 지우므로 앱의 데이터베이스와 `.env.local`은 건드리지 않습니다. Docker와 Go, Node.js, Python 3이 필요하고, 처음 한 번은 `cd web && npm ci`를 해 둡니다. 스택을 처음부터 띄우는 통합 시험과 알려진 취약점 조회는 돌리지 않습니다.
 
-푸시와 PR마다 도는 CI(`.github/workflows/ci.yml`)는 빈 PostgreSQL을 띄워, DB를 쓰는 시험까지 포함해 Go 시험 전체(`go test ./...`)를 돌립니다. 로컬에서 같은 범위를 돌리려면 버려도 되는 빈 데이터베이스를 `ARTEX_PG_DSN`으로 지정합니다. 시험이 데이터를 만들고 지우므로 앱이 쓰는 데이터베이스를 가리키면 안 됩니다. 지정하지 않으면 DB를 쓰는 시험은 건너뜁니다. 같은 데이터베이스로 여러 번 돌려도 됩니다. 시험은 자기가 만든 행을 지우고, 정해진 이름을 쓰는 시험은 예전 실행이 남긴 같은 이름의 행을 먼저 지웁니다. 다만 고유한 이름으로 만드는 행(작업·발견 사항 등)은 남을 수 있어, 오래 쓴 시험용 데이터베이스는 가끔 새로 만드는 편이 깔끔합니다.
+| CI 워크플로 | 도는 때 | 하는 일 |
+|---|---|---|
+| `ci.yml` | `main`에 푸시할 때와 모든 PR | Go 시험, 화면 검사와 화면 시험, 문서 링크·스크립트·compose·실습 규칙 검사, Go·npm의 알려진 취약점 조회 |
+| `stack.yml` | 스택과 SIEM에 관련된 파일이 바뀔 때 | 스택을 처음부터 띄워 로그 수집, 탐지, 알림, 차단, 백업·복원까지 확인 |
+| `detections.yml` | `detections/`가 바뀔 때 | 탐지 규칙과 로그 분류 스크립트 검사 |
+| `image-scan.yml` | 매주 월요일 06:30, 컨테이너 구성이 바뀔 때 | 앱이 쓰는 컨테이너 이미지의 알려진 취약점 점검 |
 
-CI는 화면 시험도 돌립니다. `web/e2e/`의 Playwright 시험은 정적 빌드를 띄우고 API 요청에는 시험이 직접 답하므로(가짜 API) 백엔드·DB·OpenSearch 없이 돕니다. 지금은 SIEM 개요의 자동 새로고침, 이상 징후 무시·해제, 탐지 추이 아래 안내, 상세 추적 더 보기, 공유 링크, CSV 내보내기와, 작업의 CVE 개선 탭에서 회차가 0건까지 줄어드는 모습과 결과 파일 넣기·지우기, 보고서 탭에서 취약점을 펼쳐 읽고 파일로 내려받아 여는 것을 확인합니다. 화면이 부르는 API가 늘면 시험이 알려 주도록, 시험이 답하지 않은 요청은 실패로 셉니다.
+`ci.yml`은 빈 PostgreSQL을 띄워, DB를 쓰는 시험까지 포함해 Go 시험 전체(`go test ./...`)를 돌립니다. 로컬에서 같은 범위를 돌리려면 버려도 되는 빈 데이터베이스를 `ARTEX_PG_DSN`으로 지정합니다. 시험이 데이터를 만들고 지우므로 앱이 쓰는 데이터베이스를 가리키면 안 됩니다. 지정하지 않으면 DB를 쓰는 시험은 건너뜁니다. 같은 데이터베이스로 여러 번 돌려도 됩니다. 시험은 자기가 만든 행을 지우고, 정해진 이름을 쓰는 시험은 예전 실행이 남긴 같은 이름의 행을 먼저 지웁니다. 다만 고유한 이름으로 만드는 행(작업·발견 사항 등)은 남을 수 있어, 오래 쓴 시험용 데이터베이스는 가끔 새로 만드는 편이 깔끔합니다.
+
+CI는 화면 시험도 돌립니다. `web/e2e/`의 Playwright 시험은 정적 빌드를 띄우고 API 요청에는 시험이 직접 답하므로(가짜 API) 백엔드·DB·OpenSearch 없이 돕니다. 지금은 SIEM 개요(자동 새로고침, 사건과 공격 연쇄, 탐지 분류, 출발지별 위험도, 이상 징후와 무시, 실습 프록시 차단, 기간·자동 보고서, 소급 탐지, 상세 추적과 내보내기), 작업의 CVE 개선 탭(회차가 0건까지 줄어드는 모습, 결과 파일 넣기·지우기), 보고서 탭(취약점을 펼쳐 읽기, 내려받은 파일 열기)을 확인합니다. 화면이 부르는 API가 늘면 시험이 알려 주도록, 시험이 답하지 않은 요청은 실패로 셉니다.
 
 ```sh
 cd web
@@ -358,13 +368,14 @@ cd artex-ko-plus
 ./scripts/local-restore.sh backups/aegisloop-20261220-103000 --yes
 ```
 
-- 백업에는 DB, `data/`, 비밀값, 그리고 감사 로그(`evidence-local/`)가 들어갑니다. OpenSearch에 쌓인 로그·탐지 규칙·대시보드는 `--with-opensearch`를 줄 때만 들어갑니다. cron에서는 `ARTEX_BACKUP_OPENSEARCH=1`로도 켤 수 있습니다. 되돌릴 때는 백업에 들어 있는 것을 모두 되돌립니다.
+- 백업에는 DB, `data/`, 비밀값, 그리고 감사 로그(`evidence-local/`)가 들어갑니다. OpenSearch에 쌓인 로그·탐지 규칙·대시보드는 `--with-opensearch`를 줄 때만 들어갑니다. cron에서는 `ARTEX_BACKUP_OPENSEARCH=1`로도 켤 수 있습니다.
+- 쓰던 설치에 되돌릴 때는 DB, `data/`, 감사 로그, 백업에 있으면 OpenSearch 데이터와 그 비밀번호를 되돌립니다. DB 비밀번호와 원격 접속 인증서·설정은 지금 것을 그대로 쓰고, 로그인 서명 키는 백업과 다를 때만 바꿉니다. 키가 바뀌면 모든 기기의 로그인이 끊깁니다.
 - 백업 폴더에는 DB 비밀번호와 로그인 서명 키가 들어 있습니다. 접근 권한을 제한하고, 서버 밖으로 옮길 때는 암호화하세요. 로그인 서명 키는 저장해 둔 로그 연결의 인증 정보를 푸는 데도 쓰므로 DB와 함께 보관해야 합니다.
-- 되돌리기 전에 지금 상태를 `backups/before-restore/`에 먼저 백업하고(백업에 OpenSearch 데이터가 있으면 지금의 OpenSearch 데이터도 함께), 지금의 `data/`는 지우지 않고 `data.before-restore-<시각>/`으로 옮겨 둡니다. 되돌리는 동안 앱이 멈춥니다.
-- **새 서버로 옮길 때**는 소스를 받은 뒤 `local-start.sh`를 실행하기 전에 `local-restore.sh <백업 폴더> --yes`를 실행합니다. 백업의 비밀값과 원격 접속 설정까지 그대로 옮깁니다.
+- 되돌리기 전에 지금 상태를 `backups/before-restore/`에 먼저 백업하고(백업에 OpenSearch 데이터가 있으면 지금의 OpenSearch 데이터도 함께), 지금의 `data/`와 `evidence-local/`은 지우지 않고 이름 뒤에 `.before-restore-<시각>`을 붙여 옮겨 둡니다. 되돌리는 동안 앱이 멈춥니다.
+- **새 서버로 옮길 때**는 소스를 받은 뒤 `local-start.sh`를 실행하기 전에 `local-restore.sh <백업 폴더> --yes`를 실행합니다. 백업의 비밀값과 원격 접속 설정까지 그대로 옮깁니다. 백업에 OpenSearch 데이터가 없으면 OpenSearch는 꺼진 채로 뜨므로, 필요하면 `./scripts/opensearch-start.sh`로 켭니다.
 - `--keep`을 주지 않으면 오래된 백업을 지우지 않습니다.
-- **날마다 자동으로 받으려면** `./scripts/local-backup-schedule.sh`를 한 번 실행합니다. 날마다 03:30에 받고 최근 14개만 남깁니다(macOS는 launchd, Linux는 crontab에 등록). `--time 01:00 --keep 30`으로 바꾸고, `--with-opensearch`로 OpenSearch 데이터도 담고, `--status`로 확인하고, `--remove`로 지웁니다. 기록은 `backups/backup.log`에 쌓입니다. 백업을 다른 디스크나 서버로 옮기는 일은 하지 않으므로 따로 챙기세요.
-- `./scripts/local-update.sh`는 새 소스를 받기 전에 백업부터 합니다. 올린 뒤 문제가 생기면 스크립트가 알려 주는 명령으로 예전 커밋에 돌아가 다시 빌드합니다.
+- **날마다 자동으로 받으려면** `./scripts/local-backup-schedule.sh`를 한 번 실행합니다. 날마다 03:30에 받고 최근 14개만 남깁니다(macOS는 launchd, Linux는 crontab에 등록). `--time 01:00 --keep 30`으로 바꾸고, `--with-opensearch`로 OpenSearch 데이터도 담고, `--status`로 확인하고, `--remove`로 지웁니다. 기록은 `backups/backup.log`에 쌓입니다. 백업할 시각에 기기가 꺼져 있거나 Docker가 돌고 있지 않으면 그날은 건너뜁니다. 백업을 다른 디스크나 서버로 옮기는 일은 하지 않으므로 따로 챙기세요.
+- `./scripts/local-update.sh`는 새 소스를 받기 전에 백업부터 합니다. 방금 백업했으면 `--no-backup`으로 건너뛰고, 새 커밋이 없어도 다시 빌드하려면 `--rebuild`를 줍니다. 직접 고친 파일 때문에 새 소스를 그대로 받을 수 없으면 아무것도 바꾸지 않고 멈춥니다. 올린 뒤 문제가 생기면 스크립트가 알려 주는 명령으로 예전 커밋에 돌아가 다시 빌드합니다.
 - 진행 중인 작업이 있으면 그 작업의 파일과 DB가 조금 어긋날 수 있습니다. 조용한 시간에 받으세요.
 
 ### 실습 환경
@@ -438,7 +449,7 @@ flowchart LR
 | `log-shipper` | 로그 수집기(Fluent Bit)입니다. 감사 프록시가 남긴 요청 기록 파일을 읽어 `opensearch`로 보냅니다 | `opensearch`와 함께 | 열지 않음 | 볼륨 `practice-os-shipper-state`(어디까지 보냈는지) |
 | `dashboards` | OpenSearch Dashboards입니다. 로그와 탐지 결과를 화면으로 봅니다 | `opensearch`와 함께 | `127.0.0.1:5602` | 없음(설정은 `opensearch`에 저장) |
 | `test-juice-shop` | 시험 대상인 OWASP Juice Shop입니다. 일부러 취약하게 만든 앱이며 운영 서비스가 아닙니다. 다른 컨테이너에 닿지 못하게 별도 네트워크에 둡니다 | 항상(`ARTEX_PRACTICE=0`이면 뜨지 않음) | 열지 않음(감사 프록시를 거쳐서만) | 없음(다시 뜨면 초기 상태) |
-| `test-observer` | 시험 대상 앞의 감사 프록시입니다. 앱이 부르는 `http://juice-shop:3000`을 받아 요청을 기록한 뒤 `test-juice-shop`으로 넘깁니다. 이 기록이 방어 검증의 로그 근거입니다 | `test-juice-shop`과 함께 | `127.0.0.1:3000`, `8791`(둘 다 같은 곳) | `evidence-local/juice-shop-defense/logs/` |
+| `test-observer` | 시험 대상 앞의 감사 프록시입니다. 앱이 부르는 `http://juice-shop:3000`을 받아 요청을 기록한 뒤 `test-juice-shop`으로 넘깁니다. SIEM 개요에서 막기로 승인한 출발지는 넘기지 않고 `403`으로 돌려보냅니다. 이 기록이 방어 검증의 로그 근거입니다 | `test-juice-shop`과 함께 | `127.0.0.1:3000`, `8791`(둘 다 같은 곳) | `evidence-local/juice-shop-defense/logs/` |
 
 - `remote-access`만 다른 기기에서 닿습니다. 나머지는 서버가 있는 기기(`127.0.0.1`)에만 열리거나 아예 열리지 않습니다.
 - 네트워크는 둘입니다. 시험 대상 `test-juice-shop`은 밖으로 나가는 길이 없는 `test-target` 네트워크에만 있어서 앱·DB·OpenSearch에도, 인터넷에도 닿지 못합니다. 감사 프록시 `test-observer`만 두 네트워크에 걸쳐 있고, 호스트에서 시험 대상을 여는 두 포트도 이 프록시가 받습니다.
@@ -464,9 +475,10 @@ flowchart LR
 - [OrcaRouter 프로필 안내](docs/ORCAROUTER_PROVIDER_KO.md): OrcaRouter Cyber Inference 연결과 모델 선택.
 - [자율 AI 공격 방어·탐지 가이드](docs/defense-ko.md): 방어자 관점의 관측 지점과 탐지 자료.
 - [Defense & Detection Guide](docs/defense-en.md): 영문 방어·탐지 자료.
+- [compose 파일 안내](docs/COMPOSE_FILES_KO.md): 저장소 루트의 `docker-compose*.yml` 파일마다 용도와 띄우는 방법.
 - [배포 검증 증적](docs/RELEASE_EVIDENCE_KO.md): 공개 소스의 빌드·테스트·비밀값 제외 확인 범위.
 
-배포 검증 증적을 뺀 한국어 가이드는 앱에서도 읽을 수 있습니다. 사이드바 **공통 도구 → 도움말**에서 문서를 고르거나, 로그 연결·방어 검증·침해 조사·자율헌팅 화면의 **도움말** 버튼으로 해당 단계를 바로 엽니다. 상단 막대의 도움말 아이콘은 지금 보고 있는 화면의 설명을 엽니다. 앱에 싣는 문서 목록은 `web/src/data/help-docs.json`이며, 빌드할 때 `docs/`의 원문과 그림을 복사합니다.
+배포 검증 증적과 compose 파일 안내를 뺀 한국어 가이드는 앱에서도 읽을 수 있습니다. 사이드바 **공통 도구 → 도움말**에서 문서를 고르거나, SIEM 개요·로그 연결·방어 검증·침해 조사·자율헌팅 화면과 작업 상세의 CVE 개선·보고서 탭에 있는 **도움말** 버튼으로 해당 단계를 바로 엽니다. 상단 막대의 도움말 아이콘은 지금 보고 있는 화면의 설명을 엽니다. 앱에 싣는 문서 목록은 `web/src/data/help-docs.json`이며, 빌드할 때 `docs/`의 원문과 그림을 복사합니다.
 
 ## 라이선스와 면책
 

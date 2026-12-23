@@ -253,7 +253,7 @@ sigma convert -t kusto --without-pipeline \
 ```
 
 Known edges at the pinned versions: the Elasticsearch ES|QL target (`-t esql`) rejects the guard-marker rule
-(`String value expressions are not supported`), so convert the other three atomic rules there; and the IBM
+(`String value expressions are not supported`), so convert the other four atomic rules there; and the IBM
 QRadar plugin (`ibm-qradar-aql`) is not compatible with the pinned pySigma and needs `--force-install`, so it
 is not covered by the test. Run `sigma list targets` for the backends installed in your environment.
 
@@ -269,4 +269,4 @@ destination table to your environment before deploying.
 Detection and hardening contributions are welcome. New rules should keep every indicator grounded in an
 observable fact, state limitations in the `description`, pass the SigmaHQ validator baseline cleanly
 (`sigma check --validation-config tests/sigma_lint/validators.yml`), and avoid any content that reads as
-attack guidance. See `../CONTRIBUTING.en.md`.
+attack guidance. Add a test that shows the new rule firing ([`tests/README.md`](tests/README.md)).

@@ -1,9 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"iter"
+	"log"
+	"os"
 	"strings"
 	"testing"
 
@@ -193,5 +196,29 @@ func TestReportLineFixer(t *testing.T) {
 	calls := prov.calls
 	if got := ReportLineFixer(withKoModel(ctx, prov))(line); got != line || prov.calls != calls {
 		t.Errorf("a run that ended still asked the model: %q", got)
+	}
+}
+
+// A failed rewrite leaves the Chinese in place, so the log has to say so, without
+// the text (it may quote the target). A run the user stopped is not a failure.
+func TestKoreanGuardLogsFailures(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	in := "登录接口存在注入"
+	for _, prov := range []*fakeKoProvider{{err: errors.New("deadline exceeded")}, {reply: "로그인", stop: "length"}, {}} {
+		resetGuardCache()
+		logged.Reset()
+		guardKorean(context.Background(), prov, in)
+		if got := logged.String(); !strings.Contains(got, "[ko-guard] 한국어 보정 실패") || strings.Contains(got, in) {
+			t.Errorf("logged %q", got)
+		}
+	}
+	logged.Reset()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	guardKorean(ctx, &fakeKoProvider{err: context.Canceled}, in)
+	if logged.Len() > 0 {
+		t.Errorf("a stopped run was logged: %q", logged.String())
 	}
 }

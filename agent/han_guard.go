@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"log"
 	"regexp"
 	"strings"
 	"sync"
@@ -115,20 +117,36 @@ func guardKorean(ctx context.Context, prov llm.Provider, s string) string {
 }
 
 // koComplete asks prov to rewrite s as system says. Not ok is any error, a
-// truncated reply (half a text) or an empty one.
+// truncated reply (half a text) or an empty one. The caller then keeps the
+// Chinese, so each failure is logged: without that nobody learns of it. The text
+// itself is not, since it may quote the target.
 func koComplete(ctx context.Context, prov llm.Provider, system, s string) (string, bool) {
-	ctx, cancel := context.WithTimeout(ctx, koGuardTimeout)
+	start := time.Now()
+	run := ctx
+	ctx, cancel := context.WithTimeout(withoutThinking(ctx), koGuardTimeout)
 	defer cancel()
 	msg, stop, _, err := prov.Complete(ctx, llm.CompletionRequest{
 		System:    []string{system},
 		Messages:  []llm.Message{llm.UserText(s)},
 		MaxTokens: koTranslateMaxTokens(s),
 	})
-	if err != nil || strings.EqualFold(stop, "length") || strings.EqualFold(stop, "max_tokens") {
-		return "", false
-	}
 	out := strings.TrimSpace(msg.Text())
-	return out, out != ""
+	reason := ""
+	switch {
+	case err != nil:
+		reason = err.Error()
+	case strings.EqualFold(stop, "length") || strings.EqualFold(stop, "max_tokens"):
+		reason = "답이 길이 제한에서 잘림"
+	case out == "":
+		reason = "빈 답"
+	default:
+		return out, true
+	}
+	if !errors.Is(run.Err(), context.Canceled) { // a stopped run is no failure
+		log.Printf("[ko-guard] 한국어 보정 실패, 중국어가 섞인 원문을 그대로 둠 (%d자, %.1f초): %s",
+			utf8.RuneCountInString(s), time.Since(start).Seconds(), reason)
+	}
+	return "", false
 }
 
 // koReportSystem is for one line of a finding's report that is Korean already

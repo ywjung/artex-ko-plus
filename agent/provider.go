@@ -566,14 +566,28 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	lc.RetryInterval = c.Retry.ConnectInterval
 	lc.EmptyResponseRetries = c.Retry.EmptyAttempts
 	lc.EmptyResponseInterval = c.Retry.EmptyInterval
+	var rateLimit *llm.RateLimit
 	if c.RatePerSecond > 0 || c.RatePerMinute > 0 {
-		lc.RateLimit = &llm.RateLimit{PerSecond: c.RatePerSecond, PerMinute: c.RatePerMinute}
+		rateLimit = &llm.RateLimit{PerSecond: c.RatePerSecond, PerMinute: c.RatePerMinute}
+	}
+	if !c.IsOllama() { // Ollama's is applied below, around its two providers
+		lc.RateLimit = rateLimit
 	}
 	provider, err := llm.NewProvider(lc)
 	if err != nil {
 		return provider, err
 	}
 	if c.IsOllama() {
+		quietConfig := lc
+		quietConfig.ReasoningEffort = "none"
+		quiet, err := llm.NewProvider(quietConfig)
+		if err != nil {
+			return nil, err
+		}
+		provider = ollamaThinkingProvider{Provider: provider, quiet: quiet}
+		if rateLimit != nil { // one limit for both
+			provider = llm.RateLimited(provider, *rateLimit)
+		}
 		provider = newOllamaContextProvider(provider, c, client)
 		if c.IsRemoteOllama() {
 			provider = newRemoteOllamaProvider(provider, c)

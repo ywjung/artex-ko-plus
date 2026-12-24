@@ -43,8 +43,16 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useAddressQuery } from "@/hooks/use-address-query";
 import { api } from "@/lib/api";
-import { type FindingFilters, linkedFilters, NO_FILTERS } from "@/lib/finding-link";
+import {
+  type FindingFilters,
+  type FindingSort,
+  type FindingView,
+  linkedFilters,
+  readPreferences,
+  writePreferences,
+} from "@/lib/finding-link";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import type {
   ActiveFindingRetest,
@@ -72,12 +80,6 @@ import {
 import { RetestProgress } from "./_components/retest-progress";
 
 const FINDING_LIST_PREFERENCE_KEY = "artex_finding_list_preferences";
-
-// 列表视图:flat = 跨任务平铺大表(默认);grouped = 按任务分组折叠;
-// asset = 左侧资产树 + 右侧该子树下的发现。
-type FindingView = "flat" | "grouped" | "asset";
-
-const FINDING_VIEWS: FindingView[] = ["flat", "grouped", "asset"];
 
 // 资产树的一次性快照。与另外两个视图不同,资产视图不轮询:进入视图、改筛选、
 // 或本页改动了发现之后才重新查询。
@@ -137,7 +139,7 @@ const EMPTY_STATS: FindingStats = {
   tasks: [],
 };
 
-export default function FindingsPage() {
+function FindingsList() {
   const t = useTranslations("findings");
   const tStatus = useTranslations("status");
   const [view, setView] = React.useState<FindingView>("flat");
@@ -148,7 +150,7 @@ export default function FindingsPage() {
   const [retestFlag, setRetestFlag] = React.useState<FindingFilters["retestFlag"]>("all");
   const [cwe, setCwe] = React.useState<string>("all");
   const [task, setTask] = React.useState<string>("all");
-  const [sort, setSort] = React.useState<"severity" | "time">("severity");
+  const [sort, setSort] = React.useState<FindingSort>("severity");
   const [search, setSearch] = React.useState("");
   const [query, setQuery] = React.useState("");
   const [expanded, setExpanded] = React.useState<string | null>(null);
@@ -241,38 +243,35 @@ export default function FindingsPage() {
     setCwe(next.cwe);
     setTask(next.task);
   }, []);
-  React.useEffect(() => {
-    const fromLink = linkedFilters(window.location.search);
-    if (fromLink) {
-      linked.current = JSON.stringify(fromLink);
-      applyFilters(fromLink);
+  // The saved view and order hold for a linked list too; its filters come from the link.
+  const readAddress = React.useCallback(
+    (search: string) => {
+      const saved = readPreferences(getLocalStorageValue(FINDING_LIST_PREFERENCE_KEY));
+      const fromLink = linkedFilters(search);
+      linked.current = fromLink ? JSON.stringify(fromLink) : "";
+      setView(saved.view);
+      setSort(saved.sort);
+      applyFilters(fromLink ?? saved.filters);
       setPreferencesHydrated(true);
-      return;
-    }
-    const raw = getLocalStorageValue(FINDING_LIST_PREFERENCE_KEY);
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        if (FINDING_VIEWS.includes(parsed.view as FindingView)) setView(parsed.view as FindingView);
-        if (parsed.sort === "severity" || parsed.sort === "time") setSort(parsed.sort);
-        const saved = Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === "string"));
-        applyFilters(linkedFilters(new URLSearchParams(saved as Record<string, string>).toString()) ?? NO_FILTERS);
-      } catch {
-        // Ignore malformed or legacy preferences and retain the defaults.
-      }
-    }
-    setPreferencesHydrated(true);
-  }, [applyFilters]);
+    },
+    [applyFilters],
+  );
+  const setAddress = useAddressQuery(readAddress);
 
   React.useEffect(() => {
     if (!preferencesHydrated) return;
-    if (linked.current) {
-      if (linked.current === JSON.stringify(filters)) return;
+    const raw = getLocalStorageValue(FINDING_LIST_PREFERENCE_KEY);
+    const before = readPreferences(raw);
+    const next = { filters, view, sort };
+    if (linked.current === JSON.stringify(filters)) {
+      next.filters = before.filters; // the link's filters are not the user's to save
+    } else if (linked.current) {
       linked.current = "";
-      window.history.replaceState(window.history.state, "", window.location.pathname);
+      setAddress("");
     }
-    setLocalStorageValue(FINDING_LIST_PREFERENCE_KEY, JSON.stringify({ ...filters, view, sort }));
-  }, [preferencesHydrated, filters, sort, view]);
+    if (writePreferences(next) !== writePreferences(before))
+      setLocalStorageValue(FINDING_LIST_PREFERENCE_KEY, writePreferences(next));
+  }, [preferencesHydrated, filters, sort, view, setAddress]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 300);
@@ -1088,7 +1087,7 @@ export default function FindingsPage() {
             </SelectContent>
           </Select>
 
-          <Select value={sort} onValueChange={(v) => setSort(v as "severity" | "time")}>
+          <Select value={sort} onValueChange={(v) => setSort(v as FindingSort)}>
             <SelectTrigger size="sm" className="w-36">
               <SelectValue />
             </SelectTrigger>
@@ -1429,5 +1428,14 @@ export default function FindingsPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+// useSearchParams (useAddressQuery) must sit under a Suspense boundary for static export.
+export default function FindingsPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <FindingsList />
+    </React.Suspense>
   );
 }

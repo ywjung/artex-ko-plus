@@ -139,7 +139,8 @@ test("주소의 조건으로 목록을 열고, 판단이 실행 결과인지 수
   const { calls } = await fakeApi(page, (call): ApiReply | undefined => {
     if (call.path === "/purple/overview") {
       const filter = call.query.get("filter");
-      const items = filter === "missed" ? [run, manual] : filter === "manual" ? [manual] : [];
+      const items =
+        filter === "missed" ? [run, manual] : filter === "manual" ? [manual] : filter === "all" ? [run] : [];
       const data = overview(items);
       return { json: { ...data, stats: { ...data.stats, total_findings: 9 } } };
     }
@@ -156,7 +157,7 @@ test("주소의 조건으로 목록을 열고, 판단이 실행 결과인지 수
   await expect(page.getByText("실행 결과 · 미탐지")).toHaveCount(1);
   await expect(page.getByText("수동 기록 · 미탐지")).toHaveCount(1);
   await expect(page.getByRole("link", { name: "공방 개선에서 규칙 보완" })).toHaveAttribute("href", "/closed-loop/");
-  // The unfiltered list was never asked for.
+  // The unfiltered list was not asked for.
   expect(calls.filter((call) => call.path === "/purple/overview").map((call) => call.query.get("filter"))).toEqual(
     expect.not.arrayContaining(["all"]),
   );
@@ -167,6 +168,12 @@ test("주소의 조건으로 목록을 열고, 판단이 실행 결과인지 수
   await expect(page.getByText("수동 기록 · 미탐지")).toHaveCount(1);
   await filter.selectOption("checked");
   await expect(page.getByText("조건에 맞는 취약점이 없습니다.")).toBeVisible();
+
+  // The same page from the sidebar asks for no filter.
+  await page.getByRole("link", { name: "공격·방어 검증", exact: true }).click();
+  await expect(page).toHaveURL(/\/function\/purple\/?$/);
+  await expect(filter).toHaveValue("all");
+  await expect(page.getByText("실행 결과 · 미탐지")).toHaveCount(1);
 });
 
 test("목록에서 여러 취약점을 골라 한 번에 방어 검증한다", async ({ page }) => {

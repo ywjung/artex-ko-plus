@@ -41,6 +41,38 @@ const ALLOWED: { [K in keyof FindingFilters]?: readonly string[] } = {
   retestFlag: ["recurred", "conflict"],
 };
 
+// How the user left the list, kept in the browser. The view is flat (one table), grouped
+// (by task) or asset (next to the asset tree).
+export const FINDING_VIEWS = ["flat", "grouped", "asset"] as const;
+export type FindingView = (typeof FINDING_VIEWS)[number];
+export type FindingSort = "severity" | "time";
+
+export interface FindingPreferences {
+  filters: FindingFilters;
+  view: FindingView;
+  sort: FindingSort;
+}
+
+/** What was saved, with the defaults for whatever is missing or no longer known. */
+export function readPreferences(raw: string | null): FindingPreferences {
+  let saved: Record<string, unknown> = {};
+  try {
+    saved = Object(JSON.parse(raw ?? "{}"));
+  } catch {
+    // Not ours: the defaults.
+  }
+  const texts = Object.entries(saved).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+  return {
+    filters: linkedFilters(new URLSearchParams(texts).toString()) ?? NO_FILTERS,
+    view: FINDING_VIEWS.find((view) => view === saved.view) ?? "flat",
+    sort: saved.sort === "time" ? "time" : "severity",
+  };
+}
+
+export function writePreferences({ filters, view, sort }: FindingPreferences): string {
+  return JSON.stringify({ ...filters, view, sort });
+}
+
 export function findingsHref(filters: Partial<FindingFilters>): string {
   return `/function/findings/?${new URLSearchParams(filters as Record<string, string>)}`;
 }

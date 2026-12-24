@@ -183,7 +183,7 @@ test("재현 여부 필터로 추정·재현 확인 취약점을 거를 수 있�
 test("주소의 조건으로 목록을 열고, 저장해 둔 필터는 그대로 둔다", async ({ page }) => {
   await page.addInitScript(() => {
     if (!window.localStorage.getItem("artex_finding_list_preferences"))
-      window.localStorage.setItem("artex_finding_list_preferences", JSON.stringify({ view: "flat", severity: "high" }));
+      window.localStorage.setItem("artex_finding_list_preferences", JSON.stringify({ sort: "time", severity: "high" }));
   });
   const saved = () => page.evaluate(() => window.localStorage.getItem("artex_finding_list_preferences") ?? "");
   const { calls } = await open(page, "?status=open&confidence=unproven");
@@ -193,13 +193,57 @@ test("주소의 조건으로 목록을 열고, 저장해 둔 필터는 그대로
   await expect(page.locator("tr").filter({ hasText: NAMES[3] })).toBeVisible();
   for (const { query } of lists())
     expect([query.get("status"), query.get("confidence"), query.get("severity")]).toEqual(["open", "unproven", null]);
-  expect(JSON.parse(await saved())).toEqual({ view: "flat", severity: "high" });
+  expect(JSON.parse(await saved())).toEqual({ sort: "time", severity: "high" });
 
   // From the first change on, the filters are the user's own.
   await page.getByRole("combobox", { name: "재현 여부" }).click();
   await page.getByRole("option", { name: "추정", exact: true }).click();
   await expect(page).toHaveURL(/\/function\/findings\/$/);
-  await expect.poll(async () => JSON.parse(await saved())).toMatchObject({ status: "open", confidence: "inferred" });
+  await expect
+    .poll(async () => JSON.parse(await saved()))
+    .toMatchObject({
+      status: "open",
+      confidence: "inferred",
+      severity: "all",
+      sort: "time",
+    });
+});
+
+test("링크로 연 목록에서 정렬만 바꾸면 그것만 저장하고, 사이드바로 다시 열면 저장해 둔 필터로 돌아온다", async ({
+  page,
+}) => {
+  const key = "artex_finding_list_preferences";
+  await page.addInitScript((key) => {
+    if (!window.localStorage.getItem(key))
+      window.localStorage.setItem(key, JSON.stringify({ confidence: "observed", view: "flat", sort: "severity" }));
+  }, key);
+  const { calls } = await open(page, "?status=open&confidence=unproven");
+  const confidence = page.getByRole("combobox", { name: "재현 여부" });
+  const row = (index: number) => page.locator("tr").filter({ hasText: NAMES[index] });
+  await expect(confidence).toHaveText("재현 확인 전");
+
+  await page.getByRole("combobox").filter({ hasText: "심각도순" }).click();
+  await page.getByRole("option", { name: "시간순" }).click();
+  await expect
+    .poll(() => page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "{}"), key))
+    .toMatchObject({ confidence: "observed", status: "all", sort: "time" });
+  await expect(page).toHaveURL(/\?status=open&confidence=unproven$/);
+
+  await page.getByRole("link", { name: "취약점", exact: true }).click();
+  await expect(page).toHaveURL(/\/function\/findings\/?$/);
+  await expect(confidence).toHaveText("재현 확인");
+  await expect(row(2)).toBeVisible();
+  await expect(row(3)).toHaveCount(0);
+  const last = calls.filter((call) => call.path === "/exploration/findings" && call.query.has("page")).at(-1);
+  expect([last?.query.get("status"), last?.query.get("confidence"), last?.query.get("sort")]).toEqual([
+    null,
+    "observed",
+    "time",
+  ]);
+
+  await page.goBack();
+  await expect(confidence).toHaveText("재현 확인 전");
+  await expect(row(3)).toBeVisible();
 });
 
 test("CWE 번호를 보여 주고, 번호로 거르고, 행에서 고친다", async ({ page }) => {

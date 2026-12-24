@@ -21,6 +21,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useAddressQuery } from "@/hooks/use-address-query";
 import { PURPLE_FILTERS, type PurpleFilter, type PurpleOverview, purpleApi } from "@/lib/purple-api";
 import { cn } from "@/lib/utils";
 
@@ -41,7 +42,7 @@ const EXECUTION_METRICS = [
   "execution_inconclusive",
 ] as const;
 
-export default function PurplePage() {
+function PurpleBoard() {
   const t = useTranslations("purple");
   const [data, setData] = React.useState<PurpleOverview | null>(null);
   // null until the address was read: a link may ask for a filter.
@@ -57,19 +58,21 @@ export default function PurplePage() {
   // Who comes from a count wants its list, so that comes before all else. Scrolling to
   // it would not do: what is above it is loaded later and pushes it away.
   const [listFirst, setListFirst] = React.useState(false);
-  React.useEffect(() => {
-    const requested = new URLSearchParams(window.location.search).get("filter");
+  const readAddress = React.useCallback((query: string) => {
+    const requested = new URLSearchParams(query).get("filter");
     const known = PURPLE_FILTERS.find((name) => name === requested) ?? "all";
     setListFirst(known !== "all");
     setFilter(known);
+    setPage(1);
   }, []);
+  const setAddress = useAddressQuery(readAddress);
   const changeFilter = (value: PurpleFilter) => {
     setFilter(value);
     setPage(1);
-    const url = new URL(window.location.href);
-    if (value === "all") url.searchParams.delete("filter");
-    else url.searchParams.set("filter", value);
-    window.history.replaceState(window.history.state, "", url);
+    const query = new URLSearchParams(window.location.search);
+    if (value === "all") query.delete("filter");
+    else query.set("filter", value);
+    setAddress(query.toString());
   };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh explicitly reloads the same page at the user's request.
@@ -377,5 +380,14 @@ export default function PurplePage() {
         />
       ) : null}
     </div>
+  );
+}
+
+// useSearchParams (useAddressQuery) must sit under a Suspense boundary for static export.
+export default function PurplePage() {
+  return (
+    <React.Suspense fallback={null}>
+      <PurpleBoard />
+    </React.Suspense>
   );
 }

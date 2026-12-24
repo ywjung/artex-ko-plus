@@ -111,7 +111,7 @@ jobs:
         run: python3 scripts/check-doc-links.py
       - name: 셸 스크립트 문법
         run: |
-          for file in scripts/*.sh start.sh reset-password.sh; do
+          for file in scripts/*.sh *.sh; do
             case "$(head -n 1 "$file")" in
               *bash*) bash -n "$file" ;;
               *) sh -n "$file" ;;

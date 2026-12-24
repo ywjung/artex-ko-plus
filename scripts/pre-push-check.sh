@@ -111,7 +111,7 @@ job_web() {
 # ---- repo ----
 shell_syntax() {
   local file code=0
-  for file in scripts/*.sh start.sh reset-password.sh; do
+  for file in scripts/*.sh *.sh; do
     case "$(head -n 1 "$file")" in
       *bash*) bash -n "$file" || code=1 ;;
       *) sh -n "$file" || code=1 ;;

@@ -53,10 +53,20 @@ export default function PurplePage() {
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set());
   const [verifying, setVerifying] = React.useState(false);
 
+  // Who comes from a count wants its list, which is at the end of the page.
+  const list = React.useRef<HTMLDivElement>(null);
+  const showList = React.useRef(false);
   React.useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("filter");
-    setFilter(PURPLE_FILTERS.find((name) => name === requested) ?? "all");
+    const known = PURPLE_FILTERS.find((name) => name === requested) ?? "all";
+    showList.current = known !== "all";
+    setFilter(known);
   }, []);
+  React.useEffect(() => {
+    if (!data || !showList.current) return;
+    showList.current = false;
+    list.current?.scrollIntoView();
+  }, [data]);
   const changeFilter = (value: PurpleFilter) => {
     setFilter(value);
     setPage(1);
@@ -187,7 +197,7 @@ export default function PurplePage() {
                 </Badge>
               </CardContent>
             </Card>
-            <Card className="gap-0 overflow-hidden py-0">
+            <Card ref={list} className="scroll-mt-16 gap-0 overflow-hidden py-0">
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 py-5">
                 <div className="flex flex-col gap-1.5">
                   <CardTitle>{t("findingsTitle")}</CardTitle>

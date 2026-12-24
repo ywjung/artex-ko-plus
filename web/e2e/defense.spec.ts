@@ -148,6 +148,7 @@ test("주소의 조건으로 목록을 열고, 판단이 실행 결과인지 수
 
   const filter = page.getByLabel("목록에서 볼 취약점");
   await expect(filter).toHaveValue("missed");
+  await expect(filter).toBeInViewport();
   await expect(page.getByText("실행 결과 · 미탐지")).toHaveCount(1);
   await expect(page.getByText("수동 기록 · 미탐지")).toHaveCount(1);
   await expect(page.getByRole("link", { name: "공방 개선에서 규칙 보완" })).toHaveAttribute("href", "/closed-loop/");

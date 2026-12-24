@@ -183,7 +183,7 @@ func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Reque
 		if err != nil {
 			return empty, err
 		}
-		runs, err := s.m.pg.KnownDefensiveVerifications(queryCtx, in.Scope)
+		runs, err := s.m.pg.KnownVerifications(queryCtx, in.Scope)
 		if err != nil {
 			return empty, err
 		}
@@ -195,7 +195,7 @@ func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Reque
 		if err != nil {
 			return empty, err
 		}
-		boundDefensiveCaseMarkers(&collection, runs)
+		boundInvestigationMarkers(&collection, runs)
 		collection.TargetScopeConfirmed = true
 		// Successful export alone cannot establish sensor coverage.
 		collection.CoverageConfirmed = false

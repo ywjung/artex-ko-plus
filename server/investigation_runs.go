@@ -358,7 +358,7 @@ func (s *Server) executeInvestigationRun(ctx context.Context, cancel context.Can
 			if err != nil {
 				return empty, err
 			}
-			runs, err := s.m.pg.KnownInvestigationVerifications(queryCtx, base.FindingID)
+			runs, err := s.m.pg.KnownVerifications(queryCtx, base.Scope)
 			if err != nil {
 				return empty, err
 			}

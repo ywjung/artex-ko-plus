@@ -1997,3 +1997,35 @@ CREATE TABLE IF NOT EXISTS access_events (
     detail TEXT NOT NULL DEFAULT '',
     status INTEGER NOT NULL DEFAULT 0
 );
+
+-- 지운 작업이나 방어 검증이 대상에 보낸 요청은 로그에 남아 있다. 그 요청을 SIEM 과 침해 조사가 실제 공격으로
+-- 보지 않도록 검증 ID 와 실행 시간만 남긴다(db/defensive_cases.go 의 SIEMVerificationRuns). 지우는 길이
+-- 여럿이고 취약점을 지우면 FK 로도 지워지므로 트리거가 적는다.
+CREATE TABLE IF NOT EXISTS deleted_verification_runs (
+    verification_id UUID PRIMARY KEY,
+    started_at TIMESTAMPTZ NOT NULL,
+    ended_at   TIMESTAMPTZ NOT NULL
+);
+CREATE OR REPLACE FUNCTION keep_task_verification_run() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO deleted_verification_runs(verification_id, started_at, ended_at)
+    VALUES (OLD.verification_id, OLD.first_run_at, COALESCE(OLD.completed_at, LEAST(now(), interval '6 hours' +
+        GREATEST(OLD.first_run_at, (SELECT max(created_at) FROM activity WHERE exploration_id = OLD.exploration_id)))))
+    ON CONFLICT (verification_id) DO NOTHING;
+    RETURN OLD;
+END $$;
+DROP TRIGGER IF EXISTS trg_tasks_keep_verification_run ON tasks;
+CREATE TRIGGER trg_tasks_keep_verification_run BEFORE DELETE ON tasks
+    FOR EACH ROW WHEN (OLD.verification_id IS NOT NULL AND OLD.first_run_at IS NOT NULL)
+    EXECUTE FUNCTION keep_task_verification_run();
+CREATE OR REPLACE FUNCTION keep_defense_verification_run() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO deleted_verification_runs(verification_id, started_at, ended_at)
+    SELECT OLD.correlation_id, started, COALESCE((OLD.retest_snapshot->>'finished_at')::timestamptz, LEAST(now(), started + interval '6 hours'))
+      FROM (SELECT (OLD.retest_snapshot->>'started_at')::timestamptz AS started) run WHERE started IS NOT NULL
+    ON CONFLICT (verification_id) DO NOTHING;
+    RETURN OLD;
+END $$;
+DROP TRIGGER IF EXISTS trg_defense_keep_verification_run ON finding_defense_executions;
+CREATE TRIGGER trg_defense_keep_verification_run BEFORE DELETE ON finding_defense_executions
+    FOR EACH ROW EXECUTE FUNCTION keep_defense_verification_run();

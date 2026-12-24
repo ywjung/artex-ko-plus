@@ -206,34 +206,6 @@ type InvestigationVerification struct {
 	Start, End time.Time
 }
 
-func (d *DB) KnownInvestigationVerifications(ctx context.Context, findingID int64) ([]InvestigationVerification, error) {
-	// Match the same finding and its actual run window, not a bare header value.
-	rows, err := d.QueryContext(ctx, `SELECT e.correlation_id::text,`+executionRetestSQL+` FROM finding_defense_executions e LEFT JOIN finding_retests r ON r.id=e.retest_id AND r.finding_id=e.finding_id WHERE e.finding_id=$1 ORDER BY e.id`, findingID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []InvestigationVerification{}
-	for rows.Next() {
-		var item InvestigationVerification
-		var raw []byte
-		if err = rows.Scan(&item.ID, &raw); err != nil {
-			return nil, err
-		}
-		var retest FindingRetest
-		if err = json.Unmarshal(raw, &retest); err != nil {
-			return nil, err
-		}
-		if retest.StartedAt == nil || retest.FinishedAt == nil {
-			continue
-		}
-		item.Start = retest.StartedAt.Add(-30 * time.Second)
-		item.End = retest.FinishedAt.Add(time.Minute)
-		out = append(out, item)
-	}
-	return out, rows.Err()
-}
-
 func (d *DB) SaveFindingInvestigation(ctx context.Context, findingID int64, in FindingInvestigation) (*FindingInvestigation, error) {
 	var err error
 	if in.Title, err = defenseText(in.Title, "조사 제목", 1, 200); err != nil {

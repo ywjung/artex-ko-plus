@@ -343,7 +343,7 @@ func (s *Server) executeDefensiveCaseRun(ctx context.Context, cancel context.Can
 			if err != nil {
 				return empty, err
 			}
-			runs, err := s.m.pg.KnownDefensiveVerifications(queryCtx, base.Scope)
+			runs, err := s.m.pg.KnownVerifications(queryCtx, base.Scope)
 			if err != nil {
 				return empty, err
 			}
@@ -355,7 +355,7 @@ func (s *Server) executeDefensiveCaseRun(ctx context.Context, cancel context.Can
 			if err != nil {
 				return empty, err
 			}
-			boundDefensiveCaseMarkers(&collection, runs)
+			boundInvestigationMarkers(&collection, runs)
 			mu.Lock()
 			defer mu.Unlock()
 			if err := appendEvent("evidence_collection", investigationQueryProof{query, collection}); err != nil {

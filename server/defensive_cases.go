@@ -175,8 +175,7 @@ func (s *Server) createDefensiveCase(w http.ResponseWriter, r *http.Request) {
 		defensiveCaseError(w, err)
 		return
 	}
-	// All registered test runs are relevant even when no finding has been linked.
-	knownRuns, err := pg.KnownDefensiveVerifications(r.Context(), in.Scope)
+	knownRuns, err := pg.KnownVerifications(r.Context(), in.Scope)
 	if err != nil {
 		defensiveCaseError(w, err)
 		return
@@ -227,7 +226,7 @@ func (s *Server) createDefensiveCase(w http.ResponseWriter, r *http.Request) {
 			InvestigationSourcetypes []string `json:"investigation_sourcetypes"`
 		}{source, in.Sourcetypes})
 	}
-	boundDefensiveCaseMarkers(&out.Collection, knownRuns)
+	boundInvestigationMarkers(&out.Collection, knownRuns)
 	out.Mapping = out.Collection.Mapping
 	saved, err := pg.SaveDefensiveCase(r.Context(), out)
 	if err != nil {
@@ -236,14 +235,6 @@ func (s *Server) createDefensiveCase(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 201, defensiveCasePreview(saved))
-}
-
-func boundDefensiveCaseMarkers(c *investigation.Collection, runs []db.InvestigationVerification) {
-	originalWarnings := len(c.Warnings)
-	boundInvestigationMarkers(c, runs)
-	if len(c.Warnings) > originalWarnings && c.Stats.KnownARTEX > 0 {
-		c.Warnings[len(c.Warnings)-1] = "ARTEX 구분은 전체 등록 검증 실행 ID와 실제 실행 시간 구간 일치에 근거합니다. 표식은 인증 수단이 아니므로 원본 요청·점검 일정과 대조하세요."
-	}
 }
 
 func defensiveCasePreview(in *db.DefensiveCase) *db.DefensiveCase {

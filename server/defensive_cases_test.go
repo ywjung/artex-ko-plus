@@ -285,17 +285,3 @@ func TestDefensiveCaseAgentCancelIdempotentAndSharedBudget(t *testing.T) {
 	delete(s.investigationCancel, 123)
 	s.investigationMu.Unlock()
 }
-
-func TestDefensiveCaseMarkersGlobalWindowAndUntrustedValues(t *testing.T) {
-	start := time.Now().UTC().Add(-10 * time.Minute)
-	end := start.Add(time.Minute)
-	const marker = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	c := investigation.Collection{Events: []investigation.Event{{ID: "in-window", Timestamp: start, VerificationID: marker, KnownARTEX: true}, {ID: "outside", Timestamp: end, VerificationID: marker, KnownARTEX: true}, {ID: "unregistered", Timestamp: start, VerificationID: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee", KnownARTEX: false}}, Stats: investigation.Stats{KnownARTEX: 2, UnrecognizedMarkers: 1}}
-	boundDefensiveCaseMarkers(&c, []db.InvestigationVerification{{ID: marker, Start: start, End: end}})
-	if !c.Events[0].KnownARTEX || c.Events[1].KnownARTEX || c.Events[2].KnownARTEX || c.Stats.KnownARTEX != 1 || c.Stats.UnrecognizedMarkers != 2 {
-		t.Fatal("global marker classification ignored actual evidence window")
-	}
-	if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "전체 등록") || strings.Contains(c.Warnings[0], "같은 취약점") {
-		t.Fatal("standalone case misleadingly scoped marker to a finding")
-	}
-}

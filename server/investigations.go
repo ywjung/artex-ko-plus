@@ -183,7 +183,7 @@ func (s *Server) runFindingInvestigation(w http.ResponseWriter, r *http.Request)
 		investigationError(w, db.ErrDefenseConflict)
 		return
 	}
-	knownRuns, err := pg.KnownInvestigationVerifications(r.Context(), id)
+	knownRuns, err := pg.KnownVerifications(r.Context(), in.Scope)
 	if err != nil {
 		investigationError(w, err)
 		return
@@ -241,6 +241,9 @@ func (s *Server) runFindingInvestigation(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 201, investigationPreview(saved))
 }
+
+// boundInvestigationMarkers keeps the mark of ARTEX only on requests sent while the run of
+// their ID was under way.
 func boundInvestigationMarkers(c *investigation.Collection, runs []db.InvestigationVerification) {
 	for i := range c.Events {
 		event := &c.Events[i]
@@ -261,7 +264,7 @@ func boundInvestigationMarkers(c *investigation.Collection, runs []db.Investigat
 		}
 	}
 	if c.Stats.KnownARTEX > 0 {
-		c.Warnings = append(c.Warnings, "ARTEX 구분은 같은 취약점의 등록 실행 ID와 시간 구간 일치에 근거합니다. 표식은 인증 수단이 아니므로 원본 요청·점검 일정과 대조하세요.")
+		c.Warnings = append(c.Warnings, "ARTEX 구분은 진단 작업과 방어 검증의 검증 ID와 실제 실행 시간 구간 일치에 근거합니다. 표식은 인증 수단이 아니므로 원본 요청·점검 일정과 대조하세요.")
 	}
 }
 func investigationPreview(out *db.FindingInvestigation) *db.FindingInvestigation {

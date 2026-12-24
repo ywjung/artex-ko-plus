@@ -155,13 +155,14 @@ func TestInvestigationMarkerWindow(t *testing.T) {
 			{ID: "before", Timestamp: start.Add(-time.Nanosecond), VerificationID: marker, KnownARTEX: true, Raw: "source-before"},
 			{ID: "at-end", Timestamp: end, VerificationID: marker, KnownARTEX: true, Raw: "source-at-end"},
 			{ID: "after", Timestamp: end.Add(time.Hour), VerificationID: marker, KnownARTEX: true, Raw: "source-after"},
+			{ID: "another", Timestamp: start, VerificationID: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee", KnownARTEX: true, Raw: "source-another"},
 			{ID: "untrusted", Timestamp: start.Add(time.Second), VerificationID: marker, KnownARTEX: false, Raw: "source-untrusted"},
 		},
-		Stats:    investigation.Stats{KnownARTEX: 4, UnrecognizedMarkers: 1},
+		Stats:    investigation.Stats{KnownARTEX: 5, UnrecognizedMarkers: 1},
 		Warnings: []string{"existing source limitation"},
 	}
 	boundInvestigationMarkers(&collection, []db.InvestigationVerification{{ID: marker, Start: start, End: end}})
-	if !collection.Events[0].KnownARTEX || collection.Stats.KnownARTEX != 1 || collection.Stats.UnrecognizedMarkers != 4 {
+	if !collection.Events[0].KnownARTEX || collection.Stats.KnownARTEX != 1 || collection.Stats.UnrecognizedMarkers != 5 {
 		t.Fatalf("registered interval was not applied: %+v", collection)
 	}
 	for _, event := range collection.Events[1:] {
@@ -169,7 +170,7 @@ func TestInvestigationMarkerWindow(t *testing.T) {
 			t.Errorf("outside or previously untrusted event was excluded: %s", event.ID)
 		}
 	}
-	if collection.Events[1].Raw != "source-before" || collection.Events[2].Timestamp != end || len(collection.Events) != 5 || len(collection.Warnings) != 2 || collection.Warnings[0] != "existing source limitation" {
+	if collection.Events[1].Raw != "source-before" || collection.Events[2].Timestamp != end || len(collection.Events) != 6 || len(collection.Warnings) != 2 || collection.Warnings[0] != "existing source limitation" {
 		t.Fatal("marker bounding changed evidence or discarded source limitations")
 	}
 	if !strings.Contains(collection.Warnings[1], "인증 수단이 아니므로") {
@@ -187,4 +188,66 @@ func TestInvestigationMarkerWindow(t *testing.T) {
 	if withoutRuns.Events[0].KnownARTEX || withoutRuns.Stats.KnownARTEX != 0 || withoutRuns.Stats.UnrecognizedMarkers != 1 {
 		t.Fatal("marker remained excluded without an actual registered run window")
 	}
+}
+
+// What a diagnosis sent is no trace of an intruder, in the investigation of a finding or in
+// one of its own, and stays none once the task is deleted.
+func TestInvestigationsKnowTheDiagnosis(t *testing.T) {
+	s, finding, request := purpleAPIFixture(t)
+	task, err := s.m.pg.CreateTask("investigated diagnosis", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.m.pg.DeleteTask(task.ID) })
+	if _, err := s.m.pg.StampFirstRun(task.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	marker, err := s.m.pg.TaskVerificationID(task.ID)
+	if err != nil || marker == "" {
+		t.Fatal(marker, err)
+	}
+	now := time.Now().UTC()
+	if _, err := s.m.pg.Exec(`UPDATE tasks SET status='done',first_run_at=$2,completed_at=$3 WHERE id=$1`, task.ID, now.Add(-50*time.Minute), now.Add(-40*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	line := func(id string, ago time.Duration, marker string) string {
+		return fmt.Sprintf(`{"timestamp":%q,"id":%q,"target":"app.example","path":"/ftp/file.txt","status":200,"artex_verification_id":%q}`, now.Add(-ago).Format(time.RFC3339Nano), id, marker)
+	}
+	files := []investigation.InputFile{{Name: "web.jsonl", Content: strings.Join([]string{
+		line("diagnosis", 45*time.Minute, marker), line("replayed", 20*time.Minute, marker), line("made-up", 45*time.Minute, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"), line("visitor", 45*time.Minute, "")}, "\n")}}
+	check := func(when string) {
+		t.Helper()
+		ofFinding := investigationAPIInput(t, s, finding)
+		ofFinding.Files = files
+		alone := defensiveAPIInput()
+		alone.Files = files
+		for path, in := range map[string]any{fmt.Sprintf("/api/exploration/findings/%d/investigations", finding): ofFinding, "/api/defensive/cases": alone} {
+			raw, _ := json.Marshal(in)
+			w := request("POST", path, string(raw))
+			var out struct {
+				ID         int64 `json:"id,string"`
+				Collection investigation.Collection
+				Analysis   investigation.Analysis
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &out); w.Code != 201 || err != nil {
+				t.Fatalf("%s, %s: %d %v", when, path, w.Code, err)
+			}
+			if path == "/api/defensive/cases" {
+				t.Cleanup(func() { _, _ = s.m.pg.Exec(`DELETE FROM defensive_cases WHERE id=$1`, out.ID) })
+			}
+			for _, event := range out.Collection.Events {
+				if event.KnownARTEX != (event.ID == "diagnosis") {
+					t.Errorf("%s, %s: %s is ARTEX's: %v", when, path, event.ID, event.KnownARTEX)
+				}
+			}
+			if out.Analysis.KnownARTEXCount != 1 || out.Analysis.ObservedCount != 3 || out.Collection.Stats.UnrecognizedMarkers != 2 {
+				t.Errorf("%s, %s: %d of ARTEX, %d observed, %+v", when, path, out.Analysis.KnownARTEXCount, out.Analysis.ObservedCount, out.Collection.Stats)
+			}
+		}
+	}
+	check("finished")
+	if err := s.m.pg.DeleteTask(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("deleted")
 }

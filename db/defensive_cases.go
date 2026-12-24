@@ -230,49 +230,25 @@ func (d *DB) ListDefensiveCases(ctx context.Context) (*DefensiveCaseOverview, er
 	return out, tx.Commit()
 }
 
-// Registered verification traffic across all findings is distinguished from
-// historical events. Matching a marker still requires its actual run window.
-func (d *DB) KnownDefensiveVerifications(ctx context.Context, scope investigation.Scope) ([]InvestigationVerification, error) {
-	rows, err := d.QueryContext(ctx, `SELECT e.correlation_id::text,`+executionRetestSQL+` FROM finding_defense_executions e LEFT JOIN finding_retests r ON r.id=e.retest_id AND r.finding_id=e.finding_id WHERE COALESCE((`+executionRetestSQL+`->>'started_at')::timestamptz,'infinity'::timestamptz)<=$2 AND COALESCE((`+executionRetestSQL+`->>'finished_at')::timestamptz,'-infinity'::timestamptz)>=$1 ORDER BY e.id`, scope.Start.Add(-time.Minute), scope.End.Add(30*time.Second))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []InvestigationVerification{}
-	for rows.Next() {
-		var item InvestigationVerification
-		var raw []byte
-		if err = rows.Scan(&item.ID, &raw); err != nil {
-			return nil, err
-		}
-		var retest FindingRetest
-		if err = json.Unmarshal(raw, &retest); err != nil {
-			return nil, err
-		}
-		if retest.StartedAt == nil || retest.FinishedAt == nil {
-			continue
-		}
-		item.Start = retest.StartedAt.Add(-30 * time.Second)
-		item.End = retest.FinishedAt.Add(time.Minute)
-		out = append(out, item)
-	}
-	return out, rows.Err()
+// KnownVerifications lists every run of ARTEX that could have sent requests in the scope of
+// an investigation: what a diagnosis or a defense check sent is no trace of an intruder,
+// whichever finding it was for. Matching a marker still requires its actual run window.
+func (d *DB) KnownVerifications(ctx context.Context, scope investigation.Scope) ([]InvestigationVerification, error) {
+	return d.SIEMVerificationRuns(ctx, scope.Start, scope.End, 0)
 }
 
 // siemRunOpen bounds a run that never recorded its end, so a stuck run
 // cannot vouch for its ID for ever.
 const siemRunOpen = 6 * time.Hour
 
-// SIEMVerificationRuns lists the defense verification runs whose request
-// window overlaps [start, end], most recent first and at most limit, for the
-// SIEM screens to tell ARTEX's own requests apart. Unlike the lookups above a
-// run still in progress counts: its window is open until now (at most
-// siemRunOpen after it started), since its requests arrive while the screen
-// is watched. The windows are the same as above: 30 seconds before the start,
-// a minute after the end.
+// SIEMVerificationRuns lists the runs of ARTEX (defense checks and diagnosis tasks) whose
+// request window overlaps [start, end], most recent first and at most limit (0: all of them),
+// to tell ARTEX's own requests apart. A window is 30 seconds longer than the run before its
+// start and a minute after its end. That of a run still in progress is open until now (at
+// most siemRunOpen after it started), since its requests arrive while the screen is watched.
 func (d *DB) SIEMVerificationRuns(ctx context.Context, start, end time.Time, limit int) ([]InvestigationVerification, error) {
 	now := time.Now()
-	rows, err := d.QueryContext(ctx, `SELECT e.correlation_id::text,`+executionRetestSQL+` FROM finding_defense_executions e LEFT JOIN finding_retests r ON r.id=e.retest_id AND r.finding_id=e.finding_id WHERE COALESCE((`+executionRetestSQL+`->>'started_at')::timestamptz,'infinity'::timestamptz)<=$2 AND COALESCE((`+executionRetestSQL+`->>'finished_at')::timestamptz,'infinity'::timestamptz)>=$1 ORDER BY (`+executionRetestSQL+`->>'started_at')::timestamptz DESC, e.id DESC LIMIT $3`, start.Add(-time.Minute), end.Add(30*time.Second), limit)
+	rows, err := d.QueryContext(ctx, `SELECT e.correlation_id::text,`+executionRetestSQL+` FROM finding_defense_executions e LEFT JOIN finding_retests r ON r.id=e.retest_id AND r.finding_id=e.finding_id WHERE COALESCE((`+executionRetestSQL+`->>'started_at')::timestamptz,'infinity'::timestamptz)<=$2 AND COALESCE((`+executionRetestSQL+`->>'finished_at')::timestamptz,'infinity'::timestamptz)>=$1 ORDER BY (`+executionRetestSQL+`->>'started_at')::timestamptz DESC, e.id DESC LIMIT NULLIF($3,0)`, start.Add(-time.Minute), end.Add(30*time.Second), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -312,13 +288,16 @@ func (d *DB) SIEMVerificationRuns(ctx context.Context, start, end time.Time, lim
 	// ARTEX's just as a defense retest's is. A running task's window stays open
 	// until now, bounded by siemRunOpen after the last thing it did: it may run for
 	// longer than that, or be taken up again days after its first run. An archived
-	// task sent its requests all the same.
-	trows, err := d.QueryContext(ctx, `SELECT verification_id::text, first_run_at, completed_at,
-   GREATEST(first_run_at, (SELECT max(a.created_at) FROM activity a WHERE a.exploration_id=tasks.exploration_id)) FROM tasks
- WHERE (deleted_at IS NULL OR archived_at IS NOT NULL) AND verification_id IS NOT NULL AND first_run_at IS NOT NULL
-   AND first_run_at - interval '30 seconds' <= $2
-   AND COALESCE(completed_at, now()) + interval '1 minute' >= $1
- ORDER BY first_run_at DESC LIMIT $3`, start, end, limit)
+	// task sent its requests all the same, and so did what is deleted since.
+	trows, err := d.QueryContext(ctx, `SELECT id::text, started_at, ended_at, last_active FROM (
+   SELECT verification_id AS id, first_run_at AS started_at, completed_at AS ended_at,
+     GREATEST(first_run_at, (SELECT max(a.created_at) FROM activity a WHERE a.exploration_id=tasks.exploration_id)) AS last_active
+   FROM tasks WHERE (deleted_at IS NULL OR archived_at IS NOT NULL) AND verification_id IS NOT NULL AND first_run_at IS NOT NULL
+   UNION ALL
+   SELECT verification_id, started_at, ended_at, ended_at FROM deleted_verification_runs) runs
+ WHERE started_at - interval '30 seconds' <= $2
+   AND COALESCE(ended_at, now()) + interval '1 minute' >= $1
+ ORDER BY started_at DESC LIMIT NULLIF($3,0)`, start, end, limit)
 	if err != nil {
 		return nil, err
 	}

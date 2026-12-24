@@ -219,7 +219,7 @@ func TestDefensiveCaseRegisteredVerificationWindowsAcrossFindings(t *testing.T) 
 	}
 	execution := completeDefenseExecutionFixture(t, d, createDefenseExecutionFixture(t, d, id, fileExecutionInput(t, d, id)))
 	scope := defensiveCaseInput(t).Scope
-	runs, err := d.KnownDefensiveVerifications(t.Context(), scope)
+	runs, err := d.KnownVerifications(t.Context(), scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,13 +239,13 @@ func TestDefensiveCaseRegisteredVerificationWindowsAcrossFindings(t *testing.T) 
 	if _, err = d.Exec(`DELETE FROM finding_retests WHERE id=$1`, execution.RetestID); err != nil {
 		t.Fatal(err)
 	}
-	cached, err := d.KnownDefensiveVerifications(t.Context(), scope)
+	cached, err := d.KnownVerifications(t.Context(), scope)
 	if err != nil || len(cached) != len(runs) {
 		t.Fatal("cached verification snapshot lost", err)
 	}
 	scope.Start = time.Now().UTC().Add(-24 * time.Hour)
 	scope.End = scope.Start.Add(time.Minute)
-	outside, err := d.KnownDefensiveVerifications(t.Context(), scope)
+	outside, err := d.KnownVerifications(t.Context(), scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,4 +457,79 @@ func TestSIEMVerificationRunsOfAnArchivedTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed("restored")
+	if err := d.DeleteTask(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	listed("deleted")
+}
+
+// A diagnosis that did not finish leaves the time it was active, and one that never ran is deleted all the same.
+// Deleting a finding takes its defense checks along, and leaves theirs.
+func TestVerificationRunsOutliveWhatIsDeleted(t *testing.T) {
+	d, finding := purpleDB(t)
+	now := time.Now().UTC()
+	window := func(id string) *InvestigationVerification {
+		t.Helper()
+		runs, err := d.KnownVerifications(t.Context(), investigation.Scope{Start: now.Add(-72 * time.Hour), End: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(runs, func(run InvestigationVerification) bool { return run.ID == id }); i >= 0 {
+			return &runs[i]
+		}
+		return nil
+	}
+	near := func(a, b time.Time) bool { return a.Sub(b).Abs() < time.Second }
+
+	task, err := d.CreateTask("deleted while unfinished", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	if _, err := d.StampFirstRun(task.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	id, err := d.TaskVerificationID(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE tasks SET first_run_at=$2 WHERE id=$1`, task.ID, now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO activity(exploration_id,worker,kind,created_at) VALUES($1,'work#1','text',$2)`, task.ExplorationID, now.Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	before := window(id)
+	if err := d.DeleteTask(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	after := window(id)
+	if before == nil || after == nil || !near(after.Start, before.Start) || !near(after.End, before.End) || !near(after.End, now.Add(-18*time.Hour+time.Minute)) {
+		t.Fatalf("unfinished task: %+v, then %+v", before, after)
+	}
+
+	if _, err := d.SaveDefensePlan(t.Context(), finding, purplePlan()); err != nil {
+		t.Fatal(err)
+	}
+	execution := completeDefenseExecutionFixture(t, d, createDefenseExecutionFixture(t, d, finding, fileExecutionInput(t, d, finding)))
+	before = window(execution.CorrelationID)
+	if _, err := d.Exec(`DELETE FROM findings WHERE id=$1`, finding); err != nil {
+		t.Fatal(err)
+	}
+	after = window(execution.CorrelationID)
+	if before == nil || after == nil || !near(after.Start, before.Start) || !near(after.End, before.End) {
+		t.Fatalf("defense check: %+v, then %+v", before, after)
+	}
+
+	never, err := d.CreateTask("deleted before it ran", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeleteTask(never.ID); err != nil {
+		t.Fatal(err)
+	}
+	var left bool
+	if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1)`, never.ID).Scan(&left); err != nil || left {
+		t.Fatal("a task that never ran was not deleted", err)
+	}
 }

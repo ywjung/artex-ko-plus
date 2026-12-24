@@ -101,7 +101,7 @@ func TestDeniedRecordsAreSavedAndRestored(t *testing.T) {
 	if !queued {
 		t.Fatal("거부 기록 저장이 예약되지 않았습니다")
 	}
-	if _, saved := store.values[remoteDeniedSettingKey]; saved {
+	if _, saved, _ := store.GetSetting(remoteDeniedSettingKey); saved {
 		t.Fatal("거부될 때마다 바로 저장하면 안 됩니다")
 	}
 	s.saveRemoteDenied() // 예약된 저장이 하는 일
@@ -125,15 +125,15 @@ func TestDeniedRecordsAreSavedAndRestored(t *testing.T) {
 	}
 	restarted.setRemoteAccess(entries, prefixes)
 	restarted.saveRemoteDenied()
-	if raw := store.values[remoteDeniedSettingKey]; strings.Contains(raw, "10.20.30.16") || !strings.Contains(raw, "10.20.30.15") {
+	if raw := store.saved(remoteDeniedSettingKey); strings.Contains(raw, "10.20.30.16") || !strings.Contains(raw, "10.20.30.15") {
 		t.Errorf("허용한 뒤 저장된 기록: %s", raw)
 	}
 
 	// 기록 지우기.
 	w := httptest.NewRecorder()
 	restarted.remoteAccessClearDenied(w, httptest.NewRequest("DELETE", "/api/remote-access/denied", nil))
-	if w.Code != 200 || store.values[remoteDeniedSettingKey] != "[]" {
-		t.Errorf("지운 뒤: code=%d 저장=%q", w.Code, store.values[remoteDeniedSettingKey])
+	if w.Code != 200 || store.saved(remoteDeniedSettingKey) != "[]" {
+		t.Errorf("지운 뒤: code=%d 저장=%q", w.Code, store.saved(remoteDeniedSettingKey))
 	}
 }
 

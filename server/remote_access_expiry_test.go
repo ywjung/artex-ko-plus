@@ -67,8 +67,8 @@ func TestExpiredEntryStopsBeingAllowedAndIsRemoved(t *testing.T) {
 		t.Errorf("기한 없는 항목: %d", got)
 	}
 	var saved []RemoteAccessEntry
-	if err := json.Unmarshal([]byte(store.values[remoteAccessSettingKey]), &saved); err != nil || len(saved) != 1 || saved[0].CIDR != "10.20.30.17/32" {
-		t.Errorf("저장된 목록: %q", store.values[remoteAccessSettingKey])
+	if err := json.Unmarshal([]byte(store.saved(remoteAccessSettingKey)), &saved); err != nil || len(saved) != 1 || saved[0].CIDR != "10.20.30.17/32" {
+		t.Errorf("저장된 목록: %q", store.saved(remoteAccessSettingKey))
 	}
 	if len(logged.events) != 1 || logged.events[0].Action != "access.expired" || logged.events[0].Detail != "10.20.30.15/32" {
 		t.Errorf("접속 기록: %+v", logged.events)

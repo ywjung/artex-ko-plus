@@ -1,5 +1,5 @@
 # 푸시와 PR 마다 도는 검사. 로컬에서 손으로 돌리던 것과 같은 명령이다.
-#   go       gofmt, go vet, go test (빈 Postgres 를 띄워 DB 를 쓰는 시험까지 돌린다)
+#   go       gofmt, go vet, go test -race (빈 Postgres 를 띄워 DB 를 쓰는 시험까지 돌린다)
 #   web      biome(오류만 실패), 타입 검사, 라이브러리 테스트, 감사 프록시 테스트
 #   repo     문서 링크, 셸 스크립트 문법, 포워더 문법, compose 파일, 스크립트·실습 도구의 Python 테스트,
 #            실습 SIEM 탐지 규칙(lab/practice-opensearch/tests: 형식, 필드, 예시 이벤트, 실제로 보낼 요청, 샘플 데이터)
@@ -55,8 +55,9 @@ jobs:
           fi
       - name: go vet
         run: go vet ./...
+      # -race: 고루틴끼리 같은 값을 잠그지 않고 읽고 쓰면 실패한다.
       - name: go test
-        run: go test ./...
+        run: go test -race ./...
       # 연결 문자열이 틀려도 DB 시험은 건너뛰기만 해 위 단계가 통과한다. 하나를 골라 실제로 돌았는지 본다.
       - name: DB 시험이 돌았는지 확인
         run: |

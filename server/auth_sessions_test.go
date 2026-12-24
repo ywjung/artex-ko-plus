@@ -5,10 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
+// 허용 만료 타이머(remote_access.go)도 자기 고루틴에서 저장하므로 잠그고 쓴다.
 type fakeSettings struct {
+	mu       sync.Mutex
 	values   map[string]string
 	getErr   error
 	setErr   error
@@ -16,6 +19,8 @@ type fakeSettings struct {
 }
 
 func (f *fakeSettings) GetSetting(key string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.getCalls++
 	if f.getErr != nil {
 		return "", false, f.getErr
@@ -25,6 +30,8 @@ func (f *fakeSettings) GetSetting(key string) (string, bool, error) {
 }
 
 func (f *fakeSettings) SetSetting(key, value string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.setErr != nil {
 		return f.setErr
 	}
@@ -33,6 +40,13 @@ func (f *fakeSettings) SetSetting(key, value string) error {
 	}
 	f.values[key] = value
 	return nil
+}
+
+// saved 는 저장된 값이다. 없으면 빈 문자열.
+func (f *fakeSettings) saved(key string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.values[key]
 }
 
 func sessionTestServer(store *fakeSettings) *Server {
@@ -71,8 +85,8 @@ func TestRevokeTokensInvalidatesEarlierTokens(t *testing.T) {
 	if !s.validToken(second) {
 		t.Error("새로 발급한 token 이 통하지 않습니다")
 	}
-	if store.values[authTokenGenKey] != "1" {
-		t.Errorf("저장된 세대 = %q, want 1", store.values[authTokenGenKey])
+	if store.saved(authTokenGenKey) != "1" {
+		t.Errorf("저장된 세대 = %q, want 1", store.saved(authTokenGenKey))
 	}
 
 	// 서버를 다시 띄워도 끊은 token 은 되살아나지 않는다.

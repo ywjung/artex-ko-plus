@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
@@ -21,8 +22,8 @@ import (
 func TestBlockRulesReachCustomToolsAndTasks(t *testing.T) {
 	m := diagnosticManagerFixture(t)
 	s := &Server{m: m}
-	hits := 0
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits++ }))
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1) }))
 	defer target.Close()
 	host := strings.TrimPrefix(target.URL, "http://")
 
@@ -50,11 +51,11 @@ func TestBlockRulesReachCustomToolsAndTasks(t *testing.T) {
 	expect := func(ctx context.Context, stopped bool, when string) {
 		t.Helper()
 		for kind, run := range call {
-			hits = 0
+			hits.Store(0)
 			_ = os.Remove(marker)
 			res := run(ctx)
 			_, err := os.Stat(marker)
-			ran := hits > 0 || err == nil
+			ran := hits.Load() > 0 || err == nil
 			if ran == stopped || strings.Contains(res.Flatten(), "자산 차단 규칙에 걸렸습니다") != stopped {
 				t.Errorf("%s, %s: ran=%v %s", when, kind, ran, res.Flatten())
 			}

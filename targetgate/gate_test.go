@@ -370,9 +370,13 @@ func TestScriptArguments(t *testing.T) {
 
 // A long command or a large list must not hold up the agent.
 func TestLargeInputIsFast(t *testing.T) {
+	hosts, lines := 60000, 20000
+	if raceDetector { // 경쟁 검사는 같은 일을 20배쯤 느리게 한다
+		hosts, lines = hosts/10, lines/10
+	}
 	dir := t.TempDir()
 	var list strings.Builder
-	for i := range 60000 {
+	for i := range hosts {
 		list.WriteString("host-" + strings.Repeat("a", i%7) + ".sub.example.org\n")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "hosts.txt"), []byte(list.String()), 0o644); err != nil {
@@ -381,7 +385,7 @@ func TestLargeInputIsFast(t *testing.T) {
 	g, _ := testGate(nil, builtin("fuzzy_domain", ".gov"), rule("cidr", "10.0.5.0/24"))
 	start := time.Now()
 	g.CheckCommand(context.Background(), 0, "httpx -l hosts.txt", dir)
-	g.CheckCommand(context.Background(), 0, "python3 - <<EOF\n"+strings.Repeat("x = a.b.c(1.2, '10.0.6.1')\n", 20000)+"EOF", dir)
+	g.CheckCommand(context.Background(), 0, "python3 - <<EOF\n"+strings.Repeat("x = a.b.c(1.2, '10.0.6.1')\n", lines)+"EOF", dir)
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("took %s", d)
 	} else {

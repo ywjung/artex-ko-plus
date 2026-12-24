@@ -101,8 +101,8 @@ func TestAlertSettingIsSavedAndLoaded(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	s.remoteAccessSetAlerts(w, httptest.NewRequest("PUT", "/api/remote-access/alerts", strings.NewReader(`{"enabled":true}`)))
-	if w.Code != 200 || store.values[remoteAlertSettingKey] != "true" {
-		t.Fatalf("켜기: %d, 저장값 %q", w.Code, store.values[remoteAlertSettingKey])
+	if w.Code != 200 || store.saved(remoteAlertSettingKey) != "true" {
+		t.Fatalf("켜기: %d, 저장값 %q", w.Code, store.saved(remoteAlertSettingKey))
 	}
 	if alerts := remoteStatus(t, s)["alerts"].(map[string]any); alerts["enabled"] != true || alerts["channels"] != float64(0) {
 		t.Errorf("alerts = %v", alerts)
@@ -143,8 +143,8 @@ func TestForwarderReportsInternalAddressesAndCertificateExpiry(t *testing.T) {
 	if d := out["denied"].([]any)[0].(map[string]any); d["ip"] != "172.18.0.1" || d["internal"] != true {
 		t.Errorf("거부 기록: %v", d)
 	}
-	if store.values[remoteInternalSettingKey] != `["192.168.65.1","172.18.0.1"]` {
-		t.Errorf("저장값 = %q", store.values[remoteInternalSettingKey])
+	if store.saved(remoteInternalSettingKey) != `["192.168.65.1","172.18.0.1"]` {
+		t.Errorf("저장값 = %q", store.saved(remoteInternalSettingKey))
 	}
 
 	// 다시 시작해도 남는다.

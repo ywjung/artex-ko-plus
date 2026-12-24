@@ -24,7 +24,12 @@ test("심각도마다 건수와 처리한 건수를 세고, 모르는 심각도�
 test("재현 여부와 재검증 결과를 따로 세고, 기록이 없는 것을 재현 확인으로 세지 않는다", () => {
   const counts = proofCounts([
     { confidence: "observed", report_stale: true, retest: { verdict: "reproduced", at: "" } },
-    { confidence: "inferred", report_stale: false, retest: { verdict: "inconclusive", at: "" } },
+    {
+      confidence: "inferred",
+      report_stale: false,
+      report_unversioned: true,
+      retest: { verdict: "inconclusive", at: "" },
+    },
     { confidence: "", report_stale: false },
   ]);
   assert.deepEqual(counts, {
@@ -36,6 +41,7 @@ test("재현 여부와 재검증 결과를 따로 세고, 기록이 없는 것�
     fixed: 0,
     inconclusive: 1,
     stale: 1,
+    unversioned: 1,
   });
 });
 

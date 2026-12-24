@@ -170,6 +170,9 @@ function Overview({ taskId, report }: { taskId: string; report: TaskReport }) {
             <Fact label={t("confidence")}>{t("confidenceCounts", proof)}</Fact>
             <Fact label={t("retest")}>{proof.retested > 0 ? t("retestCounts", proof) : t("retestNone")}</Fact>
             {proof.stale > 0 ? <Fact label={t("staleLabel")}>{t("staleCount", { n: proof.stale })}</Fact> : null}
+            {proof.unversioned > 0 ? (
+              <Fact label={t("unversionedLabel")}>{t("staleCount", { n: proof.unversioned })}</Fact>
+            ) : null}
           </dl>
         ) : null}
       </CardContent>

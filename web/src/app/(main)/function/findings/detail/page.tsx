@@ -259,9 +259,11 @@ function FindingDetailInner() {
                   {finding.report && <CopyButton text={finding.report} successMessage={t("table.reportCopied")} />}
                 </CardHeader>
                 <CardContent>
-                  {finding.report_stale ? (
+                  {finding.report_stale || finding.report_unversioned ? (
                     <Alert>
-                      <AlertDescription>{t("detail.reportStale")}</AlertDescription>
+                      <AlertDescription>
+                        {t(finding.report_stale ? "detail.reportStale" : "detail.reportUnversioned")}
+                      </AlertDescription>
                     </Alert>
                   ) : null}
                   {finding.report ? (

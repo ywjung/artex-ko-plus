@@ -18,6 +18,7 @@ const finding = (over: Partial<ReportFinding> & Pick<ReportFinding, "id" | "name
   found_at: "2026-12-21T03:50:00Z",
   confidence: "",
   report_stale: false,
+  report_unversioned: false,
   ...over,
 });
 
@@ -145,6 +146,19 @@ test("the report tab lists the findings and opens each in place", async ({ page 
   await page.getByRole("button", { name: "CVE 개선 보기" }).click();
   await expect(page.getByRole("tab", { name: "CVE 개선" })).toHaveAttribute("aria-selected", "true");
   expect(errors).toEqual([]);
+});
+
+test("a detail report whose evidence nobody noted is not said to be older than it", async ({ page }) => {
+  const unknown = finding({ id: 5, name: "버전 모름", report: "본문", report_unversioned: true });
+  await open(page, () => ({ json: { ...report, findings: [unknown], excluded: [] } }));
+  const proof = page.getByTestId("report-proof");
+  await expect(proof).toContainText("확인 필요상세 보고서 1건");
+  await expect(proof).not.toContainText("갱신 필요");
+  const row = page.getByTestId("report-finding");
+  await row.getByRole("button").click();
+  await expect(row.getByRole("alert")).toHaveText(
+    "아래 내용을 어느 트래픽 증거로 썼는지 기록이 없습니다. 지금 증거와 맞는지 확인하세요.",
+  );
 });
 
 test("the report is downloaded as Markdown and as a page that runs and loads nothing", async ({

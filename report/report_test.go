@@ -144,7 +144,7 @@ func TestTaskMarkdownInferredOnly(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "확인된 취약점") || strings.Contains(got, "갱신 필요") {
+	if strings.Contains(got, "확인된 취약점") || strings.Contains(got, "갱신 필요") || strings.Contains(got, "확인 필요") {
 		t.Errorf("claims too much:\n%s", got)
 	}
 }
@@ -162,6 +162,27 @@ func TestStaleFindingMarkdown(t *testing.T) {
 		if !strings.Contains(doc(f), staleReport+"본문") || strings.Contains(doc(&fresh), "갱신 필요") {
 			t.Errorf("%s: stale\n%s\nfresh\n%s", name, doc(f), doc(&fresh))
 		}
+	}
+}
+
+// TestUnversionedFindingMarkdown: a detail report that was saved without saying from
+// which evidence is not said to be older than it.
+func TestUnversionedFindingMarkdown(t *testing.T) {
+	f := &db.DBFinding{ID: 1, Name: "a", Report: "본문", EvidenceVersion: 1, ReportEvidenceVersion: -1,
+		TrafficBindings: []db.FindingTrafficBinding{{ID: 3}}}
+	task := &Task{}
+	task.SetFindings([]*db.DBFinding{f}, nil)
+	for name, doc := range map[string]string{
+		"many": FindingsMarkdown([]*db.DBFinding{f}, time.Now()),
+		"one":  SingleFindingMarkdown(f, time.Now()),
+		"task": task.Markdown(time.UTC),
+	} {
+		if !strings.Contains(doc, unversionedReport+"본문") || strings.Contains(doc, "갱신") || strings.Contains(doc, "변경되어") {
+			t.Errorf("%s:\n%s", name, doc)
+		}
+	}
+	if got := task.Markdown(time.UTC); !strings.Contains(got, "- **확인 필요**: 상세 보고서 1건은 어느 증거로 썼는지 기록이 없습니다\n") {
+		t.Errorf("not counted:\n%s", got)
 	}
 }
 

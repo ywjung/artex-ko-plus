@@ -17,7 +17,7 @@ import (
 type DBFinding struct {
 	TrafficCount          int
 	EvidenceVersion       int64
-	ReportEvidenceVersion int64
+	ReportEvidenceVersion int64                   // -1: written without saying from which evidence
 	TrafficBindings       []FindingTrafficBinding // populated only for export
 
 	ID              int64
@@ -37,6 +37,17 @@ type DBFinding struct {
 	Report          string // 详细报告(Markdown);仅 GetFinding 填充,列表查询不带
 	CreatedAt       time.Time
 	TaskDescription string // populated via LEFT JOIN on tasks
+}
+
+// ReportStale: the evidence changed after the detail report was written.
+func (f *DBFinding) ReportStale() bool {
+	return strings.TrimSpace(f.Report) != "" && f.ReportEvidenceVersion >= 0 && f.ReportEvidenceVersion != f.EvidenceVersion
+}
+
+// ReportUnversioned: nobody noted from which evidence the detail report was written, so
+// whether that changed since is not known.
+func (f *DBFinding) ReportUnversioned() bool {
+	return strings.TrimSpace(f.Report) != "" && f.ReportEvidenceVersion < 0
 }
 
 // Finding triage states (findings.status).

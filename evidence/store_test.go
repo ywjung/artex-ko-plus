@@ -135,7 +135,7 @@ func TestEvidenceBindingLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Report != "report" || f.EvidenceVersion == f.ReportEvidenceVersion || f.TrafficCount != 3 {
+	if f.Report != "report" || !f.ReportStale() || f.ReportUnversioned() || f.TrafficCount != 3 {
 		t.Fatalf("finding versions: %+v", f)
 	}
 	if err = s.DB.EditFindingTraffic(ctx, r.FindingID, again.Bindings[0].ID, v, nil, nil, true, nil); !errors.Is(err, db.ErrEvidenceConflict) {
@@ -148,8 +148,8 @@ func TestEvidenceBindingLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.ReportEvidenceVersion != -1 {
-		t.Fatal("legacy write claimed current evidence")
+	if f.ReportEvidenceVersion != -1 || f.ReportStale() || !f.ReportUnversioned() {
+		t.Fatalf("legacy write claimed current evidence, or evidence that changed: %+v", f)
 	}
 	if _, err = s.DB.DeleteFinding(r.FindingID); err != nil {
 		t.Fatal(err)

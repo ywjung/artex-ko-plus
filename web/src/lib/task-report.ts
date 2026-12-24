@@ -19,6 +19,7 @@ export interface ReportFinding {
   found_at: string;
   confidence: NonNullable<Finding["confidence"]>; // empty when it was not recorded
   report_stale: boolean; // the evidence changed after the report was written
+  report_unversioned: boolean; // from which evidence it was written is not known
   retest?: { verdict: "reproduced" | "fixed" | "inconclusive"; at: string }; // the last with a verdict
   retest_flag?: Finding["retest_flag"];
 }
@@ -67,8 +68,10 @@ export function severityCounts(findings: Pick<ReportFinding, "severity" | "statu
 }
 
 // proofCounts says how sure the findings are: how each was found, what retests
-// came to, and how many reports are older than their evidence.
-export function proofCounts(findings: Pick<ReportFinding, "confidence" | "retest" | "report_stale">[]) {
+// came to, and how many reports are older than their evidence, or may be.
+export function proofCounts(
+  findings: Pick<ReportFinding, "confidence" | "retest" | "report_stale" | "report_unversioned">[],
+) {
   const count = (test: (f: (typeof findings)[number]) => boolean) => findings.filter(test).length;
   return {
     observed: count((f) => f.confidence === "observed"),
@@ -79,6 +82,7 @@ export function proofCounts(findings: Pick<ReportFinding, "confidence" | "retest
     fixed: count((f) => f.retest?.verdict === "fixed"),
     inconclusive: count((f) => f.retest?.verdict === "inconclusive"),
     stale: count((f) => f.report_stale),
+    unversioned: count((f) => f.report_unversioned),
   };
 }
 

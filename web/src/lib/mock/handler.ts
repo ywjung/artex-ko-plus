@@ -1055,6 +1055,7 @@ function mockTaskReport(taskID: string, markdown: boolean): TaskReport | Blob {
       found_at: finding.ts,
       confidence: finding.confidence ?? ("" as const),
       report_stale: finding.report_stale ?? false,
+      report_unversioned: finding.report_unversioned ?? false,
       retest_flag: finding.retest_flag,
     }));
   const wrong = (finding: { status: string }) => ["false_positive", "duplicate"].includes(finding.status);

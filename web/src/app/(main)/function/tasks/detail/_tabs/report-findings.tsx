@@ -84,9 +84,9 @@ function Finding({ finding }: { finding: ReportFinding }) {
       ) : null}
       {detail ? (
         <div className="[overflow-wrap:anywhere]">
-          {finding.report_stale ? (
+          {finding.report_stale || finding.report_unversioned ? (
             <Alert>
-              <AlertDescription>{t("stale")}</AlertDescription>
+              <AlertDescription>{t(finding.report_stale ? "stale" : "unversioned")}</AlertDescription>
             </Alert>
           ) : null}
           <Markdown text={detail} components={components} />

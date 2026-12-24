@@ -48,6 +48,8 @@ type Finding struct {
 	Confidence string `json:"confidence"`
 	// ReportStale: the evidence changed after Report was written.
 	ReportStale bool `json:"report_stale"`
+	// ReportUnversioned: it is not known from which evidence Report was written.
+	ReportUnversioned bool `json:"report_unversioned"`
 	// Retest is the last one that came to a verdict, and RetestFlag what it
 	// says of Status (db.RetestRecurred).
 	Retest     *Retest `json:"retest,omitempty"`
@@ -78,7 +80,7 @@ func (t *Task) SetFindings(found []*db.DBFinding, retests map[int64]*db.LastFind
 	for _, f := range found {
 		item := Finding{ID: f.ID, Name: findingTitle(f), VulnClass: f.VulnClass, CWE: f.CWE, Severity: f.Severity, Status: nz(f.Status, db.FindingPending),
 			Summary: strings.TrimSpace(f.Summary), Evidence: strings.TrimSpace(f.Evidence), Report: koreanSections(strings.TrimSpace(f.Report)), FoundAt: f.CreatedAt,
-			Confidence: f.Confidence, ReportStale: reportStale(f), RetestFlag: f.RetestFlag}
+			Confidence: f.Confidence, ReportStale: f.ReportStale(), ReportUnversioned: f.ReportUnversioned(), RetestFlag: f.RetestFlag}
 		if r := retests[f.ID]; r != nil {
 			item.Retest = &Retest{Verdict: r.Verdict, At: r.FinishedAt}
 		}
@@ -145,9 +147,9 @@ func (f *Finding) statusText() string {
 }
 
 // proof says in lines how sure the findings are: what was reproduced, what
-// retests found, and whose detail is out of date.
+// retests found, and whose detail is out of date or may be.
 func proof(findings []Finding) string {
-	seen, verdicts, retested, stale := map[string]int{}, map[string]int{}, 0, 0
+	seen, verdicts, retested, stale, unversioned := map[string]int{}, map[string]int{}, 0, 0, 0
 	for _, f := range findings {
 		seen[proofName(f.Confidence)]++
 		if f.Retest != nil {
@@ -156,6 +158,9 @@ func proof(findings []Finding) string {
 		}
 		if f.ReportStale {
 			stale++
+		}
+		if f.ReportUnversioned {
+			unversioned++
 		}
 	}
 	out := fmt.Sprintf("- **재현 여부**: 재현 확인 %d건 · 추정 %d건 · 표시 없음 %d건\n", seen["재현 확인"], seen["추정"], seen["표시 없음"])
@@ -166,6 +171,9 @@ func proof(findings []Finding) string {
 	}
 	if stale > 0 {
 		out += fmt.Sprintf("- **갱신 필요**: 상세 보고서 %d건은 쓴 뒤에 증거가 바뀌었습니다\n", stale)
+	}
+	if unversioned > 0 {
+		out += fmt.Sprintf("- **확인 필요**: 상세 보고서 %d건은 어느 증거로 썼는지 기록이 없습니다\n", unversioned)
 	}
 	return out
 }
@@ -235,9 +243,7 @@ func (t *Task) Markdown(zone *time.Location) string {
 				b.WriteString(plainLines(f.Summary) + "\n\n")
 			}
 			if f.Report != "" {
-				if f.ReportStale {
-					b.WriteString(staleReport)
-				}
+				b.WriteString(reportNote(f.ReportStale, f.ReportUnversioned))
 				b.WriteString(embedMarkdown(f.Report, 4) + "\n\n")
 			}
 			if f.Evidence != "" {

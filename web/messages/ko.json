@@ -312,6 +312,8 @@
       "staleLabel": "갱신 필요",
       "staleCount": "상세 보고서 {n}건",
       "stale": "아래 내용을 쓴 뒤에 트래픽 증거가 바뀌었습니다. 지금 증거와 다를 수 있습니다.",
+      "unversionedLabel": "확인 필요",
+      "unversioned": "아래 내용을 어느 트래픽 증거로 썼는지 기록이 없습니다. 지금 증거와 맞는지 확인하세요.",
       "lastRetest": "마지막 재검증"
     },
     "findings": {
@@ -1683,6 +1685,7 @@
       "evidence": "증거 / PoC",
       "evidenceEmpty": "(증거 없음)",
       "reportStale": "트래픽 증거가 변경되어 상세 보고서를 갱신해야 합니다.",
+      "reportUnversioned": "상세 보고서를 어느 트래픽 증거로 썼는지 기록이 없습니다. 지금 증거와 맞는지 확인하세요.",
       "statusTitle": "상태",
       "fieldId": "취약점 ID",
       "fieldSeverity": "심각도 등급",

@@ -308,6 +308,7 @@ type FindingDTO struct {
 	EvidenceVersion       int64                      `json:"evidence_version"`
 	ReportEvidenceVersion int64                      `json:"report_evidence_version"`
 	ReportStale           bool                       `json:"report_stale"`
+	ReportUnversioned     bool                       `json:"report_unversioned"`
 	TrafficBindings       []db.FindingTrafficBinding `json:"traffic_bindings,omitempty"`
 
 	ID         string `json:"id"`
@@ -457,7 +458,7 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		ID:           i64s(f.ID),
 		FindingID:    i64s(f.ID),
 		TrafficCount: f.TrafficCount, EvidenceVersion: f.EvidenceVersion, ReportEvidenceVersion: f.ReportEvidenceVersion,
-		ReportStale: f.Report != "" && f.EvidenceVersion != f.ReportEvidenceVersion, TrafficBindings: f.TrafficBindings,
+		ReportStale: f.ReportStale(), ReportUnversioned: f.ReportUnversioned(), TrafficBindings: f.TrafficBindings,
 		VulnClass:  f.VulnClass,
 		Name:       f.Name,
 		Severity:   f.Severity,

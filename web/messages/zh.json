@@ -312,6 +312,8 @@
       "staleLabel": "待更新",
       "staleCount": "详细报告 {n} 份",
       "stale": "编写以下内容后流量证据发生了变化，可能与当前证据不符。",
+      "unversionedLabel": "待确认",
+      "unversioned": "没有记录以下内容依据哪份流量证据编写，请确认是否与当前证据相符。",
       "lastRetest": "最近一次复测"
     },
     "findings": {
@@ -1683,6 +1685,7 @@
       "evidence": "证据 / PoC",
       "evidenceEmpty": "（无证据）",
       "reportStale": "流量证据已变更，详细报告待更新。",
+      "reportUnversioned": "没有记录详细报告依据哪份流量证据编写，请确认是否与当前证据相符。",
       "statusTitle": "状态",
       "fieldId": "漏洞 ID",
       "fieldSeverity": "严重等级",

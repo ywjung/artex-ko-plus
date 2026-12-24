@@ -58,55 +58,137 @@ func TestFinishedDefenseRunIsCollectedByItself(t *testing.T) {
 		}
 		return got.Assessments
 	}
-	tries := map[int64]int{}
+	state := func(e *db.DefenseExecution) (*db.DefenseExecution, *db.DefenseCollection) {
+		t.Helper()
+		got, err := s.m.pg.GetDefenseExecution(t.Context(), fid, e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, defenseCollection(got, time.Now())
+	}
+	waited := func(e *db.DefenseExecution) { // its next try has come
+		t.Helper()
+		if _, err := s.m.pg.Exec(`UPDATE finding_defense_executions SET collect_next=now() WHERE id=$1`, e.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	early := run("completed", 2*time.Minute)
-	s.collectDueDefenseRuns(t.Context(), tries)
+	s.collectDueDefenseRuns(t.Context())
 	if n := calls.Load(); n != 0 || len(assessments(early)) != 0 {
 		t.Fatalf("asked %d times two minutes after the run", n)
 	}
+	if _, c := state(early); c == nil || c.State != "waiting" || c.Provisional {
+		t.Errorf("before it is due: %+v", c)
+	}
 	stopped := run("stopped", 5*time.Minute)
-	s.collectDueDefenseRuns(t.Context(), tries)
-	if len(assessments(stopped)) != 0 {
-		t.Fatal("a run the user stopped was judged")
+	s.collectDueDefenseRuns(t.Context())
+	if _, c := state(stopped); len(assessments(stopped)) != 0 || c != nil {
+		t.Fatalf("a run the user stopped was judged, or is said to be: %+v", c)
 	}
 
 	due := run("completed", 5*time.Minute)
-	s.collectDueDefenseRuns(t.Context(), tries)
+	s.collectDueDefenseRuns(t.Context())
 	got := assessments(due)
 	if len(got) != 1 || got[0].Detection != "detected" || got[0].Prevention != "not_blocked" || !got[0].Evidence.Complete {
 		t.Fatalf("assessments %+v", got)
 	}
 	before := calls.Load()
-	s.collectDueDefenseRuns(t.Context(), tries)
-	if calls.Load() != before {
-		t.Error("a judged run was asked again")
+	s.collectDueDefenseRuns(t.Context())
+	if _, c := state(due); calls.Load() != before || c != nil {
+		t.Errorf("a judged run was asked again, or is said to be: %+v", c)
 	}
 
-	// A source that stays down is given up on; the button still works later.
+	// Read by hand too early, it is judged again once everything had time to arrive.
+	hasty := run("completed", 5*time.Minute)
+	if _, err := s.collectDefenseEvidence(t.Context(), s.m.pg, fid, hasty.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.m.pg.Exec(`UPDATE finding_defense_assessments SET created_at=$2 WHERE execution_id=$1`, hasty.ID, at.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, c := state(hasty); c == nil || c.State != "waiting" || !c.Provisional {
+		t.Errorf("an early verdict passes for final: %+v", c)
+	}
+	s.collectDueDefenseRuns(t.Context())
+	s.collectDueDefenseRuns(t.Context())
+	if _, c := state(hasty); len(assessments(hasty)) != 2 || c != nil {
+		t.Errorf("%d verdicts, %+v", len(assessments(hasty)), c)
+	}
+
+	// A source that is down is asked again, later each time, and one run of it per
+	// pass tells of the others.
 	fail.Store(true)
-	down := run("completed", 5*time.Minute)
-	for range defenseCollectTries {
-		s.collectDueDefenseRuns(t.Context(), tries)
-	}
+	down, other := run("completed", 5*time.Minute), run("completed", 5*time.Minute)
 	before = calls.Load()
-	s.collectDueDefenseRuns(t.Context(), tries)
-	if calls.Load() != before || tries[down.ID] != defenseCollectTries {
-		t.Errorf("asked again after %d failures", tries[down.ID])
+	for want, wait := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute} {
+		s.collectDueDefenseRuns(t.Context())
+		s.collectDueDefenseRuns(t.Context())
+		if n := int(calls.Load() - before); n != want+1 {
+			t.Fatalf("asked %d times in %d passes", n, want+1)
+		}
+		for _, e := range []*db.DefenseExecution{down, other} {
+			_, c := state(e)
+			if c == nil || c.State != "retrying" || c.Tries != want+1 || c.Error == "" || c.Provisional {
+				t.Fatalf("while the source is down: %+v", c)
+			}
+			if left := time.Until(c.Next); left > wait || left < wait-20*time.Second {
+				t.Errorf("failure %d: next in %s, want %s", want+1, left, wait)
+			}
+			waited(e)
+		}
 	}
+	// Nothing of that is kept in memory: whoever looks next goes on where it stopped.
 	fail.Store(false)
-	if a, err := s.collectDefenseEvidence(t.Context(), s.m.pg, fid, down.ID); err != nil || a.Detection != "detected" {
-		t.Errorf("by hand: %+v %v", a, err)
+	correlation = down.CorrelationID
+	if _, err := s.m.pg.Exec(`UPDATE finding_defense_executions SET collect_next=now()+interval '1 hour' WHERE id=$1`, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.collectDueDefenseRuns(t.Context())
+	if e, c := state(down); len(e.Assessments) != 1 || e.Assessments[0].Detection != "detected" || c != nil || e.CollectTries != 0 || e.CollectError != "" {
+		t.Errorf("after the source came back: %+v %+v", e, c)
+	}
+	if len(assessments(other)) != 0 {
+		t.Error("asked before its time")
 	}
 
-	// A changed connection cannot start to fit again.
-	changed := run("completed", 5*time.Minute)
+	// After six hours it is over, and the user is told so.
+	old := run("completed", 5*time.Minute)
+	if e, _ := state(old); e != nil {
+		if c := defenseCollection(e, time.Now().Add(defenseCollectMaxAge)); c == nil || c.State != "expired" {
+			t.Errorf("six hours later: %+v", c)
+		}
+		if _, err := s.m.pg.Exec(`DELETE FROM finding_defense_executions WHERE id=$1`, old.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A run someone is reading is left to them.
+	busy := run("completed", 5*time.Minute)
+	unlock, err := lockDefenseRun(busy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.collectDueDefenseRuns(t.Context())
+	if e, _ := state(busy); len(e.Assessments) != 0 || e.CollectTries != 0 {
+		t.Errorf("read twice at once: %+v", e)
+	}
+	if _, err := s.collectDefenseEvidence(t.Context(), s.m.pg, fid, busy.ID); err == nil {
+		t.Error("two reads of one run at once")
+	}
+	unlock()
+
+	// A changed connection cannot start to fit again, and does not stay in the way.
 	if _, err := s.m.pg.SaveSecuritySource(t.Context(), source.ID, source.Revision, "changed", source.Config, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	s.collectDueDefenseRuns(t.Context(), tries)
-	if tries[changed.ID] != defenseCollectTries || len(assessments(changed)) != 0 {
-		t.Errorf("a changed source: %d tries", tries[changed.ID])
+	s.collectDueDefenseRuns(t.Context())
+	if e, c := state(busy); c == nil || c.State != "stopped" || !strings.Contains(c.Error, "변경") || len(e.Assessments) != 0 {
+		t.Errorf("a changed source: %+v", c)
+	}
+	waited(busy)
+	if left, err := s.m.pg.DueDefenseExecutions(t.Context(), defenseCollectMaxAge, busy.ID); err != nil || len(left) != 0 {
+		t.Errorf("still on the list: %+v %v", left, err)
 	}
 }
 

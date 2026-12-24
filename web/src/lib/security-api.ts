@@ -202,6 +202,14 @@ export interface DefenseExecution {
   assessments: DefenseAssessment[];
   assessments_truncated: boolean;
   state: "current" | "stale";
+  // When the server reads the logs by itself; absent once the verdict is final
+  collection?: {
+    state: "waiting" | "retrying" | "stopped" | "expired";
+    next: string;
+    tries: number;
+    error: string;
+    provisional: boolean;
+  };
 }
 
 export interface DefenseExecutionInput {

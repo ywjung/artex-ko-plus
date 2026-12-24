@@ -197,7 +197,7 @@ const rule = {
 };
 const sigma = "title: '검색 SQL'\nlogsource:\n  category: artex_web\n";
 
-function execution(endedAgo: number): DefenseExecution {
+function execution(endedAgo: number, collection: Partial<DefenseExecution["collection"]> = {}): DefenseExecution {
   const at = (ago: number) => new Date(Date.now() - ago).toISOString();
   return {
     id: "5",
@@ -217,6 +217,14 @@ function execution(endedAgo: number): DefenseExecution {
     assessments: [],
     assessments_truncated: false,
     state: "current",
+    collection: {
+      state: "waiting",
+      next: at(endedAgo - 180_000),
+      tries: 0,
+      error: "",
+      provisional: false,
+      ...collection,
+    },
   } as unknown as DefenseExecution;
 }
 
@@ -259,11 +267,23 @@ test("쓸 수 있는 로그 연결이 있으면 기본으로 고르고, 끝난 �
   await expect(page.getByText(/쯤 로그를 자동으로 조회합니다/)).toBeVisible();
 });
 
-test("로그 연결이 없으면 파일로 시작하고, 자동 조회가 늦으면 이유를 확인하라고 한다", async ({ page }) => {
-  await detail(page, {}, [splunkWithoutPassword], [execution(600_000)]);
+test("로그 연결이 없으면 파일로 시작하고, 자동 조회가 왜 기다리거나 멈췄는지 보여 준다", async ({ page }) => {
+  const retrying = execution(600_000, {
+    state: "retrying",
+    tries: 3,
+    error: "로그를 받지 못했습니다",
+    provisional: true,
+  });
+  await detail(page, {}, [splunkWithoutPassword], [retrying]);
 
   await expect(page.getByLabel("1. 검증 근거 연결")).toHaveValue("file");
-  await expect(page.getByText(/자동 조회로 판정을 얻지 못했습니다/)).toBeVisible();
+  const status = page.getByRole("status").filter({ hasText: "자동 조회" });
+  await expect(status).toContainText("잠정 결과입니다");
+  await expect(status).toContainText(/자동 조회가 3번 실패했습니다: 로그를 받지 못했습니다\. .+쯤 다시 조회합니다/);
+
+  Object.assign(retrying, { collection: { ...retrying.collection, state: "stopped", error: "연결이 변경됐습니다" } });
+  await page.reload();
+  await expect(status).toContainText("자동 조회를 멈췄습니다: 연결이 변경됐습니다");
 });
 
 test("규칙 초안은 연결된 SIEM의 형식을 먼저 고르고, 다른 형식으로 다시 만들 수 있다", async ({ page }) => {

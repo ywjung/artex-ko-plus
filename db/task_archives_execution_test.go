@@ -96,14 +96,27 @@ func testDefenseExecutionArchive(t *testing.T, legacyDiagnosis, fileMode bool) {
 			t.Fatal(err)
 		}
 		for _, row := range rows {
-			delete(row, "diagnosis_snapshot")
-			delete(row, "source_kind")
+			for _, later := range []string{"diagnosis_snapshot", "source_kind", "collect_tries", "collect_next", "collect_error", "collect_stopped"} {
+				delete(row, later)
+			}
 		}
 		snapshot.Tables["finding_defense_executions"], err = json.Marshal(rows)
 		if err != nil {
 			t.Fatal(err)
 		}
 		before.DiagnosisSnapshot = json.RawMessage(`{}`)
+		found, err := decodeArchiveRows(snapshot.Tables["findings"])
+		if err != nil || len(found) == 0 {
+			t.Fatal(err, "no finding in the archive")
+		}
+		for _, row := range found {
+			for _, later := range []string{"confidence", "cwe", "retest_flag"} {
+				delete(row, later)
+			}
+		}
+		if snapshot.Tables["findings"], err = json.Marshal(found); err != nil {
+			t.Fatal(err)
+		}
 		assessments, err := decodeArchiveRows(snapshot.Tables["finding_defense_assessments"])
 		if err != nil {
 			t.Fatal(err)

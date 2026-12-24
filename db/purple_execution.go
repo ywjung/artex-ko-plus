@@ -49,7 +49,29 @@ type DefenseExecution struct {
 	Assessments          []*DefenseAssessment `json:"assessments"`
 	State                string               `json:"state"`
 	AssessmentsTruncated bool                 `json:"assessments_truncated"`
+	// How far the automatic reading of its logs is, and what the server says of it.
+	CollectTries   int                `json:"-"`
+	CollectNext    *time.Time         `json:"-"`
+	CollectError   string             `json:"-"`
+	CollectStopped bool               `json:"-"`
+	Collection     *DefenseCollection `json:"collection,omitempty"`
 }
+
+// DefenseCollection says when the logs of a finished run are read by themselves.
+// A run whose verdict is final, or whose logs nobody reads, has none.
+type DefenseCollection struct {
+	State       string    `json:"state"` // waiting, retrying, stopped (asking again cannot help) or expired
+	Next        time.Time `json:"next"`
+	Tries       int       `json:"tries"`       // failures in a row
+	Error       string    `json:"error"`       // why the last one failed
+	Provisional bool      `json:"provisional"` // the verdict so far came too early to be final
+}
+
+// DefenseSettleTime is how long after a run its log connection has everything. The
+// observation window closes after 60 s, but a detector that runs once a minute and the
+// log shipper need a little longer: a verdict from before that is not final, and an
+// alert that is merely late is not a miss.
+const DefenseSettleTime = 3 * time.Minute
 
 type DefenseAssessment struct {
 	ID                int64                       `json:"id,string"`
@@ -94,7 +116,7 @@ const executionSnapshotScopeSQL = `CASE WHEN jsonb_typeof(e.diagnosis_snapshot->
  FROM jsonb_array_elements(e.diagnosis_snapshot->'constraints') c),'[]'::jsonb)) END`
 
 const executionStateSQL = `CASE WHEN ((e.source_kind='file' AND e.source_id=0 AND e.source_revision=1 AND e.source_snapshot->>'kind'='file') OR (e.source_kind='splunk' AND s.enabled AND s.revision=e.source_revision AND s.config=e.source_snapshot->'config')) AND p.revision=(e.plan_snapshot->>'revision')::bigint AND f.evidence_version=e.evidence_version AND ` + defenseSourceFingerprintSQL + `=e.source_fingerprint AND ` + executionCurrentScopeSQL + `=` + executionSnapshotScopeSQL + ` THEN 'current' ELSE 'stale' END`
-const executionSelect = `SELECT e.id,e.finding_id,e.source_id,e.source_kind,e.retest_id,e.correlation_id::text,e.source_revision,e.source_snapshot,e.diagnosis_snapshot,e.plan_snapshot,e.evidence_version,e.source_fingerprint,e.baseline_id,e.remediation_note,e.created_at,` + executionRetestSQL + `,` + executionStateSQL + `
+const executionSelect = `SELECT e.id,e.finding_id,e.source_id,e.source_kind,e.retest_id,e.correlation_id::text,e.source_revision,e.source_snapshot,e.diagnosis_snapshot,e.plan_snapshot,e.evidence_version,e.source_fingerprint,e.baseline_id,e.remediation_note,e.created_at,e.collect_tries,e.collect_next,e.collect_error,e.collect_stopped,` + executionRetestSQL + `,` + executionStateSQL + `
  FROM finding_defense_executions e JOIN findings f ON f.id=e.finding_id
  LEFT JOIN finding_defense_plans p ON p.finding_id=f.id LEFT JOIN security_sources s ON s.id=e.source_id
  LEFT JOIN finding_retests r ON r.id=e.retest_id AND r.finding_id=e.finding_id `
@@ -102,7 +124,7 @@ const executionSelect = `SELECT e.id,e.finding_id,e.source_id,e.source_kind,e.re
 func scanDefenseExecution(row interface{ Scan(...any) error }) (*DefenseExecution, error) {
 	out := &DefenseExecution{Assessments: []*DefenseAssessment{}}
 	var plan, retest []byte
-	if err := row.Scan(&out.ID, &out.FindingID, &out.SourceID, &out.SourceKind, &out.RetestID, &out.CorrelationID, &out.SourceRevision, &out.SourceSnapshot, &out.DiagnosisSnapshot, &plan, &out.EvidenceVersion, &out.SourceFingerprint, &out.BaselineID, &out.RemediationNote, &out.CreatedAt, &retest, &out.State); err != nil {
+	if err := row.Scan(&out.ID, &out.FindingID, &out.SourceID, &out.SourceKind, &out.RetestID, &out.CorrelationID, &out.SourceRevision, &out.SourceSnapshot, &out.DiagnosisSnapshot, &plan, &out.EvidenceVersion, &out.SourceFingerprint, &out.BaselineID, &out.RemediationNote, &out.CreatedAt, &out.CollectTries, &out.CollectNext, &out.CollectError, &out.CollectStopped, &retest, &out.State); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(plan, &out.PlanSnapshot); err != nil {
@@ -330,17 +352,22 @@ func (d *DB) GetDefenseExecutionForCollection(ctx context.Context, findingID, id
 	return e, tx.Commit()
 }
 
-// DueDefenseExecution is a finished run whose logs nobody has read yet.
-type DueDefenseExecution struct{ FindingID, ID int64 }
+// DueDefenseExecution is a finished run whose logs are to be read now.
+type DueDefenseExecution struct{ FindingID, ID, SourceID int64 }
 
 // DueDefenseExecutions lists the completed runs against a log connection that ended at
-// least delay and at most maxAge ago and have no verdict.
-func (d *DB) DueDefenseExecutions(ctx context.Context, delay, maxAge time.Duration) ([]DueDefenseExecution, error) {
-	rows, err := d.QueryContext(ctx, `SELECT e.finding_id,e.id FROM finding_defense_executions e
- WHERE e.source_kind='splunk' AND e.retest_snapshot->>'status'='completed'
- AND (e.retest_snapshot->>'finished_at')::timestamptz BETWEEN now()-$2*interval '1 second' AND now()-$1*interval '1 second'
- AND NOT EXISTS(SELECT 1 FROM finding_defense_assessments a WHERE a.execution_id=e.id)
- ORDER BY e.id LIMIT 50`, delay.Seconds(), maxAge.Seconds())
+// least DefenseSettleTime and at most maxAge ago and have no final verdict, those that
+// waited longest first. A run that failed waits its turn (DeferDefenseCollect), and one
+// that cannot succeed is left out, so neither keeps others off the list. only narrows it
+// to one run; 0 means all.
+func (d *DB) DueDefenseExecutions(ctx context.Context, maxAge time.Duration, only int64) ([]DueDefenseExecution, error) {
+	rows, err := d.QueryContext(ctx, `SELECT e.finding_id,e.id,e.source_id FROM finding_defense_executions e
+ CROSS JOIN LATERAL (SELECT (e.retest_snapshot->>'finished_at')::timestamptz AS at) finished
+ WHERE e.source_kind='splunk' AND e.retest_snapshot->>'status'='completed' AND ($3=0 OR e.id=$3)
+ AND NOT e.collect_stopped AND (e.collect_next IS NULL OR e.collect_next<=now())
+ AND finished.at BETWEEN now()-$2*interval '1 second' AND now()-$1*interval '1 second'
+ AND NOT EXISTS(SELECT 1 FROM finding_defense_assessments a WHERE a.execution_id=e.id AND a.created_at>=finished.at+$1*interval '1 second')
+ ORDER BY COALESCE(e.collect_next,finished.at),e.id LIMIT 50`, DefenseSettleTime.Seconds(), maxAge.Seconds(), only)
 	if err != nil {
 		return nil, err
 	}
@@ -348,12 +375,22 @@ func (d *DB) DueDefenseExecutions(ctx context.Context, delay, maxAge time.Durati
 	var out []DueDefenseExecution
 	for rows.Next() {
 		var run DueDefenseExecution
-		if err := rows.Scan(&run.FindingID, &run.ID); err != nil {
+		if err := rows.Scan(&run.FindingID, &run.ID, &run.SourceID); err != nil {
 			return nil, err
 		}
 		out = append(out, run)
 	}
 	return out, rows.Err()
+}
+
+// DeferDefenseCollect notes that reading a run's logs failed: it is tried again after
+// 1, 2, 4… and at most 30 minutes, or not at all when stop is set. It returns how often
+// that failed in a row.
+func (d *DB) DeferDefenseCollect(ctx context.Context, id int64, reason string, stop bool) (int, error) {
+	var tries int
+	err := d.QueryRowContext(ctx, `UPDATE finding_defense_executions SET collect_tries=collect_tries+1,collect_error=$2,collect_stopped=$3,
+ collect_next=now()+LEAST(30,power(2,LEAST(collect_tries,10)))*interval '1 minute' WHERE id=$1 RETURNING collect_tries`, id, reason, stop).Scan(&tries)
+	return tries, err
 }
 
 func (d *DB) ListDefenseExecutions(ctx context.Context, findingID int64) ([]*DefenseExecution, error) {
@@ -573,6 +610,8 @@ func assessDefenseEvidence(e *DefenseExecution, evidence *securitysource.Evidenc
 		settled := e.Retest.FinishedAt.Add(60 * time.Second)
 		if evidence.CollectedAt.Before(settled) || evidence.WindowEnd.Before(settled) {
 			add("settling", "observed", "경보 수집 대기 시간 60초가 아직 충족되지 않았습니다", "재검증 종료 60초 뒤까지의 로그를 다시 수집한 후 미탐 여부를 확인하세요")
+		} else if e.SourceKind != "file" && evidence.CollectedAt.Before(e.Retest.FinishedAt.Add(DefenseSettleTime)) {
+			add("settling", "observed", "아직 경보가 없지만 탐지기가 늦게 남길 수 있어 미탐으로 판정하지 않았습니다", "재검증 종료 3분 뒤 자동으로 다시 조회할 때까지 기다리거나 그 뒤에 직접 조회하세요")
 		} else {
 			out.Detection = "missed"
 			add("alert_absent", "observed", "제공된 조회 범위에 감사 로그는 있지만 동일 실행에 연결된 경보가 없습니다", "같은 실행 UUID로 원본 경보 조회와 내보내기 범위를 다시 확인하세요")
@@ -724,6 +763,9 @@ func (d *DB) SaveDefenseAssessment(ctx context.Context, findingID, executionID i
 	out, err := scanDefenseAssessment(tx.QueryRowContext(ctx, `INSERT INTO finding_defense_assessments(finding_id,execution_id,detection,prevention,reasons,recommendations,diagnostics,evidence)
 	VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,execution_id,detection,prevention,reasons,recommendations,diagnostics,evidence,created_at`, findingID, executionID, a.Detection, a.Prevention, reasons, recommendations, diagnostics, raw))
 	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE finding_defense_executions SET collect_tries=0,collect_next=NULL,collect_error='',collect_stopped=false WHERE id=$1`, executionID); err != nil {
 		return nil, err
 	}
 	return out, tx.Commit()

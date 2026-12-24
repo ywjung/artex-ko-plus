@@ -249,6 +249,10 @@ func (s *Server) collectClosedLoopLive(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "실제 실행 종료 후 60초의 관측 기간이 끝난 뒤 수집해 주세요")
 		return
 	}
+	if execution.SourceKind != "file" && time.Since(*execution.Retest.FinishedAt) < db.DefenseSettleTime {
+		writeErr(w, 409, "실제 실행 종료 3분 뒤 수집해 주세요. 더 일찍 조회하면 탐지기가 늦게 남긴 경보를 놓칠 수 있습니다")
+		return
+	}
 	scope := investigation.Scope{Target: c.LogTarget, PathPrefix: c.LogPath, Start: q.Start, End: q.End}
 	var native *db.DefenseAssessment
 	var shadow *securitysource.ClosedLoopSearchResult

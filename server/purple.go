@@ -65,23 +65,29 @@ func purpleFindingID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func writePurpleError(w http.ResponseWriter, err error) {
+	code, msg := purpleErrorStatus(err)
+	writeErr(w, code, msg)
+}
+
+// purpleErrorStatus is the status of a failure and the text the user reads.
+func purpleErrorStatus(err error) (int, string) {
 	var refused *purpleHTTPError
 	switch {
 	case errors.As(err, &refused):
-		writeErr(w, refused.code, refused.msg)
+		return refused.code, refused.msg
 	case errors.Is(err, db.ErrDefenseExecutionNotFound):
-		writeErr(w, http.StatusNotFound, "방어 검증 실행을 찾을 수 없습니다")
+		return http.StatusNotFound, "방어 검증 실행을 찾을 수 없습니다"
 	case errors.Is(err, db.ErrFindingNotFound):
-		writeErr(w, http.StatusNotFound, "취약점을 찾을 수 없습니다")
+		return http.StatusNotFound, "취약점을 찾을 수 없습니다"
 	case errors.Is(err, db.ErrTaskArchiveState):
-		writeErr(w, http.StatusConflict, "보관 중인 작업의 방어 검증 정보는 변경할 수 없습니다")
+		return http.StatusConflict, "보관 중인 작업의 방어 검증 정보는 변경할 수 없습니다"
 	case errors.Is(err, db.ErrDefenseConflict):
-		writeErr(w, http.StatusConflict, err.Error())
+		return http.StatusConflict, err.Error()
 	case errors.Is(err, db.ErrDefenseInvalid):
-		writeErr(w, http.StatusBadRequest, err.Error())
+		return http.StatusBadRequest, err.Error()
 	default:
 		log.Printf("[purple] database operation failed: %v", err)
-		writeErr(w, http.StatusInternalServerError, "방어 검증 정보를 처리하지 못했습니다")
+		return http.StatusInternalServerError, "방어 검증 정보를 처리하지 못했습니다"
 	}
 }
 

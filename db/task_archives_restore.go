@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -403,7 +405,24 @@ func insertArchiveRows(tx *sql.Tx, table string, raw json.RawMessage) error {
 	if rawRowCount(raw) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(`INSERT INTO `+table+` SELECT * FROM json_populate_recordset(NULL::`+table+`,$1::json)`, string(raw))
+	// Only the columns the archive has: json_populate_recordset gives NULL for one that
+	// was added after the archive was written, where the table has a default for it.
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return err
+	}
+	keys := map[string]bool{}
+	for _, row := range rows {
+		for key := range row {
+			keys[key] = true
+		}
+	}
+	var columns string
+	if err := tx.QueryRow(`SELECT string_agg(quote_ident(attname),',' ORDER BY attnum) FROM pg_attribute
+	WHERE attrelid=$1::regclass AND attnum>0 AND NOT attisdropped AND attname=ANY($2::text[])`, table, slices.Collect(maps.Keys(keys))).Scan(&columns); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO `+table+`(`+columns+`) SELECT `+columns+` FROM json_populate_recordset(NULL::`+table+`,$1::json)`, string(raw))
 	return err
 }
 

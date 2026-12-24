@@ -75,6 +75,10 @@ func (s *Server) listDefenseExecutions(w http.ResponseWriter, r *http.Request) {
 		writePurpleError(w, err)
 		return
 	}
+	now := time.Now()
+	for _, e := range executions {
+		e.Collection = defenseCollection(e, now)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"executions": executions})
 }
@@ -166,6 +170,16 @@ func (s *Server) collectDefenseExecution(w http.ResponseWriter, r *http.Request)
 // collectDefenseEvidence reads the logs of one finished run from its log connection and
 // stores the verdict they support. Refusals are *purpleHTTPError or db errors.
 func (s *Server) collectDefenseEvidence(ctx context.Context, pg *db.DB, id, executionID int64) (*db.DefenseAssessment, error) {
+	unlock, err := lockDefenseRun(executionID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return s.readDefenseEvidence(ctx, pg, id, executionID)
+}
+
+// readDefenseEvidence is collectDefenseEvidence for a run that is locked (lockDefenseRun).
+func (s *Server) readDefenseEvidence(ctx context.Context, pg *db.DB, id, executionID int64) (*db.DefenseAssessment, error) {
 	execution, err := pg.GetDefenseExecutionForCollection(ctx, id, executionID)
 	if err != nil {
 		return nil, err

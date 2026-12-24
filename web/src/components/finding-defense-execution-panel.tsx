@@ -19,7 +19,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { HttpError } from "@/lib/api";
-import { autoCollect } from "@/lib/defense-collect";
 import type { FindingDefense } from "@/lib/purple-api";
 import {
   type DefenseAssessment,
@@ -307,8 +306,8 @@ export function FindingDefenseExecutionPanel({
       ? Object.values(fileConfig).every((value) => value.trim())
       : readySources.some((source) => source.id === sourceId);
   const hasActive = executions?.some(active) ?? false;
-  const collection = selected ? autoCollect(selected, Date.now()) : null;
-  const awaitsLogs = collection !== null && !collection.overdue;
+  const collection = selected?.collection;
+  const awaitsLogs = collection?.state === "waiting" || collection?.state === "retrying";
 
   const sourceSeq = React.useRef(0);
   const loadSources = React.useCallback(async () => {
@@ -795,11 +794,12 @@ export function FindingDefenseExecutionPanel({
                 </p>
                 {collection ? (
                   <p className="text-sm" role="status">
-                    {collection.overdue
-                      ? t("autoOverdue")
-                      : t("autoDue", {
-                          time: new Date(collection.due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                        })}
+                    {collection.provisional ? `${t("auto.provisional")} ` : null}
+                    {t(`auto.${collection.state}`, {
+                      time: new Date(collection.next).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                      n: collection.tries,
+                      error: collection.error || t("auto.noError"),
+                    })}
                   </p>
                 ) : null}
               </div>

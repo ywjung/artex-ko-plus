@@ -1718,6 +1718,11 @@ CREATE TABLE IF NOT EXISTS finding_defense_executions (
 );
 ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS diagnosis_snapshot JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS source_kind TEXT NOT NULL DEFAULT 'splunk' CHECK (source_kind IN ('splunk','file'));
+-- 로그 자동 조회(server/purple_execution_auto.go)가 어디까지 했는지. 앱을 다시 시작해도 이어 간다.
+ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS collect_tries INTEGER NOT NULL DEFAULT 0; -- 이어서 실패한 횟수
+ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS collect_next TIMESTAMPTZ; -- 실패한 뒤 다시 조회할 시각
+ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS collect_error TEXT NOT NULL DEFAULT ''; -- 마지막 실패 이유
+ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS collect_stopped BOOLEAN NOT NULL DEFAULT false; -- 다시 조회해도 소용없어 멈춤
 CREATE INDEX IF NOT EXISTS idx_finding_defense_executions_history ON finding_defense_executions(finding_id,id DESC);
 CREATE TABLE IF NOT EXISTS finding_defense_assessments (
     id BIGSERIAL PRIMARY KEY,

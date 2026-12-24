@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
@@ -14,15 +15,22 @@ import (
 
 const (
 	defenseCollectTick = 20 * time.Second
-	// The observation window closes 60 s after the run. A detector that runs once a
-	// minute and the log shipper need a little longer: asking earlier would record a
-	// detection that is merely late as a miss.
-	defenseCollectDelay = 3 * time.Minute
-	// Runs older than this were left alone by the user; their logs may be gone.
+	// Logs older than this may be gone. A connection that comes back, or an ARTEX
+	// that is started again, within that time still gets every verdict.
 	defenseCollectMaxAge = 6 * time.Hour
-	defenseCollectTries  = 3
 	maxDefenseBatch      = 100
 )
+
+// defenseCollecting holds the runs whose logs are being read, by hand or by itself:
+// two at once would store the same verdict twice.
+var defenseCollecting sync.Map
+
+func lockDefenseRun(id int64) (unlock func(), err error) {
+	if _, taken := defenseCollecting.LoadOrStore(id, true); taken {
+		return nil, &purpleHTTPError{http.StatusTooManyRequests, "이 실행의 로그를 이미 조회하고 있습니다. 잠시 후 결과를 확인해 주세요"}
+	}
+	return func() { defenseCollecting.Delete(id) }, nil
+}
 
 // purpleHTTPError is a refusal with the status and the text the user reads.
 type purpleHTTPError struct {
@@ -37,47 +45,94 @@ func (e *purpleHTTPError) Error() string { return e.msg }
 func (s *Server) collectFinishedDefenseRuns(ctx context.Context) {
 	tick := time.NewTicker(defenseCollectTick)
 	defer tick.Stop()
-	tries := map[int64]int{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			s.collectDueDefenseRuns(ctx, tries)
+			s.collectDueDefenseRuns(ctx)
 		}
 	}
 }
 
-// collectDueDefenseRuns collects once for every run that is due. tries counts the
-// failures of each run, so a source that stays unreachable is not asked forever; the
-// button remains and shows why it fails.
-func (s *Server) collectDueDefenseRuns(ctx context.Context, tries map[int64]int) {
-	due, err := s.m.pg.DueDefenseExecutions(ctx, defenseCollectDelay, defenseCollectMaxAge)
+// collectDueDefenseRuns collects once for every run that is due. What failed is tried
+// again later and later; how often and when is kept with the run, so it goes on after a
+// restart, and the user reads there why it waits.
+func (s *Server) collectDueDefenseRuns(ctx context.Context) {
+	due, err := s.m.pg.DueDefenseExecutions(ctx, defenseCollectMaxAge, 0)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("[purple] 자동 로그 조회 대상 확인 실패: %v", err)
 		}
 		return
 	}
+	down := map[int64]error{} // connections that did not answer: their other runs wait too
 	for _, run := range due {
-		if tries[run.ID] >= defenseCollectTries {
+		err := down[run.SourceID]
+		if err == nil {
+			err = s.collectDueDefenseRun(ctx, run)
+		}
+		if err == nil {
 			continue
 		}
-		if _, err := s.collectDefenseEvidence(ctx, s.m.pg, run.FindingID, run.ID); err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			var refused *purpleHTTPError
-			if errors.As(err, &refused) && refused.code == http.StatusTooManyRequests {
-				return // someone else is collecting; the next tick tries again
-			}
-			tries[run.ID]++
-			if refused != nil && refused.code == http.StatusConflict || errors.Is(err, db.ErrDefenseConflict) {
-				tries[run.ID] = defenseCollectTries // the source changed: trying again cannot help
-			}
-			log.Printf("[purple] 실행 #%d 자동 로그 조회 실패(%d/%d): %v", run.ID, tries[run.ID], defenseCollectTries, err)
+		if ctx.Err() != nil {
+			return
 		}
+		code, reason := purpleErrorStatus(err)
+		switch code {
+		case http.StatusTooManyRequests:
+			return // someone else is collecting; the next tick tries again
+		case http.StatusBadGateway:
+			down[run.SourceID] = err
+		}
+		// A changed connection cannot start to fit the run again.
+		stop := code == http.StatusConflict && !errors.Is(err, db.ErrTaskArchiveState)
+		tries, saveErr := s.m.pg.DeferDefenseCollect(ctx, run.ID, reason, stop)
+		if saveErr != nil && ctx.Err() == nil {
+			log.Printf("[purple] 실행 #%d 자동 로그 조회 상태 저장 실패: %v", run.ID, saveErr)
+		}
+		log.Printf("[purple] 실행 #%d 자동 로그 조회 실패(%d번째, 다시 조회=%t): %v", run.ID, tries, !stop, err)
 	}
+}
+
+// collectDueDefenseRun reads the logs of run unless someone has done so since it was listed.
+func (s *Server) collectDueDefenseRun(ctx context.Context, run db.DueDefenseExecution) error {
+	unlock, err := lockDefenseRun(run.ID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	due, err := s.m.pg.DueDefenseExecutions(ctx, defenseCollectMaxAge, run.ID)
+	if err != nil || len(due) == 0 {
+		return err
+	}
+	_, err = s.readDefenseEvidence(ctx, s.m.pg, run.FindingID, run.ID)
+	return err
+}
+
+// defenseCollection says what becomes of the logs of e, for the user to read.
+func defenseCollection(e *db.DefenseExecution, now time.Time) *db.DefenseCollection {
+	if e.SourceKind == "file" || e.Retest == nil || e.Retest.Status != "completed" || e.Retest.FinishedAt == nil {
+		return nil
+	}
+	settled := e.Retest.FinishedAt.Add(db.DefenseSettleTime)
+	if len(e.Assessments) > 0 && !e.Assessments[0].CreatedAt.Before(settled) {
+		return nil // newest first: the verdict is final
+	}
+	out := &db.DefenseCollection{State: "waiting", Next: settled, Tries: e.CollectTries, Error: e.CollectError, Provisional: len(e.Assessments) > 0}
+	if e.CollectTries > 0 {
+		out.State = "retrying"
+	}
+	if e.CollectNext != nil && e.CollectNext.After(settled) {
+		out.Next = *e.CollectNext
+	}
+	if end := e.Retest.FinishedAt.Add(defenseCollectMaxAge); now.After(end) || out.Next.After(end) {
+		out.State = "expired"
+	}
+	if e.CollectStopped {
+		out.State = "stopped"
+	}
+	return out
 }
 
 // startDefenseExecutions verifies several findings against one log connection. They run

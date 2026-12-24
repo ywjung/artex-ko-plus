@@ -46,9 +46,9 @@ func createDefenseExecutionFixture(t *testing.T, d *DB, findingID int64, input D
 
 func completeDefenseExecutionFixture(t *testing.T, d *DB, e *DefenseExecution) *DefenseExecution {
 	t.Helper()
-	createdSeconds, startSeconds, finishSeconds := 240, 180, 120
+	createdSeconds, startSeconds, finishSeconds := 600, 540, 400 // long enough ago to be judged (DefenseSettleTime)
 	if e.BaselineID != nil {
-		createdSeconds, startSeconds, finishSeconds = 100, 90, 70
+		createdSeconds, startSeconds, finishSeconds = 390, 380, 200
 	}
 	_, err := d.Exec(`UPDATE finding_retests SET created_at=clock_timestamp()-($2::bigint*interval '1 second'),started_at=clock_timestamp()-($3::bigint*interval '1 second'),finished_at=clock_timestamp()-($4::bigint*interval '1 second'),status='completed',verdict='fixed',summary='fixture conclusion',evidence='fixture reproduction evidence' WHERE id=$1`, e.RetestID, createdSeconds, startSeconds, finishSeconds)
 	if err != nil {
@@ -74,8 +74,8 @@ func defenseExecutionEvidence(e *DefenseExecution, alert bool, action string) *s
 
 func TestPurpleExecutionEvidenceTruthTable(t *testing.T) {
 	now := time.Now().UTC()
-	start := now.Add(-3 * time.Minute)
-	finish := now.Add(-2 * time.Minute)
+	start := now.Add(-5 * time.Minute)
+	finish := now.Add(-4 * time.Minute)
 	base := &DefenseExecution{ID: 1, CorrelationID: uuid.NewString(), Retest: &FindingRetest{Status: "completed", Verdict: "fixed", CreatedAt: start.Add(-time.Minute), StartedAt: &start, FinishedAt: &finish}}
 	for _, tc := range []struct {
 		name                  string
@@ -112,6 +112,11 @@ func TestPurpleExecutionEvidenceTruthTable(t *testing.T) {
 			e.WindowEnd = finish.Add(30 * time.Second)
 			e.CollectedAt = e.WindowEnd
 		}, "inconclusive", "blocked"},
+		{"alert may be late", func(_ *DefenseExecution, e *securitysource.Evidence) {
+			e.Events = e.Events[:1]
+			e.CollectedAt = finish.Add(2 * time.Minute)
+		}, "inconclusive", "blocked"},
+		{"early alert", func(_ *DefenseExecution, e *securitysource.Evidence) { e.CollectedAt = finish.Add(2 * time.Minute) }, "detected", "blocked"},
 		{"short coverage", func(_ *DefenseExecution, e *securitysource.Evidence) { e.WindowStart = start }, "inconclusive", "inconclusive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

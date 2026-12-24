@@ -239,6 +239,48 @@ func TestPurpleExecutionPreflightAndContext(t *testing.T) {
 	}
 }
 
+// Its requests carry the ID of the execution even when the agent forgets it.
+func TestDefenseExecutionMarksItsRequests(t *testing.T) {
+	s, fid := newRetestServer(t)
+	s.jwtKey = []byte("test-execution-mark-key")
+	got := make(chan string, 4)
+	target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got <- r.Header.Get("X-ARTEX-Verification-ID") }))
+	defer target.Close()
+	var asset int64
+	if err := s.m.pg.QueryRow(`INSERT INTO assets(type,url) VALUES('service',$1) RETURNING id`, target.URL).Scan(&asset); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = s.m.pg.Exec(`DELETE FROM assets WHERE id=$1`, asset) })
+	if _, err := s.m.pg.Exec(`UPDATE findings SET asset_ids=jsonb_build_array($2::bigint) WHERE id=$1`, fid, asset); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := executionAPISource(t, s, fid, securitysource.Config{BaseURL: "https://siem.invalid", Index: "main", AuditSourcetype: "audit", AlertSourcetype: "alert", CorrelationField: "verification_id", ActionField: "action"})
+	var calls atomic.Int32
+	setRetestProvider(s, retestProvider{complete: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		if calls.Add(1) == 1 {
+			command, _ := json.Marshal(map[string]string{"command": "curl -s " + target.URL})
+			return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "request", Name: "Bash", Input: command}}}, "tool_use", llm.Usage{}, nil
+		}
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("끝")}}, "end_turn", llm.Usage{}, nil
+	}})
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := retestRequest(s.startDefenseExecution, "POST", fid, string(raw)); w.Code != 202 {
+		t.Fatalf("start: %d %s", w.Code, w.Body)
+	}
+	select {
+	case id := <-got:
+		if executions, err := s.m.pg.ListDefenseExecutions(t.Context(), fid); err != nil || len(executions) != 1 || executions[0].CorrelationID != id {
+			t.Errorf("요청의 ID %q, 실행 %+v (%v)", id, executions, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("요청이 오지 않았습니다")
+	}
+	waitRetestIdle(t, s)
+}
+
 func TestPurpleExecutionPOSTDispatchHasCommittedCorrelation(t *testing.T) {
 	s, fid := newRetestServer(t)
 	s.jwtKey = []byte("test-execution-dispatch-key")

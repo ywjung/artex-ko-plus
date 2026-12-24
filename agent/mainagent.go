@@ -33,6 +33,7 @@ type MainAgent struct {
 	workDir         string                                 // shared work dir (surfaced in prompt as artifact-output target)
 	steerWork       func(intentID int64, msg string) error // engine callback: steer a running work (nil = off)
 	testAccounts    func() []TestAccount                   // resolver: the target's accounts this task may use (nil = none)
+	verID           func() string                          // task verification id for X-ARTEX-Verification-ID (nil/"" = none)
 	nonStreamingFn  func() bool                            // resolver: use non-streaming (Complete) path? (nil = streaming)
 	noaEnabledFn    func() bool                            // resolver: use experimental noa compaction? (nil = off)
 	maxTokensFn     func() int                             // resolver: per-reply output cap (nil/0 = send no cap)
@@ -80,6 +81,9 @@ func (m *MainAgent) SetProxy(addr, caCert string) { m.proxyAddr, m.proxyCACert =
 // SetTestAccounts wires the resolver for the accounts of the target (nil = none). The
 // main agent passes work on and signs in nowhere, so it is told their names only.
 func (m *MainAgent) SetTestAccounts(fn func() []TestAccount) { m.testAccounts = fn }
+
+// SetVerificationID wires this task's verification-id resolver; see Worker.SetVerificationID.
+func (m *MainAgent) SetVerificationID(fn func() string) { m.verID = fn }
 
 // SetWebSearch selects the web_search backend for the main agent (off by default).
 func (m *MainAgent) SetWebSearch(o WebSearchOpts) { m.webSearch = o }
@@ -145,6 +149,9 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		accounts = m.testAccounts()
 	}
 	tools = hideTestAccountSecrets(tools, accounts) // a worker may have left one in a file
+	if as != nil && m.verID != nil {
+		tools = markRequests(tools, taskRequestMark(m.verID(), as, taskID))
+	}
 	// 本任务的工作目录 <workDir>/tasks/<taskID>，先建好。
 	mainDir := ensureRunDir(m.workDir, taskID, 0)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, mainDir)

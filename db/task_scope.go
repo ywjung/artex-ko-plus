@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"fmt"
 	"net"
+	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -257,6 +259,60 @@ WHERE ts.task_id=$1 ORDER BY ts.id`, taskID)
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// TargetHosts returns those of the given names and addresses, in lower case, that a task
+// tests: the hosts of its assets and of the assets given by id, and those in its scope.
+func (s *AssetStore) TargetHosts(taskID int64, assetIDs []int64, hosts []string) ([]string, error) {
+	rows, err := s.db.Query(`
+SELECT DISTINCT v.host
+FROM assets a CROSS JOIN LATERAL (VALUES
+    (lower(a.domain)), (a.ip), (lower(substring(a.url from '^[A-Za-z]+://([^/?#:]+)')))) v(host)
+WHERE (a.task_ids @> ARRAY[$1::bigint] OR a.id = ANY($2::bigint[])) AND v.host = ANY($3::text[])`, taskID, assetIDs, hosts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var host string
+		if err := rows.Scan(&host); err != nil {
+			return nil, err
+		}
+		out = append(out, host)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	scope, err := s.ListTaskScope(taskID)
+	if err != nil {
+		return nil, err
+	}
+	for _, host := range hosts {
+		if !slices.Contains(out, host) && slices.ContainsFunc(scope, func(t TaskScope) bool { return t.covers(host) }) {
+			out = append(out, host)
+		}
+	}
+	return out, nil
+}
+
+// covers tells whether a host, by its name or address, is in this part of the scope. What
+// belongs to a company or a keyword is only known from the assets.
+func (t TaskScope) covers(host string) bool {
+	switch t.Kind {
+	case "root_domain":
+		return host == t.Domain || strings.HasSuffix(host, "."+t.Domain)
+	case "subdomain":
+		return host == t.Domain
+	case "ip", "cidr":
+		addr, err := netip.ParseAddr(host)
+		if err != nil {
+			return false
+		}
+		network, err := netip.ParsePrefix(t.Net)
+		return err == nil && network.Contains(addr)
+	}
+	return false
 }
 
 // CoverageAsset is one in-scope asset (used for the untested backlog sample).

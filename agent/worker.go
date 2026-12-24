@@ -405,7 +405,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if diagnosticGuard == nil {
 		base = append(base, defaultToolsExcept("MultiEdit", "Glob", "Grep")...)
 	} else {
-		base = append(base, diagnosticHTTPTool(diagnosticGuard), diagnosticArtifactTool(diagnosticGuard, w.workDir))
+		base = append(base, diagnosticHTTPTool(diagnosticGuard, w.verificationID()), diagnosticArtifactTool(diagnosticGuard, w.workDir))
 	}
 	// A guarded diagnosis sends no request but its own GET: it signs in nowhere.
 	var accounts []TestAccount
@@ -418,6 +418,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	tools, def, cleanup := AugmentTools(ctx, "worker", base)
 	defer cleanup()
 	tools = hideTestAccountSecrets(tools, accounts)
+	if as != nil {
+		tools = markRequests(tools, taskRequestMark(w.verificationID(), as, taskID))
+	}
 	if diagnosticGuard != nil {
 		permitted := make([]actool.CoreTool, 0, len(tools))
 		for _, tool := range tools {

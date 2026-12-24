@@ -555,6 +555,25 @@ func (s *Server) findingTaskID(findingID int64) string {
 	return strconv.FormatInt(*finding.TaskID, 10)
 }
 
+// withDefenseMark has a defense check mark its requests for the SIEM when its agent forgets to.
+func (s *Server) withDefenseMark(ctx context.Context, r *db.FindingRetest) context.Context {
+	execution, err := s.m.pg.DefenseExecutionForRetest(ctx, r.ID)
+	if err != nil || execution == nil {
+		return ctx // the agent reads the same and reports it
+	}
+	finding, err := s.m.pg.GetFinding(r.FindingID)
+	if err != nil || finding == nil {
+		return ctx
+	}
+	var taskID int64
+	if finding.TaskID != nil {
+		taskID = *finding.TaskID
+	}
+	return agent.WithRequestMark(ctx, agent.RequestMark{ID: execution.CorrelationID, Targets: func(hosts []string) ([]string, error) {
+		return s.m.pg.Assets().TargetHosts(taskID, finding.AssetIDs, hosts)
+	}})
+}
+
 // Register cancellation before returning 202, so an immediate stop/delete cannot
 // miss a background goroutine which has not started yet.
 func (s *Server) conversationRunContext(id int64, busyKey string) (context.Context, context.CancelCauseFunc) {
@@ -625,6 +644,7 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 			if !started {
 				return
 			}
+			ctx = s.withDefenseMark(ctx, r)
 		}
 	}
 	if ctx.Err() != nil {

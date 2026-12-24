@@ -125,7 +125,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	ctx = withKoModel(ctx, c.prov)
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
-	tools = hideTestAccountSecrets(tools, accounts)
+	tools = markRequests(hideTestAccountSecrets(tools, accounts), requestMarkFrom(ctx))
 
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir)+testAccountBlock(accounts), def)
 	opts := agentcore.Options{

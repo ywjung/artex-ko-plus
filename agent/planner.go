@@ -419,6 +419,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		accounts = p.testAccounts()
 	}
 	tools = hideTestAccountSecrets(tools, accounts) // a worker may have left one in a file
+	if as != nil {
+		tools = markRequests(tools, taskRequestMark(p.verificationID(), as, taskID))
+	}
 	if diagnosticGuard != nil {
 		permitted := make([]actool.CoreTool, 0, len(tools))
 		for _, tool := range tools {

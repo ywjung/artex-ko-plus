@@ -27,6 +27,9 @@ func TestDiagnosticHTTPToolDoesNotFollowRedirectOrChangeState(t *testing.T) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			t.Errorf("unexpected method %s", r.Method)
 		}
+		if got := r.Header.Get("X-ARTEX-Verification-ID"); got != testMarkID {
+			t.Errorf("검증 ID %q", got)
+		}
 		_, _ = w.Write([]byte("lab evidence"))
 	}))
 	defer inside.Close()
@@ -34,7 +37,7 @@ func TestDiagnosticHTTPToolDoesNotFollowRedirectOrChangeState(t *testing.T) {
 	if err := g.SetDiagnosticScope([]string{inside.URL + "/allowed"}); err != nil {
 		t.Fatal(err)
 	}
-	tool := diagnosticHTTPTool(g)
+	tool := diagnosticHTTPTool(g, testMarkID)
 	for _, tc := range []struct {
 		input string
 		want  string

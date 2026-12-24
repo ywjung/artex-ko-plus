@@ -323,6 +323,7 @@ type FindingDTO struct {
 	Report     string `json:"report,omitempty"` // 详细报告(Markdown);仅详情接口返回,列表为空
 
 	LastRetest *db.LastFindingRetest `json:"last_retest,omitempty"` // 취약점 화면의 목록에서만 채운다
+	RetestFlag string                `json:"retest_flag,omitempty"` // recurred | conflict (db.RetestRecurred)
 
 	IntentID        string            `json:"intent_id,omitempty"`
 	ParamID         string            `json:"param_id,omitempty"`
@@ -463,6 +464,7 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		Status:     status,
 		Confidence: f.Confidence,
 		CWE:        f.CWE,
+		RetestFlag: f.RetestFlag,
 		Summary:    f.Summary,
 		Evidence:   f.Evidence,
 		Report:     f.Report,

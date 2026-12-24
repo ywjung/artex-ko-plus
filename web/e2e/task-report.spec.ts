@@ -16,6 +16,8 @@ const finding = (over: Partial<ReportFinding> & Pick<ReportFinding, "id" | "name
   evidence: "curl -s http://target/login",
   report: "",
   found_at: "2026-12-21T03:50:00Z",
+  confidence: "",
+  report_stale: false,
   ...over,
 });
 
@@ -32,11 +34,17 @@ const report: TaskReport = {
       id: 9,
       name: "로그인 우회",
       status: "fixed",
+      confidence: "observed",
+      report_stale: true,
+      retest: { verdict: "fixed", at: "2026-12-22T01:00:00Z" },
       report: "# 로그인 우회 상세\n\n## 재현 단계\n\n```bash\ncurl x\n```\n\n<img src=x onerror=alert(1)>",
     }),
     finding({ id: 7, name: "상세 오류 노출", severity: "medium" }),
   ],
-  excluded: [finding({ id: 11, name: "중복된 것", status: "duplicate" })],
+  excluded: [
+    finding({ id: 11, name: "중복된 것", status: "duplicate" }),
+    finding({ id: 12, name: "오탐이라 한 것", status: "false_positive", retest_flag: "conflict" }),
+  ],
   assets: 40,
   cve: [{ target: "app", version: "4", rounds: 4, first: 53, now: 0, scanned_at: "2026-12-23T03:00:00Z" }],
 };
@@ -97,14 +105,22 @@ test("the report tab lists the findings and opens each in place", async ({ page 
     "중간1처리함 0",
     "낮음0없음",
   ]);
+  await expect(page.getByTestId("report-proof").locator("dd")).toHaveText([
+    "재현 확인 1건 · 추정 0건 · 표시 없음 1건",
+    "1건 (재현됨 0건 · 수정됨 1건 · 확인 불가 0건)",
+    "상세 보고서 1건",
+  ]);
   await expect(page.getByText("2026-12-21 12:30 ~ 2026-12-21 13:21")).toBeVisible();
   await expect(page.getByText("자산 40개")).toBeVisible();
 
   const rows = page.getByTestId("report-finding");
-  await expect(rows).toHaveText(["1심각로그인 우회수정됨", "2중간상세 오류 노출처리 대기"]);
+  const closed = ["1심각로그인 우회재현 확인수정됨", "2중간상세 오류 노출재현 여부 없음처리 대기"];
+  await expect(rows).toHaveText(closed);
   await rows.first().getByRole("button").click();
   await expect(rows.first()).toContainText("비밀번호 없이 관리자로 들어간다.");
   await expect(rows.first().getByRole("heading", { name: "재현 단계" })).toBeVisible();
+  await expect(rows.first()).toContainText("마지막 재검증수정됨 (2026-12-22 10:00)");
+  await expect(rows.first().getByRole("alert")).toContainText("트래픽 증거가 바뀌었습니다");
   // The detail report's own title repeats the row, and its HTML is only text.
   await expect(rows.first()).not.toContainText("로그인 우회 상세");
   await expect(rows.first()).toContainText("<img src=x onerror=alert(1)>");
@@ -120,9 +136,10 @@ test("the report tab lists the findings and opens each in place", async ({ page 
   await expect(rows.nth(1)).toContainText("상세 보고서가 아직 없습니다");
   await expect(rows.nth(1).getByText("curl -s http://target/login")).toBeVisible();
   await page.getByRole("button", { name: "모두 접기" }).click();
-  await expect(rows).toHaveText(["1심각로그인 우회수정됨", "2중간상세 오류 노출처리 대기"]);
+  await expect(rows).toHaveText(closed);
 
-  await expect(page.getByText("제외한 취약점 1건")).toBeVisible();
+  await expect(page.getByText("제외한 취약점 2건")).toBeVisible();
+  await expect(page.locator("li").filter({ hasText: "오탐이라 한 것" })).toContainText("결정 확인 필요");
   await expect(page.getByRole("link", { name: "중복된 것" })).toBeVisible();
   await expect(page.getByText("처음 53건 → 지금 0건")).toBeVisible();
   await page.getByRole("button", { name: "CVE 개선 보기" }).click();
@@ -191,5 +208,5 @@ test("a report that cannot be made says why and can be asked for again", async (
   await expect(page.getByText("데이터베이스에 연결할 수 없습니다")).toBeVisible();
   refuse = false;
   await page.getByRole("button", { name: "다시 시도" }).click();
-  await expect(page.getByText("확인된 취약점이 없습니다")).toBeVisible();
+  await expect(page.getByText("등록된 취약점이 없습니다")).toBeVisible();
 });

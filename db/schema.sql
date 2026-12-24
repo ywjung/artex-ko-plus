@@ -1181,6 +1181,21 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_evidence_version BIGINT NOT
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS confidence TEXT NOT NULL DEFAULT '';
 -- 취약점 종류의 공통 번호('CWE-89'). vulnclass 는 모델이 자유롭게 쓴 이름이라 같은 종류도 제각각이다. 빈 값=모름.
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS cwe TEXT NOT NULL DEFAULT '';
+-- 재검증 결과가 처리 상태와 맞지 않음을 알리는 표시(db/finding_retests.go).
+--   recurred: 수정됨·처리됨이던 취약점이 재검증에서 다시 재현되어 다시 열었다.
+--   conflict: 담당자의 결정(오탐, 위험 수용, 재검증 도중의 종결 등)과 달리 재현됐다. 상태는 그대로 두었다.
+-- 이 표시가 없던 때의 기록은 상태를 바꾸지 않고, 종결한 뒤 재현된 것만 conflict 로 표시한다(열을 처음 만들 때 한 번).
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'findings' AND column_name = 'retest_flag') THEN
+        ALTER TABLE findings ADD COLUMN retest_flag TEXT NOT NULL DEFAULT '' CHECK (retest_flag IN ('', 'recurred', 'conflict'));
+        UPDATE findings f SET retest_flag = 'conflict' FROM (
+            SELECT DISTINCT ON (finding_id) finding_id, verdict, snapshot #>> '{finding,status}' AS before
+            FROM finding_retests WHERE status = 'completed' AND verdict <> '' ORDER BY finding_id, id DESC) r
+        WHERE r.finding_id = f.id AND r.verdict = 'reproduced' AND r.before = f.status
+            AND f.status IN ('fixed', 'resolved', 'false_positive', 'ignored', 'risk_accepted');
+    END IF;
+END $$;
 
 -- 작업에서 프로그램(target)을 고칠 때마다 취약점 스캐너로 점검한 결과. 한 행이 한 회차이고, 회차끼리 비교하는
 -- 것은 cvecheck 패키지가 읽을 때 한다. report 에는 스캐너 원문이 아니라 비교에 필요한 것(패키지와 버전,

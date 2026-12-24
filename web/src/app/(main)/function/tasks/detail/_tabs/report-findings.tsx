@@ -10,9 +10,11 @@ import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { Components } from "react-markdown";
 
+import { ConfidenceBadge, RetestFlagBadge } from "@/components/finding-badges";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ReportFinding, severityOf, withoutTitle } from "@/lib/task-report";
@@ -38,6 +40,7 @@ const MONO = "[--font-mono:var(--font-geist-mono)]";
 
 function Finding({ finding }: { finding: ReportFinding }) {
   const t = useTranslations("taskDetail.report");
+  const tVerdict = useTranslations("retest.panel.verdict");
   const detail = withoutTitle(finding.report);
   return (
     <div className={`flex max-w-4xl flex-col gap-4 ${MONO}`}>
@@ -58,6 +61,14 @@ function Finding({ finding }: { finding: ReportFinding }) {
           <dt>{t("foundAt")}</dt>
           <dd className="text-foreground tabular-nums">{stamp(finding.found_at)}</dd>
         </div>
+        {finding.retest ? (
+          <div className="flex gap-1.5">
+            <dt>{t("lastRetest")}</dt>
+            <dd className="text-foreground tabular-nums">
+              {tVerdict(finding.retest.verdict)} ({stamp(finding.retest.at)})
+            </dd>
+          </div>
+        ) : null}
         <Link
           href={`/function/findings/detail?id=${finding.id}`}
           className="inline-flex items-center gap-0.5 text-foreground"
@@ -73,6 +84,11 @@ function Finding({ finding }: { finding: ReportFinding }) {
       ) : null}
       {detail ? (
         <div className="[overflow-wrap:anywhere]">
+          {finding.report_stale ? (
+            <Alert>
+              <AlertDescription>{t("stale")}</AlertDescription>
+            </Alert>
+          ) : null}
           <Markdown text={detail} components={components} />
         </div>
       ) : (
@@ -119,6 +135,8 @@ export function ReportFindings({ findings }: { findings: ReportFinding[] }) {
                     <StatusBadge domain="severity" value={severityOf(finding)} dot />
                   </span>
                   <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]">{finding.name}</span>
+                  <RetestFlagBadge value={finding.retest_flag} />
+                  <ConfidenceBadge value={finding.confidence} showNone />
                   <StatusBadge domain="finding" value={finding.status} className="font-normal" />
                 </span>
               </AccordionTrigger>

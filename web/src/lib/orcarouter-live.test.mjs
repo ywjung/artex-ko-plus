@@ -5,8 +5,9 @@
 //   1. GET {API origin}/models?capability=chat   (the authoritative catalog)
 //   2. POST {API origin}/chat/completions        (OpenAI wire format)
 //
-// It is skipped when no integration key is present, so it never fails a local
-// run without credentials. The key is read from the environment only and is
+// It is skipped when no integration key is present, so a run without credentials
+// neither fails nor calls out; orcarouter-client.test.mjs checks the same client,
+// a rejected key included, against a fake origin. The key is read from the environment only and is
 // never printed.
 
 import { filterChatModels, parseCatalog } from "./orcarouter-catalog.ts";
@@ -56,6 +57,6 @@ test("live: one chat completion succeeds on the OpenAI wire format", { skip }, a
   assert.fail(`no catalog model completed a request:\n${errors.join("\n")}`);
 });
 
-test("live: a rejected key surfaces as a clean error, not a crash", async () => {
+test("live: a rejected key surfaces as a clean error, not a crash", { skip }, async () => {
   await assert.rejects(() => requestCatalog("sk-orca-invalid-wiring-check"), /catalog request failed: (401|403)/);
 });

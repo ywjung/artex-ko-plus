@@ -42,6 +42,14 @@ func findingTitle(f *db.DBFinding) string {
 	return nz(f.Name, nz(f.VulnClass, "미분류"))
 }
 
+// reportStale 은 상세 보고서를 쓴 뒤에 증거가 바뀌었는지 알려 준다.
+func reportStale(f *db.DBFinding) bool {
+	return strings.TrimSpace(f.Report) != "" && f.EvidenceVersion != f.ReportEvidenceVersion
+}
+
+// staleReport 는 그런 상세 보고서 앞에 붙인다.
+const staleReport = "**갱신 필요**: 아래 내용을 쓴 뒤에 트래픽 증거가 바뀌었습니다. 지금 증거와 다를 수 있습니다.\n\n"
+
 // confidenceLabel 은 저장된 재현 여부 값을 보고서에 쓸 한국어로 바꾼다.
 // 빈 값(표시 없음)은 빈 문자열을 돌려주어 호출부에서 생략하게 한다.
 func confidenceLabel(c string) string {
@@ -125,6 +133,9 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 		}
 		if rep := strings.TrimSpace(f.Report); rep != "" {
 			b.WriteString("**상세 보고서:**\n\n")
+			if reportStale(f) {
+				b.WriteString(staleReport)
+			}
 			b.WriteString(rep)
 			b.WriteString("\n\n")
 		}
@@ -162,6 +173,9 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	}
 	if rep := strings.TrimSpace(f.Report); rep != "" {
 		b.WriteString("## 상세 보고서\n\n")
+		if reportStale(f) {
+			b.WriteString(staleReport)
+		}
 		b.WriteString(rep)
 		b.WriteString("\n")
 	}

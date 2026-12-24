@@ -17,12 +17,13 @@ func sampleTask() *Task {
 	t := &Task{ID: 1, Title: "쇼핑몰 *진단*", Goal: "주요 취약점을\n찾는다", Status: "done", StartedAt: day(3, 30), FinishedAt: &done,
 		GeneratedAt: time.Date(2026, 12, 23, 15, 30, 0, 0, time.UTC), Assets: 40}
 	t.SetFindings([]*db.DBFinding{
-		{ID: 7, Name: "상세 오류 노출", Severity: "medium", Status: db.FindingPending, CreatedAt: day(3, 40), Evidence: "a\n```\nb"},
-		{ID: 9, Name: "로그인 [우회] | SQL_Injection", VulnClass: "SQL Injection", CWE: "CWE-89", Severity: "critical", Status: db.FindingFixed, CreatedAt: day(3, 50),
+		{ID: 7, Name: "상세 오류 노출", Severity: "medium", Status: db.FindingConfirmed, Confidence: "observed", RetestFlag: db.RetestRecurred, CreatedAt: day(3, 40), Evidence: "a\n```\nb"},
+		{ID: 9, Name: "로그인 [우회] | SQL_Injection", VulnClass: "SQL Injection", CWE: "CWE-89", Severity: "critical", Status: db.FindingFixed, Confidence: "inferred", EvidenceVersion: 2, ReportEvidenceVersion: 1, CreatedAt: day(3, 50),
 			Summary: "# 첫 줄\n<b>둘째</b> 줄", Report: "# 로그인 우회\n\n## 개요\n본문\n\n### 재현\n```bash\n# 주석\n<x>\n"},
 		{ID: 11, Name: "중복된 것", Severity: "high", Status: db.FindingDuplicate, CreatedAt: day(4, 0)},
 		{ID: 12, VulnClass: "XSS", Severity: "info", CreatedAt: day(4, 10)},
-	})
+		{ID: 13, Name: "오탐이라 한 것", Severity: "low", Status: db.FindingFalsePositive, RetestFlag: db.RetestConflict, CreatedAt: day(4, 20)},
+	}, map[int64]*db.LastFindingRetest{7: {Status: "completed", Verdict: "reproduced", FinishedAt: day(6, 0)}, 9: {Status: "completed", Verdict: "fixed", FinishedAt: day(5, 0)}})
 	t.SetCVE([]cvecheck.Progress{{Target: "빈 것"}, {Target: "app", Rounds: []cvecheck.Round{
 		{Total: 53}, {Check: cvecheck.Check{Version: "4", ScannedAt: day(9, 0)}, Total: 0}}}})
 	return t
@@ -38,7 +39,11 @@ func TestTaskMarkdown(t *testing.T) {
 
 ## 요약
 
-확인된 취약점은 **3건**이고, 이 가운데 **1건**을 처리했습니다.
+등록된 취약점은 **3건**이고, 이 가운데 **1건**을 처리했습니다.
+
+- **재현 여부**: 재현 확인 1건 · 추정 1건 · 표시 없음 1건
+- **재검증**: 2건 (재현됨 1건 · 수정됨 1건 · 확인 불가 0건)
+- **갱신 필요**: 상세 보고서 1건은 쓴 뒤에 증거가 바뀌었습니다
 
 | 심각도 | 취약점 | 처리함 |
 | --- | ---: | ---: |
@@ -50,11 +55,11 @@ func TestTaskMarkdown(t *testing.T) {
 
 ## 취약점 목록
 
-| 번호 | 심각도 | 취약점 | 상태 |
-| ---: | --- | --- | --- |
-| 1 | 심각 | [로그인 \[우회\] \| SQL\_Injection](#1-심각-로그인-우회--sql_injection) | 수정됨 |
-| 2 | 중간 | [상세 오류 노출](#2-중간-상세-오류-노출) | 처리 대기 |
-| 3 | 미평가 | [XSS](#3-미평가-xss) | 처리 대기 |
+| 번호 | 심각도 | 취약점 | 재현 여부 | 상태 |
+| ---: | --- | --- | --- | --- |
+| 1 | 심각 | [로그인 \[우회\] \| SQL\_Injection](#1-심각-로그인-우회--sql_injection) | 추정 | 수정됨 |
+| 2 | 중간 | [상세 오류 노출](#2-중간-상세-오류-노출) | 재현 확인 | 확인됨 (수정 후 재현) |
+| 3 | 미평가 | [XSS](#3-미평가-xss) | 표시 없음 | 처리 대기 |
 
 ## 취약점 상세
 
@@ -63,11 +68,15 @@ func TestTaskMarkdown(t *testing.T) {
 - **유형**: SQL Injection
 - **CWE**: CWE-89
 - **상태**: 수정됨
+- **재현 여부**: 추정
+- **마지막 재검증**: 수정됨 (2026-12-21 14:00)
 - **발견 시각**: 2026-12-21 12:50
 - **취약점 번호**: 9
 
 \# 첫 줄\
 \<b\>둘째\</b\> 줄
+
+**갱신 필요**: 아래 내용을 쓴 뒤에 트래픽 증거가 바뀌었습니다. 지금 증거와 다를 수 있습니다.
 
 #### 개요
 본문
@@ -80,7 +89,9 @@ func TestTaskMarkdown(t *testing.T) {
 
 ### 2. \[중간\] 상세 오류 노출
 
-- **상태**: 처리 대기
+- **상태**: 확인됨 (수정 후 재현)
+- **재현 여부**: 재현 확인
+- **마지막 재검증**: 재현됨 (2026-12-21 15:00)
 - **발견 시각**: 2026-12-21 12:40
 - **취약점 번호**: 7
 
@@ -96,6 +107,7 @@ b
 
 - **유형**: XSS
 - **상태**: 처리 대기
+- **재현 여부**: 표시 없음
 - **발견 시각**: 2026-12-21 13:10
 - **취약점 번호**: 12
 
@@ -112,6 +124,7 @@ b
 오탐이나 중복으로 정해 위의 건수에 넣지 않은 것입니다.
 
 - 중복된 것 (중복, 취약점 번호 11)
+- 오탐이라 한 것 (오탐 (재검증에서는 재현됨), 취약점 번호 13)
 `
 	want = strings.ReplaceAll(want, "~~~", "```")
 	want = strings.ReplaceAll(want, "```~", "````")
@@ -120,12 +133,44 @@ b
 	}
 }
 
+// TestTaskMarkdownInferredOnly: a report of findings nobody reproduced, or whose
+// record says nothing of it, calls none of them reproduced.
+func TestTaskMarkdownInferredOnly(t *testing.T) {
+	r := &Task{}
+	r.SetFindings([]*db.DBFinding{{ID: 1, Name: "a", Confidence: "inferred"}, {ID: 2, Name: "b"}}, nil)
+	got := r.Markdown(time.UTC)
+	for _, want := range []string{"등록된 취약점은 **2건**", "재현 확인 0건 · 추정 1건 · 표시 없음 1건", "결론이 난 재검증 없음"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "확인된 취약점") || strings.Contains(got, "갱신 필요") {
+		t.Errorf("claims too much:\n%s", got)
+	}
+}
+
+// TestStaleFindingMarkdown: every document that holds a detail report older than
+// its evidence says so.
+func TestStaleFindingMarkdown(t *testing.T) {
+	f := &db.DBFinding{ID: 1, Name: "a", Report: "본문", EvidenceVersion: 2, ReportEvidenceVersion: 1}
+	fresh := *f
+	fresh.ReportEvidenceVersion = 2
+	for name, doc := range map[string]func(*db.DBFinding) string{
+		"many": func(f *db.DBFinding) string { return FindingsMarkdown([]*db.DBFinding{f}, time.Now()) },
+		"one":  func(f *db.DBFinding) string { return SingleFindingMarkdown(f, time.Now()) },
+	} {
+		if !strings.Contains(doc(f), staleReport+"본문") || strings.Contains(doc(&fresh), "갱신 필요") {
+			t.Errorf("%s: stale\n%s\nfresh\n%s", name, doc(f), doc(&fresh))
+		}
+	}
+}
+
 func TestTaskMarkdownEmpty(t *testing.T) {
 	r := &Task{}
-	r.SetFindings(nil)
+	r.SetFindings(nil, nil)
 	r.SetCVE(nil)
 	got := r.Markdown(time.UTC)
-	for _, want := range []string{"보고서: 이름 없는 작업", "(지정되지 않음)", "~ 진행 중", "확인된 취약점이 없습니다."} {
+	for _, want := range []string{"보고서: 이름 없는 작업", "(지정되지 않음)", "~ 진행 중", "등록된 취약점이 없습니다."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
 		}

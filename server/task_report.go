@@ -35,7 +35,15 @@ func (s *Server) buildTaskReport(r *http.Request, pg *db.DB, id int64) (*report.
 	if err != nil {
 		return nil, err
 	}
-	out.SetFindings(found)
+	ids := make([]int64, len(found))
+	for i, f := range found {
+		ids[i] = f.ID
+	}
+	retests, err := pg.LastRetestVerdicts(r.Context(), ids)
+	if err != nil {
+		return nil, err
+	}
+	out.SetFindings(found, retests)
 	if assets := s.m.Assets(); assets != nil && task.CoverageEnabled {
 		covered, err := assets.TaskCoverageWithSources(id)
 		if err != nil {

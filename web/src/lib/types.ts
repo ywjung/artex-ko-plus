@@ -513,6 +513,9 @@ export interface Finding {
   assets?: FindingAsset[];
   ts: string;
   last_retest?: Pick<FindingRetest, "status" | "verdict" | "conversation_id"> & { finished_at: string };
+  // recurred: closed, then reproduced by a retest and open again; conflict: reproduced
+  // though someone decided otherwise
+  retest_flag?: "recurred" | "conflict";
 }
 
 // FindingsPage 是发现列表的服务端分页响应。

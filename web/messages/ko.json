@@ -290,7 +290,7 @@
       "findingsHint": "심각한 것부터 보여 줍니다. 줄을 누르면 내용이 펼쳐집니다.",
       "expandAll": "모두 펼치기",
       "collapseAll": "모두 접기",
-      "noFindings": "확인된 취약점이 없습니다",
+      "noFindings": "등록된 취약점이 없습니다",
       "foundAt": "발견 시각",
       "open": "취약점 {id}번 화면 열기",
       "evidence": "발견 당시 증거",
@@ -303,7 +303,16 @@
       "cveRounds": "점검 {n}회, 마지막 {at}",
       "excluded": "제외한 취약점 {n}건",
       "excludedHint": "오탐이나 중복으로 정해 위의 건수에 넣지 않은 것입니다.",
-      "class": "유형"
+      "class": "유형",
+      "confidence": "재현 여부",
+      "confidenceCounts": "재현 확인 {observed}건 · 추정 {inferred}건 · 표시 없음 {none}건",
+      "retest": "재검증",
+      "retestCounts": "{retested}건 (재현됨 {reproduced}건 · 수정됨 {fixed}건 · 확인 불가 {inconclusive}건)",
+      "retestNone": "결론이 난 재검증 없음",
+      "staleLabel": "갱신 필요",
+      "staleCount": "상세 보고서 {n}건",
+      "stale": "아래 내용을 쓴 뒤에 트래픽 증거가 바뀌었습니다. 지금 증거와 다를 수 있습니다.",
+      "lastRetest": "마지막 재검증"
     },
     "findings": {
       "columnFinding": "취약점",
@@ -1593,6 +1602,8 @@
       "confidenceObservedTitle": "명령 출력·화면에서 직접 재현해 확인한 취약점입니다.",
       "confidenceInferred": "추정",
       "confidenceInferredTitle": "직접 재현하지 않고 코드나 동작으로 추론한 취약점입니다. 재검증으로 확인하세요.",
+      "confidenceNone": "재현 여부 없음",
+      "confidenceNoneTitle": "재현했는지 기록되지 않은 취약점입니다. 재검증으로 확인하세요.",
       "retestingTitle": "진행 중인 재검증 세션 보기",
       "retestWaiting": "재검증 대기",
       "lastRetest": "재검증 {result} · {time}",
@@ -1616,6 +1627,20 @@
       "reportCopied": "상세 보고서를 복사했습니다",
       "reportLoadFailed": "보고서 로드 실패.",
       "reportEmpty": "상세 보고서가 없습니다."
+    },
+    "retestFlag": {
+      "recurred": {
+        "label": "수정 후 재현",
+        "title": "종결한 뒤의 재검증에서 다시 재현되어 다시 열었습니다",
+        "detail": "수정됨이나 처리됨으로 종결한 취약점이 재검증에서 다시 재현되어 상태를 확인됨으로 다시 열었습니다. 재검증 기록의 근거를 확인하고 다시 조치하세요."
+      },
+      "conflict": {
+        "label": "결정 확인 필요",
+        "title": "재검증에서 재현되어 지금 상태와 맞지 않습니다",
+        "detail": "재검증에서는 재현됐지만 상태는 {status}입니다. 담당자의 결정이라 상태를 바꾸지 않았습니다. 재검증 기록을 확인한 뒤 상태를 바꾸거나 지금 결정을 유지하세요.",
+        "keep": "지금 결정 유지",
+        "kept": "지금 결정을 유지합니다"
+      }
     },
     "assetTree": {
       "kind": {

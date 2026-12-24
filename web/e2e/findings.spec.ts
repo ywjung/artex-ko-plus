@@ -139,6 +139,33 @@ test("재현 여부를 취약점 행에 배지로 보여 준다", async ({ page 
   await expect(unmarked).not.toContainText("재현 확인");
 });
 
+test("종결한 취약점이 재현되면 목록과 상세에 알리고, 결정을 유지하면 표시가 사라진다", async ({ page }) => {
+  const { findings, calls, unexpected } = await open(page);
+  Object.assign(findings[0], { status: "confirmed", retest_flag: "recurred" });
+  Object.assign(findings[1], { status: "risk_accepted", retest_flag: "conflict" });
+  await page.reload();
+  const row = (index: number) => page.locator("tr").filter({ hasText: NAMES[index] });
+  await expect(row(0)).toContainText("수정 후 재현");
+  await expect(row(1)).toContainText("결정 확인 필요");
+  await expect(row(2)).not.toContainText("수정 후 재현");
+
+  const alert = page.getByTestId("finding-retest-flag");
+  await page.goto("/function/findings/detail/?id=1");
+  await expect(alert).toContainText("상태를 확인됨으로 다시 열었습니다");
+  await expect(alert.getByRole("button")).toHaveCount(0);
+
+  await page.goto("/function/findings/detail/?id=2");
+  await expect(alert).toContainText("상태는 위험 수용입니다");
+  delete findings[1].retest_flag; // what the server does on any decision
+  await alert.getByRole("button", { name: "지금 결정 유지" }).click();
+  await expect(alert).toHaveCount(0);
+  expect(calls.findLast((call) => call.method === "PATCH")).toMatchObject({
+    path: "/exploration/findings/2",
+    body: { status: "risk_accepted" },
+  });
+  expect(unexpected.filter((call) => !call.includes("/findings/"))).toEqual([]);
+});
+
 test("재현 여부 필터로 추정·재현 확인 취약점을 거를 수 있다", async ({ page }) => {
   const { calls } = await open(page);
   await page.getByRole("combobox").filter({ hasText: "재현 여부 전체" }).click();

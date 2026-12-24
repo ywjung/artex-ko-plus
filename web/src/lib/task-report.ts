@@ -1,3 +1,5 @@
+import type { Finding } from "./types";
+
 // A task's report (server/task_report.go): what the report tab shows, and the
 // names its files get.
 
@@ -15,6 +17,10 @@ export interface ReportFinding {
   evidence: string;
   report: string; // Markdown; empty until the report agent has written it
   found_at: string;
+  confidence: NonNullable<Finding["confidence"]>; // empty when it was not recorded
+  report_stale: boolean; // the evidence changed after the report was written
+  retest?: { verdict: "reproduced" | "fixed" | "inconclusive"; at: string }; // the last with a verdict
+  retest_flag?: Finding["retest_flag"];
 }
 
 export interface ReportCve {
@@ -58,6 +64,22 @@ export function severityCounts(findings: Pick<ReportFinding, "severity" | "statu
     const found = findings.filter((f) => severityOf(f) === severity);
     return { severity, total: found.length, handled: found.filter((f) => HANDLED.has(f.status)).length };
   }).filter((count) => count.severity !== "unknown" || count.total > 0);
+}
+
+// proofCounts says how sure the findings are: how each was found, what retests
+// came to, and how many reports are older than their evidence.
+export function proofCounts(findings: Pick<ReportFinding, "confidence" | "retest" | "report_stale">[]) {
+  const count = (test: (f: (typeof findings)[number]) => boolean) => findings.filter(test).length;
+  return {
+    observed: count((f) => f.confidence === "observed"),
+    inferred: count((f) => f.confidence === "inferred"),
+    none: count((f) => !f.confidence),
+    retested: count((f) => !!f.retest),
+    reproduced: count((f) => f.retest?.verdict === "reproduced"),
+    fixed: count((f) => f.retest?.verdict === "fixed"),
+    inconclusive: count((f) => f.retest?.verdict === "inconclusive"),
+    stale: count((f) => f.report_stale),
+  };
 }
 
 // withoutTitle drops a detail report's own title, which the screen shows above it.

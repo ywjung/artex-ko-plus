@@ -43,6 +43,20 @@ type Finding struct {
 	Evidence  string    `json:"evidence"`
 	Report    string    `json:"report"` // Markdown the report agent wrote; may be empty
 	FoundAt   time.Time `json:"found_at"`
+	// Confidence says how it was found: observed, inferred, or "" when that
+	// was not recorded.
+	Confidence string `json:"confidence"`
+	// ReportStale: the evidence changed after Report was written.
+	ReportStale bool `json:"report_stale"`
+	// Retest is the last one that came to a verdict, and RetestFlag what it
+	// says of Status (db.RetestRecurred).
+	Retest     *Retest `json:"retest,omitempty"`
+	RetestFlag string  `json:"retest_flag,omitempty"`
+}
+
+type Retest struct {
+	Verdict string    `json:"verdict"` // reproduced, fixed or inconclusive
+	At      time.Time `json:"at"`
 }
 
 // CVE is where a scanned program stands (see cvecheck).
@@ -55,14 +69,19 @@ type CVE struct {
 	ScannedAt time.Time `json:"scanned_at"`
 }
 
-// SetFindings puts a task's findings where they belong in the report.
-func (t *Task) SetFindings(found []*db.DBFinding) {
+// SetFindings puts a task's findings where they belong in the report, with the
+// last verdict a retest of each came to.
+func (t *Task) SetFindings(found []*db.DBFinding, retests map[int64]*db.LastFindingRetest) {
 	t.Findings, t.Excluded = []Finding{}, []Finding{}
 	found = append([]*db.DBFinding(nil), found...)
 	sortFindingsForExport(found)
 	for _, f := range found {
 		item := Finding{ID: f.ID, Name: findingTitle(f), VulnClass: f.VulnClass, CWE: f.CWE, Severity: f.Severity, Status: nz(f.Status, db.FindingPending),
-			Summary: strings.TrimSpace(f.Summary), Evidence: strings.TrimSpace(f.Evidence), Report: koreanSections(strings.TrimSpace(f.Report)), FoundAt: f.CreatedAt}
+			Summary: strings.TrimSpace(f.Summary), Evidence: strings.TrimSpace(f.Evidence), Report: koreanSections(strings.TrimSpace(f.Report)), FoundAt: f.CreatedAt,
+			Confidence: f.Confidence, ReportStale: reportStale(f), RetestFlag: f.RetestFlag}
+		if r := retests[f.ID]; r != nil {
+			item.Retest = &Retest{Verdict: r.Verdict, At: r.FinishedAt}
+		}
 		if f.Status == db.FindingFalsePositive || f.Status == db.FindingDuplicate {
 			t.Excluded = append(t.Excluded, item)
 		} else {
@@ -109,6 +128,48 @@ var statusNames = map[string]string{
 
 func statusName(key string) string { return nz(statusNames[key], key) }
 
+var verdictNames = map[string]string{"reproduced": "재현됨", "fixed": "수정됨", "inconclusive": "확인 불가"}
+
+// proofName is confidenceLabel for a report that tells of a missing value too.
+func proofName(confidence string) string { return nz(confidenceLabel(confidence), "표시 없음") }
+
+// statusText is the finding's state, with what a later retest says against it.
+func (f *Finding) statusText() string {
+	switch f.RetestFlag {
+	case db.RetestRecurred:
+		return statusName(f.Status) + " (수정 후 재현)"
+	case db.RetestConflict:
+		return statusName(f.Status) + " (재검증에서는 재현됨)"
+	}
+	return statusName(f.Status)
+}
+
+// proof says in lines how sure the findings are: what was reproduced, what
+// retests found, and whose detail is out of date.
+func proof(findings []Finding) string {
+	seen, verdicts, retested, stale := map[string]int{}, map[string]int{}, 0, 0
+	for _, f := range findings {
+		seen[proofName(f.Confidence)]++
+		if f.Retest != nil {
+			verdicts[f.Retest.Verdict]++
+			retested++
+		}
+		if f.ReportStale {
+			stale++
+		}
+	}
+	out := fmt.Sprintf("- **재현 여부**: 재현 확인 %d건 · 추정 %d건 · 표시 없음 %d건\n", seen["재현 확인"], seen["추정"], seen["표시 없음"])
+	if retested == 0 {
+		out += "- **재검증**: 결론이 난 재검증 없음\n"
+	} else {
+		out += fmt.Sprintf("- **재검증**: %d건 (재현됨 %d건 · 수정됨 %d건 · 확인 불가 %d건)\n", retested, verdicts["reproduced"], verdicts["fixed"], verdicts["inconclusive"])
+	}
+	if stale > 0 {
+		out += fmt.Sprintf("- **갱신 필요**: 상세 보고서 %d건은 쓴 뒤에 증거가 바뀌었습니다\n", stale)
+	}
+	return out
+}
+
 // Markdown writes the report with its times in zone. What the findings hold is
 // shown as written; only their detail reports are Markdown, made part of this
 // one.
@@ -129,7 +190,7 @@ func (t *Task) Markdown(zone *time.Location) string {
 
 	b.WriteString("## 요약\n\n")
 	if len(t.Findings) == 0 {
-		b.WriteString("확인된 취약점이 없습니다.\n\n")
+		b.WriteString("등록된 취약점이 없습니다.\n\n")
 	} else {
 		total, done, all := map[string]int{}, map[string]int{}, 0
 		for _, f := range t.Findings {
@@ -139,7 +200,7 @@ func (t *Task) Markdown(zone *time.Location) string {
 				all++
 			}
 		}
-		fmt.Fprintf(&b, "확인된 취약점은 **%d건**이고, 이 가운데 **%d건**을 처리했습니다.\n\n", len(t.Findings), all)
+		fmt.Fprintf(&b, "등록된 취약점은 **%d건**이고, 이 가운데 **%d건**을 처리했습니다.\n\n%s\n", len(t.Findings), all, proof(t.Findings))
 		b.WriteString("| 심각도 | 취약점 | 처리함 |\n| --- | ---: | ---: |\n")
 		for _, level := range severityLevels {
 			if name := severityName(level); level != "" || total[name] > 0 {
@@ -151,10 +212,10 @@ func (t *Task) Markdown(zone *time.Location) string {
 
 	if len(t.Findings) > 0 {
 		headings := make([]string, len(t.Findings))
-		b.WriteString("## 취약점 목록\n\n| 번호 | 심각도 | 취약점 | 상태 |\n| ---: | --- | --- | --- |\n")
+		b.WriteString("## 취약점 목록\n\n| 번호 | 심각도 | 취약점 | 재현 여부 | 상태 |\n| ---: | --- | --- | --- | --- |\n")
 		for i, f := range t.Findings {
 			headings[i] = fmt.Sprintf("%d. [%s] %s", i+1, severityName(f.Severity), oneLine(f.Name))
-			fmt.Fprintf(&b, "| %d | %s | [%s](#%s) | %s |\n", i+1, severityName(f.Severity), markdownText(f.Name), headingSlug(headings[i]), markdownText(statusName(f.Status)))
+			fmt.Fprintf(&b, "| %d | %s | [%s](#%s) | %s | %s |\n", i+1, severityName(f.Severity), markdownText(f.Name), headingSlug(headings[i]), proofName(f.Confidence), markdownText(f.statusText()))
 		}
 		b.WriteString("\n## 취약점 상세\n\n")
 		for i, f := range t.Findings {
@@ -165,11 +226,18 @@ func (t *Task) Markdown(zone *time.Location) string {
 			if f.CWE != "" {
 				fmt.Fprintf(&b, "- **CWE**: %s\n", markdownText(f.CWE))
 			}
-			fmt.Fprintf(&b, "- **상태**: %s\n- **발견 시각**: %s\n- **취약점 번호**: %d\n\n", markdownText(statusName(f.Status)), at(f.FoundAt), f.ID)
+			fmt.Fprintf(&b, "- **상태**: %s\n- **재현 여부**: %s\n", markdownText(f.statusText()), proofName(f.Confidence))
+			if f.Retest != nil {
+				fmt.Fprintf(&b, "- **마지막 재검증**: %s (%s)\n", nz(verdictNames[f.Retest.Verdict], f.Retest.Verdict), at(f.Retest.At))
+			}
+			fmt.Fprintf(&b, "- **발견 시각**: %s\n- **취약점 번호**: %d\n\n", at(f.FoundAt), f.ID)
 			if f.Summary != "" {
 				b.WriteString(plainLines(f.Summary) + "\n\n")
 			}
 			if f.Report != "" {
+				if f.ReportStale {
+					b.WriteString(staleReport)
+				}
 				b.WriteString(embedMarkdown(f.Report, 4) + "\n\n")
 			}
 			if f.Evidence != "" {
@@ -189,7 +257,7 @@ func (t *Task) Markdown(zone *time.Location) string {
 	if len(t.Excluded) > 0 {
 		b.WriteString("## 제외한 취약점\n\n오탐이나 중복으로 정해 위의 건수에 넣지 않은 것입니다.\n\n")
 		for _, f := range t.Excluded {
-			fmt.Fprintf(&b, "- %s (%s, 취약점 번호 %d)\n", markdownText(f.Name), statusName(f.Status), f.ID)
+			fmt.Fprintf(&b, "- %s (%s, 취약점 번호 %d)\n", markdownText(f.Name), f.statusText(), f.ID)
 		}
 		b.WriteString("\n")
 	}

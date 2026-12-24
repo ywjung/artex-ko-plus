@@ -17,6 +17,7 @@ import { useTranslations } from "next-intl";
 
 import { CopyButton } from "@/components/copy-button";
 import { CweLink } from "@/components/cwe-link";
+import { ConfidenceBadge, RetestFlagBadge } from "@/components/finding-badges";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
 import {
@@ -241,23 +242,8 @@ export function FindingsTable({
                     <div className="flex flex-wrap gap-1">
                       {f.cwe ? <CweLink cwe={f.cwe} /> : null}
                       <Badge variant="outline">{t("table.trafficEvidence", { count: f.traffic_count ?? 0 })}</Badge>
-                      {f.confidence === "inferred" ? (
-                        <Badge
-                          variant="outline"
-                          className="border-amber-500/50 text-amber-600 dark:text-amber-400"
-                          title={t("table.confidenceInferredTitle")}
-                        >
-                          {t("table.confidenceInferred")}
-                        </Badge>
-                      ) : f.confidence === "observed" ? (
-                        <Badge
-                          variant="outline"
-                          className="text-muted-foreground"
-                          title={t("table.confidenceObservedTitle")}
-                        >
-                          {t("table.confidenceObserved")}
-                        </Badge>
-                      ) : null}
+                      <ConfidenceBadge value={f.confidence} />
+                      <RetestFlagBadge value={f.retest_flag} />
                       {f.last_retest ? <LastRetest retest={f.last_retest} /> : null}
                     </div>
                   </div>

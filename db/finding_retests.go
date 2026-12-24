@@ -21,6 +21,8 @@ const FindingRetestAgentKey = "retester"
 const (
 	retestNoConclusionReason   = "에이전트가 재검증 결론을 저장하지 않았습니다. 대화를 확인한 뒤 다시 재검증해 주세요"
 	retestServiceRestartReason = "서비스가 재시작되어 재검증이 중단되었습니다. 다시 시작해 주세요"
+	// The notice of a finding opened again starts with this.
+	retestRecurredNote = "수정 후 재현: 종결한 취약점이 재검증에서 다시 재현되어 다시 열었습니다."
 )
 
 var ErrRetestNotRunning = errors.New("이번 재검증은 이미 종료되었거나 아직 시작되지 않았습니다. 취약점 상세에서 새 재검증을 시작해 주세요")
@@ -83,8 +85,18 @@ type LastFindingRetest struct {
 
 // LastFindingRetests returns the last finished retest of each finding that has one.
 func (d *DB) LastFindingRetests(ctx context.Context, findingIDs []int64) (map[int64]*LastFindingRetest, error) {
+	return d.lastFindingRetests(ctx, findingIDs, `finished_at IS NOT NULL`)
+}
+
+// LastRetestVerdicts returns the last retest of each finding that came to a
+// verdict: one that failed or was stopped later does not take it back.
+func (d *DB) LastRetestVerdicts(ctx context.Context, findingIDs []int64) (map[int64]*LastFindingRetest, error) {
+	return d.lastFindingRetests(ctx, findingIDs, `finished_at IS NOT NULL AND status='completed' AND verdict<>''`)
+}
+
+func (d *DB) lastFindingRetests(ctx context.Context, findingIDs []int64, where string) (map[int64]*LastFindingRetest, error) {
 	rows, err := d.QueryContext(ctx, `SELECT DISTINCT ON (finding_id) finding_id, status, verdict, conversation_id, finished_at
-	FROM finding_retests WHERE finding_id = ANY($1::bigint[]) AND finished_at IS NOT NULL ORDER BY finding_id, id DESC`, findingIDs)
+	FROM finding_retests WHERE finding_id = ANY($1::bigint[]) AND `+where+` ORDER BY finding_id, id DESC`, findingIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +299,10 @@ func (d *DB) RecordFindingRetestResult(ctx context.Context, conversationID int64
 
 // FinishFindingRetest seals the result. Cancellation/failure takes precedence
 // over a staged verdict so an interrupted test cannot appear successfully fixed.
-// Only a newly completed fixed verdict updates triage, in the same transaction.
+// Only a newly completed verdict updates triage, in the same transaction, and never
+// over a decision made while the test ran: fixed closes the finding, and reproduced
+// opens one again that was closed as fixed before the test began. Any other decision
+// it contradicts stands and is marked for another look.
 func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
 	if status != "completed" && status != "failed" && status != "stopped" {
 		return errors.New("invalid terminal retest status")
@@ -299,25 +314,27 @@ func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
 	defer tx.Rollback()
 	// Lock the finding before the retest, matching creation and cascading deletion.
 	var findingID int64
-	err = tx.QueryRow(`SELECT f.id FROM findings f WHERE f.id=(SELECT finding_id FROM finding_retests WHERE id=$1) FOR UPDATE OF f`, id).Scan(&findingID)
+	var current string
+	err = tx.QueryRow(`SELECT f.id,f.status FROM findings f WHERE f.id=(SELECT finding_id FROM finding_retests WHERE id=$1) FOR UPDATE OF f`, id).Scan(&findingID, &current)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil // Finding/retest already deleted.
 	}
 	if err != nil {
 		return err
 	}
-	var finalStatus, verdict string
+	var finalStatus, verdict, before string // before: the finding's state when the test began
 	err = tx.QueryRow(`UPDATE finding_retests SET
 	status=CASE WHEN $2='completed' AND verdict='' THEN 'failed' ELSE $2 END,
 	error=CASE WHEN $2='completed' AND verdict='' THEN '`+retestNoConclusionReason+`' ELSE $3 END,
-	finished_at=now() WHERE id=$1 AND status IN ('pending','running') RETURNING status,verdict`, id, status, reason).Scan(&finalStatus, &verdict)
+	finished_at=now() WHERE id=$1 AND status IN ('pending','running') RETURNING status,verdict,COALESCE(snapshot#>>'{finding,status}','')`, id, status, reason).Scan(&finalStatus, &verdict, &before)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil // A replay must not overwrite a later manual triage decision.
 	}
 	if err != nil {
 		return err
 	}
-	if finalStatus == "completed" && verdict == "fixed" {
+	decided := !openFindingStatus(current)
+	if finalStatus == "completed" && verdict == "fixed" && (!decided || current == before) {
 		// 走带通知的版本，与人工在详情页改状态共用同一套语义。
 		//
 		// 此前这里是裸的 UPDATE：复测判「已修复」时状态确实变了，但配了
@@ -341,6 +358,21 @@ func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
 		if _, err := tx.Exec(`UPDATE exploration_nodes SET payload=jsonb_set(payload,'{confidence}','"observed"')
 			WHERE id=(SELECT node_id FROM findings WHERE id=$1)`, findingID); err != nil {
 			return err
+		}
+		flag := ""
+		switch {
+		case current == before && (current == FindingFixed || current == FindingResolved):
+			flag = RetestRecurred
+			if _, _, _, _, err := setFindingStatusTx(context.Background(), tx, findingID, FindingConfirmed, retestRecurredNote); err != nil {
+				return err
+			}
+		case decided && current != FindingDuplicate: // a duplicate is reproduced like the one it repeats
+			flag = RetestConflict
+		}
+		if flag != "" {
+			if _, err := tx.Exec(`UPDATE findings SET retest_flag=$2 WHERE id=$1`, findingID, flag); err != nil {
+				return err
+			}
 		}
 	}
 	if err := snapshotDefenseRetestTx(context.Background(), tx, id); err != nil {

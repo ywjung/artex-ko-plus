@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { ArrowLeftIcon, ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpRightIcon, RotateCcwIcon, ShieldAlertIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
@@ -17,7 +17,7 @@ import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -136,6 +136,17 @@ function FindingDetailInner() {
     );
   }
 
+  // Setting the state as it is settles the retest that contradicts it.
+  async function keepStatus() {
+    if (!finding) return;
+    try {
+      setFinding(await api.setFindingStatus(id, finding.status));
+      toast.success(t("retestFlag.conflict.kept"));
+    } catch (e) {
+      toast.error(t("toast.updateFailed", { error: (e as Error).message }));
+    }
+  }
+
   const title = finding.name || finding.vulnclass || t("table.unclassified");
 
   return (
@@ -188,6 +199,24 @@ function FindingDetailInner() {
         </TabsContent>
         {/* 概览：左（摘要 + 证据）/ 右（状态区） */}
         <TabsContent value="overview" className="mt-0">
+          {finding.retest_flag ? (
+            <Alert
+              variant={finding.retest_flag === "recurred" ? "destructive" : "default"}
+              className="mb-4"
+              data-testid="finding-retest-flag"
+            >
+              <RotateCcwIcon />
+              <AlertTitle>{t(`retestFlag.${finding.retest_flag}.label`)}</AlertTitle>
+              <AlertDescription>
+                <p>{t(`retestFlag.${finding.retest_flag}.detail`, { status: tStatus(`finding.${finding.status}`) })}</p>
+                {finding.retest_flag === "conflict" && !finding.inherited ? (
+                  <Button size="sm" variant="outline" className="mt-1" onClick={() => void keepStatus()}>
+                    {t("retestFlag.conflict.keep")}
+                  </Button>
+                ) : null}
+              </AlertDescription>
+            </Alert>
+          ) : null}
           <div className="grid gap-4 lg:grid-cols-3">
             {/* 左栏 */}
             <div className="flex flex-col gap-4 lg:col-span-2">

@@ -481,6 +481,12 @@ func (d *DB) SetFindingStatusWithNotify(ctx context.Context, id int64, status st
 // 返回 from=变更前状态、found=漏洞是否存在、changed=状态是否真的变了、
 // notified=事件是否登记成功（登记失败不影响状态更新，见 RecordNotificationEventTx）。
 func SetFindingStatusTx(ctx context.Context, tx *sql.Tx, id int64, status string) (from string, found bool, changed bool, notified bool, err error) {
+	return setFindingStatusTx(ctx, tx, id, status, "")
+}
+
+// setFindingStatusTx puts note, if any, before the summary the notice shows.
+// Setting the state again as it is settles a retest that contradicted it.
+func setFindingStatusTx(ctx context.Context, tx *sql.Tx, id int64, status, note string) (from string, found bool, changed bool, notified bool, err error) {
 	var (
 		vulnclass, name, severity, summary string
 		taskID                             sql.NullInt64
@@ -499,13 +505,22 @@ FROM findings WHERE id=$1 FOR UPDATE`, id).
 	if from == status {
 		// 状态没有真的变化就不登记事件：重复提交同一个值、幂等重放都不该
 		// 产生推送噪音。
-		return from, true, false, false, nil
+		_, err := tx.ExecContext(ctx, `UPDATE findings SET retest_flag='' WHERE id=$1 AND retest_flag=$2`, id, RetestConflict)
+		return from, true, false, false, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE findings SET status=$2 WHERE id=$1`, id, status); err != nil {
+	// A finding that came back stays marked until it is closed.
+	keep := ""
+	if openFindingStatus(status) {
+		keep = RetestRecurred
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE findings SET status=$2,retest_flag=CASE WHEN retest_flag=$3 THEN retest_flag ELSE '' END WHERE id=$1`, id, status, keep); err != nil {
 		return from, true, false, false, err
 	}
 	var assets []int64
 	_ = json.Unmarshal(assetIDs, &assets)
+	if note != "" {
+		summary = strings.TrimSpace(note + " " + summary)
+	}
 	notified = RecordNotificationEventTx(ctx, tx, notify.EventFindingStatusChanged, id, notify.Snapshot{
 		Kind:       notify.EventFindingStatusChanged,
 		FindingID:  id,

@@ -8,6 +8,7 @@ import { CopyIcon, DownloadIcon, FileCodeIcon, FileTextIcon, PrinterIcon } from 
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { RetestFlagBadge } from "@/components/finding-badges";
 import { HelpLink } from "@/components/help-link";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -25,7 +26,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
 import { dropPrintPage, printPage } from "@/lib/print-page";
 import { downloadSecurityJSON } from "@/lib/security-api";
-import { type ReportCve, reportFileName, severityCounts, type TaskReport } from "@/lib/task-report";
+import { proofCounts, type ReportCve, reportFileName, severityCounts, type TaskReport } from "@/lib/task-report";
 import { copyText } from "@/lib/utils";
 
 import { stamp } from "./cve-parts";
@@ -123,6 +124,7 @@ function Overview({ taskId, report }: { taskId: string; report: TaskReport }) {
   const t = useTranslations("taskDetail.report");
   const counts = severityCounts(report.findings);
   const handled = counts.reduce((sum, count) => sum + count.handled, 0);
+  const proof = proofCounts(report.findings);
   return (
     <Card>
       <CardHeader>
@@ -163,6 +165,13 @@ function Overview({ taskId, report }: { taskId: string; report: TaskReport }) {
             />
           ))}
         </ul>
+        {report.findings.length > 0 ? (
+          <dl className="flex flex-wrap gap-x-10 gap-y-3" data-testid="report-proof">
+            <Fact label={t("confidence")}>{t("confidenceCounts", proof)}</Fact>
+            <Fact label={t("retest")}>{proof.retested > 0 ? t("retestCounts", proof) : t("retestNone")}</Fact>
+            {proof.stale > 0 ? <Fact label={t("staleLabel")}>{t("staleCount", { n: proof.stale })}</Fact> : null}
+          </dl>
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -273,6 +282,7 @@ export function ReportTab({ taskId, onOpenCve }: { taskId: string; onOpenCve: ()
               {report.excluded.map((f) => (
                 <li key={f.id} className="flex items-center gap-2">
                   <StatusBadge domain="finding" value={f.status} />
+                  <RetestFlagBadge value={f.retest_flag} />
                   <Link
                     href={`/function/findings/detail?id=${f.id}`}
                     className="[overflow-wrap:anywhere] hover:underline"

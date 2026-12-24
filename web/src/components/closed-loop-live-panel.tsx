@@ -31,6 +31,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { api, HttpError } from "@/lib/api";
 import type { LoopRule } from "@/lib/closedloop-api";
+import { baselineRule } from "@/lib/closedloop-baseline";
 import {
   type LiveCycle,
   type LiveCycleObservation,
@@ -170,14 +171,8 @@ export function ClosedLoopLivePanel() {
         if (request !== findingSeq.current) return;
         setFinding(found);
         setDefense(prepared);
-        if (prepared.plan?.rule_format === "event_filter") {
-          try {
-            const rule = JSON.parse(prepared.plan.rule_text) as LoopRule;
-            if (rule.any) setBaselineText(json(rule));
-          } catch {
-            setBaselineText("");
-          }
-        } else setBaselineText("");
+        const rule = baselineRule(prepared);
+        setBaselineText(rule ? json(rule) : "");
       })
       .catch((caught: Error) => {
         if (request === findingSeq.current) setError(caught.message);
@@ -408,14 +403,9 @@ export function ClosedLoopLivePanel() {
                           const latest = await purpleApi.findingDefense(findingId);
                           setDefense(latest);
                           setScopeConfirmed(false);
-                          if (latest.plan?.rule_format === "event_filter") {
-                            try {
-                              const rule = JSON.parse(latest.plan.rule_text) as LoopRule;
-                              if (rule.any) setBaselineText(json(rule));
-                            } catch {
-                              /* Keep the user's rule draft. */
-                            }
-                          }
+                          // Without one, keep the user's rule draft.
+                          const rule = baselineRule(latest);
+                          if (rule) setBaselineText(json(rule));
                         })
                       }
                     >

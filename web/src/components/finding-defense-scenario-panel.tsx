@@ -1,5 +1,7 @@
 "use client";
 
+import * as React from "react";
+
 import { SparklesIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 
@@ -8,10 +10,17 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
-import type { DefenseScenario } from "@/lib/purple-api";
+import type { DefenseScenario, ScenarioRuleFormat } from "@/lib/purple-api";
 
 type ScenarioStage = DefenseScenario["stages"][number];
+
+function generateLabel(scenario: DefenseScenario | null, current: boolean) {
+  if (!scenario) return "generate";
+  return current ? "changeFormat" : "regenerate";
+}
 
 export function FindingDefenseScenarioPanel({
   scenario,
@@ -20,6 +29,7 @@ export function FindingDefenseScenarioPanel({
   busy,
   generating,
   draftDirty,
+  suggestedFormat,
   onGenerate,
   onApplyStage,
 }: {
@@ -29,11 +39,17 @@ export function FindingDefenseScenarioPanel({
   busy: boolean;
   generating: boolean;
   draftDirty: boolean;
-  onGenerate: () => void;
+  /** The rule form the enabled log connections take. */
+  suggestedFormat: ScenarioRuleFormat;
+  onGenerate: (format: ScenarioRuleFormat) => void;
   onApplyStage: (stage: ScenarioStage) => void;
 }) {
   const t = useTranslations("purple.scenario");
   const current = scenario?.state === "current";
+  const saved = scenario?.stages[0]?.rule_draft.format;
+  const [chosen, setChosen] = React.useState<ScenarioRuleFormat | null>(null);
+  const format = chosen ?? saved ?? suggestedFormat;
+  const formatId = React.useId();
 
   return (
     <Card>
@@ -48,12 +64,24 @@ export function FindingDefenseScenarioPanel({
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         <p className="text-muted-foreground text-xs">{t("costNotice")}</p>
-        {!readOnly && (!scenario || !current) ? (
+        {!readOnly ? (
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" disabled={busy || draftDirty} onClick={onGenerate}>
-              {generating ? <Spinner /> : <SparklesIcon />}
-              {t(scenario ? "regenerate" : "generate")}
-            </Button>
+            <Label htmlFor={formatId}>{t("format.label")}</Label>
+            <NativeSelect
+              id={formatId}
+              value={format}
+              disabled={busy}
+              onChange={(event) => setChosen(event.target.value as ScenarioRuleFormat)}
+            >
+              <NativeSelectOption value="sigma">{t("format.sigma")}</NativeSelectOption>
+              <NativeSelectOption value="spl">{t("format.spl")}</NativeSelectOption>
+            </NativeSelect>
+            {!current || format !== saved ? (
+              <Button type="button" disabled={busy || draftDirty} onClick={() => onGenerate(format)}>
+                {generating ? <Spinner /> : <SparklesIcon />}
+                {t(generateLabel(scenario, current))}
+              </Button>
+            ) : null}
             {draftDirty ? <span className="text-muted-foreground text-xs">{t("saveDraftFirst")}</span> : null}
           </div>
         ) : null}
@@ -165,7 +193,7 @@ export function FindingDefenseScenarioPanel({
                           </div>
                         </div>
                         <div className="space-y-2">
-                          <h5 className="font-medium text-sm">{t("ruleTitle")}</h5>
+                          <h5 className="font-medium text-sm">{t(`ruleTitle.${stage.rule_draft.format}`)}</h5>
                           <p className="text-muted-foreground text-xs">{t("ruleHelp")}</p>
                           <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 font-mono text-xs">
                             {stage.rule_draft.query || t("noRule")}

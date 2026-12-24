@@ -67,7 +67,10 @@ func ClosedLoopRuleFields(mapping investigation.Mapping) []string {
 	for _, f := range []string{mapping.Target, mapping.Path, mapping.SourceIP, mapping.User,
 		mapping.Session, mapping.Action, mapping.Status, mapping.Bytes, mapping.EventKind,
 		mapping.ResponseComplete, "method", "rule_id", "matched_rules", "message",
-		"transaction_complete", "request_target", "query_string"} {
+		"transaction_complete", "request_target", "query_string",
+		// The audit log of the practice proxy (scripts/practice-audit-proxy.mjs) and
+		// the normalized copies its ingest pipeline adds.
+		"query", "query_norm", "body_fields", "body_fields_norm", "user_agent"} {
 		if f != "" && fieldName.MatchString(f) && !closedLoopReservedField(f, mapping) {
 			set[f] = true
 		}
@@ -550,8 +553,10 @@ func matchClosedLoopRule(fields, fallback map[string]any, rule closedloop.Rule) 
 
 func closedLoopTruncationField(field string) string {
 	switch field {
-	case "path", "request_target", "query_string":
+	case "path", "request_target", "query_string", "query", "user_agent":
 		return field + "_truncated"
+	case "query_norm":
+		return "query_truncated"
 	}
 	return ""
 }
@@ -562,7 +567,7 @@ func closedLoopTrue(value any) bool {
 }
 
 func closedLoopPayloadTruncated(fields, fallback map[string]any) bool {
-	for _, f := range []string{"path_truncated", "request_target_truncated", "query_string_truncated"} {
+	for _, f := range []string{"path_truncated", "request_target_truncated", "query_string_truncated", "query_truncated"} {
 		if closedLoopTrue(closedLoopValue(fields, fallback, f)) {
 			return true
 		}

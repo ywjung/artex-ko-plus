@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Autumn-27/artex/closedloop"
 	"github.com/Autumn-27/artex/investigation"
 )
 
@@ -31,6 +32,14 @@ type DefenseScenario struct {
 	Title             string                 `json:"title"`
 	AttackSteps       []DefenseAttackStep    `json:"attack_steps"`
 	Stages            []DefenseScenarioStage `json:"stages"`
+}
+
+// RuleFormat is the form of the rule drafts, the same for every stage.
+func (s *DefenseScenario) RuleFormat() string {
+	if len(s.Stages) == 0 {
+		return ""
+	}
+	return s.Stages[0].RuleDraft.Format
 }
 
 type DefenseAttackStep struct {
@@ -65,10 +74,13 @@ type DefenseSplunkStream struct {
 	Asset      string `json:"asset,omitempty"`
 }
 
+// DefenseRuleDraft is a rule for review: a Splunk search ("spl"), or a Sigma rule
+// ("sigma") with the conditions it was written from.
 type DefenseRuleDraft struct {
-	Format    string `json:"format"`
-	Query     string `json:"query"`
-	Rationale string `json:"rationale"`
+	Format    string           `json:"format"`
+	Query     string           `json:"query"`
+	Rationale string           `json:"rationale"`
+	Filter    *closedloop.Rule `json:"filter,omitempty"`
 }
 
 type DefenseScenarioStage struct {
@@ -86,8 +98,12 @@ type DefenseScenarioStage struct {
 }
 
 type DefenseScenarioInput struct {
-	Finding                 investigation.FindingContext
-	TaskID                  int64
+	Finding  investigation.FindingContext
+	TaskID   int64
+	Severity string
+	// LogCategory is the log type a Sigma draft is for: the one whose detections the
+	// connected OpenSearch reads, else OpenSearch's own type for web logs.
+	LogCategory             string
 	EvidenceVersion         int64
 	SourceFingerprint       string
 	SourceConfigFingerprint string
@@ -96,8 +112,8 @@ type DefenseScenarioInput struct {
 func defenseScenarioInputTx(ctx context.Context, tx *sql.Tx, findingID int64) (*DefenseScenarioInput, error) {
 	in := &DefenseScenarioInput{SourceConfigFingerprint: defenseScenarioContractFingerprint}
 	var source []byte
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(f.task_id,0),f.evidence_version,`+investigationFingerprintSQL+`,`+investigationContextSQL+` FROM findings f WHERE f.id=$1`, findingID).
-		Scan(&in.TaskID, &in.EvidenceVersion, &in.SourceFingerprint, &source)
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(f.task_id,0),f.severity,f.evidence_version,`+investigationFingerprintSQL+`,`+investigationContextSQL+` FROM findings f WHERE f.id=$1`, findingID).
+		Scan(&in.TaskID, &in.Severity, &in.EvidenceVersion, &in.SourceFingerprint, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrFindingNotFound
 	}
@@ -105,6 +121,13 @@ func defenseScenarioInputTx(ctx context.Context, tx *sql.Tx, findingID int64) (*
 		return nil, err
 	}
 	if err := json.Unmarshal(source, &in.Finding); err != nil {
+		return nil, err
+	}
+	in.LogCategory = "others_web"
+	err = tx.QueryRowContext(ctx, `SELECT min(x->>'findings') FROM security_sources s, jsonb_array_elements(COALESCE(s.config->'streams','[]')) x
+WHERE s.enabled AND s.config->>'type'='opensearch' AND x->>'findings' ~ '^[a-z0-9_-]{1,64}$'
+HAVING count(DISTINCT x->>'findings')=1`).Scan(&in.LogCategory)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	return in, nil
@@ -182,8 +205,9 @@ func (d *DB) SaveDefenseScenario(ctx context.Context, findingID int64, in *Defen
 	}
 	var exists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM finding_defense_scenarios WHERE finding_id=$1
-		AND evidence_version=$2 AND source_fingerprint=$3 AND source_config_fingerprint=$4)`,
-		findingID, in.EvidenceVersion, in.SourceFingerprint, in.SourceConfigFingerprint).Scan(&exists); err != nil {
+		AND evidence_version=$2 AND source_fingerprint=$3 AND source_config_fingerprint=$4
+		AND COALESCE(payload#>>'{stages,0,rule_draft,format}','')=$5)`,
+		findingID, in.EvidenceVersion, in.SourceFingerprint, in.SourceConfigFingerprint, scenario.RuleFormat()).Scan(&exists); err != nil {
 		return nil, err
 	}
 	if !exists {

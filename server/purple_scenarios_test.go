@@ -54,7 +54,7 @@ func TestScenarioPromptRedactsSecretsAndQuotesUntrustedText(t *testing.T) {
 
 func TestScenarioNormalizationRejectsUnsupportedClaimsAndSPLWrites(t *testing.T) {
 	in := &db.DefenseScenarioInput{Finding: investigation.FindingContext{Name: "보고된 취약점 이름을 인용했습니다"}}
-	draft, err := normalizeDefenseScenario(scenarioModelFixture, in)
+	draft, err := normalizeDefenseScenario(scenarioModelFixture, in, "spl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestScenarioNormalizationRejectsUnsupportedClaimsAndSPLWrites(t *testing.T)
 	}
 	incomplete["attack_steps"] = append(incomplete["attack_steps"].([]any), map[string]any{"id": "step-2", "description": "두 번째 공격 가정", "basis": "hypothetical", "evidence": "추가 가정"})
 	raw, _ := json.Marshal(incomplete)
-	if _, err := normalizeDefenseScenario(string(raw), in); err == nil {
+	if _, err := normalizeDefenseScenario(string(raw), in, "spl"); err == nil {
 		t.Fatal("attack step without detection stage was accepted")
 	}
 }
@@ -120,7 +120,7 @@ func TestScenarioOmitsConnectionCandidates(t *testing.T) {
 	}
 	draft.Stages[0].RuleDraft.Query = "index=ag_juice_shop sourcetype=juice:alert | stats count"
 	raw, _ := json.Marshal(draft)
-	normalized, err := normalizeDefenseScenario(string(raw), in)
+	normalized, err := normalizeDefenseScenario(string(raw), in, "spl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestScenarioNormalizationAcceptsSPLPresentationFormatting(t *testing.T) {
 	draft.Stages[0].RuleDraft.Format = " SPL "
 	draft.Stages[0].RuleDraft.Query = "```SPL\nindex=<index>\n| stats count by uri_path\n```"
 	raw, _ := json.Marshal(draft)
-	got, err := normalizeDefenseScenario(string(raw), in)
+	got, err := normalizeDefenseScenario(string(raw), in, "spl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestScenarioNormalizationReportsFieldWithoutLeakingRejectedSPL(t *testing.T
 		}
 		draft.Stages[0].RuleDraft.Query = query
 		raw, _ := json.Marshal(draft)
-		_, err := normalizeDefenseScenario(string(raw), in)
+		_, err := normalizeDefenseScenario(string(raw), in, "spl")
 		if err == nil || !strings.Contains(err.Error(), "SPL 명령 또는 index 범위") || strings.Contains(err.Error(), query) {
 			t.Fatalf("query %q was accepted or leaked: %v", query, err)
 		}
@@ -177,7 +177,7 @@ func TestScenarioNormalizationMarksUnknownLogsWithoutInventingSources(t *testing
 	draft.Stages[0].RequiredFields = nil
 	draft.Stages[0].Limitations = nil
 	raw, _ := json.Marshal(draft)
-	got, err := normalizeDefenseScenario(string(raw), in)
+	got, err := normalizeDefenseScenario(string(raw), in, "spl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestScenarioNormalizationUsesPlaceholderWithoutSplunk(t *testing.T) {
 	// by the model, but it must not save that index as an observed fact.
 	draft.Stages[0].RuleDraft.Query = "index=vuln_bank | stats count by uri_path"
 	raw, _ := json.Marshal(draft)
-	got, err := normalizeDefenseScenario(string(raw), in)
+	got, err := normalizeDefenseScenario(string(raw), in, "spl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,19 +219,19 @@ func TestScenarioNormalizationUsesPlaceholderWithoutSplunk(t *testing.T) {
 	} {
 		draft.Stages[0].RuleDraft.Query = unsafe
 		raw, _ := json.Marshal(draft)
-		if _, err := normalizeDefenseScenario(string(raw), in); err == nil {
+		if _, err := normalizeDefenseScenario(string(raw), in, "spl"); err == nil {
 			t.Errorf("unsafe SPL survived placeholder downgrade: %q", unsafe)
 		}
 	}
 	draft.Stages[0].RuleDraft.Query = "index=vuln_bank| where status=401 OR status=403"
 	raw, _ = json.Marshal(draft)
-	bounded, err := normalizeDefenseScenario(string(raw), in)
+	bounded, err := normalizeDefenseScenario(string(raw), in, "spl")
 	if err != nil || bounded.Stages[0].RuleDraft.Query != "index=<index>| where status=401 OR status=403" {
 		t.Fatalf("bounded read-only SPL with adjacent pipe should be accepted: %+v %v", bounded.Stages, err)
 	}
 	draft.Stages[0].RuleDraft.Query = `index="vuln_bank"| stats count`
 	raw, _ = json.Marshal(draft)
-	quoted, err := normalizeDefenseScenario(string(raw), in)
+	quoted, err := normalizeDefenseScenario(string(raw), in, "spl")
 	if err != nil || quoted.Stages[0].RuleDraft.Query != "index=<index>| stats count" {
 		t.Fatalf("unverified quoted index should become a placeholder: %+v %v", quoted.Stages, err)
 	}
@@ -368,12 +368,12 @@ func TestScenarioGenerateRetriesRejectedSPLAndSavesOnlySafeDraft(t *testing.T) {
 			t.Errorf("retry changed bounded scenario request: %+v", req)
 		}
 		if attempt == 1 {
-			if strings.Contains(req.System[0], scenarioRetryPrompt) {
+			if req.System[0] == scenarioPrompt("spl", true) {
 				t.Error("initial request included retry instructions")
 			}
 			return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock(bad)}}, "end_turn", llm.Usage{}, nil
 		}
-		if !strings.Contains(req.System[0], scenarioRetryPrompt) || strings.Contains(req.System[0], "index=*") {
+		if req.System[0] != scenarioPrompt("spl", true) || strings.Contains(req.System[0], "index=*") {
 			t.Error("retry lacked corrective instructions or echoed rejected output")
 		}
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock(scenarioModelFixture)}}, "end_turn", llm.Usage{}, nil

@@ -1,0 +1,19 @@
+title: 'HTTP 경계 관찰'
+id: 00000000-0000-4000-8000-000000000000
+status: experimental
+description: '검색어에 SQL 구문이 들어간 요청'
+author: ARTEX
+date: 2026/12/24
+logsource:
+  category: artex_web
+detection:
+  selection_1_1:
+    path|contains: '/rest/products/search'
+    query_norm|contains: 'union?select'
+  selection_1_2:
+    query_norm|contains: '''?or?1=1\*'
+  selection_2:
+    path: '/rest/user/login'
+    method: 'POST'
+  condition: (selection_1_1 and selection_1_2) or selection_2
+level: high

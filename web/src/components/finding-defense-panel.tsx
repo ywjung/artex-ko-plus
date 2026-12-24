@@ -28,6 +28,7 @@ import {
   type PreventionResult,
   purpleApi,
   type RuleFormat,
+  type ScenarioRuleFormat,
 } from "@/lib/purple-api";
 
 const EMPTY_PLAN: DefensePlanFields = {
@@ -154,12 +155,12 @@ export function FindingDefensePanel({
     }
   };
 
-  const generateScenario = async () => {
+  const generateScenario = async (format: ScenarioRuleFormat) => {
     if (!data || busy || readOnly || dirty) return;
     setBusy("scenario");
     setScenarioError("");
     try {
-      accept(await purpleApi.generateScenario(findingId));
+      accept(await purpleApi.generateScenario(findingId, format));
       toast.success(t("scenario.generated"));
     } catch (e) {
       if (e instanceof HttpError && e.status === 409) {
@@ -188,7 +189,7 @@ export function FindingDefensePanel({
       ...draft,
       hypothesis: hypothesis.slice(0, 4000),
       log_source: logSource.slice(0, 2000),
-      rule_format: "query",
+      rule_format: stage.rule_draft.format === "sigma" ? "sigma" : "query",
       rule_text: stage.rule_draft.query.slice(0, 32000),
     });
     toast.success(t("scenario.applied"));
@@ -311,7 +312,8 @@ export function FindingDefensePanel({
             busy={busy !== null}
             generating={busy === "scenario"}
             draftDirty={dirty}
-            onGenerate={() => void generateScenario()}
+            suggestedFormat={data.suggested_rule_format}
+            onGenerate={(format) => void generateScenario(format)}
             onApplyStage={applyScenarioStage}
           />
 

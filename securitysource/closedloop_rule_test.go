@@ -170,6 +170,7 @@ func TestClosedLoopRuleUnknownAndBooleanSemantics(t *testing.T) {
 		{"null", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "path", Op: "equals", Value: "x"}}}}}, map[string]any{"path": nil}, "unknown"},
 		{"boolean scalar", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "matched_rules", Op: "equals", Value: "true", CaseSensitive: true}}}}}, map[string]any{"matched_rules": true}, "match"},
 		{"truncated request", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "query_string", Op: "contains", Value: "needle"}}}}}, map[string]any{"query_string": "retained prefix", "query_string_truncated": true}, "unknown"},
+		{"truncated practice query", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "query_norm", Op: "contains", Value: "needle"}}}}}, map[string]any{"query_norm": "retained prefix", "query_truncated": true}, "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := matchClosedLoopRule(tc.fields, nil, tc.rule); got != tc.want {

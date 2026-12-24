@@ -1055,6 +1055,8 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 
 7단계에서 탐지하지 못한 요청이 있으면 규칙을 고칩니다.
 
+취약점 상세의 **방어 검증 → 공격·탐지 시나리오**에서 Sigma 초안을 만들어 출발점으로 쓸 수 있습니다([규칙 초안](FINDING_DEFENSE_INVESTIGATION_KO.md#2-방어-검증)). 초안은 `logsource.category`가 이미 `artex_web`이지만, 제목과 태그는 아래 규칙에 맞게 고쳐야 합니다.
+
 1. `lab/practice-opensearch/siem-rules/`의 Sigma 규칙 파일(`.yml`)을 고치거나 새 파일을 추가합니다. `logsource.category`는 `artex_web`이어야 하고, 제목은 `ARTEX practice - `로 시작하며, ATT&CK 전술·기법 태그를 하나씩 붙입니다.
 2. 놓친 요청을 `lab/practice-opensearch/tests/rule-events/<규칙 파일 이름>.json`의 `positive`에, 걸리면 안 되는 비슷한 요청을 `negative`에 넣습니다. 새 규칙이면 이 파일을 새로 만들고, 실제로 보낼 요청을 `live`에 하나 이상 적습니다. 조건에 `not`이 있으면 걸리면 안 되는 요청을 `quiet`에도 적습니다. 새 규칙은 샘플 데이터(`scripts/opensearch-setup.py`의 `sample_events()`)에도 걸리는 요청이 있어야 하고, 패턴의 공백 자리에는 `?`를 씁니다. 이미 오탐으로 닫은 요청은 [화면에서 예시로 옮깁니다](#오탐을-규칙-검사에-넣기).
 3. 규칙 검사를 돌립니다. Docker만 있으면 되고, 같은 검사가 `main`에 푸시할 때와 PR마다 CI에서도 돕니다. 무엇을 확인하는지는 [실습 문서의 규칙 검사](OPENSEARCH_PRACTICE_KO.md#규칙-검사)를 보세요.

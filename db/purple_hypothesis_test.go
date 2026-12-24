@@ -16,7 +16,7 @@ func TestSuggestedDefenseHypothesisUsesFindingWithoutClaimingDetection(t *testin
 		Assets:    []investigation.Asset{{URL: "http://vuln-bank-target:8080/api/ai/chat/anonymous"}},
 	}
 	got := suggestDefenseHypothesis(finding)
-	for _, want := range []string{"비정상 JSON 요청과 오류 응답", "/api/ai/chat/anonymous", "감사 로그", "Splunk 연결이 구성되어 있다면", "별도 경보", "정책 ID", "단정하지 않습니다"} {
+	for _, want := range []string{"비정상 JSON 요청과 오류 응답", "/api/ai/chat/anonymous", "감사 로그", "로그 연결(Splunk·OpenSearch)이 구성되어 있다면", "별도 경보", "정책 ID", "단정하지 않습니다"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("suggestion missing %q: %q", want, got)
 		}
@@ -55,7 +55,7 @@ func TestSuggestedDefenseHypothesisBoundsUntrustedAndAmbiguousContext(t *testing
 
 func TestSuggestedDefenseHypothesisWithoutAsset(t *testing.T) {
 	got := suggestDefenseHypothesis(investigation.FindingContext{VulnClass: "SQL_INJECTION"})
-	if !strings.Contains(got, "SQL 삽입 의심") || !strings.Contains(got, "Splunk 연결이 구성되어 있다면") {
+	if !strings.Contains(got, "SQL 삽입 의심") || !strings.Contains(got, "로그 연결(Splunk·OpenSearch)이 구성되어 있다면") {
 		t.Fatalf("generic finding has no useful hypothesis: %q", got)
 	}
 }

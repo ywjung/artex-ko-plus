@@ -73,6 +73,7 @@ type FindingDefense struct {
 	Plan                *DefensePlan         `json:"plan"`
 	Scenario            *DefenseScenario     `json:"scenario"`
 	SuggestedHypothesis string               `json:"suggested_hypothesis"`
+	SuggestedRuleFormat string               `json:"suggested_rule_format"`
 	Validations         []*DefenseValidation `json:"validations"`
 	State               string               `json:"state"`
 	EvidenceVersion     int64                `json:"evidence_version"`
@@ -102,7 +103,7 @@ func suggestDefenseHypothesis(f investigation.FindingContext) string {
 	if path := defenseFindingPath(f); path != "" {
 		behavior += " (" + path + ")"
 	}
-	return "허가된 재검증에서 " + behavior + "이 발생할 때 실제 경로에 배치된 웹 서버·프록시·WAF 중 어느 장비의 감사 로그에 요청 시각·경로·응답 상태·검증 ID가 기록되는지 확인합니다. Splunk 연결이 구성되어 있다면 해당 연결에서 같은 검증 ID의 원본 이벤트가 조회되는지 확인하고, 동일 검증 ID를 가진 별도 경보의 정책 ID와 실제 조치를 근거로 탐지·차단 여부를 각각 판정합니다. 장비 배치, 로그 연동, 탐지 정책의 존재나 공격 성공은 사전에 단정하지 않습니다."
+	return "허가된 재검증에서 " + behavior + "이 발생할 때 실제 경로에 배치된 웹 서버·프록시·WAF 중 어느 장비의 감사 로그에 요청 시각·경로·응답 상태·검증 ID가 기록되는지 확인합니다. 로그 연결(Splunk·OpenSearch)이 구성되어 있다면 해당 연결에서 같은 검증 ID의 원본 이벤트가 조회되는지 확인하고, 동일 검증 ID를 가진 별도 경보의 정책 ID와 실제 조치를 근거로 탐지·차단 여부를 각각 판정합니다. 장비 배치, 로그 연동, 탐지 정책의 존재나 공격 성공은 사전에 단정하지 않습니다."
 }
 
 func defenseContainsAny(text string, words ...string) bool {
@@ -325,6 +326,11 @@ func findingDefenseTx(ctx context.Context, tx *sql.Tx, findingID int64) (*Findin
 		return nil, err
 	}
 	out.SuggestedHypothesis = suggestDefenseHypothesis(finding)
+	// A rule draft in the form the connected log platform takes.
+	if err = tx.QueryRowContext(ctx, `SELECT CASE WHEN bool_and(COALESCE(config->>'type','')='opensearch') THEN 'sigma' ELSE 'spl' END
+FROM security_sources WHERE enabled`).Scan(&out.SuggestedRuleFormat); err != nil {
+		return nil, err
+	}
 	out.Scenario, err = defenseScenarioTx(ctx, tx, findingID)
 	if err != nil {
 		return nil, err

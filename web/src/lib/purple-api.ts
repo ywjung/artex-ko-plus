@@ -1,10 +1,12 @@
 import { http } from "@/lib/api";
+import type { LoopRule } from "@/lib/closedloop-api";
 import type { FindingStatus, Severity } from "@/lib/types";
 
 export type DefenseState = "unplanned" | "untested" | "current" | "stale";
 export type DetectionResult = "detected" | "missed" | "not_tested";
 export type PreventionResult = "blocked" | "not_blocked" | "not_tested";
 export type RuleFormat = "query" | "sigma" | "other" | "event_filter";
+export type ScenarioRuleFormat = "spl" | "sigma";
 
 export interface DefensePlanFields {
   hypothesis: string;
@@ -59,7 +61,13 @@ export interface DefenseScenario {
     }[];
     log_sources: string[];
     required_fields: string[];
-    rule_draft: { format: "spl"; query: string; rationale: string };
+    rule_draft: {
+      format: ScenarioRuleFormat;
+      query: string;
+      rationale: string;
+      /** The conditions a Sigma draft was written from, as the closed loop takes them. */
+      filter?: LoopRule;
+    };
     benign_baseline: string;
     success_criteria: string;
     limitations: string[];
@@ -71,6 +79,7 @@ export interface FindingDefense {
   plan: DefensePlan | null;
   suggested_hypothesis: string;
   scenario: DefenseScenario | null;
+  suggested_rule_format: ScenarioRuleFormat;
   evidence_version: number;
   validations: DefenseValidation[];
   state: DefenseState;
@@ -128,7 +137,8 @@ const defensePath = (id: string) => `/exploration/findings/${encodeURIComponent(
 
 export const purpleApi = {
   findingDefense: (id: string) => http<FindingDefense>(defensePath(id)),
-  generateScenario: (id: string) => http<FindingDefense>(`${defensePath(id)}/scenario/generate`, { method: "POST" }),
+  generateScenario: (id: string, format: ScenarioRuleFormat) =>
+    http<FindingDefense>(`${defensePath(id)}/scenario/generate?format=${format}`, { method: "POST" }),
   savePlan: (id: string, fields: DefensePlanFields, expectedRevision: number) =>
     http<FindingDefense>(defensePath(id), {
       method: "PUT",

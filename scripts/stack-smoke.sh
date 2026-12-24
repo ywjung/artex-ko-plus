@@ -94,7 +94,7 @@ elif what == "health":
 elif what == "write-index":
     found = call("/_alias/practice-juice-shop")[1]
     print(",".join(name for name, info in found.items() if info["aliases"]["practice-juice-shop"].get("is_write_index")) or "없음")
-elif what in ("rules", "quiet-rules"):
+elif what in ("rules", "quiet-rules", "detectors"):
     # 대시보드가 쓰는 규칙 쿼리(SA 가 컴파일한 것)를 setup 의 코드로 그대로 받아 샘플 인덱스에 묻는다.
     import importlib.util
     sys.dont_write_bytecode = True
@@ -103,7 +103,9 @@ elif what in ("rules", "quiet-rules"):
     spec.loader.exec_module(setup)
     node = setup.Node("127.0.0.1", int(port), sec / "tls", "admin", password)
     rules = setup.detection_queries(node)
-    if what == "rules":
+    if what == "detectors":  # 규칙이 많으면 setup 이 탐지기를 나눈다
+        print(len(setup.practice_detectors(node)[0]))
+    elif what == "rules":
         print(len(rules))
     else:
         quiet = [title for title, _, query in rules if node.call(
@@ -334,7 +336,7 @@ elif what == "siem":
     need(taken[0]["source_ip"] == spray["subject"] and taken[0]["stage"] == "success" and taken[0]["risk"]["level"] == "high"
          and taken[0]["state"] != "closed", f"로그인에 성공한 사건 {taken[0]}")
     watch = get("/overview", range="1h", tz=540)["detections"].get("watch") or {}
-    need(watch.get("detectors") == 1 and watch.get("since"), f"켜진 탐지기를 읽지 못함 {watch}")
+    need(watch.get("detectors") == int(sys.argv[6]) and watch.get("since"), f"켜진 탐지기를 읽지 못함(기대 {sys.argv[6]}개) {watch}")
     need(not watch.get("missed"), f"탐지기가 켜져 있는데도 놓친 요청 {watch}")
     print(f"로그인에 성공한 사건: {taken[0]['source_ip']} 의 사건이 성공 단계, 위험도 {taken[0]['risk']['score']}, 상태 {taken[0]['state']}")
 PY
@@ -544,7 +546,7 @@ phase_notify() {
 # 오탐으로 종료하므로 공격 연쇄 알림을 보는 notify 뒤에 둔다.
 phase_siem() {
   say 'SIEM 화면의 조회와 분류'
-  if ! app_api siem "$(os_query rules)" "$audit_port" >.smoke 2>&1; then
+  if ! app_api siem "$(os_query rules)" "$audit_port" "$(os_query detectors)" >.smoke 2>&1; then
     cat .smoke >&2
     fail "SIEM 조회: $(tail -n 1 .smoke | cut -c1-700)"
   fi

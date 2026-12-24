@@ -18,9 +18,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { type PurpleOverview, purpleApi } from "@/lib/purple-api";
+import { PURPLE_FILTERS, type PurpleFilter, type PurpleOverview, purpleApi } from "@/lib/purple-api";
 
 const METRICS = [
   "total_findings",
@@ -42,6 +43,8 @@ const EXECUTION_METRICS = [
 export default function PurplePage() {
   const t = useTranslations("purple");
   const [data, setData] = React.useState<PurpleOverview | null>(null);
+  // null until the address was read: a link may ask for a filter.
+  const [filter, setFilter] = React.useState<PurpleFilter | null>(null);
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(20);
   const [loading, setLoading] = React.useState(true);
@@ -50,13 +53,27 @@ export default function PurplePage() {
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set());
   const [verifying, setVerifying] = React.useState(false);
 
+  React.useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("filter");
+    setFilter(PURPLE_FILTERS.find((name) => name === requested) ?? "all");
+  }, []);
+  const changeFilter = (value: PurpleFilter) => {
+    setFilter(value);
+    setPage(1);
+    const url = new URL(window.location.href);
+    if (value === "all") url.searchParams.delete("filter");
+    else url.searchParams.set("filter", value);
+    window.history.replaceState(window.history.state, "", url);
+  };
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh explicitly reloads the same page at the user's request.
   React.useEffect(() => {
+    if (!filter) return;
     let alive = true;
     setLoading(true);
     setError("");
     purpleApi
-      .overview(page, limit)
+      .overview(page, limit, filter)
       .then((result) => {
         if (alive) setData(result);
       })
@@ -69,7 +86,7 @@ export default function PurplePage() {
     return () => {
       alive = false;
     };
-  }, [page, limit, refresh]);
+  }, [page, limit, filter, refresh]);
 
   const running =
     data?.items.some(({ execution_status: status }) => status === "pending" || status === "running") ?? false;
@@ -176,12 +193,35 @@ export default function PurplePage() {
                   <CardTitle>{t("findingsTitle")}</CardTitle>
                   <CardDescription>{t("findingsDescription")}</CardDescription>
                 </div>
-                <Button disabled={!selected.size} onClick={() => setVerifying(true)}>
-                  <PlayIcon />
-                  {selected.size ? t("batch.open", { count: selected.size }) : t("batch.pick")}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <NativeSelect
+                    aria-label={t("filter.label")}
+                    value={filter ?? "all"}
+                    onChange={(event) => changeFilter(event.target.value as PurpleFilter)}
+                  >
+                    {PURPLE_FILTERS.map((name) => (
+                      <NativeSelectOption key={name} value={name}>
+                        {t(`filter.${name}`)}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                  {filter === "missed" ? (
+                    <Button variant="outline" asChild>
+                      <Link href="/closed-loop/">
+                        {t("filter.improve")}
+                        <ArrowUpRightIcon />
+                      </Link>
+                    </Button>
+                  ) : null}
+                  <Button disabled={!selected.size} onClick={() => setVerifying(true)}>
+                    <PlayIcon />
+                    {selected.size ? t("batch.open", { count: selected.size }) : t("batch.pick")}
+                  </Button>
+                </div>
               </CardHeader>
-              {data.total === 0 ? (
+              {data.total === 0 && data.stats.total_findings > 0 ? (
+                <p className="border-t px-6 py-10 text-center text-sm text-muted-foreground">{t("filter.none")}</p>
+              ) : data.total === 0 ? (
                 <Empty className="border-t py-14">
                   <EmptyHeader>
                     <ShieldCheckIcon className="mx-auto mb-2 size-8 text-muted-foreground" />
@@ -236,6 +276,11 @@ export default function PurplePage() {
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                               <span>#{item.finding_id}</span>
                               <StatusBadge domain="finding" value={item.finding_status} />
+                              {item.basis ? (
+                                <Badge variant="outline">
+                                  {t(`basis.${item.basis}`, { result: t(`detectionResult.${item.result}`) })}
+                                </Badge>
+                              ) : null}
                             </div>
                           </TableCell>
                           <TableCell>

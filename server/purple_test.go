@@ -93,7 +93,7 @@ func TestPurpleAPIContractsAndErrors(t *testing.T) {
 	if r := request("PUT", path, `{"hypothesis":"`+strings.Repeat("x", 4001)+`","rule_format":"query"}`); r.Code != 400 {
 		t.Fatalf("oversized field: %d %s", r.Code, r.Body)
 	}
-	for _, query := range []string{"?limit=101", "?page=-1", "?page=huge", "?page=1000001", "?limit=0"} {
+	for _, query := range []string{"?limit=101", "?page=-1", "?page=huge", "?page=1000001", "?limit=0", "?filter=nonsense"} {
 		if r := request("GET", "/api/purple/overview"+query, ""); r.Code != 400 {
 			t.Fatalf("bad pagination accepted: %s %d", query, r.Code)
 		}
@@ -162,7 +162,9 @@ func TestPurpleAPIContractsAndErrors(t *testing.T) {
 			t.Fatalf("bad id %s: %d", invalidID, r.Code)
 		}
 	}
-	if r := request("GET", "/api/purple/overview?limit=1", ""); r.Code != 200 {
-		t.Fatalf("overview: %d %s", r.Code, r.Body)
+	for _, query := range []string{"?limit=1", "?filter=all", "?filter=unchecked"} {
+		if r := request("GET", "/api/purple/overview"+query, ""); r.Code != 200 {
+			t.Fatalf("overview%s: %d %s", query, r.Code, r.Body)
+		}
 	}
 }

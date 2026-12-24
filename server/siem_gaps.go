@@ -21,11 +21,12 @@ type detectionGap struct {
 // detectionGaps says how the open findings fared against the detection rules, and lists
 // the ones the rules would not notice.
 type detectionGaps struct {
-	Open     int `json:"open"`
-	Detected int `json:"detected"`
-	Absent   int `json:"absent"`  // no request to their endpoint in the log
-	NoPath   int `json:"no_path"` // name no endpoint to look for
-	Setting  int `json:"setting"` // a site setting, which no request attacks
+	Open    int `json:"open"`
+	Alerted int `json:"alerted"` // an alert stream holds an alert on their endpoint
+	Matched int `json:"matched"` // no such alert, but a rule matches their requests now
+	Absent  int `json:"absent"`  // no request to their endpoint in the log
+	NoPath  int `json:"no_path"` // name no endpoint to look for
+	Setting int `json:"setting"` // a site setting, which no request attacks
 	// Unrecorded are the findings whose attack travels in the query or the body while
 	// the log kept neither: no rule could have seen it, so none is missing.
 	Unrecorded []string       `json:"unrecorded"`
@@ -75,8 +76,10 @@ func joinDetectionGaps(findings []*db.OpenFinding, logs *securitysource.FindingL
 			out.Setting++
 		case l == nil:
 			out.NoPath++
-		case l.Detected:
-			out.Detected++
+		case l.Alerted:
+			out.Alerted++
+		case len(l.Rules) > 0:
+			out.Matched++
 		case l.Requests == 0:
 			out.Absent++
 		case f.Input && l.Input == 0:

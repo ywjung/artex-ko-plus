@@ -1,0 +1,58 @@
+import type { FindingStatus, Severity } from "./types";
+
+// The findings list opened from elsewhere, such as a count on the overview: the address
+// says which findings to show, and the filters the user saved stay as they were.
+
+export interface FindingFilters {
+  severity: "all" | Severity;
+  status: "all" | "open" | FindingStatus; // open: still to be handled
+  vulnclass: string;
+  confidence: "all" | "observed" | "inferred" | "unproven"; // unproven: anything but observed
+  retestFlag: "all" | "recurred" | "conflict";
+  cwe: string;
+  task: string;
+}
+
+export const NO_FILTERS: FindingFilters = {
+  severity: "all",
+  status: "all",
+  vulnclass: "all",
+  confidence: "all",
+  retestFlag: "all",
+  cwe: "all",
+  task: "all",
+};
+
+const ALLOWED: { [K in keyof FindingFilters]?: readonly string[] } = {
+  severity: ["critical", "high", "medium", "low"],
+  status: [
+    "open",
+    "pending",
+    "in_progress",
+    "confirmed",
+    "resolved",
+    "fixed",
+    "false_positive",
+    "ignored",
+    "duplicate",
+    "risk_accepted",
+  ],
+  confidence: ["observed", "inferred", "unproven"],
+  retestFlag: ["recurred", "conflict"],
+};
+
+export function findingsHref(filters: Partial<FindingFilters>): string {
+  return `/function/findings/?${new URLSearchParams(filters as Record<string, string>)}`;
+}
+
+/** The filters an address names, over none at all; null when it names none. */
+export function linkedFilters(search: string): FindingFilters | null {
+  const params = new URLSearchParams(search);
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(NO_FILTERS) as (keyof FindingFilters)[]) {
+    const value = params.get(key);
+    const allowed = ALLOWED[key];
+    if (value && (!allowed || allowed.includes(value))) out[key] = value;
+  }
+  return Object.keys(out).length ? ({ ...NO_FILTERS, ...out } as FindingFilters) : null;
+}

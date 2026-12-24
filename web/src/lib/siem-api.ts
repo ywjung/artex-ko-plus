@@ -743,7 +743,8 @@ export interface DetectionGap {
 
 export interface DetectionGaps {
   open: number;
-  detected: number;
+  alerted: number; // an alert stream holds an alert on their endpoint
+  matched: number; // no such alert, but a rule matches the stored requests now
   absent: number;
   no_path: number;
   setting: number;

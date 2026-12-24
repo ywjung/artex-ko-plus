@@ -65,20 +65,20 @@ func TestAegisOverviewStandaloneCaseDoesNotCreateFinding(t *testing.T) {
 
 func TestAegisOverviewCountsHowFarOpenFindingsHaveCome(t *testing.T) {
 	s, id, request := purpleAPIFixture(t)
-	flow := func() (out [4]int64) {
+	flow := func() (out [5]int64) {
 		t.Helper()
 		w := request("GET", "/api/aegis/overview", "")
 		var got db.AegisOverview
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 {
 			t.Fatalf("overview: %d %s", w.Code, w.Body)
 		}
-		return [4]int64{got.Flow.Open, got.Flow.Reproduced, got.Flow.Checked, got.Flow.Missed}
+		return [5]int64{got.Flow.Open, got.Flow.Reproduced, got.Flow.Checked, got.Flow.Manual, got.Flow.Missed}
 	}
 	start := flow()
-	expect := func(what string, open, reproduced, checked, missed int64) {
+	expect := func(what string, open, reproduced, checked, manual, missed int64) {
 		t.Helper()
 		got := flow()
-		if want := [4]int64{start[0] + open, start[1] + reproduced, start[2] + checked, start[3] + missed}; got != want {
+		if want := [5]int64{start[0] + open, start[1] + reproduced, start[2] + checked, start[3] + manual, start[4] + missed}; got != want {
 			t.Errorf("%s: %v, want %v", what, got, want)
 		}
 	}
@@ -89,7 +89,7 @@ func TestAegisOverviewCountsHowFarOpenFindingsHaveCome(t *testing.T) {
 		}
 	}
 	exec(`UPDATE findings SET confidence='observed' WHERE id=$1`)
-	expect("reproduced", 0, 1, 0, 0)
+	expect("reproduced", 0, 1, 0, 0, 0)
 
 	path := fmt.Sprintf("/api/exploration/findings/%d/defense", id)
 	w := request("PUT", path, `{"expected_revision":0,"hypothesis":"h","rule_format":"query","rule_text":"index=app"}`)
@@ -100,17 +100,17 @@ func TestAegisOverviewCountsHowFarOpenFindingsHaveCome(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil || w.Code != 200 {
 		t.Fatalf("plan: %d %s", w.Code, w.Body)
 	}
-	expect("a plan alone checks nothing", 0, 1, 0, 0)
+	expect("a plan alone checks nothing", 0, 1, 0, 0, 0)
 	body := fmt.Sprintf(`{"plan_revision":1,"expected_evidence_version":%d,"expected_source_fingerprint":%q,"detection":"missed","prevention":"not_blocked","evidence":"no event","observed_at":%q}`,
 		plan.EvidenceVersion, plan.SourceFingerprint, time.Now().UTC().Add(-time.Minute).Format(time.RFC3339))
 	if w := request("POST", path+"/validations", body); w.Code != 200 && w.Code != 201 {
 		t.Fatalf("validation: %d %s", w.Code, w.Body)
 	}
-	expect("checked and missed", 0, 1, 1, 1)
+	expect("written down as missed, which is no run", 0, 1, 0, 1, 1)
 	exec(`UPDATE findings SET evidence=evidence||'!' WHERE id=$1`)
-	expect("a check of older evidence no longer counts", 0, 1, 0, 0)
+	expect("a check of older evidence no longer counts", 0, 1, 0, 0, 0)
 	exec(`UPDATE findings SET status='fixed' WHERE id=$1`)
-	expect("a closed finding is no work", -1, 0, 0, 0)
+	expect("a closed finding is no work", -1, 0, 0, 0, 0)
 }
 
 func TestTaskComparisonRejectsWhatIsNotAnEarlierDiagnosis(t *testing.T) {

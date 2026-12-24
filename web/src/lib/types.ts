@@ -1,6 +1,8 @@
 // ARTEX domain model — types used across the UI.
 // Derived from the functional spec (section 7: 关键数据形状).
 
+import type { FindingFilters } from "./finding-link";
+
 export type TaskStatus = "created" | "queued" | "running" | "paused" | "done" | "failed" | "timeout";
 export type EngineMode = "exploring" | "paused" | "stalled" | "idle";
 
@@ -583,10 +585,10 @@ export interface FindingQuery {
   page: number;
   pageSize: number;
   severity?: "all" | Severity;
-  status?: "all" | FindingStatus;
+  status?: FindingFilters["status"];
   vulnclass?: string;
-  // 재현 여부 筛选:observed / inferred;"all"/空 = 不筛选。
-  confidence?: "all" | "observed" | "inferred";
+  confidence?: FindingFilters["confidence"];
+  retestFlag?: FindingFilters["retestFlag"];
   cwe?: string; // "CWE-89"; "all"/빈 값 = 걸러내지 않음
   task?: string; // 任务 id;"all"/空 = 不按任务筛选
   query?: string;

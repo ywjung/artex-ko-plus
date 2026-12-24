@@ -493,6 +493,10 @@ type PurpleItem struct {
 	ExecutionDetection  string    `json:"execution_detection"`
 	ExecutionPrevention string    `json:"execution_prevention"`
 	ExecutionID         string    `json:"execution_id"`
+	// Basis says what the current verdict rests on: run, manual, or "" when there is
+	// none. Result is that verdict, detected or missed.
+	Basis  string `json:"basis"`
+	Result string `json:"result"`
 }
 
 type PurpleOverview struct {
@@ -503,7 +507,10 @@ type PurpleOverview struct {
 	Limit int           `json:"limit"`
 }
 
-const purpleOverviewCTE = `WITH overview AS (
+// purpleOverviewCTE has one row of overview per finding. What a run showed and what
+// someone wrote down are never mixed: the later of the two counts, and a finished run that came
+// to no verdict takes an older record with it, for the defense is then to be checked.
+const purpleOverviewCTE = `WITH base AS (
  SELECT f.id AS finding_id, f.name, f.vulnclass, f.severity, f.status AS finding_status,
  CASE WHEN p.finding_id IS NULL THEN 'unplanned' WHEN v.id IS NULL THEN 'untested'
  WHEN v.plan_revision=p.revision AND v.evidence_version=f.evidence_version AND v.source_fingerprint=` + defenseSourceFingerprintSQL + ` THEN 'current' ELSE 'stale' END AS state,
@@ -511,7 +518,8 @@ const purpleOverviewCTE = `WITH overview AS (
  COALESCE(v.prevention,'not_tested') AS prevention, GREATEST(f.created_at,p.updated_at,v.created_at,x.created_at) AS updated_at,
  COALESCE(x.state,'none') AS execution_state,
  COALESCE(x.status,'') AS execution_status, COALESCE(x.detection,'') AS execution_detection,
- COALESCE(x.prevention,'') AS execution_prevention, COALESCE(x.id::text,'') AS execution_id
+ COALESCE(x.prevention,'') AS execution_prevention, COALESCE(x.id::text,'') AS execution_id,
+ v.created_at AS recorded_at, x.judged_at, f.status IN ` + openFindingStatusSQL + ` AS open
  FROM findings f LEFT JOIN finding_defense_plans p ON p.finding_id=f.id
  LEFT JOIN LATERAL (SELECT id,plan_revision,evidence_version,source_fingerprint,detection,prevention,created_at
  FROM finding_defense_validations WHERE finding_id=f.id ORDER BY id DESC LIMIT 1) v ON true
@@ -519,16 +527,34 @@ const purpleOverviewCTE = `WITH overview AS (
  SELECT e.id,e.created_at,` + executionStateSQL + ` AS state,
  CASE WHEN e.retest_snapshot->>'status' IN ('completed','failed','stopped') THEN e.retest_snapshot->>'status'
  ELSE COALESCE(rr.status,e.retest_snapshot->>'status','unknown') END AS status,
- aa.detection,aa.prevention
+ aa.detection,aa.prevention,aa.created_at AS judged_at
  FROM finding_defense_executions e LEFT JOIN security_sources s ON s.id=e.source_id
  LEFT JOIN finding_retests rr ON rr.id=e.retest_id AND rr.finding_id=e.finding_id
- LEFT JOIN LATERAL(SELECT detection,prevention FROM finding_defense_assessments WHERE execution_id=e.id ORDER BY id DESC LIMIT 1) aa ON true
+ LEFT JOIN LATERAL(SELECT detection,prevention,created_at FROM finding_defense_assessments WHERE execution_id=e.id ORDER BY id DESC LIMIT 1) aa ON true
  WHERE e.finding_id=f.id ORDER BY e.id DESC LIMIT 1
  ) x ON true
+ ), overview AS (
+ SELECT b.*, basis, CASE basis WHEN 'run' THEN execution_detection WHEN 'manual' THEN detection ELSE '' END AS result
+ FROM base b CROSS JOIN LATERAL (SELECT CASE
+  WHEN state='current' AND detection<>'not_tested' AND (execution_state<>'current' OR execution_status<>'completed' OR judged_at IS NULL OR recorded_at>judged_at) THEN 'manual'
+  WHEN execution_state='current' AND execution_status='completed' AND execution_detection IN ('detected','missed') THEN 'run'
+  ELSE '' END AS basis) decided
  ) `
 
-func (d *DB) GetPurpleOverview(ctx context.Context, page, limit int) (*PurpleOverview, error) {
-	if page < 1 || page > 1000000 || limit < 1 || limit > 100 {
+// purpleFilters are the lists the dashboard counts open (GetAegisOverview), so that a
+// count and its list are the same query.
+var purpleFilters = map[string]string{
+	"":          `true`,
+	"unchecked": `open AND basis=''`,
+	"checked":   `open AND basis='run'`,
+	"manual":    `open AND basis='manual'`,
+	"missed":    `open AND result='missed'`,
+}
+
+// GetPurpleOverview counts all findings, and lists those filter picks (purpleFilters).
+func (d *DB) GetPurpleOverview(ctx context.Context, page, limit int, filter string) (*PurpleOverview, error) {
+	where, known := purpleFilters[filter]
+	if !known || page < 1 || page > 1000000 || limit < 1 || limit > 100 {
 		return nil, ErrDefenseInvalid
 	}
 	tx, err := d.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -546,21 +572,21 @@ func (d *DB) GetPurpleOverview(ctx context.Context, page, limit int) (*PurpleOve
 	count(*) FILTER(WHERE execution_state='current' AND execution_status='completed' AND execution_detection='detected'),
 	count(*) FILTER(WHERE execution_state='current' AND execution_status='completed' AND execution_detection='missed'),
 	count(*) FILTER(WHERE execution_state='current' AND execution_status='completed' AND execution_prevention='blocked'),
-	count(*) FILTER(WHERE execution_state='current' AND (execution_status<>'completed' OR execution_detection IN ('','inconclusive') OR execution_prevention IN ('','inconclusive'))) FROM overview`).Scan(
-		&s.TotalFindings, &s.Planned, &s.Validated, &s.NeedsRevalidation, &s.Detected, &s.Missed, &s.Blocked, &s.ExecutionTotal, &s.ExecutionDetected, &s.ExecutionMissed, &s.ExecutionBlocked, &s.ExecutionInconclusive)
+	count(*) FILTER(WHERE execution_state='current' AND (execution_status<>'completed' OR execution_detection IN ('','inconclusive') OR execution_prevention IN ('','inconclusive'))),
+	count(*) FILTER(WHERE `+where+`) FROM overview`).Scan(
+		&s.TotalFindings, &s.Planned, &s.Validated, &s.NeedsRevalidation, &s.Detected, &s.Missed, &s.Blocked, &s.ExecutionTotal, &s.ExecutionDetected, &s.ExecutionMissed, &s.ExecutionBlocked, &s.ExecutionInconclusive, &out.Total)
 	if err != nil {
 		return nil, err
 	}
-	out.Total = s.TotalFindings
-	rows, err := tx.QueryContext(ctx, purpleOverviewCTE+`SELECT finding_id,name,vulnclass,severity,finding_status,state,plan_revision,detection,prevention,updated_at,execution_state,execution_status,execution_detection,execution_prevention,execution_id
-	FROM overview ORDER BY updated_at DESC,finding_id DESC LIMIT $1 OFFSET $2`, limit, int64(page-1)*int64(limit))
+	rows, err := tx.QueryContext(ctx, purpleOverviewCTE+`SELECT finding_id,name,vulnclass,severity,finding_status,state,plan_revision,detection,prevention,updated_at,execution_state,execution_status,execution_detection,execution_prevention,execution_id,basis,result
+	FROM overview WHERE `+where+` ORDER BY updated_at DESC,finding_id DESC LIMIT $1 OFFSET $2`, limit, int64(page-1)*int64(limit))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		item := &PurpleItem{}
-		if err := rows.Scan(&item.FindingID, &item.Name, &item.VulnClass, &item.Severity, &item.FindingStatus, &item.State, &item.PlanRevision, &item.Detection, &item.Prevention, &item.UpdatedAt, &item.ExecutionState, &item.ExecutionStatus, &item.ExecutionDetection, &item.ExecutionPrevention, &item.ExecutionID); err != nil {
+		if err := rows.Scan(&item.FindingID, &item.Name, &item.VulnClass, &item.Severity, &item.FindingStatus, &item.State, &item.PlanRevision, &item.Detection, &item.Prevention, &item.UpdatedAt, &item.ExecutionState, &item.ExecutionStatus, &item.ExecutionDetection, &item.ExecutionPrevention, &item.ExecutionID, &item.Basis, &item.Result); err != nil {
 			return nil, err
 		}
 		out.Items = append(out.Items, item)

@@ -1497,7 +1497,8 @@
     },
     "status": {
       "placeholder": "状态",
-      "all": "全部状态"
+      "all": "全部状态",
+      "open": "未关闭"
     },
     "vulnclass": {
       "placeholder": "漏洞类型",
@@ -1513,7 +1514,8 @@
       "placeholder": "复现情况",
       "all": "全部",
       "observed": "已复现",
-      "inferred": "推断"
+      "inferred": "推断",
+      "unproven": "尚未复现"
     },
     "task": {
       "placeholder": "任务",
@@ -1629,6 +1631,8 @@
       "reportEmpty": "暂无详细报告。"
     },
     "retestFlag": {
+      "placeholder": "复测标记",
+      "all": "全部复测标记",
       "recurred": {
         "label": "修复后复现",
         "title": "关闭后的复测再次复现，已重新打开",
@@ -4513,8 +4517,8 @@
       "source": "要比较的日志连接",
       "recheck": "重新检查",
       "failed": "无法与检测规则比较：{message}",
-      "summary": "已将 {open} 个未关闭漏洞与 {rules} 条规则比较：命中 {detected} 个，未命中 {gaps} 个。",
-      "unknown": "未能比较的漏洞：日志中没有请求 {absent} 个，路径未知 {noPath} 个，不体现在请求中的配置问题 {setting} 个。同一路径的其他攻击命中时也计为命中。",
+      "summary": "已将 {open} 个未关闭漏洞与 {rules} 条规则比较：与当前规则匹配 {matched} 个，不匹配 {gaps} 个。",
+      "unknown": "未能比较的漏洞：日志中没有请求 {absent} 个，路径未知 {noPath} 个，不体现在请求中的配置问题 {setting} 个。同一路径的其他攻击匹配时也计为匹配。",
       "unrecorded": "有 {count} 个漏洞的日志没有保留查询和请求体，无法用规则判定。进行防御验证后将用新请求比较。",
       "none": "没有未命中规则的漏洞。",
       "finding": "漏洞",
@@ -4526,7 +4530,23 @@
       "hard": "单个请求难以区分",
       "viewRequests": "查看请求",
       "draftRule": "生成规则草稿",
-      "openDefense": "打开防御验证"
+      "openDefense": "打开防御验证",
+      "alerted": "告警日志中确有告警的有 {count} 个。",
+      "matchBoundary": "匹配是把当前规则用于已保存日志的结果，并不表示当时发出过告警。是否真的能检测到，请通过防御验证确认。"
+    },
+    "filter": {
+      "label": "列表显示的漏洞",
+      "all": "全部漏洞",
+      "unchecked": "未关闭 · 防御未核对",
+      "checked": "未关闭 · 已通过执行核对",
+      "manual": "未关闭 · 仅手动记录",
+      "missed": "未关闭 · 未检测到",
+      "none": "没有符合条件的漏洞。",
+      "improve": "在攻防改进中完善规则"
+    },
+    "basis": {
+      "run": "执行结果 · {result}",
+      "manual": "手动记录 · {result}"
     }
   },
   "investigation": {
@@ -4806,7 +4826,7 @@
       "next": "下一步",
       "progress": {
         "attack": "已复现 {done} / {total}",
-        "defend": "已核对防御 {done} / {total}",
+        "defend": "已通过执行核对 {done} / {total}",
         "improve": "已检测到 {done} / {total}"
       },
       "noProgress": {
@@ -4838,7 +4858,12 @@
         "defend": "指定漏洞和授权的 Splunk 范围。",
         "improve": "用相同评估数据比较改进前后的结果。"
       },
-      "generated": "统计时间：{at}"
+      "generated": "统计时间：{at}",
+      "note": {
+        "recurred": "修复后复现 {count} 个",
+        "conflict": "需确认决定 {count} 个",
+        "manual": "仅有手动记录 {count} 个"
+      }
     },
     "defensive": {
       "title": "告警与事件调查",

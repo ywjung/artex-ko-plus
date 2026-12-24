@@ -59,6 +59,8 @@ const (
 	RetestConflict = "conflict" // someone decided otherwise, which stands until they look again
 )
 
+const openFindingStatusSQL = `('pending','in_progress','confirmed')`
+
 // openFindingStatus reports whether a finding of that state is still to be handled.
 func openFindingStatus(s string) bool {
 	return s == FindingPending || s == FindingInProgress || s == FindingConfirmed
@@ -167,11 +169,12 @@ func (d *DB) ListFindings(limit int) ([]*DBFinding, error) {
 // anything else (newest first).
 type FindingFilter struct {
 	Severity  string // high | medium | low
-	Status    string // pending | false_positive | ignored | resolved
+	Status    string // a finding status, or FindingOpen
 	VulnClass string
 	// Confidence 按「재현 여부」筛选:observed(直接复现)/ inferred(代码·行为推断)。
-	// 空 = 不按재현 여부筛选。
+	// 空 = 不按재현 여부筛选。FindingUnproven = 재현을 확인하지 않은 모든 것.
 	Confidence string
+	RetestFlag string // RetestRecurred | RetestConflict
 	CWE        string // "CWE-89"; 빈 값이면 걸러내지 않는다
 	TaskID     string // 任务 id(字符串形式;空/非法 = 不按任务筛选)
 	Query      string // 名称/类型/摘要/证据/报告正文的模糊检索关键词
@@ -191,6 +194,12 @@ type FindingFilter struct {
 // originating task was deleted (the findings FK is ON DELETE SET NULL).
 const FindingUnassignedTask = "__unassigned__"
 
+// Filters that stand for several values of a column.
+const (
+	FindingOpen     = "open"     // Status: still to be handled
+	FindingUnproven = "unproven" // Confidence: not observed, whether inferred or not recorded
+)
+
 // where builds the WHERE clause (shared by the page and count queries) plus its
 // positional args. All values are parameterized; Query also escapes ILIKE
 // wildcards so user input is always matched literally.
@@ -205,9 +214,18 @@ func (f FindingFilter) where() (string, []any) {
 		conds = append(conds, fmt.Sprintf("f.%s = $%d", col, len(args)))
 	}
 	add("severity", f.Severity)
-	add("status", f.Status)
+	if f.Status == FindingOpen {
+		conds = append(conds, "f.status IN "+openFindingStatusSQL)
+	} else {
+		add("status", f.Status)
+	}
 	add("vulnclass", f.VulnClass)
-	add("confidence", f.Confidence)
+	if f.Confidence == FindingUnproven {
+		conds = append(conds, "f.confidence<>'observed'")
+	} else {
+		add("confidence", f.Confidence)
+	}
+	add("retest_flag", f.RetestFlag)
 	add("cwe", f.CWE)
 	// task_id 是 bigint 列,按整数比较(不能走上面的文本 add);空/非法值忽略。
 	if f.TaskID == FindingUnassignedTask {

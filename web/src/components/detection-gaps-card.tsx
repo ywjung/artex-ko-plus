@@ -170,8 +170,10 @@ export function DetectionGapsCard() {
         {data ? (
           <>
             <p className="text-sm">
-              {t("summary", { open: data.open, rules: data.rules, detected: data.detected, gaps: data.gaps.length })}
+              {t("summary", { open: data.open, rules: data.rules, matched: data.matched, gaps: data.gaps.length })}
+              {data.alerted ? ` ${t("alerted", { count: data.alerted })}` : null}
             </p>
+            <p className="text-xs text-muted-foreground">{t("matchBoundary")}</p>
             <p className="text-xs text-muted-foreground">
               {t("unknown", { absent: data.absent, noPath: data.no_path, setting: data.setting })}
             </p>

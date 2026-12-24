@@ -7,11 +7,11 @@ import { type ApiCall, fakeApi } from "./fake-api";
 // Where the work stands: the next step on the overview, and a diagnosis next to an
 // earlier one of the same target.
 
-const overview = (flow: AegisOverview["flow"], sources: number): AegisOverview => ({
+const overview = (flow: Partial<AegisOverview["flow"]> & { open: number }, sources: number): AegisOverview => ({
   offensive: { tasks: 2, active_tasks: 0, findings: flow.open, assets: 10 },
   defensive: { cases: 0, active_runs: 0, sources, observed_events: 0 },
   closed_loop: { cycles: 0 },
-  flow,
+  flow: { reproduced: 0, checked: 0, manual: 0, missed: 0, recurred: 0, conflict: 0, ...flow },
   generated_at: "2026-12-24T00:00:00Z",
 });
 
@@ -25,18 +25,25 @@ async function dashboard(page: Page, data: AegisOverview) {
 }
 
 test("통합 현황은 단계마다 진행을 보여 주고 맨 앞의 남은 일을 다음 할 일로 표시한다", async ({ page }) => {
-  await dashboard(page, overview({ open: 30, reproduced: 30, checked: 4, missed: 3 }, 1));
+  await dashboard(page, overview({ open: 30, reproduced: 30, checked: 2, manual: 2, missed: 3, recurred: 1 }, 1));
 
   await expect(page.getByText("재현 확인 30 / 30건")).toBeVisible();
-  await expect(page.getByText("방어 확인 4 / 30건")).toBeVisible();
+  await expect(page.getByText("실행으로 확인 2 / 30건")).toBeVisible();
   await expect(page.getByText("탐지됨 1 / 4건")).toBeVisible();
   await expect(page.getByText("다음 할 일")).toHaveCount(1);
-  await expect(page.getByRole("link", { name: "26건 방어 검증하기" })).toHaveAttribute("href", /\/function\/purple\/$/);
-  await expect(page.getByRole("link", { name: "탐지 못 한 3건 규칙 보완" })).toBeVisible();
+  // Each count opens the list of what it counts.
+  for (const [name, href] of [
+    ["26건 방어 검증하기", "/function/purple/?filter=unchecked"],
+    ["탐지 못 한 3건 규칙 보완", "/function/purple/?filter=missed"],
+    ["수동 기록만 있음 2건", "/function/purple/?filter=manual"],
+    ["수정 후 재현 1건", "/function/findings/?retestFlag=recurred"],
+  ])
+    await expect(page.getByRole("link", { name })).toHaveAttribute("href", href);
+  await expect(page.getByText(/결정 확인 필요/)).toHaveCount(0);
 });
 
 test("로그 연결이 없으면 방어 검증보다 연결 등록을 먼저 안내한다", async ({ page }) => {
-  await dashboard(page, overview({ open: 5, reproduced: 5, checked: 0, missed: 0 }, 0));
+  await dashboard(page, overview({ open: 5, reproduced: 5 }, 0));
 
   await expect(page.getByRole("link", { name: "로그 연결 등록" })).toHaveAttribute(
     "href",

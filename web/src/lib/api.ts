@@ -216,6 +216,7 @@ function findingFilterParams(q: Omit<FindingQuery, "page" | "pageSize">): URLSea
   if (q.status && q.status !== "all") p.set("status", q.status);
   if (q.vulnclass && q.vulnclass !== "all") p.set("vulnclass", q.vulnclass);
   if (q.confidence && q.confidence !== "all") p.set("confidence", q.confidence);
+  if (q.retestFlag && q.retestFlag !== "all") p.set("retest_flag", q.retestFlag);
   if (q.cwe && q.cwe !== "all") p.set("cwe", q.cwe);
   if (q.task && q.task !== "all") p.set("task_id", q.task);
   if (q.query?.trim()) p.set("q", q.query.trim());

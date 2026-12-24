@@ -26,7 +26,7 @@ func TestPurpleReplayResultsSnapshotsAndManualSeparation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseline, err := d.GetPurpleOverview(ctx, 1, 100)
+	baseline, err := d.GetPurpleOverview(ctx, 1, 100, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestPurpleReplayResultsSnapshotsAndManualSeparation(t *testing.T) {
 	if strings.Contains(string(raw), "target_logs") || strings.Contains(string(raw), "control_logs") {
 		t.Fatal("history list exposed raw logs")
 	}
-	overview, err := d.GetPurpleOverview(ctx, 1, 100)
+	overview, err := d.GetPurpleOverview(ctx, 1, 100, "")
 	if err != nil {
 		t.Fatal(err)
 	}

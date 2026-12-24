@@ -42,10 +42,11 @@ type FindingLog struct {
 	Input     int        `json:"-"`         // logged with a query or body fields
 	Paths     []string   `json:"log_paths"` // the most requested ones, as logged
 	Last      *time.Time `json:"last,omitempty"`
-	// Detected: a rule matches at least one of the requests, or another security
-	// device raised an alert on them. Rules names the rules.
-	Detected bool     `json:"detected"`
-	Rules    []string `json:"rules"`
+	// Alerted: another security device did raise an alert on the endpoint in that time.
+	Alerted bool `json:"alerted"`
+	// Rules names the rules that match at least one of the requests now. That is a
+	// trial on stored logs, not an alert that was raised.
+	Rules []string `json:"rules"`
 }
 
 // FindingLogs answers OpenSearchFindingLogs.
@@ -232,7 +233,7 @@ func findingLogsSearch(ctx context.Context, c Config, auth Credentials, p *overv
 			continue
 		}
 		if alert {
-			entry.Detected = true
+			entry.Alerted = true
 			continue
 		}
 		entry.Requests += b.Count
@@ -249,11 +250,8 @@ func findingLogsSearch(ctx context.Context, c Config, auth Credentials, p *overv
 			}
 		}
 		for _, r := range rules {
-			if b.Rules.Buckets[r.ID].Count > 0 {
-				entry.Detected = true
-				if !slices.Contains(entry.Rules, r.Title) {
-					entry.Rules = append(entry.Rules, r.Title)
-				}
+			if b.Rules.Buckets[r.ID].Count > 0 && !slices.Contains(entry.Rules, r.Title) {
+				entry.Rules = append(entry.Rules, r.Title)
 			}
 		}
 	}

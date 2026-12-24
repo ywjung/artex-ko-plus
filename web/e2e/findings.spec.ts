@@ -57,7 +57,9 @@ function backend() {
         const conf = call.query.get("confidence");
         const cwe = call.query.get("cwe");
         const items = findings.filter(
-          (finding) => (!conf || finding.confidence === conf) && (!cwe || finding.cwe === cwe),
+          (finding) =>
+            (!conf || (conf === "unproven" ? finding.confidence !== "observed" : finding.confidence === conf)) &&
+            (!cwe || finding.cwe === cwe),
         );
         return { json: { items, total: items.length, page: 1, page_size: 20 } };
       }
@@ -119,11 +121,11 @@ function backend() {
   return { findings, retests, handle };
 }
 
-async function open(page: Page) {
+async function open(page: Page, search = "") {
   const state = backend();
   const api = await fakeApi(page, state.handle);
-  await page.goto("/function/findings/");
-  await expect(page.getByText(NAMES[2]).first()).toBeVisible();
+  await page.goto(`/function/findings/${search}`);
+  await expect(page.getByText(NAMES[search ? 3 : 2]).first()).toBeVisible();
   return { ...state, ...api };
 }
 
@@ -176,6 +178,28 @@ test("재현 여부 필터로 추정·재현 확인 취약점을 거를 수 있�
   expect(
     calls.some((call) => call.path === "/exploration/findings" && call.query.get("confidence") === "observed"),
   ).toBe(true);
+});
+
+test("주소의 조건으로 목록을 열고, 저장해 둔 필터는 그대로 둔다", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!window.localStorage.getItem("artex_finding_list_preferences"))
+      window.localStorage.setItem("artex_finding_list_preferences", JSON.stringify({ view: "flat", severity: "high" }));
+  });
+  const saved = () => page.evaluate(() => window.localStorage.getItem("artex_finding_list_preferences") ?? "");
+  const { calls } = await open(page, "?status=open&confidence=unproven");
+  const lists = () => calls.filter((call) => call.path === "/exploration/findings" && call.query.has("page"));
+  await expect(page.getByRole("combobox", { name: "재현 여부" })).toHaveText("재현 확인 전");
+  await expect(page.getByRole("combobox", { name: "상태" }).first()).toHaveText("열린 취약점");
+  await expect(page.locator("tr").filter({ hasText: NAMES[3] })).toBeVisible();
+  for (const { query } of lists())
+    expect([query.get("status"), query.get("confidence"), query.get("severity")]).toEqual(["open", "unproven", null]);
+  expect(JSON.parse(await saved())).toEqual({ view: "flat", severity: "high" });
+
+  // From the first change on, the filters are the user's own.
+  await page.getByRole("combobox", { name: "재현 여부" }).click();
+  await page.getByRole("option", { name: "추정", exact: true }).click();
+  await expect(page).toHaveURL(/\/function\/findings\/$/);
+  await expect.poll(async () => JSON.parse(await saved())).toMatchObject({ status: "open", confidence: "inferred" });
 });
 
 test("CWE 번호를 보여 주고, 번호로 거르고, 행에서 고친다", async ({ page }) => {

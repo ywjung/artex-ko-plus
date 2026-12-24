@@ -65,7 +65,8 @@ const overview = (items: PurpleOverview["items"]): PurpleOverview => ({
 
 const noGaps: DetectionGaps = {
   open: 3,
-  detected: 3,
+  alerted: 0,
+  matched: 3,
   absent: 0,
   no_path: 0,
   setting: 0,
@@ -93,7 +94,7 @@ test("로그에 있지만 규칙에 걸리지 않는 취약점을 보여 주고 
     gap("22", "장바구니 BOLA", "/rest/basket/2", true),
   ];
   let answer: ApiReply = {
-    json: { ...noGaps, open: 10, detected: 4, absent: 1, no_path: 1, setting: 1, unrecorded: ["23"], gaps },
+    json: { ...noGaps, open: 10, alerted: 1, matched: 3, absent: 1, no_path: 1, setting: 1, unrecorded: ["23"], gaps },
   };
   await fakeApi(page, (call): ApiReply | undefined => {
     if (call.path === "/purple/overview") return { json: overview([item("21"), item("22")]) };
@@ -104,7 +105,9 @@ test("로그에 있지만 규칙에 걸리지 않는 취약점을 보여 주고 
   await page.goto("/function/purple/");
 
   await expect(
-    page.getByText("열린 취약점 10건을 규칙 8개와 비교했습니다. 규칙에 걸림 4건, 걸리지 않음 2건."),
+    page.getByText(
+      "열린 취약점 10건을 규칙 8개와 비교했습니다. 지금 규칙과 일치 3건, 일치하지 않음 2건. 경보 로그에 실제 경보가 있는 것은 1건입니다.",
+    ),
   ).toBeVisible();
   const review = page.getByRole("row", { name: /리뷰 저장형 XSS/ });
   await expect(review.getByText("4건 (성공 응답 3건)")).toBeVisible();
@@ -126,6 +129,39 @@ test("로그에 있지만 규칙에 걸리지 않는 취약점을 보여 주고 
   await page.getByRole("button", { name: "다시 확인" }).click();
   await expect(page.getByText(/탐지 규칙과 비교하지 못했습니다: .*권한이 없습니다/)).toBeVisible();
   await expect(review.getByText("4건 (성공 응답 3건)")).toHaveCount(0);
+});
+
+test("주소의 조건으로 목록을 열고, 판단이 실행 결과인지 수동 기록인지 보여 준다", async ({ page }) => {
+  const run = item("31", { basis: "run", result: "missed" });
+  const manual = item("32", { basis: "manual", result: "missed" });
+  const { calls } = await fakeApi(page, (call): ApiReply | undefined => {
+    if (call.path === "/purple/overview") {
+      const filter = call.query.get("filter");
+      const items = filter === "missed" ? [run, manual] : filter === "manual" ? [manual] : [];
+      const data = overview(items);
+      return { json: { ...data, stats: { ...data.stats, total_findings: 9 } } };
+    }
+    if (call.path === "/purple/sources") return { json: { sources: [] } };
+    return undefined;
+  });
+  await page.goto("/function/purple/?filter=missed");
+
+  const filter = page.getByLabel("목록에서 볼 취약점");
+  await expect(filter).toHaveValue("missed");
+  await expect(page.getByText("실행 결과 · 미탐지")).toHaveCount(1);
+  await expect(page.getByText("수동 기록 · 미탐지")).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "공방 개선에서 규칙 보완" })).toHaveAttribute("href", "/closed-loop/");
+  // The unfiltered list was never asked for.
+  expect(calls.filter((call) => call.path === "/purple/overview").map((call) => call.query.get("filter"))).toEqual(
+    expect.not.arrayContaining(["all"]),
+  );
+
+  await filter.selectOption("manual");
+  await expect(page).toHaveURL(/\?filter=manual$/);
+  await expect(page.getByText("실행 결과 · 미탐지")).toHaveCount(0);
+  await expect(page.getByText("수동 기록 · 미탐지")).toHaveCount(1);
+  await filter.selectOption("checked");
+  await expect(page.getByText("조건에 맞는 취약점이 없습니다.")).toBeVisible();
 });
 
 test("목록에서 여러 취약점을 골라 한 번에 방어 검증한다", async ({ page }) => {

@@ -488,7 +488,14 @@ function mockFilterFindings(q: URLSearchParams): (typeof mockFindings)[number][]
   const cwe = q.get("cwe");
   const taskID = q.get("task_id");
   if (severity) list = list.filter((finding) => finding.severity === severity);
-  if (status) list = list.filter((finding) => finding.status === status);
+  const open = ["pending", "in_progress", "confirmed"];
+  if (status)
+    list = list.filter((finding) => (status === "open" ? open.includes(finding.status) : finding.status === status));
+  const confidence = q.get("confidence");
+  if (confidence === "unproven") list = list.filter((finding) => finding.confidence !== "observed");
+  else if (confidence) list = list.filter((finding) => finding.confidence === confidence);
+  const flag = q.get("retest_flag");
+  if (flag) list = list.filter((finding) => finding.retest_flag === flag);
   if (vulnclass) list = list.filter((finding) => finding.vulnclass === vulnclass);
   if (cwe) list = list.filter((finding) => finding.cwe === cwe);
   if (taskID === "__unassigned__") list = list.filter((finding) => !finding.task_id);

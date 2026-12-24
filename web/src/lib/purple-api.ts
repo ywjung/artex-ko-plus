@@ -127,11 +127,17 @@ export interface PurpleOverview {
     execution_status?: "pending" | "running" | "completed" | "failed" | "stopped";
     execution_detection?: "detected" | "missed" | "inconclusive";
     execution_prevention?: "blocked" | "not_blocked" | "inconclusive";
+    basis?: "" | "run" | "manual"; // what the current verdict rests on
+    result?: "" | "detected" | "missed";
   }[];
   total: number;
   page: number;
   limit: number;
 }
+
+// Of the findings still to be handled; the same words as purpleFilters in db/purple.go.
+export const PURPLE_FILTERS = ["all", "unchecked", "checked", "manual", "missed"] as const;
+export type PurpleFilter = (typeof PURPLE_FILTERS)[number];
 
 const defensePath = (id: string) => `/exploration/findings/${encodeURIComponent(id)}/defense`;
 
@@ -149,7 +155,8 @@ export const purpleApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  overview: (page: number, limit: number) => http<PurpleOverview>(`/purple/overview?page=${page}&limit=${limit}`),
+  overview: (page: number, limit: number, filter: PurpleFilter) =>
+    http<PurpleOverview>(`/purple/overview?page=${page}&limit=${limit}&filter=${filter}`),
   startExecutions: (ids: string[], sourceId: string) =>
     http<{ started: number; skipped: number; missing: number }>("/purple/executions", {
       method: "POST",

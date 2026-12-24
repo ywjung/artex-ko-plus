@@ -25,11 +25,16 @@ type AegisOverview struct {
 	} `json:"closed_loop"`
 	// Flow counts how far the open findings (not closed, not dismissed) have come:
 	// reproduced, then checked against the defense, then improved where it missed.
+	// Each count is the total of the list it opens (FindingFilter, purpleFilters).
 	Flow struct {
 		Open       int64 `json:"open"`
 		Reproduced int64 `json:"reproduced"`
-		Checked    int64 `json:"checked"`
-		Missed     int64 `json:"missed"`
+		Checked    int64 `json:"checked"` // a run was compared with its logs
+		Manual     int64 `json:"manual"`  // someone wrote down what they saw, and no later run says
+		Missed     int64 `json:"missed"`  // by either
+		// Retests against a decision (findings.retest_flag), of any state.
+		Recurred int64 `json:"recurred"`
+		Conflict int64 `json:"conflict"`
 	} `json:"flow"`
 	GeneratedAt time.Time `json:"generated_at"`
 }
@@ -37,13 +42,7 @@ type AegisOverview struct {
 func (d *DB) GetAegisOverview(ctx context.Context) (*AegisOverview, error) {
 	out := &AegisOverview{}
 	// One statement provides a consistent MVCC snapshot across all engines.
-	err := d.QueryRowContext(ctx, purpleOverviewCTE+`, flow AS (
- SELECT f.confidence, CASE
-  WHEN o.execution_state='current' AND o.execution_status='completed' AND o.execution_detection IN ('detected','missed') THEN o.execution_detection
-  WHEN o.state='current' AND o.detection<>'not_tested' THEN o.detection END AS detection
- FROM overview o JOIN findings f ON f.id=o.finding_id
- WHERE f.status IN ('pending','in_progress','confirmed')
- ) SELECT
+	err := d.QueryRowContext(ctx, purpleOverviewCTE+` SELECT
  (SELECT count(*) FROM tasks WHERE deleted_at IS NULL AND archived_at IS NULL),
  (SELECT count(*) FROM tasks WHERE deleted_at IS NULL AND archived_at IS NULL AND status='running' AND NOT paused),
  (SELECT count(*) FROM findings),
@@ -53,15 +52,18 @@ func (d *DB) GetAegisOverview(ctx context.Context) (*AegisOverview, error) {
  (SELECT count(*) FROM security_sources WHERE enabled AND octet_length(secret_cipher)>0),
  (SELECT COALESCE(sum((payload#>>'{analysis,observed_count}')::bigint),0) FROM defensive_cases),
  (SELECT count(*) FROM closed_loop_iterations),
- (SELECT count(*) FROM flow),
- (SELECT count(*) FROM flow WHERE confidence='observed'),
- (SELECT count(*) FROM flow WHERE detection IS NOT NULL),
- (SELECT count(*) FROM flow WHERE detection='missed'),
- statement_timestamp()`).Scan(
+ (SELECT count(*) FROM findings WHERE status IN `+openFindingStatusSQL+`),
+ (SELECT count(*) FROM findings WHERE status IN `+openFindingStatusSQL+` AND confidence='observed'),
+ flow.checked,flow.manual,flow.missed,
+ (SELECT count(*) FROM findings WHERE retest_flag='recurred'),
+ (SELECT count(*) FROM findings WHERE retest_flag='conflict'),
+ statement_timestamp()
+ FROM (SELECT count(*) FILTER(WHERE `+purpleFilters["checked"]+`) AS checked,count(*) FILTER(WHERE `+purpleFilters["manual"]+`) AS manual,
+ count(*) FILTER(WHERE `+purpleFilters["missed"]+`) AS missed FROM overview) flow`).Scan(
 		&out.Offensive.Tasks, &out.Offensive.ActiveTasks, &out.Offensive.Findings, &out.Offensive.Assets,
 		&out.Defensive.Cases, &out.Defensive.ActiveRuns, &out.Defensive.Sources, &out.Defensive.ObservedEvents,
 		&out.ClosedLoop.Cycles,
-		&out.Flow.Open, &out.Flow.Reproduced, &out.Flow.Checked, &out.Flow.Missed, &out.GeneratedAt,
+		&out.Flow.Open, &out.Flow.Reproduced, &out.Flow.Checked, &out.Flow.Manual, &out.Flow.Missed, &out.Flow.Recurred, &out.Flow.Conflict, &out.GeneratedAt,
 	)
 	if err != nil {
 		return nil, err

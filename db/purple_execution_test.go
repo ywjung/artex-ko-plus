@@ -306,7 +306,7 @@ func TestPurpleExecutionOverviewLatestAndStale(t *testing.T) {
 	if _, err := d.SaveDefensePlan(ctx, fid, purplePlan()); err != nil {
 		t.Fatal(err)
 	}
-	base, err := d.GetPurpleOverview(ctx, 1, 100)
+	base, err := d.GetPurpleOverview(ctx, 1, 100, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestPurpleExecutionOverviewLatestAndStale(t *testing.T) {
 	if _, err := d.SaveDefenseAssessment(ctx, fid, e.ID, defenseExecutionEvidence(e, true, "blocked")); err != nil {
 		t.Fatal(err)
 	}
-	got, err := d.GetPurpleOverview(ctx, 1, 100)
+	got, err := d.GetPurpleOverview(ctx, 1, 100, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestPurpleExecutionOverviewLatestAndStale(t *testing.T) {
 	if _, err := d.SaveDefenseAssessment(ctx, fid, e.ID, defenseExecutionEvidence(e, false, "allowed")); err != nil {
 		t.Fatal(err)
 	}
-	got, err = d.GetPurpleOverview(ctx, 1, 100)
+	got, err = d.GetPurpleOverview(ctx, 1, 100, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestPurpleExecutionOverviewLatestAndStale(t *testing.T) {
 		t.Fatalf("latest assessment did not supersede: %+v", got.Stats)
 	}
 	current := createDefenseExecutionFixture(t, d, fid, defenseExecutionInput(t, d, fid, s.ID))
-	got, err = d.GetPurpleOverview(ctx, 1, 100)
+	got, err = d.GetPurpleOverview(ctx, 1, 100, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestPurpleExecutionOverviewLatestAndStale(t *testing.T) {
 	if _, err := d.Exec(`UPDATE findings SET evidence_version=evidence_version+1 WHERE id=$1`, fid); err != nil {
 		t.Fatal(err)
 	}
-	got, err = d.GetPurpleOverview(ctx, 1, 100)
+	got, err = d.GetPurpleOverview(ctx, 1, 100, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +429,7 @@ func TestPurpleExecutionTargetAndConstraintFreshness(t *testing.T) {
 	if _, err := d.SaveDefensePlan(ctx, fid, purplePlan()); err != nil {
 		t.Fatal(err)
 	}
-	baseCounts, err := d.GetPurpleOverview(ctx, 1, 100)
+	baseCounts, err := d.GetPurpleOverview(ctx, 1, 100, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +478,7 @@ func TestPurpleExecutionTargetAndConstraintFreshness(t *testing.T) {
 		if err != nil || comparison.Comparable != (want == "current") {
 			t.Fatalf("scope comparison=%+v want state %s err=%v", comparison, want, err)
 		}
-		overview, err := d.GetPurpleOverview(ctx, 1, 100)
+		overview, err := d.GetPurpleOverview(ctx, 1, 100, "")
 		if err != nil {
 			t.Fatal(err)
 		}

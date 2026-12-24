@@ -129,6 +129,29 @@ func TestFindingsPageAndStats(t *testing.T) {
 		t.Fatalf("pending filter: want 2/2, got %d/%d", total, len(pend))
 	}
 
+	// Filters that stand for several values: what is still open, and what no one reproduced.
+	if _, err := d.Exec(`UPDATE findings SET confidence='observed', retest_flag='conflict' WHERE id=$1`, pend[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		filter FindingFilter
+		where  string
+	}{
+		{FindingFilter{Status: FindingOpen}, `status IN ('pending','in_progress','confirmed')`},
+		{FindingFilter{Confidence: FindingUnproven}, `confidence IN ('','inferred')`},
+		{FindingFilter{Status: FindingOpen, Confidence: FindingUnproven}, `status IN ('pending','in_progress','confirmed') AND confidence IN ('','inferred')`},
+		{FindingFilter{RetestFlag: RetestConflict}, `retest_flag='conflict'`},
+	} {
+		var want int
+		if err := d.QueryRow(`SELECT count(*) FROM findings WHERE vulnclass=$1 AND `+c.where, vc).Scan(&want); err != nil {
+			t.Fatal(err)
+		}
+		c.filter.VulnClass = vc
+		if items, total, err := d.ListFindingsPage(c.filter, 1, 50); err != nil || total != want || len(items) != want || want == 0 || want == 6 {
+			t.Errorf("%+v: %d of %d, want %d: %v", c.filter, len(items), total, want, err)
+		}
+	}
+
 	// Combined filter: vulnclass + severity=high → 3 rows.
 	_, total, err = d.ListFindingsPage(FindingFilter{VulnClass: vc, Severity: "high"}, 1, 50)
 	if err != nil {

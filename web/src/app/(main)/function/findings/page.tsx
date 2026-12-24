@@ -44,6 +44,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api } from "@/lib/api";
+import { type FindingFilters, linkedFilters, NO_FILTERS } from "@/lib/finding-link";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import type {
   ActiveFindingRetest,
@@ -141,9 +142,10 @@ export default function FindingsPage() {
   const tStatus = useTranslations("status");
   const [view, setView] = React.useState<FindingView>("flat");
   const [severity, setSeverity] = React.useState<"all" | Severity>("all");
-  const [status, setStatus] = React.useState<"all" | FindingStatus>("all");
+  const [status, setStatus] = React.useState<FindingFilters["status"]>("all");
   const [vulnclass, setVulnclass] = React.useState<string>("all");
-  const [confidence, setConfidence] = React.useState<"all" | "observed" | "inferred">("all");
+  const [confidence, setConfidence] = React.useState<FindingFilters["confidence"]>("all");
+  const [retestFlag, setRetestFlag] = React.useState<FindingFilters["retestFlag"]>("all");
   const [cwe, setCwe] = React.useState<string>("all");
   const [task, setTask] = React.useState<string>("all");
   const [sort, setSort] = React.useState<"severity" | "time">("severity");
@@ -175,7 +177,17 @@ export default function FindingsPage() {
   const retestRefreshVersion = React.useRef(0);
   const [deepenDescription, setDeepenDescription] = React.useState("");
   const [deepening, setDeepening] = React.useState(false);
-  const filterFingerprint = JSON.stringify([severity, status, vulnclass, confidence, cwe, task, sort, query]);
+  const filterFingerprint = JSON.stringify([
+    severity,
+    status,
+    vulnclass,
+    confidence,
+    retestFlag,
+    cwe,
+    task,
+    sort,
+    query,
+  ]);
   const activeFilterFingerprint = React.useRef(filterFingerprint);
   activeFilterFingerprint.current = filterFingerprint;
 
@@ -214,48 +226,53 @@ export default function FindingsPage() {
     };
   }, [t]);
 
+  // Filters that came with the address, and are not the user's own until they change one.
+  const linked = React.useRef("");
+  const filters = React.useMemo<FindingFilters>(
+    () => ({ severity, status, vulnclass, confidence, retestFlag, cwe, task }),
+    [severity, status, vulnclass, confidence, retestFlag, cwe, task],
+  );
+  const applyFilters = React.useCallback((next: FindingFilters) => {
+    setSeverity(next.severity);
+    setStatus(next.status);
+    setVulnclass(next.vulnclass);
+    setConfidence(next.confidence);
+    setRetestFlag(next.retestFlag);
+    setCwe(next.cwe);
+    setTask(next.task);
+  }, []);
   React.useEffect(() => {
+    const fromLink = linkedFilters(window.location.search);
+    if (fromLink) {
+      linked.current = JSON.stringify(fromLink);
+      applyFilters(fromLink);
+      setPreferencesHydrated(true);
+      return;
+    }
     const raw = getLocalStorageValue(FINDING_LIST_PREFERENCE_KEY);
     if (raw) {
       try {
-        const parsed = JSON.parse(raw) as {
-          view?: unknown;
-          severity?: unknown;
-          status?: unknown;
-          vulnclass?: unknown;
-          confidence?: unknown;
-          cwe?: unknown;
-          task?: unknown;
-          sort?: unknown;
-        };
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
         if (FINDING_VIEWS.includes(parsed.view as FindingView)) setView(parsed.view as FindingView);
-        if (parsed.severity === "all" || SEVERITIES.includes(parsed.severity as Severity)) {
-          setSeverity(parsed.severity as "all" | Severity);
-        }
-        if (parsed.status === "all" || FINDING_STATUSES.includes(parsed.status as FindingStatus)) {
-          setStatus(parsed.status as "all" | FindingStatus);
-        }
-        if (typeof parsed.vulnclass === "string" && parsed.vulnclass) setVulnclass(parsed.vulnclass);
-        if (parsed.confidence === "observed" || parsed.confidence === "inferred") {
-          setConfidence(parsed.confidence);
-        }
-        if (typeof parsed.cwe === "string" && parsed.cwe) setCwe(parsed.cwe);
-        if (typeof parsed.task === "string" && parsed.task) setTask(parsed.task);
         if (parsed.sort === "severity" || parsed.sort === "time") setSort(parsed.sort);
+        const saved = Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === "string"));
+        applyFilters(linkedFilters(new URLSearchParams(saved as Record<string, string>).toString()) ?? NO_FILTERS);
       } catch {
         // Ignore malformed or legacy preferences and retain the defaults.
       }
     }
     setPreferencesHydrated(true);
-  }, []);
+  }, [applyFilters]);
 
   React.useEffect(() => {
     if (!preferencesHydrated) return;
-    setLocalStorageValue(
-      FINDING_LIST_PREFERENCE_KEY,
-      JSON.stringify({ view, severity, status, vulnclass, confidence, cwe, task, sort }),
-    );
-  }, [preferencesHydrated, confidence, cwe, severity, sort, status, task, view, vulnclass]);
+    if (linked.current) {
+      if (linked.current === JSON.stringify(filters)) return;
+      linked.current = "";
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }
+    setLocalStorageValue(FINDING_LIST_PREFERENCE_KEY, JSON.stringify({ ...filters, view, sort }));
+  }, [preferencesHydrated, filters, sort, view]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 300);
@@ -314,7 +331,7 @@ export default function FindingsPage() {
       await api.exportFindings({
         format: exportFormat,
         scope: exportScope,
-        filters: { severity, status, vulnclass, confidence, cwe, task, query, sort },
+        filters: { severity, status, vulnclass, confidence, retestFlag, cwe, task, query, sort },
         ids: [...selectedIds],
       });
       setExportOpen(false);
@@ -356,6 +373,7 @@ export default function FindingsPage() {
         status,
         vulnclass,
         confidence,
+        retestFlag,
         cwe,
         task,
         query,
@@ -378,6 +396,7 @@ export default function FindingsPage() {
     status,
     vulnclass,
     confidence,
+    retestFlag,
     cwe,
     task,
     query,
@@ -392,7 +411,17 @@ export default function FindingsPage() {
     const request = ++assetTreeRequest.current;
     setAssetTree((current) => ({ ...current, loading: true }));
     try {
-      const result = await api.findingAssetTree({ severity, status, vulnclass, confidence, cwe, task, query, sort });
+      const result = await api.findingAssetTree({
+        severity,
+        status,
+        vulnclass,
+        confidence,
+        retestFlag,
+        cwe,
+        task,
+        query,
+        sort,
+      });
       if (request !== assetTreeRequest.current || activeFilterFingerprint.current !== requestFilter) return;
       setAssetTree({
         nodes: result.nodes ?? [],
@@ -407,7 +436,7 @@ export default function FindingsPage() {
       setAssetTree((current) => ({ ...current, loading: false }));
       toast.error(t("toast.assetTreeFailed", { error: (e as Error).message }));
     }
-  }, [filterFingerprint, severity, status, vulnclass, confidence, cwe, task, query, sort, t]);
+  }, [filterFingerprint, severity, status, vulnclass, confidence, retestFlag, cwe, task, query, sort, t]);
 
   const refreshGroups = React.useCallback(async () => {
     const requestFilter = filterFingerprint;
@@ -421,6 +450,7 @@ export default function FindingsPage() {
         status,
         vulnclass,
         confidence,
+        retestFlag,
         cwe,
         task,
         query,
@@ -433,7 +463,7 @@ export default function FindingsPage() {
     } catch {
       // Polling keeps the last successful snapshot visible.
     }
-  }, [filterFingerprint, page, pageSize, severity, status, vulnclass, confidence, cwe, task, query, sort]);
+  }, [filterFingerprint, page, pageSize, severity, status, vulnclass, confidence, retestFlag, cwe, task, query, sort]);
 
   const loadGroup = React.useCallback(
     async (key: string, groupPage: number, groupPageSize: number) => {
@@ -460,6 +490,7 @@ export default function FindingsPage() {
           status,
           vulnclass,
           confidence,
+          retestFlag,
           cwe,
           task: key,
           query,
@@ -494,7 +525,7 @@ export default function FindingsPage() {
         }));
       }
     },
-    [filterFingerprint, severity, status, vulnclass, confidence, cwe, query, sort],
+    [filterFingerprint, severity, status, vulnclass, confidence, retestFlag, cwe, query, sort],
   );
 
   React.useEffect(() => {
@@ -964,12 +995,13 @@ export default function FindingsPage() {
             ))}
           </ToggleGroup>
 
-          <Select value={status} onValueChange={(v) => setStatus(v as "all" | FindingStatus)}>
-            <SelectTrigger size="sm" className="w-32">
+          <Select value={status} onValueChange={(v) => setStatus(v as FindingFilters["status"])}>
+            <SelectTrigger size="sm" className="w-32" aria-label={t("status.placeholder")}>
               <SelectValue placeholder={t("status.placeholder")} />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("status.all")}</SelectItem>
+              <SelectItem value="open">{t("status.open")}</SelectItem>
               {FINDING_STATUSES.map((st) => (
                 <SelectItem key={st} value={st}>
                   {tStatus(`finding.${st}`)}
@@ -1006,14 +1038,26 @@ export default function FindingsPage() {
             </SelectContent>
           </Select>
 
-          <Select value={confidence} onValueChange={(v) => v && setConfidence(v as "all" | "observed" | "inferred")}>
-            <SelectTrigger size="sm" className="w-32">
+          <Select value={confidence} onValueChange={(v) => v && setConfidence(v as FindingFilters["confidence"])}>
+            <SelectTrigger size="sm" className="w-36" aria-label={t("confidence.placeholder")}>
               <SelectValue placeholder={t("confidence.placeholder")} />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("confidence.all")}</SelectItem>
               <SelectItem value="observed">{t("confidence.observed")}</SelectItem>
               <SelectItem value="inferred">{t("confidence.inferred")}</SelectItem>
+              <SelectItem value="unproven">{t("confidence.unproven")}</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select value={retestFlag} onValueChange={(v) => v && setRetestFlag(v as FindingFilters["retestFlag"])}>
+            <SelectTrigger size="sm" className="w-36" aria-label={t("retestFlag.placeholder")}>
+              <SelectValue placeholder={t("retestFlag.placeholder")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("retestFlag.all")}</SelectItem>
+              <SelectItem value="recurred">{t("retestFlag.recurred.label")}</SelectItem>
+              <SelectItem value="conflict">{t("retestFlag.conflict.label")}</SelectItem>
             </SelectContent>
           </Select>
 

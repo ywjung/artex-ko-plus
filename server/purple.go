@@ -170,7 +170,7 @@ func (s *Server) purpleOverview(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	out, err := pg.GetPurpleOverview(r.Context(), page, limit)
+	out, err := pg.GetPurpleOverview(r.Context(), page, limit, normFilter(r.URL.Query().Get("filter")))
 	if err != nil {
 		writePurpleError(w, err)
 		return

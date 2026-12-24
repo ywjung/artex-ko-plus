@@ -54,7 +54,7 @@ func TestPurpleLifecycleSnapshotsAndCounts(t *testing.T) {
 	if err != nil || again.Plan != nil || again.SuggestedHypothesis != initial.SuggestedHypothesis {
 		t.Fatalf("read created or changed plan: %+v %v", again, err)
 	}
-	baseline, err := d.GetPurpleOverview(ctx, 1, 20)
+	baseline, err := d.GetPurpleOverview(ctx, 1, 20, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestPurpleLifecycleSnapshotsAndCounts(t *testing.T) {
 	if _, err = d.AddDefenseValidation(ctx, id, oldSource); !errors.Is(err, ErrDefenseConflict) {
 		t.Fatalf("old source fingerprint accepted: %v", err)
 	}
-	staleStats, err := d.GetPurpleOverview(ctx, 1, 20)
+	staleStats, err := d.GetPurpleOverview(ctx, 1, 20, "")
 	if err != nil || staleStats.Stats.Detected != baseline.Stats.Detected || staleStats.Stats.Validated != baseline.Stats.Validated || staleStats.Stats.NeedsRevalidation != baseline.Stats.NeedsRevalidation+1 {
 		t.Fatalf("stale outcomes counted: %+v %v", staleStats, err)
 	}
@@ -129,7 +129,7 @@ func TestPurpleLifecycleSnapshotsAndCounts(t *testing.T) {
 	if err != nil || state.State != "current" || state.Validations[0].Detection != "missed" {
 		t.Fatalf("latest observation: %+v %v", state, err)
 	}
-	overview, err := d.GetPurpleOverview(ctx, 1, 1)
+	overview, err := d.GetPurpleOverview(ctx, 1, 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -104,13 +104,13 @@ func TestOpenSearchFindingLogs(t *testing.T) {
 		t.Fatalf("%+v searched %v", out, searched)
 	}
 	sql, basket, ftp := out.Findings[0], out.Findings[1], out.Findings[2]
-	if !sql.Detected || !slices.Equal(sql.Rules, []string{"SQL injection attempt"}) || sql.Requests != 5 || sql.Succeeded != 4 || sql.Input != 1 {
+	if sql.Alerted || !slices.Equal(sql.Rules, []string{"SQL injection attempt"}) || sql.Requests != 5 || sql.Succeeded != 4 || sql.Input != 1 {
 		t.Errorf("a finding a rule matches: %+v", sql)
 	}
-	if basket.Detected || basket.Requests != 4 || !slices.Equal(basket.Paths, []string{"/rest/basket/7"}) || basket.Last == nil || !basket.Last.Equal(at) {
+	if basket.Alerted || len(basket.Rules) != 0 || basket.Requests != 4 || !slices.Equal(basket.Paths, []string{"/rest/basket/7"}) || basket.Last == nil || !basket.Last.Equal(at) {
 		t.Errorf("a finding no rule matches: %+v", basket)
 	}
-	if !ftp.Detected || len(ftp.Rules) != 0 {
+	if !ftp.Alerted || len(ftp.Rules) != 0 {
 		t.Errorf("a finding another device alerted on: %+v", ftp)
 	}
 

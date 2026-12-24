@@ -102,7 +102,7 @@ export default function DashboardPage() {
   ];
   const steps: FlowStep[] = data?.flow
     ? flowSteps({ tasks: data.offensive.tasks, sources: data.defensive.sources, flow: data.flow })
-    : (["attack", "defend", "improve"] as const).map((step) => ({ step, done: 0, total: 0 }));
+    : (["attack", "defend", "improve"] as const).map((step) => ({ step, done: 0, total: 0, notes: [] }));
   const next = steps.find((item) => item.todo);
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-6">
@@ -179,6 +179,13 @@ export default function DashboardPage() {
                         : t(`overview.noProgress.${item.step}`)}
                     </p>
                   ) : null}
+                  {item.notes.map((note) => (
+                    <p key={note.key} className="mt-1 text-xs">
+                      <Link className="underline underline-offset-2 tabular-nums" href={note.href}>
+                        {t(`overview.note.${note.key}`, { count: note.count })}
+                      </Link>
+                    </p>
+                  ))}
                   {item.todo ? (
                     <Button asChild size="sm" variant={item === next ? "default" : "outline"} className="mt-3">
                       <Link href={item.todo.href}>

@@ -108,6 +108,9 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	if stored, err := pg.GetFinding(recorded.FindingID); err != nil || stored.CWE != "CWE-89" || stored.Confidence != "observed" {
 		t.Fatalf("class number or confidence lost: %+v %v", stored, err)
 	}
+	if strings.Contains(result, "cwe_note") {
+		t.Error("nothing to say about a number that was read:", result)
+	}
 	for i, b := range recorded.Traffic.Bindings {
 		if b.Snapshot.SourceTrafficID != refs[i].TrafficID || b.Role != refs[i].Role || b.Note != refs[i].Note {
 			t.Fatalf("handoff mismatch: %+v", b)

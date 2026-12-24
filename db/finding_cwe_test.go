@@ -8,23 +8,39 @@ import (
 
 func TestNormalizeCWE(t *testing.T) {
 	for in, want := range map[string]string{
-		"CWE-89":                "CWE-89",
-		"cwe-89":                "CWE-89",
-		" CWE 89 ":              "CWE-89",
-		"CWE-089":               "CWE-89",
-		"CWE89":                 "CWE-89",
-		"89":                    "CWE-89",
-		"CWE-89: SQL Injection": "CWE-89",
-		"CWE-79, CWE-80":        "CWE-79",
-		"CWE-1395":              "CWE-1395",
-		"":                      "",
-		"SQL Injection":         "",
-		"CWE-":                  "",
-		"CWE-0":                 "",
-		"CWE-12345":             "",
-		"2021-A03":              "",
-		"89 SQL Injection":      "",
-		"CVE-2021-44228":        "",
+		"CWE-89":                 "CWE-89",
+		"cwe-89":                 "CWE-89",
+		" CWE 89 ":               "CWE-89",
+		"CWE-089":                "CWE-89",
+		"CWE89":                  "CWE-89",
+		"89":                     "CWE-89",
+		"CWE-89: SQL Injection":  "CWE-89",
+		"CWE-79, CWE-80":         "CWE-79",
+		"CWE-1395":               "CWE-1395",
+		"SQL Injection (CWE-89)": "CWE-89",
+		"SQL 주입(CWE-089)":        "CWE-89",
+		"SQL 주입CWE-89":           "CWE-89",
+		"[CWE-79](https://cwe.mitre.org/data/definitions/79.html)": "CWE-79",
+		"https://cwe.mitre.org/data/definitions/352.html":          "CWE-352",
+		"CWE\u201389":                  "CWE-89", // en dash
+		"CWE\u201189":                  "CWE-89", // non-breaking hyphen
+		"CWE \u2014 89":                "CWE-89", // em dash
+		"CWE\u221289":                  "CWE-89", // minus sign
+		"CWE\u00a089":                  "CWE-89", // non-breaking space
+		"CWE ID: 89":                   "CWE-89",
+		"A03:2021 (CWE-12345, CWE-89)": "CWE-89",
+		"":                             "",
+		"SQL Injection":                "",
+		"CWE-":                         "",
+		"CWE-0":                        "",
+		"CWE-12345":                    "",
+		"2021-A03":                     "",
+		"89 SQL Injection":             "",
+		"CVE-2021-44228":               "",
+		"A03:2021":                     "",
+		"CWE Top 25":                   "",
+		"SQL Injection (89)":           "",
+		"MYCWE-89":                     "",
 	} {
 		if got := NormalizeCWE(in); got != want {
 			t.Errorf("NormalizeCWE(%q) = %q, want %q", in, got, want)

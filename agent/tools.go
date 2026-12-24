@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -1391,11 +1392,12 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			"items": obj(map[string]any{"traffic_id": str("traffic_search 가 반환한 실제 트래픽 ID"), "role": map[string]any{"type": "string", "enum": []string{"baseline", "proof", "verification", "supporting"}}, "note": str("이 트래픽이 취약점 결론을 어떻게 뒷받침하는지")}, "traffic_id")},
 	}, "vulnclass", "cwe", "severity", "summary", "confidence"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 		var a struct {
-			VulnClass, Name, Severity, Summary, Evidence, Confidence, CWE string
-			IntentID                                                      json.RawMessage   `json:"intent_id"`
-			AssetIDs                                                      []json.RawMessage `json:"asset_ids"`
-			TrafficRefs                                                   []db.TrafficRef   `json:"traffic_refs"`
-			EvidenceHintID                                                json.RawMessage   `json:"evidence_hint_id"`
+			VulnClass, Name, Severity, Summary, Evidence, Confidence string
+			CWE                                                      json.RawMessage   `json:"cwe"`
+			IntentID                                                 json.RawMessage   `json:"intent_id"`
+			AssetIDs                                                 []json.RawMessage `json:"asset_ids"`
+			TrafficRefs                                              []db.TrafficRef   `json:"traffic_refs"`
+			EvidenceHintID                                           json.RawMessage   `json:"evidence_hint_id"`
 		}
 		if err := json.Unmarshal(in, &a); err != nil {
 			return actool.Errorf(err.Error()), nil
@@ -1467,7 +1469,8 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		a.Name = t.guardKo(gctx, a.Name)
 		a.Summary = t.guardKo(gctx, a.Summary)
 		gcancel()
-		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Confidence: normalizeConfidence(a.Confidence), CWE: db.NormalizeCWE(a.CWE), Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
+		cwe, unreadCWE := cweArg(a.CWE)
+		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Confidence: normalizeConfidence(a.Confidence), CWE: cwe, Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
 			recorded, err = t.findingRecorder.Record(ctx, input, refs)
@@ -1498,7 +1501,13 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			*db.RecordedFinding
 			EvidenceStatus string `json:"evidence_status"`
 			EvidenceNote   string `json:"evidence_note,omitempty"`
+			CWENote        string `json:"cwe_note,omitempty"`
 		}{RecordedFinding: recorded, EvidenceStatus: "bound"}
+		if unreadCWE != "" {
+			// The finding is worth more than its number, so it is stored without one.
+			log.Printf("[finding] 취약점 %d: CWE 번호를 알아볼 수 없어 비워 둠: %q", recorded.FindingID, unreadCWE)
+			result.CWENote = fmt.Sprintf("취약점을 저장했지만 cwe 값 %q 에서 번호를 찾지 못해 CWE 를 비워 두었습니다. 취약점을 다시 등록하지 마세요(번호는 사용자가 취약점 화면에서 넣을 수 있습니다). 다음 보고부터는 CWE-89 형식으로 적으세요.", unreadCWE)
+		}
 		if len(recorded.Traffic.Bindings) == 0 {
 			result.EvidenceStatus = "not_bound"
 			result.EvidenceNote = "취약점을 저장했고, 연결된 트래픽은 없습니다. TCP 이거나 기록된 패킷이 없으면 그대로 진행하세요. 이미 확인한 HTTP 트래픽이 있으면 bind_finding_traffic 이나 취약점 화면으로 연결한 뒤 증거 인계를 마치세요. 취약점을 다시 등록하지 마세요."

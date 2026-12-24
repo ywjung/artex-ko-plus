@@ -293,6 +293,7 @@ func TestPatchFindingCWE(t *testing.T) {
 		code       int
 	}{
 		{`{"cwe":"cwe-089"}`, "CWE-89", http.StatusOK},
+		{`{"cwe":"SQL Injection (CWE-89)"}`, "CWE-89", http.StatusOK},
 		{`{"cwe":"SQL Injection","status":"confirmed"}`, "CWE-89", http.StatusBadRequest},
 		{`{"cwe":" "}`, "", http.StatusOK},
 	} {

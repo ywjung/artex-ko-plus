@@ -133,6 +133,19 @@ func TestInterceptRulesCoverPlannerAndMainAgent(t *testing.T) {
 		return 0
 	}
 
+	// eventually waits for what the app records just after the state the test saw: the
+	// request row is stored before its card, and a run can return before its wait has
+	// written the outcome.
+	eventually := func(ok func() bool) bool {
+		for range 200 {
+			if ok() {
+				return true
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return false
+	}
+
 	for who, session := range map[string]string{"planner": "plan", "mainagent": "main:0"} {
 		t.Run(who, func(t *testing.T) {
 			marker, done := run(t.Context(), who, "rm -rf /tmp/artex-never-exists")
@@ -148,8 +161,12 @@ func TestInterceptRulesCoverPlannerAndMainAgent(t *testing.T) {
 			}
 			// The request is an entry of the session of this agent.
 			var worker string
-			if err := m.pg.QueryRow(`SELECT COALESCE(worker,'') FROM activity WHERE exploration_id=$1 AND kind='intercept_request' AND summary LIKE $2`,
-				task.ExpID, fmt.Sprintf("%%(#%d)", pending)).Scan(&worker); err != nil || worker != who {
+			var err error
+			if eventually(func() bool {
+				err = m.pg.QueryRow(`SELECT COALESCE(worker,'') FROM activity WHERE exploration_id=$1 AND kind='intercept_request' AND summary LIKE $2`,
+					task.ExpID, fmt.Sprintf("%%(#%d)", pending)).Scan(&worker)
+				return err == nil
+			}); err != nil || worker != who {
 				t.Errorf("approval card of worker %q (%v), want %q", worker, err, who)
 			}
 			if err := m.interceptor.Decide(pending, true); err != nil {
@@ -169,8 +186,8 @@ func TestInterceptRulesCoverPlannerAndMainAgent(t *testing.T) {
 			waitPending(t, who)
 			stop()
 			finish(t, done)
-			if row := latest(t); ran(marker) || row.Status != "denied" {
-				t.Errorf("a stopped wait: ran=%v %+v", ran(marker), row)
+			if !eventually(func() bool { return latest(t).Status == "denied" }) || ran(marker) {
+				t.Errorf("a stopped wait: ran=%v %+v", ran(marker), latest(t))
 			}
 		})
 	}

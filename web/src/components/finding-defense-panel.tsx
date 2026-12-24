@@ -57,6 +57,16 @@ function planFields(data: FindingDefense): DefensePlanFields {
   };
 }
 
+// initialDraft is what the plan form starts from. With a saved plan it mirrors it
+// (so the form is not dirty). With no plan yet it prefills the hypothesis from the
+// server's behavior-template suggestion, so the user edits a starting point rather
+// than a blank field; the dirty baseline stays planFields(data) (empty), so this
+// prefilled draft is immediately saveable.
+function initialDraft(data: FindingDefense): DefensePlanFields {
+  if (data.plan) return planFields(data);
+  return { ...EMPTY_PLAN, hypothesis: data.suggested_hypothesis || "" };
+}
+
 function localNow() {
   const now = new Date();
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -88,7 +98,7 @@ export function FindingDefensePanel({
 
   const accept = React.useCallback((result: FindingDefense) => {
     setData(result);
-    setDraft(planFields(result));
+    setDraft(initialDraft(result));
   }, []);
 
   const load = React.useCallback(async () => {

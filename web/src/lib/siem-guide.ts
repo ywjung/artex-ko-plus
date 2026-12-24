@@ -10,12 +10,15 @@ import type { SiemIncident, SiemRuleAbout } from "@/lib/siem-api";
 // The practice rules by title: the rule file's name is the guide's key.
 export const RULE_GUIDES = {
   "ARTEX practice - Administrative API access": "admin_api_access",
+  "ARTEX practice - Continue code used outside a browser": "continue_code",
   "ARTEX practice - FTP directory access": "ftp_directory_access",
   "ARTEX practice - Login failure": "login_failure",
   "ARTEX practice - Path traversal attempt": "path_traversal",
   "ARTEX practice - Scanner user agent": "scanner_user_agent",
   "ARTEX practice - Backup or confidential file probe": "sensitive_file_probe",
+  "ARTEX practice - Application settings read outside a browser": "settings_read",
   "ARTEX practice - SQL injection attempt": "sql_injection",
+  "ARTEX practice - Two-factor secret read outside a browser": "two_factor_secret",
   "ARTEX practice - Cross-site scripting attempt": "xss_attempt",
 } as const;
 

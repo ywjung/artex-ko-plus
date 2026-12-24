@@ -1,0 +1,100 @@
+{
+  "note": "진행 코드를 브라우저가 아닌 프로그램이 받거나(GET) 적용한(PUT …/apply/코드) 요청. 화면이 문제를 풀 때마다 코드를 받고 서버가 다시 시작하면 적용하므로 브라우저의 요청은 뺀다. live의 PUT은 없는 코드라 404이고 아무것도 바꾸지 않는다. User-Agent가 아예 없는 요청은 실제 탐지기에서 걸리지 않으므로(SA는 not에 그 필드가 있는지를 함께 본다) negative에 둔다.",
+  "live": [
+    {
+      "path": "/rest/continue-code",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "path": "/rest/continue-code/apply/artex-rule-check",
+      "status": 404
+    }
+  ],
+  "quiet": [
+    {
+      "path": "/rest/continue-code",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "method": "PUT",
+      "path": "/rest/continue-code/apply/artex-rule-check",
+      "status": 404,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    }
+  ],
+  "positive": [
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/continue-code",
+      "status": 200,
+      "user_agent": "curl/7.88.1"
+    },
+    {
+      "event_kind": "audit",
+      "method": "PUT",
+      "path": "/rest/continue-code/apply/KNbox7RVD3ry",
+      "status": 200,
+      "user_agent": "curl/7.88.1"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/continue-code-findIt",
+      "status": 200,
+      "user_agent": "python-requests/2.32.3"
+    },
+    {
+      "event_kind": "audit",
+      "method": "PUT",
+      "path": "/rest/continue-code-fixIt/apply/KNbox7RVD3ry",
+      "status": 200,
+      "user_agent": "python-requests/2.32.3"
+    }
+  ],
+  "negative": [
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/continue-code",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "PUT",
+      "path": "/rest/continue-code/apply/KNbox7RVD3ry",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/continue-code",
+      "status": 304,
+      "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/continue-code",
+      "status": 200
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/api/Challenges/",
+      "status": 200,
+      "user_agent": "curl/7.88.1"
+    },
+    {
+      "event_kind": "alert",
+      "method": "GET",
+      "path": "/rest/continue-code",
+      "status": 200,
+      "user_agent": "curl/7.88.1"
+    }
+  ]
+}

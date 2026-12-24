@@ -81,9 +81,14 @@ class FakeSecurityAnalytics:
         return {i: d for i, d in self.detectors.items() if d["name"].startswith(prefix)}
 
     def active(self):
-        found = [(i, d) for i, d in self.detectors.items() if d["name"] == setup.DETECTOR]
-        assert len(found) == 1, found
-        return found[0]
+        """지금 탐지기들 {ID: 탐지기}. 규칙이 많으면 여러 개로 나뉜다."""
+        found = {i: d for i, d in self.detectors.items() if not d["name"].startswith(setup.RETIRED_PREFIX)}
+        names = [d["name"] for d in found.values()]
+        assert names == [setup.detector_name(n) for n in range(len(names))] and names, names
+        return found
+
+    def active_rules(self):
+        return [rule_id for d in self.active().values() for rule_id in self.rule_ids(d)]
 
 
 class RetireInsteadOfDelete(unittest.TestCase):
@@ -107,12 +112,12 @@ class RetireInsteadOfDelete(unittest.TestCase):
         path = self.rules_dir / name
         path.write_text(path.read_text(encoding="utf-8") + f"# {note}\n", encoding="utf-8")
 
-    def test_first_run_creates_rules_and_one_enabled_detector(self):
+    def test_first_run_creates_rules_and_enabled_detectors(self):
         self.assertEqual(self.run_setup(), self.count)
-        _, detector = self.sa.active()
-        self.assertTrue(detector["enabled"])
-        self.assertEqual(detector["inputs"][0]["detector_input"]["indices"], [setup.LIVE_ALIAS])
-        self.assertEqual(sorted(self.sa.rule_ids(detector)), sorted(self.sa.rules))
+        for detector in self.sa.active().values():
+            self.assertTrue(detector["enabled"])
+            self.assertEqual(detector["inputs"][0]["detector_input"]["indices"], [setup.LIVE_ALIAS])
+        self.assertEqual(sorted(self.sa.active_rules()), sorted(self.sa.rules))
         self.assertEqual(self.sa.named(setup.RETIRED_PREFIX), {})
 
     def test_unchanged_rules_change_nothing(self):
@@ -123,11 +128,28 @@ class RetireInsteadOfDelete(unittest.TestCase):
         self.assertEqual((dict(self.sa.rules), {i: d["name"] for i, d in self.sa.detectors.items()}), before)
         self.assertFalse([c for c in self.sa.calls if c[0] in ("PUT", "DELETE") or c[1].endswith("/detectors")])
 
+    def keep_rules(self, count):
+        """규칙 파일을 count 개만 남긴다."""
+        for path in sorted(self.rules_dir.glob("*.yml"))[count:]:
+            path.unlink()
+        self.count = count
+
+    def add_rules(self, count):
+        text = (self.rules_dir / "ftp_directory_access.yml").read_text(encoding="utf-8")
+        for n in range(count):
+            (self.rules_dir / f"zz_added_{n:02}.yml").write_text(
+                text.replace("FTP directory access", f"Added {n:02}"), encoding="utf-8")
+        self.count += count
+
+    def sizes(self):
+        return [len(self.sa.rule_ids(d)) for d in self.sa.active().values()]
+
     def test_a_changed_rule_retires_the_detector_with_its_rules(self):
+        self.keep_rules(setup.RULES_PER_DETECTOR)
         self.run_setup()
-        old_id, old = self.sa.active()
+        (old_id, old), = self.sa.active().items()
         old_rules = self.sa.rule_ids(old)
-        self.change()
+        self.change("ftp_directory_access.yml")
         self.run_setup()
         retired = self.sa.named(setup.RETIRED_PREFIX)
         self.assertEqual(list(retired), [old_id])
@@ -136,26 +158,50 @@ class RetireInsteadOfDelete(unittest.TestCase):
         # The retired detector keeps every rule it had, so its findings stay readable.
         self.assertEqual(self.sa.rule_ids(retired[old_id]), old_rules)
         self.assertTrue(set(old_rules) <= set(self.sa.rules))
-        new_id, new = self.sa.active()
+        (new_id, new), = self.sa.active().items()
         self.assertNotEqual(new_id, old_id)
         self.assertTrue(new["enabled"])
         # Unchanged rules are shared; only the changed one is a new document.
         self.assertEqual(len(set(self.sa.rule_ids(new)) - set(old_rules)), 1)
         self.assertEqual(len(self.sa.rules), self.count + 1)
 
+    def test_no_detector_holds_more_rules_than_one_run_reports(self):
+        # 탐지기는 한 번 돌 때 걸린 규칙을 10개까지만 돌려받는다. 넘으면 나머지 규칙의 탐지 결과가 조용히 빠진다.
+        self.assertEqual(setup.RULES_PER_DETECTOR, 10)
+        self.keep_rules(10)
+        self.run_setup()
+        self.assertEqual(self.sizes(), [10])
+        self.add_rules(11)
+        self.assertEqual(self.run_setup(), 21)
+        self.assertEqual(self.sizes(), [10, 10, 1])
+        self.assertEqual(len(set(self.sa.active_rules())), 21)
+        self.assertEqual([d["name"] for d in self.sa.active().values()],
+                         [setup.DETECTOR, setup.DETECTOR + "-2", setup.DETECTOR + "-3"])
+        self.assertEqual(len(setup.current_rules(self.sa)), 21)
+        # 그대로 다시 실행하면 바꾸지 않고, 한 탐지기에 규칙이 너무 많으면(예전 스크립트가 만든 것) 나눈다.
+        before = set(self.sa.active())
+        self.run_setup()
+        self.assertEqual(set(self.sa.active()), before)
+        rules = self.sa.active_rules()
+        self.sa.detectors = {"wide": setup.detector_body(setup.DETECTOR, rules)}
+        self.run_setup()
+        self.assertEqual(self.sizes(), [10, 10, 1])
+        self.assertEqual(list(self.sa.named(setup.RETIRED_PREFIX)), ["wide"])
+
     def test_only_the_latest_retired_detectors_are_kept(self):
         self.run_setup()
         for n in range(setup.RETIRED_KEEP + 2):
             self.change(note=str(n))
             self.run_setup()
-        retired = self.sa.named(setup.RETIRED_PREFIX)
-        self.assertEqual(len(retired), setup.RETIRED_KEEP)
-        _, active = self.sa.active()
-        used = set(self.sa.rule_ids(active)).union(*(self.sa.rule_ids(d) for d in retired.values()))
-        # No rule is left that no detector uses, and every kept detector still has all its rules.
-        self.assertEqual(set(self.sa.rules), used)
-        for detector in retired.values():
-            self.assertEqual(len(self.sa.rule_ids(detector)), self.count)
+        # 함께 물러난 탐지기(이름의 시각이 같다)는 함께 남거나 함께 지워진다.
+        changes = {}
+        for detector in self.sa.named(setup.RETIRED_PREFIX).values():
+            changes.setdefault(setup.retired_at({"_source": detector}), []).extend(self.sa.rule_ids(detector))
+        self.assertEqual(sorted(changes), [f"20261222-06{n:02}00" for n in range(4, 4 + setup.RETIRED_KEEP)])
+        # No rule is left that no detector uses, and every kept change still has all its rules.
+        self.assertEqual(set(self.sa.rules), set(self.sa.active_rules()).union(*changes.values()))
+        for rules in changes.values():
+            self.assertEqual(len(rules), self.count)
 
     def test_a_removed_rule_file_stays_while_a_retired_detector_uses_it(self):
         self.run_setup()
@@ -163,25 +209,23 @@ class RetireInsteadOfDelete(unittest.TestCase):
         self.assertEqual(self.run_setup(), self.count - 1)
         titles = [r["title"] for r in self.sa.rules.values()]
         self.assertIn("ARTEX practice - FTP directory access", titles)
-        _, active = self.sa.active()
         self.assertNotIn("ARTEX practice - FTP directory access",
-                         [self.sa.rules[i]["title"] for i in self.sa.rule_ids(active)])
+                         [self.sa.rules[i]["title"] for i in self.sa.active_rules()])
 
     def test_renew_retires_even_when_rules_are_the_same(self):
         self.run_setup()
-        old_id, _ = self.sa.active()
+        old = list(self.sa.active())
         self.run_setup(renew=True)
-        self.assertEqual(list(self.sa.named(setup.RETIRED_PREFIX)), [old_id])
+        self.assertEqual(list(self.sa.named(setup.RETIRED_PREFIX)), old)
         self.assertEqual(len(self.sa.rules), self.count)
 
-    def test_dashboard_queries_come_from_the_current_detector_only(self):
+    def test_dashboard_queries_come_from_the_current_detectors_only(self):
         self.run_setup()
         self.change()
         self.run_setup()
         queries = setup.detection_queries(self.sa)
         self.assertEqual(len(queries), self.count)
-        _, active = self.sa.active()
-        self.assertEqual(sorted(q for _, _, q in queries), sorted(f"q-{i}" for i in self.sa.rule_ids(active)))
+        self.assertEqual(sorted(q for _, _, q in queries), sorted(f"q-{i}" for i in self.sa.active_rules()))
 
 
 class RulesFile(unittest.TestCase):

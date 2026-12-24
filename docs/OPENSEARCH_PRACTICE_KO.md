@@ -11,8 +11,8 @@
 | `opensearch` | ARTEX 앱: `https://practice-opensearch:9200`(`https://opensearch:9200`도 같은 곳입니다)<br>호스트: `https://127.0.0.1:9201` | OpenSearch 2.19.9 단일 노드. 보안 플러그인(TLS·인증)을 켠 상태 |
 | `log-shipper` | (내부) | Fluent Bit. 감사 프록시의 Juice Shop 요청 로그를 별칭 `practice-juice-shop`의 쓰기 인덱스(`practice-juice-shop-YYYY.MM.dd-00000N`)로 보냄 |
 | `dashboards` | `http://127.0.0.1:5602` | OpenSearch Dashboards 2.19.9. SIEM 개요 대시보드와 Discover, Security Analytics 화면 |
-| 탐지기 `artex-practice-juice-shop` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 8개로 실제 요청 로그를 1분마다 검사 |
-| `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 50건. 모두 `sample: true`이며, 탐지 규칙 8개가 모두 한 건 이상 걸립니다 |
+| 탐지기 `artex-practice-juice-shop`, `artex-practice-juice-shop-2` | (내부) | Security Analytics 탐지기. 로그 유형 `artex_web`의 Sigma 규칙 11개를 [10개씩 나눠](#탐지기-하나에-규칙-10개까지) 담고, 실제 요청 로그를 1분마다 검사 |
+| `practice-sample-web` 인덱스 | (내부) | 바로 시험할 수 있는 샘플 요청·경보 52건. 모두 `sample: true`이며, 탐지 규칙 11개가 모두 한 건 이상 걸립니다 |
 
 호스트 포트가 9200·5601이 아니라 9201·5602인 이유는 다른 실습 스택이 9200·5601을 쓸 수 있기 때문입니다.
 
@@ -33,7 +33,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - 노드가 하나이므로 인덱스의 복제본 수를 0으로 맞춥니다. 복제본을 둘 곳이 없으면 클러스터가 계속 yellow로 남아 실제 문제와 구분되지 않기 때문입니다.
 - 요청 로그 별칭 `practice-juice-shop`과 그 쓰기 인덱스(`practice-juice-shop-<날짜>-000001`)를 만듭니다. 수집기는 이 별칭으로 쓰고, 정책 `artex-live-rollover`가 하루마다 새 쓰기 인덱스(`…-000002`, `…-000003`)로 넘깁니다. 예전 버전이 날짜마다 만든 인덱스(`practice-juice-shop-<날짜>`)는 별칭에 남아 그대로 검색됩니다.
 - 보존 기간을 정합니다. 요청 로그 인덱스와 OpenSearch 감사 로그는 90일 뒤에 지워집니다. 기간을 바꾸려면 `ARTEX_PRACTICE_OS_RETENTION_DAYS=30 ./scripts/opensearch-start.sh`처럼 실행합니다.
-- Security Analytics에 로그 유형 `artex_web`, `lab/practice-opensearch/siem-rules/`의 Sigma 규칙, 탐지기 `artex-practice-juice-shop`을 만듭니다. 규칙 파일이 바뀌지 않았으면 그대로 둡니다. 별칭에 쓰기 인덱스를 처음 만든 경우에는 탐지기도 새로 만듭니다.
+- Security Analytics에 로그 유형 `artex_web`, `lab/practice-opensearch/siem-rules/`의 Sigma 규칙, 탐지기 `artex-practice-juice-shop`(규칙이 10개를 넘으면 `-2`, `-3`까지 나눔)을 만듭니다. 규칙 파일이 바뀌지 않았으면 그대로 둡니다. 별칭에 쓰기 인덱스를 처음 만든 경우에는 탐지기도 새로 만듭니다.
 - Dashboards 서버 계정(`kibanaserver`)의 비밀번호를 생성한 값으로 맞추고 Dashboards를 띄웁니다. 인덱스 패턴 `practice-juice-shop-*`(기본)과 `practice-sample-web`, 대시보드 **ARTEX 실습 SIEM 개요**를 만듭니다.
 - 앱 안에서 `https://practice-opensearch:9200`에 접속되는지 확인합니다. OpenSearch는 앱과 같은 compose 스택(`artex-local`)의 서비스로 뜨므로 네트워크를 따로 연결하지 않습니다.
 - 켜 둔 것으로 표시해, 그 뒤로는 `./scripts/local-start.sh`가 스택과 함께 띄우게 합니다.
@@ -122,6 +122,7 @@ python3 -I scripts/practice-sectest.py --forwarded-for 198.51.100.7  # X-Forward
 
 - 점검 항목은 버전 노출, SQL 인젝션 로그인 우회, SQL 오류 노출, `/ftp` 노출, 관리 설정 노출, `/metrics` 노출, 보안 헤더, 검색어 반사(XSS), 로그인 실패 만들기(5회)입니다. 읽기 위주이고 계정을 만들거나 바꾸지 않습니다. 일부러 취약하게 만든 실습 대상에만 쓰세요.
 - 모든 요청의 User-Agent는 `artex-sectest/1.0 (practice; run=<실행 ID>)`입니다. 실행할 때 출력되는 `user_agent:"…"` 검색식을 Discover에 넣으면 그 실행의 요청만 보이고, `user_agent:artex-sectest*`로는 모든 점검 요청이 보입니다.
+- 버전 노출과 관리 설정 노출 점검은 브라우저가 아닌 프로그램의 요청이라 규칙 *Application settings read outside a browser*에 걸립니다.
 - SQL 인젝션 로그인 우회는 프록시가 남기는 로그인 `email`(`body_fields`)로 규칙 *SQL injection attempt*에 걸립니다. SQL 오류 노출 점검의 따옴표 하나(`'`)는 걸리지 않습니다.
 - 대상에 닿지 못하면 종료 코드 2로 끝납니다. 그 밖에는 취약점이 있어도 0입니다(점검은 보고서이며 통과·실패 기준이 아닙니다).
 
@@ -146,7 +147,7 @@ python3 -I scripts/practice-traffic.py --dry-run      # 보내지 않고 출발�
 | 계정 훑기 | 서로 다른 계정 15개에 틀린 비밀번호로 한 번씩 로그인(모두 401) | 이상 징후 **한 출발지가 여러 계정**. 실패가 20회 미만이라 인증 실패 반복에는 나오지 않습니다 |
 | 경로 탐색 | `/ftp` 백업 파일, `/encryptionkeys`·`/support/logs`의 없는 파일 등 36곳(4xx 32건) | 이상 징후 **경로 탐색(스캔) 의심**, 탐지 규칙 *FTP directory access*·*Backup or confidential file probe* |
 | sqlmap | 검색어에 SQL 인젝션 10건(처음 두 건은 평범한 값과 따옴표 하나) | 이상 징후 **공격 도구 User-Agent**, 탐지 규칙 *Scanner user agent*(10건)·*SQL injection attempt*(8건) |
-| Nuclei | 관리 설정·`/metrics`·키 파일·경로 이동 시도 10건 | 이상 징후 **공격 도구 User-Agent**, 탐지 규칙 *Scanner user agent*·*Administrative API access*·*Path traversal attempt* |
+| Nuclei | 관리 설정·`/metrics`·키 파일·경로 이동 시도 10건 | 이상 징후 **공격 도구 User-Agent**, 탐지 규칙 *Scanner user agent*·*Administrative API access*·*Application settings read outside a browser*·*Path traversal attempt* |
 
 - 출발지는 실행마다 문서용 예약 대역(`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`)에서 새로 고릅니다. 실제 호스트를 가리키지 않으며, 대시보드 샘플 데이터가 쓰는 주소는 피합니다. `--seed 숫자`를 주면 같은 출발지와 순서를 다시 만듭니다.
 - 이 대역에는 위치 정보가 없어 Dashboards의 **지역·출처** 구역은 계속 샘플 데이터로만 채워집니다.
@@ -158,7 +159,7 @@ python3 -I scripts/practice-traffic.py --dry-run      # 보내지 않고 출발�
 
 ## SIEM으로 쓰기: 탐지 규칙과 탐지 결과
 
-OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐지기 `artex-practice-juice-shop`은 별칭 `practice-juice-shop`에 새로 들어온 요청 로그를 1분마다 검사하고, 규칙에 맞는 문서마다 탐지 결과(finding)와 경보를 남깁니다.
+OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐지기 `artex-practice-juice-shop`과 `artex-practice-juice-shop-2`는 별칭 `practice-juice-shop`에 새로 들어온 요청 로그를 1분마다 검사하고, 규칙에 맞는 문서마다 탐지 결과(finding)와 경보를 남깁니다.
 
 탐지기는 별칭의 **쓰기 인덱스**에서 어디까지 읽었는지를 기억하고, 롤오버로 쓰기 인덱스가 바뀌면 새 인덱스로 따라갑니다. 그래서 로그는 반드시 별칭으로 써야 합니다. 예전 구성은 수집기가 날짜별 인덱스에 직접 쓰고 별칭에는 쓰기 인덱스가 없었기 때문에, 탐지기가 1분마다 실행되어도 새 요청을 하나도 검사하지 않아 탐지 결과가 0건에 머물렀습니다. 이런 설치는 `./scripts/opensearch-start.sh`를 한 번 다시 실행하면 쓰기 인덱스와 탐지기가 새로 만들어집니다. 탐지기는 만들어진 뒤 들어온 로그만 검사하므로 그 전 요청은 탐지 결과가 되지 않습니다(ARTEX의 SIEM 개요는 이런 요청을 [소급 탐지](OPENSEARCH_SIEM_GUIDE_KO.md#지난-로그-다시-검사)로 따로 찾아 보입니다).
 
@@ -169,9 +170,17 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 | Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.pyc`·`.sql`로 끝나거나 `%00` 포함 |
 | Path traversal attempt (`path_traversal.yml`) | medium | 쿼리 문자열에 `../`·`etc/passwd`·`php://` 같은 경로 탐색 구문 |
 | Administrative API access (`admin_api_access.yml`) | medium | `/rest/admin/`·`/api/Users` 경로. 화면이 열릴 때마다 스스로 읽는 `/rest/admin/application-configuration`·`application-version`(GET)은 뺍니다 |
+| Two-factor secret read outside a browser (`two_factor_secret.yml`) | medium | 브라우저가 아닌 프로그램이 부른 `/rest/2fa/status`. 응답에 2단계 인증 설정용 비밀값이 들어 있습니다 |
+| Continue code used outside a browser (`continue_code.yml`) | medium | 브라우저가 아닌 프로그램이 부른 `/rest/continue-code`와 그 아래 경로(코드를 받는 GET, 진행 상태를 바꾸는 `PUT …/apply/코드`) |
 | Scanner user agent (`scanner_user_agent.yml`) | medium | User-Agent에 sqlmap·Nikto·Nuclei·ffuf·DirBuster 등 도구의 기본 User-Agent 문자열 |
+| Application settings read outside a browser (`settings_read.yml`) | low | 브라우저가 아닌 프로그램이 읽은(GET) `/rest/admin/application-configuration`·`application-version` |
 | FTP directory access (`ftp_directory_access.yml`) | low | `/ftp` 경로 |
 | Login failure (`login_failure.yml`) | low | `/rest/user/login` 응답 401 |
+
+이름이 *outside a browser*로 끝나는 규칙 셋은 **화면도 스스로 부르는 경로**를 봅니다. 모든 요청에 걸면 방문자마다 경보가 나므로, User-Agent에 `Mozilla/`가 있는 요청(모든 브라우저가 이 글자로 시작합니다)을 빼고 curl·Python 같은 프로그램의 요청만 겁니다. 그래서 놓치는 요청이 둘 있습니다.
+
+- **브라우저의 User-Agent로 꾸민 요청.** 화면이 보낸 요청과 모양이 같아 규칙으로는 가릴 수 없습니다. 도구가 기본값으로 보낸 요청을 찾는 규칙이지, 이 경로의 노출을 막는 방법이 아닙니다. 노출은 서버가 권한을 검사하게 해서 고칩니다.
+- **User-Agent가 아예 없는 요청.** Security Analytics는 `not` 조건을 "그 필드가 있고 값이 다르다"로 바꿔 검사하기 때문입니다. 규칙 검사도 같은 방식으로 판정합니다.
 
 쿼리 문자열 규칙 셋은 부분 문자열 일치입니다. 원래 필드(`query`, `body_fields`)는 대소문자를 구분하므로 SQL 인젝션 규칙은 키워드를 소문자와 대문자로 모두 적습니다(sqlmap은 대문자로 씁니다). 여기에 더해 세 규칙은 인제스트 파이프라인이 만든 정규화 사본(`query_norm`, `body_fields_norm`)을 소문자 키워드로 봅니다. 정규화는 `%` 인코딩을 두 번 풀고(뒤에 16진수 두 자리가 없는 `%`는 글자 그대로 둡니다), 소문자로 바꾸고, `/* */` 주석과 이어진 공백을 공백 하나로 바꿉니다. 그래서 `Union Select`처럼 섞어 쓴 구문, 한 번 더 인코딩한 `%2527`·`..%252F`, `UNION/**/SELECT`처럼 주석으로 가른 구문도 걸립니다. `ORDER BY`와 `(SELECT`는 소문자로 쓰면 평범한 검색어와 구별되지 않아 원래 필드에서 대문자만 봅니다. 부분 문자열 일치라서 `union selected`처럼 키워드를 품은 평범한 말에도 걸릴 수 있습니다.
 
@@ -179,11 +188,21 @@ sqlmap 실습 요청 10개 가운데 둘은 일부러 걸리지 않게 둡니다
 
 규칙 값에는 공백을 쓰지 않고, 그 자리에 아무 한 글자와 맞는 `?`를 씁니다(`union?select`, `Fuzz?Faster?U?Fool`). Security Analytics는 값의 공백을 `_ws_`로 바꿔 저장하는데, `query`·`user_agent` 같은 keyword 필드에서는 이것을 공백으로 되돌리지 않습니다. 그래서 공백이 든 패턴은 탐지기에서 아무 요청에도 걸리지 않습니다(2.19.9에서 확인). 예전 규칙에서는 `UNION SELECT`·`' or '`가 든 요청과 ffuf의 기본 User-Agent가 탐지되지 않았습니다. `?`는 공백 아닌 글자와도 맞으므로, `'?or?`는 `'World`처럼 따옴표 뒤 한 글자 다음에 `or`가 오는 값에도 걸립니다. 규칙 검사(`lab/practice-opensearch/tests/run.sh`)는 공백이 든 규칙 값을 실패로 처리합니다.
 
-규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/opensearch-start.sh`를 다시 실행하면 적용됩니다. 스크립트는 지금 탐지기의 규칙을 `data/practice-rules/rules.json`에도 남겨, 조회 전용 계정으로 연결한 ARTEX가 규칙을 읽을 수 있게 합니다. 규칙이 바뀌면 탐지기를 새로 만들고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다. 바뀐 규칙은 Security Analytics에서 고칠 수 없어 새 규칙 문서가 됩니다. 이전 탐지기는 지우지 않고 꺼서 `artex-practice-juice-shop-old-<UTC 시각>`이라는 이름으로 남기며, 그 탐지기가 쓰던 규칙도 그대로 둡니다. 탐지 결과 API는 꺼진 탐지기의 탐지 결과도 돌려주므로 ARTEX의 조사·방어 검증·SIEM 개요에서 바꾸기 전 탐지 결과가 계속 보입니다. 이전 탐지기는 최근 3개만 남기고, 더 오래된 것은 지웁니다. 지운 탐지기의 탐지 결과는 ARTEX에서 더 이상 조회되지 않습니다(Dashboards의 탐지 패널에는 보존 기간 동안 남습니다). 어느 탐지기도 쓰지 않는 규칙 문서는 그때 함께 지웁니다.
+규칙은 `lab/practice-opensearch/siem-rules/`의 Sigma YAML 파일입니다(`logsource.category: artex_web`). 파일을 고치거나 추가한 뒤 `./scripts/opensearch-start.sh`를 다시 실행하면 적용됩니다. 스크립트는 지금 탐지기의 규칙을 `data/practice-rules/rules.json`에도 남겨, 조회 전용 계정으로 연결한 ARTEX가 규칙을 읽을 수 있게 합니다. 규칙이 바뀌면 탐지기를 새로 만들고, 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다. 바뀐 규칙은 Security Analytics에서 고칠 수 없어 새 규칙 문서가 됩니다. 이전 탐지기는 지우지 않고 꺼서 `artex-practice-juice-shop-old-<UTC 시각>`이라는 이름으로 남기며, 그 탐지기가 쓰던 규칙도 그대로 둡니다. 탐지 결과 API는 꺼진 탐지기의 탐지 결과도 돌려주므로 ARTEX의 조사·방어 검증·SIEM 개요에서 바꾸기 전 탐지 결과가 계속 보입니다. 이전 탐지기는 최근 3번 바꾼 것만 남기고, 더 오래된 것은 지웁니다. 지운 탐지기의 탐지 결과는 ARTEX에서 더 이상 조회되지 않습니다(Dashboards의 탐지 패널에는 보존 기간 동안 남습니다). 어느 탐지기도 쓰지 않는 규칙 문서는 그때 함께 지웁니다.
+
+### 탐지기 하나에 규칙 10개까지
+
+탐지기 하나에는 규칙을 10개까지만 담습니다. Security Analytics는 탐지기가 한 번 돌 때 이번 로그에 걸린 규칙을 검색 한 번으로 찾는데, 그 검색에 크기를 정하지 않아 기본값인 10개까지만 돌아옵니다. 그래서 규칙 11개를 담은 탐지기는 1분 안에 11개가 모두 걸리면 **규칙 하나의 탐지 결과를 오류 없이 빠뜨립니다**(2.19.9에서 소스와 실제 요청으로 확인). 규칙이 더 많으면 시작 스크립트가 `artex-practice-juice-shop-2`, `-3`으로 나눠 담으므로, 규칙 파일을 추가할 때 따로 할 일은 없습니다.
+
+직접 만든 탐지기도 마찬가지입니다. 규칙을 많이 담으면 여러 공격이 한꺼번에 올 때 일부 규칙이 빠질 수 있습니다. ARTEX의 SIEM 개요는 이렇게 빠진 요청을 [탐지기가 놓친 요청](OPENSEARCH_SIEM_GUIDE_KO.md#탐지기가-놓친-요청)으로 찾아 알려 줍니다.
+
+### 넣지 않은 규칙: 횟수 세기
 
 횟수·임계치를 세는 집계 규칙(`count() by ... > N`)은 실습 규칙에 넣지 않았습니다. 이 실습 구성에서는(Security Analytics 2.19.7에서 확인) 규칙의 `timeframe`이 탐지기의 검색에 시간 범위로 들어가지 않아, 조건이 한 번 충족되면 탐지기가 1분마다 같은 탐지 결과를 계속 만드는 것을 확인했기 때문입니다. 반복 로그인 실패는 SIEM 대시보드의 **인증** 구역에서 출발지별로 확인합니다.
 
-ARTEX는 **탐지 로그 유형**을 입력한 경보 스트림에서 인덱스를 검색하는 대신 이 탐지 결과를 읽습니다. 탐지된 원본 문서 하나가 경보 하나가 되며, 원본 문서의 필드(대상·경로·출발지·실행 UUID·시각)에 `rule_id`, `rule_name`, `matched_rules`, `severity`, `alert_id`, `audit_event_id`, `alert_created_at`, `detection_engine`(`opensearch-security-analytics`)이 더해집니다. 규칙 여러 개에 걸린 문서는 수준이 가장 높은 규칙이 `rule_name`·`severity`가 되고, 걸린 규칙은 모두 `matched_rules`에 적힙니다. 조사 화면의 검색식 미리보기에는 `findings` 항목으로 표시됩니다. 앱의 **SIEM 개요**는 규칙별로 세므로, 이런 문서를 걸린 규칙마다 한 건씩 셉니다.
+### ARTEX가 탐지 결과를 읽는 방법
+
+ARTEX는 **탐지 로그 유형**을 입력한 경보 스트림에서 인덱스를 검색하는 대신 이 탐지 결과를 읽습니다. 탐지된 원본 문서 하나가 경보 하나가 되며, 원본 문서의 필드(대상·경로·출발지·실행 UUID·시각)에 `rule_id`, `rule_name`, `matched_rules`, `severity`, `alert_id`, `audit_event_id`, `alert_created_at`, `detection_engine`(`opensearch-security-analytics`)이 더해집니다. 규칙 여러 개에 걸린 문서는 수준이 가장 높은 규칙이 `rule_name`·`severity`가 되고, 걸린 규칙은 모두 `matched_rules`에 적힙니다. 서로 다른 탐지기의 규칙에 걸린 문서는 탐지기마다 경보가 하나씩 됩니다. 조사 화면의 검색식 미리보기에는 `findings` 항목으로 표시됩니다. 앱의 **SIEM 개요**는 규칙별로 세므로, 이런 문서를 걸린 규칙마다 한 건씩 셉니다.
 
 - 스트림의 인덱스·패턴과 데이터셋은 탐지된 원본 문서의 범위를 제한합니다. 별칭이 아니라 실제 인덱스 이름이나 패턴을 입력하세요.
 - 직접 집계 규칙을 추가한 경우, 조건이 유지되는 동안 탐지기가 실행될 때마다 같은 문서를 다시 보고합니다. ARTEX는 규칙·문서별로 가장 이른 탐지 결과 하나만 경보로 읽으며, 규칙 이름 대신 `aggregation rule <규칙 ID>`로 표시합니다.
@@ -212,7 +231,7 @@ lab/practice-opensearch/tests/run.sh
 - 샘플 데이터에 걸리는 요청이 없으면 `opensearch-setup.py`의 `sample_events()`에 한 줄을 더합니다. 그래야 처음 설치한 대시보드의 규칙·ATT&CK 패널이 비지 않습니다.
 - 비교는 대소문자를 구분합니다. OpenSearch의 keyword 필드가 그렇게 비교하기 때문입니다. 대소문자와 상관없이 보려면 정규화 사본(`query_norm`, `body_fields_norm`)에 소문자 값을 겁니다.
 - 스택 통합 시험(`scripts/stack-smoke.sh`, CI의 `stack.yml`)은 실제 OpenSearch에서 규칙 파일이 모두 Security Analytics에 올라갔는지, 대시보드가 쓰는 규칙 검색식이 샘플에서 한 건 이상 걸리는지도 확인합니다. 또 보내기 전에 인제스트 파이프라인이 예시 이벤트의 값으로 만드는 정규화 사본이 규칙 검사의 `normalized()`와 같은지 확인하고, `live` 요청을 감사 프록시로 실제로 보내 요청마다 그 요청이 남긴 로그에 탐지기가 4분 안에 그 규칙의 탐지 결과를 남기는지 봅니다. 이어서 그 스택의 ARTEX 앱에 실습 OpenSearch를 연결하고, 스택 네트워크에 띄운 시험용 Webhook 수신기를 탐지 결과와 사건만 받는 채널로 둔 뒤, 규칙마다 [탐지 결과 알림](OPENSEARCH_SIEM_GUIDE_KO.md#탐지-결과-알림)이 3분 안에 오는지(종류 `siem_detection`, 그 규칙의 상세 추적을 여는 `detail_path`), [공격 연쇄 알림](OPENSEARCH_SIEM_GUIDE_KO.md#사건-알림)이 한 번만 오는지 확인합니다. 이어서 [SIEM 개요](OPENSEARCH_SIEM_GUIDE_KO.md#앱-안의-siem-개요) 화면이 쓰는 조회와 분류를 실제 OpenSearch로 확인합니다. 네 기간의 개요가 경고 없이 규칙을 모두 세는지, 공격 연쇄가 있는 사건이 묶이는지, 사건과 규칙의 상세 추적·내보내기가 그 요청을 찾는지, 사건을 오탐으로 종료하면 묶음까지 닫히고 처리 기록과 규칙마다의 오탐 예시가 나오는지, 기간 보고서에 그 내용이 들어가는지, 자동 보고서를 켜면 지난주와 지난달 보고서가 만들어지는지 봅니다. 계정 여러 개에 로그인을 실패한 뒤 하나로 들어가 [비밀번호 대입 뒤 로그인](OPENSEARCH_SIEM_GUIDE_KO.md#비밀번호-대입-뒤-로그인)이 사건에 붙는지, 탐지기가 켜져 있고 [놓친 요청](OPENSEARCH_SIEM_GUIDE_KO.md#탐지기가-놓친-요청)이 없는지도 봅니다. 그다음 호스트에서 보내는 요청의 출발지(도커 게이트웨이)를 [실습 프록시 차단](OPENSEARCH_SIEM_GUIDE_KO.md#실습-프록시-차단)으로 1시간 막도록 승인해, 프록시가 적용했다고 알리는지, 요청이 `403`으로 막히는지, 막힌 요청이 로그에 차단으로 남아 앱이 그 뒤 요청이 모두 막혔다고 보는지, 해제하면 다시 통하는지 확인합니다. 이 시험은 CI가 따로 띄운 스택에서만 돌고, 쓰던 설치의 연결·채널·차단은 건드리지 않습니다. 위 검사는 pySigma로 판정하므로, Security Analytics가 규칙을 다르게 해석해 실제로는 걸리지 않는 경우(공백이 든 패턴처럼)는 이 시험에서만 드러납니다.
-- 쓰던 설치에서 같은 확인을 손으로 하려면 다음을 실행합니다. `live`와 `quiet` 요청을 모두 보내므로 실습 로그에 16건, 탐지 결과에 14건쯤 더해집니다.
+- 쓰던 설치에서 같은 확인을 손으로 하려면 다음을 실행합니다. `live`와 `quiet` 요청을 모두 보내므로 실습 로그에 26건, 탐지 결과에 21건쯤 더해집니다.
 
   ```bash
   python3 -I lab/practice-opensearch/tests/live_rules.py --secrets .local-runtime/practice-opensearch

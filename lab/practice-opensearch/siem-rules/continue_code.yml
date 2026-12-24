@@ -1,0 +1,23 @@
+title: ARTEX practice - Continue code used outside a browser
+id: 6f1d1c0a-7a1e-4c57-9a43-0d6c5f1a0011
+status: experimental
+description: A script or tool, not a browser, asked for a continue code or applied one. The target does neither with a sign-in check, and applying a code changes the progress stored on the server for everyone. The site's own pages do both, so a request that sends a browser's User-Agent is left out.
+author: ARTEX practice lab
+date: 2026/12/24
+logsource:
+  category: artex_web
+detection:
+  # Also continue-code-findIt and continue-code-fixIt, and /apply/<code> under each.
+  selection:
+    event_kind: audit
+    path|startswith: '/rest/continue-code'
+  # As in settings_read.yml: a request without a User-Agent is missed.
+  filter_browser:
+    user_agent|contains: 'Mozilla/'
+  condition: selection and not filter_browser
+level: medium
+tags:
+  - attack.impact
+  - attack.t1565
+falsepositives:
+  - The operator's own scripts that save or restore progress when the target restarts

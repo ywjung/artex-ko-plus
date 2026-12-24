@@ -13,7 +13,7 @@
 만드는 값과 같은지 예시 이벤트(rule-events 의 값 전부)로 확인한다.
 
 live 의 모양(요청 하나, 또는 그 목록):
-  method      GET(기본) 또는 POST
+  method      GET(기본), POST, PUT 등. 대상의 상태를 바꾸지 않는 요청만 적는다(없는 코드를 넣은 PUT처럼).
   path        요청 경로
   params      쿼리 매개변수 {이름: 값}. 값은 디코딩된 그대로 적는다(프록시가 그렇게 기록한다).
   json        POST 본문(JSON). 프록시는 RECORDED_FIELDS 의 필드와, 값이 공격처럼 보이는(SUSPICIOUS)

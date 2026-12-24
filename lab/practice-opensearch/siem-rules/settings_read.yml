@@ -1,0 +1,27 @@
+title: ARTEX practice - Application settings read outside a browser
+id: 6f1d1c0a-7a1e-4c57-9a43-0d6c5f1a0009
+status: experimental
+description: A script or tool, not a browser, read the target's version or whole configuration. The target hands both to anyone without signing in, and an attacker reads them to choose what to try next. Every visitor's browser reads the same two addresses, so a request that sends a browser's User-Agent is left out.
+author: ARTEX practice lab
+date: 2026/12/24
+logsource:
+  category: artex_web
+detection:
+  # Any other method on these paths is the administrative API rule's.
+  selection:
+    event_kind: audit
+    method: GET
+    path:
+      - '/rest/admin/application-configuration'
+      - '/rest/admin/application-version'
+  # Every browser's User-Agent starts with this. Security Analytics matches a
+  # "not" only when the field is there, so a request without a User-Agent is missed.
+  filter_browser:
+    user_agent|contains: 'Mozilla/'
+  condition: selection and not filter_browser
+level: low
+tags:
+  - attack.reconnaissance
+  - attack.t1592.002
+falsepositives:
+  - Uptime checks and deployment scripts that read the version

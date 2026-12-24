@@ -150,9 +150,23 @@ def evaluate(node, event):
     if isinstance(node, ConditionOR):
         return any(evaluate(arg, event) for arg in node.args)
     if isinstance(node, ConditionNOT):
-        return not evaluate(node.args[0], event)
+        return refuted(node.args[0], event)
     if isinstance(node, ConditionFieldEqualsValueExpression):
         return leaf_matches(node, event)
+    raise TypeError(f"이 검사가 다루지 않는 조건 노드: {type(node).__name__}")
+
+
+def refuted(node, event):
+    """not 의 안쪽. Security Analytics 는 not 을 조건 하나하나로 내려보내고 "그 필드가 있고 값이 다르다"로 바꾼다
+    (NOT x: "v" AND _exists_: x). 그래서 필드가 없는 이벤트는 not 에도 걸리지 않는다."""
+    if isinstance(node, ConditionAND):
+        return any(refuted(arg, event) for arg in node.args)
+    if isinstance(node, ConditionOR):
+        return all(refuted(arg, event) for arg in node.args)
+    if isinstance(node, ConditionNOT):
+        return evaluate(node.args[0], event)
+    if isinstance(node, ConditionFieldEqualsValueExpression):
+        return lookup(event, node.field) not in (MISSING, None) and not leaf_matches(node, event)
     raise TypeError(f"이 검사가 다루지 않는 조건 노드: {type(node).__name__}")
 
 

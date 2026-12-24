@@ -350,10 +350,15 @@ def live_alias(node):
 SAP = "/_plugins/_security_analytics"
 # 규칙이 바뀌면 지금 탐지기를 지우지 않고 꺼서 이 접두어를 붙인 이름으로 남긴다(물러난 탐지기).
 # 탐지 결과 API(detectorType)는 꺼진 탐지기의 탐지 결과도 돌려주므로, ARTEX 에서 바꾸기 전 탐지 결과가
-# 계속 보인다. 물러난 탐지기는 최근 RETIRED_KEEP 개만 남긴다(더 오래된 것은 지우고, 그 탐지 결과는
+# 계속 보인다. 물러난 탐지기는 최근 RETIRED_KEEP 번 바꾼 것만 남긴다(더 오래된 것은 지우고, 그 탐지 결과는
 # 더 이상 조회되지 않는다).
 RETIRED_PREFIX = f"{DETECTOR}-old-"
 RETIRED_KEEP = 3
+# 탐지기 하나에 담는 규칙 수. 탐지기는 한 번 돌 때 "이번 로그에 걸린 규칙"을 검색 한 번으로 찾는데, 그 검색에
+# 크기를 정하지 않아 기본값인 10개까지만 돌아온다(OpenSearch 2.19 alerting 의
+# TransportDocLevelMonitorFanOutAction.runPercolateQueryOnTransformedDocs, 2.19.9 에서 확인). 1분 안에 규칙이
+# 11개 넘게 걸리면 나머지 규칙의 탐지 결과가 오류 없이 빠지므로, 규칙이 더 많으면 탐지기를 나눈다.
+RULES_PER_DETECTOR = 10
 
 
 def detector_body(name, rule_ids, enabled=True, indices=(LIVE_ALIAS,)):
@@ -377,11 +382,22 @@ def detector_rule_ids(hit):
     return [rule["id"] for rule in detector_input(hit)["custom_rules"]]
 
 
+def detector_name(n):
+    """지금 탐지기의 이름: DETECTOR, DETECTOR-2, DETECTOR-3, …"""
+    return DETECTOR if n == 0 else f"{DETECTOR}-{n + 1}"
+
+
+def retired_at(hit):
+    """물러난 탐지기의 이름에 적힌 시각. 함께 물러난 탐지기끼리 같다."""
+    return hit["_source"]["name"][len(RETIRED_PREFIX):][:len("20261224-104323")]
+
+
 def practice_detectors(node):
     """(지금 탐지기 목록, 물러난 탐지기 목록(오래된 것부터))."""
     _, found = node.call("POST", f"{SAP}/detectors/_search", {"size": 100, "query": {"match_all": {}}})
     hits = found["hits"]["hits"]
-    active = [hit for hit in hits if hit["_source"].get("name") == DETECTOR]
+    active = sorted((hit for hit in hits if re.fullmatch(re.escape(DETECTOR) + r"(-\d+)?", hit["_source"].get("name", ""))),
+                    key=lambda hit: (len(hit["_source"]["name"]), hit["_source"]["name"]))
     retired = sorted((hit for hit in hits if hit["_source"].get("name", "").startswith(RETIRED_PREFIX)),
                      key=lambda hit: hit["_source"]["name"])
     return active, retired
@@ -409,9 +425,10 @@ def rule_files_by_title():
 
 
 def siem(node, renew=False, now=None):
-    """Security Analytics: custom log type, Sigma rules and one detector (idempotent).
-    `renew` replaces the detector even when its rules are the same: one made while the
-    alias had no write index never kept its place in the request log.
+    """Security Analytics: custom log type, Sigma rules and their detectors, at most
+    RULES_PER_DETECTOR rules each (idempotent). `renew` replaces the detectors even when
+    their rules are the same: one made while the alias had no write index never kept its
+    place in the request log.
 
     A rule cannot be changed while a detector uses it (the forced update fails in 2.19),
     and deleting a rule a detector uses drops that detector's findings. So a changed
@@ -424,22 +441,24 @@ def siem(node, renew=False, now=None):
     files = rule_files_by_title()
     stored = practice_rules(node)
     active, retired = practice_detectors(node)
-    in_use = set(detector_rule_ids(active[0])) if active else set()
+    in_use = {rule_id for hit in active for rule_id in detector_rule_ids(hit)}
     # 파일과 같은 규칙 문서가 있으면 그대로 쓴다(지금 탐지기가 쓰는 문서를 먼저 고른다).
     reuse = {}
     for rule_id, (title, text) in sorted(stored.items(), key=lambda item: item[0] not in in_use):
         if title in files and title not in reuse and text.strip() == files[title].strip():
             reuse[title] = rule_id
-    if active and not renew and len(active) == 1 and len(reuse) == len(files):
-        used = detector_input(active[0])
-        if sorted(detector_rule_ids(active[0])) == sorted(reuse.values()) and used["indices"] == [LIVE_ALIAS]:
+    if active and not renew and len(reuse) == len(files):
+        held = [detector_rule_ids(hit) for hit in active]
+        if (sorted(rule_id for ids in held for rule_id in ids) == sorted(reuse.values())
+                and all(len(ids) <= RULES_PER_DETECTOR for ids in held)
+                and all(detector_input(hit)["indices"] == [LIVE_ALIAS] for hit in active)):
             return len(files)
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%d-%H%M%S")
     for n, hit in enumerate(active):
         name = RETIRED_PREFIX + stamp + (f"-{n + 1}" if len(active) > 1 else "")
         node.call("PUT", f"{SAP}/detectors/{hit['_id']}", detector_body(
             name, detector_rule_ids(hit), enabled=False, indices=detector_input(hit)["indices"]))
-        retired.append(hit)
+        retired.append({**hit, "_source": {**hit["_source"], "name": name}})
     rule_ids = []
     for title, text in files.items():
         if title in reuse:
@@ -447,10 +466,13 @@ def siem(node, renew=False, now=None):
             continue
         _, out = node.call("POST", f"{SAP}/rules?category={LOG_TYPE}", text)
         rule_ids.append(out["_id"])
-    node.call("POST", f"{SAP}/detectors", detector_body(DETECTOR, rule_ids))
-    for hit in retired[:-RETIRED_KEEP] if len(retired) > RETIRED_KEEP else []:
-        node.call("DELETE", f"{SAP}/detectors/{hit['_id']}", ok=(200, 404))
-    kept = retired[-RETIRED_KEEP:]
+    for n, start in enumerate(range(0, len(rule_ids), RULES_PER_DETECTOR)):
+        node.call("POST", f"{SAP}/detectors", detector_body(detector_name(n), rule_ids[start:start + RULES_PER_DETECTOR]))
+    latest = sorted({retired_at(hit) for hit in retired})[-RETIRED_KEEP:]
+    kept = [hit for hit in retired if retired_at(hit) in latest]
+    for hit in retired:
+        if retired_at(hit) not in latest:
+            node.call("DELETE", f"{SAP}/detectors/{hit['_id']}", ok=(200, 404))
     keep = set(rule_ids).union(*(detector_rule_ids(hit) for hit in kept))
     # 어느 탐지기도 쓰지 않는 규칙(예전 판, 파일에서 지운 규칙)은 지운다.
     for rule_id in set(stored) - keep:
@@ -474,6 +496,7 @@ GEO = {
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
 SQLMAP_UA = "sqlmap/1.8#stable (https://sqlmap.org)"
+SCRIPT_UA = "python-requests/2.32.3"
 NUCLEI_UA = "Nuclei - Open-source project (github.com/projectdiscovery/nuclei)"
 
 
@@ -500,6 +523,9 @@ def sample_events(now):
     plan += [
         (-131, "POST", "/rest/user/login", 200, "RU", "192.0.2.44", "admin@juice-sh.op", "s-ru", B),
         (-130, "GET", "/rest/user/whoami", 200, "RU", "192.0.2.44", "admin@juice-sh.op", "s-ru", B),
+        # 뚫은 계정의 토큰으로 스크립트가 2단계 인증 비밀값을 읽고(credential_access/t1552) 진행 상태를 바꿈(impact/t1565)
+        (-129, "GET", "/rest/2fa/status", 200, "RU", "192.0.2.44", "admin@juice-sh.op", "s-ru", SCRIPT_UA),
+        (-128, "PUT", "/rest/continue-code/apply/SAMPLE", 200, "RU", "192.0.2.44", "admin@juice-sh.op", "s-ru", SCRIPT_UA),
     ]
     # 브라질: 로그인 무차별 대입(실패 6회)
     plan += [(-100 + i, "POST", "/rest/user/login", 401, "BR", "198.51.100.9", "", "s-br", B) for i in range(6)]
@@ -579,10 +605,10 @@ def dashboard_query(compiled):
 
 
 def current_rules(node):
-    """The current detector's rules as (id, stored rule). Retired detectors keep earlier
+    """The current detectors' rules as (id, stored rule). Retired detectors keep earlier
     versions; they are left out."""
     active, _ = practice_detectors(node)
-    current = set(detector_rule_ids(active[0])) if active else None
+    current = {rule_id for hit in active for rule_id in detector_rule_ids(hit)} if active else None
     _, found = node.call("POST", f"{SAP}/rules/_search?pre_packaged=false", {
         "size": 500, "query": {"nested": {"path": "rule", "query": {"term": {"rule.category": LOG_TYPE}}}}})
     return [(hit["_id"], hit["_source"]) for hit in found["hits"]["hits"] if current is None or hit["_id"] in current]
@@ -608,7 +634,7 @@ def write_rules_file(path, rules):
 
 
 def detection_queries(node):
-    """Each document rule of the current detector as (short title, level, Lucene query),
+    """Each document rule of the current detectors as (short title, level, Lucene query),
     as the detector compiled it."""
     rules = []
     for _, source in current_rules(node):
@@ -670,7 +696,7 @@ LEVEL_COLORS = {"critical": "#BD271E", "high": "#E7664C", "medium": "#DA8B45", "
 STATUS_COLORS = {"2xx": "#54B399", "3xx": "#6092C0", "4xx": "#D6BF57", "5xx": "#E7664C", "응답 없음": "#98A2B3"}
 SA = "/app/opensearch_security_analytics_dashboards#"
 SIEM_HEADER = f"""## ARTEX 실습 SIEM 개요
-감사 프록시가 기록한 Juice Shop 요청 로그(`practice-juice-shop-*`)와 Security Analytics 탐지기 `{DETECTOR}`의 탐지 결과를 한 화면에 모았습니다. 오른쪽 위에서 기간을 바꾸면 모든 패널에 적용됩니다.
+감사 프록시가 기록한 Juice Shop 요청 로그(`practice-juice-shop-*`)와 Security Analytics 탐지기 `{DETECTOR}`(규칙이 10개를 넘으면 `{DETECTOR}-2`부터 나눠 담음)의 탐지 결과를 한 화면에 모았습니다. 오른쪽 위에서 기간을 바꾸면 모든 패널에 적용됩니다.
 
 **바로 가기** · [탐지 결과]({SA}/findings) · [경보]({SA}/alerts) · [탐지기]({SA}/detectors) · [탐지 규칙]({SA}/rules) · [로그 검색 (Discover)](/app/data-explorer/discover)
 """
@@ -856,7 +882,7 @@ def siem_objects(pattern, sample_pattern, rules, attack):
              (tile("runs", "진단 실행 수", metric_agg("1", "cardinality", "artex_verification_id", ""), (audit, "kuery")), 8, False),
              (tile("proxy-alerts", "프록시 경보", count(), ("event_kind:alert", "kuery"), alarm), 8, False)]),
 
-        (5, [(section("detection", "탐지", f"위 줄은 탐지기 `{DETECTOR}`가 실제로 남긴 탐지 결과, 아래 줄은 같은 규칙의 검색식을 로그에 적용한 요청 수입니다."), 48, False)]),
+        (5, [(section("detection", "탐지", f"위 줄은 탐지기가 실제로 남긴 탐지 결과, 아래 줄은 같은 규칙의 검색식을 로그에 적용한 요청 수입니다."), 48, False)]),
         (13, [(findings("findings-time", "탐지 결과 추이 (수준별, 1시간 단위)", {
                   "mark": {"type": "bar", "tooltip": True, "width": 14},
                   "encoding": {"x": {"field": "hour", "type": "temporal", "title": None, "axis": {"format": "%m-%d %H:%M", "labelAngle": 0, "tickCount": 6}},
@@ -1120,7 +1146,7 @@ def main():
     practice-juice-shop-*   juice_shop.audit       감사   감사 프록시 실제 로그 {live.get('count', 0)}건
     practice-juice-shop-*   juice_shop.alert       경보
   탐지 (Security Analytics)
-    로그 유형 {LOG_TYPE} · 탐지기 {DETECTOR} · 규칙 {rules}개 · 탐지 결과 {findings.get('total_findings', 0)}건
+    로그 유형 {LOG_TYPE} · 탐지기 {', '.join(hit['_source']['name'] for hit in practice_detectors(admin)[0])} · 규칙 {rules}개 · 탐지 결과 {findings.get('total_findings', 0)}건
     ARTEX 경보 스트림: 인덱스 practice-juice-shop-* · 종류 경보 · 탐지 로그 유형 {LOG_TYPE}
   보존            실제 로그는 별칭 {LIVE_ALIAS} 로 쓰고 하루마다 새 인덱스로 넘깁니다.
                   로그 인덱스와 OpenSearch 감사 로그는 {days}일 뒤에 지워집니다

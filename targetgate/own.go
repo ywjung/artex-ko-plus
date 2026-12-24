@@ -23,7 +23,7 @@ type Endpoint struct {
 }
 
 const (
-	msgOwnService  = db.AssetInterceptReasonPrefix + "(기본 보호)에 걸렸습니다 [ARTEX가 쓰는 "
+	msgOwnService  = db.AssetInterceptReasonPrefix + "(기본 보호)에 걸렸습니다 ["
 	ruleOwnService = "기본 보호: "
 )
 

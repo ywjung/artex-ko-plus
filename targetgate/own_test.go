@@ -24,8 +24,8 @@ func ownGate(rules ...db.AssetInterceptRule) *Gate {
 		return []Endpoint{
 			{"ARTEX 앱", "localhost", 8787},
 			{"ARTEX 앱", "host.docker.internal", 8787},
-			{"LLM 서버", "host.docker.internal", 11434},
-			{"데이터베이스", "postgres", 5432},
+			{"ARTEX가 쓰는 LLM 서버", "host.docker.internal", 11434},
+			{"ARTEX가 쓰는 데이터베이스", "postgres", 5432},
 		}
 	})
 	return g
@@ -132,7 +132,7 @@ func TestOwnServicesInEveryKindOfCall(t *testing.T) {
 		t.Error("a script the command runs")
 	}
 
-	if name, own := g.OwnService(ctx, "http://host.docker.internal:11434"); !own || name != "LLM 서버" {
+	if name, own := g.OwnService(ctx, "http://host.docker.internal:11434"); !own || name != "ARTEX가 쓰는 LLM 서버" {
 		t.Errorf("OwnService=%q,%v", name, own)
 	}
 	if _, own := g.OwnService(ctx, "http://host.docker.internal:3000"); own {

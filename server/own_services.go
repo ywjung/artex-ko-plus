@@ -12,7 +12,7 @@ import (
 	"github.com/Autumn-27/artex/targetgate"
 )
 
-const ownApp, ownLLM = "ARTEX 앱", "LLM 서버"
+const ownApp, ownLLM = "ARTEX 앱", "ARTEX가 쓰는 LLM 서버"
 
 // SetListenAddr records where the app listens, so agents can be kept away from it.
 func (s *Server) SetListenAddr(addr string) {

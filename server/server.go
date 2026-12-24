@@ -2016,7 +2016,7 @@ func (s *Server) seed(t *Task, text string) {
 	// P0-1 guard: never treat a service ARTEX itself runs on as a target. The port
 	// counts: a test target often shares the host of the model server.
 	if name, own := s.targets().OwnService(context.Background(), u); own {
-		log.Printf("[seed] task %s: 대상 %s 은(는) ARTEX가 쓰는 %s라 침투 대상에서 거부", t.ID, u, name)
+		log.Printf("[seed] task %s: 대상 %s 거부. %s은(는) 진단 대상이 될 수 없음", t.ID, u, name)
 		return
 	}
 	var rootID int64

@@ -390,7 +390,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	m.targets = targetgate.New(m.assets, func() bool { return m.GlobalProxy() != "" })
 	m.interceptor.SetTargets(m.targets)
 	if c, err := pgconn.ParseConfig(dsn); err == nil && !strings.HasPrefix(c.Host, "/") { // "/…" is a unix socket
-		m.pgEndpoint = targetgate.Endpoint{Name: "데이터베이스", Host: c.Host, Port: int(c.Port)}
+		m.pgEndpoint = targetgate.Endpoint{Name: "ARTEX가 쓰는 데이터베이스", Host: c.Host, Port: int(c.Port)}
 	}
 	if proxyAddr != "" {
 		tr, err := traffic.Open(filepath.Join(dir, "traffic"), proxyAddr)

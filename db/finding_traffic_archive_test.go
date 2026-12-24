@@ -64,6 +64,8 @@ func TestFindingTrafficLegacyArchiveDefaults(t *testing.T) {
 			for _, row := range rows {
 				delete(row, "evidence_version")
 				delete(row, "report_evidence_version")
+				delete(row, "confidence")
+				delete(row, "cwe")
 			}
 			snapshot.Tables["findings"], _ = json.Marshal(rows)
 			if _, err = d.QueueTaskArchiveRestore(archive.ID); err != nil {

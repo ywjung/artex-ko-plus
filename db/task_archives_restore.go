@@ -237,7 +237,7 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
 	if err != nil {
 		return nil, err
 	}
-	remappedTables["findings"], err = normalizeArchivedFindingVersions(remappedTables["findings"])
+	remappedTables["findings"], err = fillArchivedFindingColumns(remappedTables["findings"])
 	if err != nil {
 		return nil, err
 	}

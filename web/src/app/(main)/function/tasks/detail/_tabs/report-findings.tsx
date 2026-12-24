@@ -48,6 +48,12 @@ function Finding({ finding }: { finding: ReportFinding }) {
             <dd className="text-foreground">{finding.vulnclass}</dd>
           </div>
         ) : null}
+        {finding.cwe ? (
+          <div className="flex gap-1.5">
+            <dt>CWE</dt>
+            <dd className="text-foreground">{finding.cwe.replace("CWE-", "")}</dd>
+          </div>
+        ) : null}
         <div className="flex gap-1.5">
           <dt>{t("foundAt")}</dt>
           <dd className="text-foreground tabular-nums">{stamp(finding.found_at)}</dd>

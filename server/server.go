@@ -355,6 +355,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		}
 		s.localizeRetesterPrompt() // 기본값 그대로인 재검증 프롬프트를 한국어 판으로(1회성)
 		s.localizeToolDocsKo()     // 기존 DB 의 내장 도구 중국어 설명을 한국어 기본값으로 갱신(1회성, 모든 도구 seed 뒤)
+		s.syncBuiltinToolParams()  // 코드에 새로 생긴 파라미터를 이미 seed 된 도구 행에 더한다(모든 도구 seed 뒤)
 		s.goTracked(func(c context.Context) { s.evidenceStore().RunGC(c) })
 		// 실습 감사 프록시가 읽는 차단 목록 파일을 저장된 승인과 맞춘다(practice_block.go).
 		s.goTracked(func(c context.Context) { s.syncPracticeBlocklist(c) })
@@ -2608,14 +2609,22 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		Severity  *string `json:"severity"`
 		Name      *string `json:"name"`
 		VulnClass *string `json:"vulnclass"`
+		CWE       *string `json:"cwe"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "bad json: "+err.Error())
 		return
 	}
-	if body.Status == nil && body.Severity == nil && body.Name == nil && body.VulnClass == nil {
-		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass")
+	if body.Status == nil && body.Severity == nil && body.Name == nil && body.VulnClass == nil && body.CWE == nil {
+		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass/cwe")
 		return
+	}
+	var cwe string
+	if body.CWE != nil {
+		if cwe = db.NormalizeCWE(*body.CWE); cwe == "" && strings.TrimSpace(*body.CWE) != "" {
+			writeErr(w, 400, "CWE 번호는 CWE-89 처럼 적어 주세요")
+			return
+		}
 	}
 	if body.Status != nil {
 		if !db.ValidFindingStatus(*body.Status) {
@@ -2666,6 +2675,17 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.VulnClass != nil {
 		n, err := s.m.pg.SetFindingVulnClass(id, strings.TrimSpace(*body.VulnClass))
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if n == 0 {
+			writeErr(w, 404, "finding not found")
+			return
+		}
+	}
+	if body.CWE != nil {
+		n, err := s.m.pg.SetFindingCWE(id, cwe)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return

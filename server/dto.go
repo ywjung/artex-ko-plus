@@ -317,6 +317,7 @@ type FindingDTO struct {
 	Severity   string `json:"severity"`             // critical | high | medium | low
 	Status     string `json:"status"`               // pending | in_progress | confirmed | resolved | fixed | false_positive | ignored | dupli
 	Confidence string `json:"confidence,omitempty"` // observed | inferred; 빈 값=미표시cate | risk_accepted
+	CWE        string `json:"cwe,omitempty"`        // "CWE-89"; 빈 값=모름
 	Summary    string `json:"summary"`
 	Evidence   string `json:"evidence"`
 	Report     string `json:"report,omitempty"` // 详细报告(Markdown);仅详情接口返回,列表为空
@@ -380,6 +381,7 @@ type findingPayload struct {
 	Summary    string          `json:"summary"`
 	Evidence   json.RawMessage `json:"evidence"`
 	Confidence string          `json:"confidence"`
+	CWE        string          `json:"cwe"`
 }
 
 func findingDTO(n *db.Node) FindingDTO {
@@ -394,6 +396,7 @@ func findingDTO(n *db.Node) FindingDTO {
 		Summary:    p.Summary,
 		Evidence:   rawString(p.Evidence),
 		Confidence: p.Confidence,
+		CWE:        p.CWE,
 		TS:         rfc3339(n.CreatedAt),
 	}
 	if n.SourceTaskID > 0 {
@@ -459,6 +462,7 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		Severity:   f.Severity,
 		Status:     status,
 		Confidence: f.Confidence,
+		CWE:        f.CWE,
 		Summary:    f.Summary,
 		Evidence:   f.Evidence,
 		Report:     f.Report,

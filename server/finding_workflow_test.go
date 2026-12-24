@@ -97,13 +97,16 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 		t.Fatal("Planner missed runtime guidance")
 	}
 	report := workflowTool(t, tools, "report_finding")
-	result := workflowCall(t, ctx, report, map[string]any{"vulnclass": "TEST", "severity": "low", "summary": "Planner handoff fixture", "evidence_hint_id": hints.IDs[0]}, false)
+	result := workflowCall(t, ctx, report, map[string]any{"vulnclass": "TEST", "severity": "low", "summary": "Planner handoff fixture", "cwe": "cwe-89: SQL Injection", "confidence": "observed", "evidence_hint_id": hints.IDs[0]}, false)
 	var recorded db.RecordedFinding
 	if err := json.Unmarshal([]byte(strings.SplitN(result, "\n", 2)[1]), &recorded); err != nil {
 		t.Fatal(err)
 	}
 	if recorded.FindingID == recorded.NodeID || len(recorded.Traffic.Bindings) != 3 || notices != 1 {
 		t.Fatal("bad finding/traffic result", result)
+	}
+	if stored, err := pg.GetFinding(recorded.FindingID); err != nil || stored.CWE != "CWE-89" || stored.Confidence != "observed" {
+		t.Fatalf("class number or confidence lost: %+v %v", stored, err)
 	}
 	for i, b := range recorded.Traffic.Bindings {
 		if b.Snapshot.SourceTrafficID != refs[i].TrafficID || b.Role != refs[i].Role || b.Note != refs[i].Note {

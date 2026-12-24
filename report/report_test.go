@@ -18,7 +18,7 @@ func sampleTask() *Task {
 		GeneratedAt: time.Date(2026, 12, 23, 15, 30, 0, 0, time.UTC), Assets: 40}
 	t.SetFindings([]*db.DBFinding{
 		{ID: 7, Name: "상세 오류 노출", Severity: "medium", Status: db.FindingPending, CreatedAt: day(3, 40), Evidence: "a\n```\nb"},
-		{ID: 9, Name: "로그인 [우회] | SQL_Injection", VulnClass: "SQL Injection", Severity: "critical", Status: db.FindingFixed, CreatedAt: day(3, 50),
+		{ID: 9, Name: "로그인 [우회] | SQL_Injection", VulnClass: "SQL Injection", CWE: "CWE-89", Severity: "critical", Status: db.FindingFixed, CreatedAt: day(3, 50),
 			Summary: "# 첫 줄\n<b>둘째</b> 줄", Report: "# 로그인 우회\n\n## 개요\n본문\n\n### 재현\n```bash\n# 주석\n<x>\n"},
 		{ID: 11, Name: "중복된 것", Severity: "high", Status: db.FindingDuplicate, CreatedAt: day(4, 0)},
 		{ID: 12, VulnClass: "XSS", Severity: "info", CreatedAt: day(4, 10)},
@@ -61,6 +61,7 @@ func TestTaskMarkdown(t *testing.T) {
 ### 1. \[심각\] 로그인 \[우회\] \| SQL\_Injection
 
 - **유형**: SQL Injection
+- **CWE**: CWE-89
 - **상태**: 수정됨
 - **발견 시각**: 2026-12-21 12:50
 - **취약점 번호**: 9

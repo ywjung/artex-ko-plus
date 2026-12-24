@@ -10,6 +10,7 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
+import { CweLink } from "@/components/cwe-link";
 import { FindingDefensePanel } from "@/components/finding-defense-panel";
 import { FindingInvestigationPanel } from "@/components/finding-investigation-panel";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
@@ -307,6 +308,10 @@ function FindingDetailInner() {
                   ) : (
                     <span className="text-muted-foreground">—</span>
                   )}
+                </FieldRow>
+
+                <FieldRow label="CWE">
+                  {finding.cwe ? <CweLink cwe={finding.cwe} /> : <span className="text-muted-foreground">—</span>}
                 </FieldRow>
 
                 {/* 涉及资产 */}

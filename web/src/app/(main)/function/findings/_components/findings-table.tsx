@@ -16,6 +16,7 @@ import {
 import { useTranslations } from "next-intl";
 
 import { CopyButton } from "@/components/copy-button";
+import { CweLink } from "@/components/cwe-link";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
 import {
@@ -60,6 +61,7 @@ export const UNASSIGNED_TASK = "__unassigned__";
 export interface FindingEdit {
   name: string;
   vulnclass: string;
+  cwe: string;
   severity: Severity;
 }
 
@@ -237,6 +239,7 @@ export function FindingsTable({
                     )}
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
                     <div className="flex flex-wrap gap-1">
+                      {f.cwe ? <CweLink cwe={f.cwe} /> : null}
                       <Badge variant="outline">{t("table.trafficEvidence", { count: f.traffic_count ?? 0 })}</Badge>
                       {f.confidence === "inferred" ? (
                         <Badge
@@ -391,6 +394,17 @@ export function FindingsTable({
                               value={edit.vulnclass}
                               onChange={(e) => onEditChange((s) => (s ? { ...s, vulnclass: e.target.value } : s))}
                               placeholder={t("table.editCategoryPlaceholder")}
+                            />
+                          </div>
+                          <div className="flex w-28 flex-col gap-1">
+                            <Label className="text-xs text-muted-foreground" htmlFor={`cwe-${f.finding_id}`}>
+                              {t("table.editCwe")}
+                            </Label>
+                            <Input
+                              id={`cwe-${f.finding_id}`}
+                              value={edit.cwe}
+                              onChange={(e) => onEditChange((s) => (s ? { ...s, cwe: e.target.value } : s))}
+                              placeholder="CWE-89"
                             />
                           </div>
                           <div className="flex flex-col gap-1">

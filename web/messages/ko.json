@@ -1475,6 +1475,12 @@
       "placeholder": "취약점 유형",
       "all": "전체 유형"
     },
+    "cwe": {
+      "placeholder": "CWE 번호",
+      "all": "전체 CWE",
+      "option": "{cwe} · {count}건",
+      "open": "{cwe} 설명 보기(cwe.mitre.org)"
+    },
     "confidence": {
       "placeholder": "재현 여부",
       "all": "재현 여부 전체",
@@ -1582,6 +1588,7 @@
       "editNamePlaceholder": "읽기 쉬운 제목. 비우면 유형으로 대체",
       "editCategory": "유형",
       "editCategoryPlaceholder": "예: SQL Injection",
+      "editCwe": "CWE 번호",
       "editSeverity": "심각도 등급",
       "evidence": "증거",
       "typeInline": "· 유형: ",

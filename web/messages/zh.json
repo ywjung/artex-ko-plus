@@ -1475,6 +1475,12 @@
       "placeholder": "漏洞类型",
       "all": "全部类型"
     },
+    "cwe": {
+      "placeholder": "CWE 编号",
+      "all": "全部 CWE",
+      "option": "{cwe} · {count} 条",
+      "open": "查看 {cwe} 说明(cwe.mitre.org)"
+    },
     "confidence": {
       "placeholder": "复现情况",
       "all": "全部",
@@ -1582,6 +1588,7 @@
       "editNamePlaceholder": "可读标题，留空回退类别",
       "editCategory": "类别",
       "editCategoryPlaceholder": "如 SQL Injection",
+      "editCwe": "CWE 编号",
       "editSeverity": "严重等级",
       "evidence": "证据",
       "typeInline": "· 类型：",

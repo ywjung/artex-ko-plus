@@ -36,6 +36,7 @@ type Finding struct {
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
 	VulnClass string    `json:"vulnclass"`
+	CWE       string    `json:"cwe"`
 	Severity  string    `json:"severity"`
 	Status    string    `json:"status"`
 	Summary   string    `json:"summary"`
@@ -60,7 +61,7 @@ func (t *Task) SetFindings(found []*db.DBFinding) {
 	found = append([]*db.DBFinding(nil), found...)
 	sortFindingsForExport(found)
 	for _, f := range found {
-		item := Finding{ID: f.ID, Name: findingTitle(f), VulnClass: f.VulnClass, Severity: f.Severity, Status: nz(f.Status, db.FindingPending),
+		item := Finding{ID: f.ID, Name: findingTitle(f), VulnClass: f.VulnClass, CWE: f.CWE, Severity: f.Severity, Status: nz(f.Status, db.FindingPending),
 			Summary: strings.TrimSpace(f.Summary), Evidence: strings.TrimSpace(f.Evidence), Report: koreanSections(strings.TrimSpace(f.Report)), FoundAt: f.CreatedAt}
 		if f.Status == db.FindingFalsePositive || f.Status == db.FindingDuplicate {
 			t.Excluded = append(t.Excluded, item)
@@ -160,6 +161,9 @@ func (t *Task) Markdown(zone *time.Location) string {
 			fmt.Fprintf(&b, "### %s\n\n", markdownText(headings[i]))
 			if f.VulnClass != "" {
 				fmt.Fprintf(&b, "- **유형**: %s\n", markdownText(f.VulnClass))
+			}
+			if f.CWE != "" {
+				fmt.Fprintf(&b, "- **CWE**: %s\n", markdownText(f.CWE))
 			}
 			fmt.Fprintf(&b, "- **상태**: %s\n- **발견 시각**: %s\n- **취약점 번호**: %d\n\n", markdownText(statusName(f.Status)), at(f.FoundAt), f.ID)
 			if f.Summary != "" {

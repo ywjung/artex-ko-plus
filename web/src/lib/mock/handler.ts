@@ -485,22 +485,31 @@ function mockFilterFindings(q: URLSearchParams): (typeof mockFindings)[number][]
   const severity = q.get("severity");
   const status = q.get("status");
   const vulnclass = q.get("vulnclass");
+  const cwe = q.get("cwe");
   const taskID = q.get("task_id");
   if (severity) list = list.filter((finding) => finding.severity === severity);
   if (status) list = list.filter((finding) => finding.status === status);
   if (vulnclass) list = list.filter((finding) => finding.vulnclass === vulnclass);
+  if (cwe) list = list.filter((finding) => finding.cwe === cwe);
   if (taskID === "__unassigned__") list = list.filter((finding) => !finding.task_id);
   else if (taskID) list = list.filter((finding) => finding.task_id === taskID);
   return list;
 }
 
+function mockCweCounts() {
+  const counts = new Map<string, number>();
+  for (const { cwe } of mockFindings) if (cwe) counts.set(cwe, (counts.get(cwe) ?? 0) + 1);
+  return Array.from(counts, ([cwe, count]) => ({ cwe, count })).sort((a, b) => b.count - a.count);
+}
+
 function mockFindingMatchesQuery(finding: (typeof mockFindings)[number], query: string | null): boolean {
   const needle = query?.trim().toLowerCase();
   if (!needle) return true;
-  return [finding.name, finding.vulnclass, finding.summary, finding.evidence, finding.report].some((value) =>
-    String(value ?? "")
-      .toLowerCase()
-      .includes(needle),
+  return [finding.name, finding.vulnclass, finding.cwe, finding.summary, finding.evidence, finding.report].some(
+    (value) =>
+      String(value ?? "")
+        .toLowerCase()
+        .includes(needle),
   );
 }
 
@@ -1942,6 +1951,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       medium: mockFindings.filter((f) => f.severity === "medium").length,
       low: mockFindings.filter((f) => f.severity === "low").length,
       vulnclasses,
+      cwes: mockCweCounts(),
       tasks,
     };
   }
@@ -2166,6 +2176,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       if (typeof b.severity === "string") f.severity = b.severity as typeof f.severity;
       if (typeof b.name === "string") f.name = b.name;
       if (typeof b.vulnclass === "string") f.vulnclass = b.vulnclass;
+      if (typeof b.cwe === "string") f.cwe = b.cwe;
     }
     const contextTaskId = q.get("context_task");
     const contextTask = contextTaskId ? mockTasks.find((item) => item.id === contextTaskId) : undefined;

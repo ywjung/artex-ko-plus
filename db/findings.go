@@ -32,6 +32,7 @@ type DBFinding struct {
 	AssetIDs        []int64
 	Status          string
 	Confidence      string // observed(직접 재현) | inferred(추론); 빈 값=미표시
+	CWE             string // "CWE-89"; 빈 값=모름
 	Report          string // 详细报告(Markdown);仅 GetFinding 填充,列表查询不带
 	CreatedAt       time.Time
 	TaskDescription string // populated via LEFT JOIN on tasks
@@ -107,7 +108,7 @@ const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.n
 	       f.evidence, f.worker, f.asset_ids, COALESCE(f.status, 'pending'), f.created_at,
 	       COALESCE(t.description, '') AS task_description, f.evidence_version, f.report_evidence_version,
  (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),
-	       COALESCE(f.confidence, '')`
+	       COALESCE(f.confidence, ''), COALESCE(f.cwe, '')`
 
 // scanFindings materializes rows selected via findingSelectCols.
 func scanFindings(rows interface {
@@ -120,7 +121,7 @@ func scanFindings(rows interface {
 		f := &DBFinding{}
 		var aidsJSON string
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Confidence); err != nil {
+			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Confidence, &f.CWE); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
@@ -158,6 +159,7 @@ type FindingFilter struct {
 	// Confidence 按「재현 여부」筛选:observed(直接复现)/ inferred(代码·行为推断)。
 	// 空 = 不按재현 여부筛选。
 	Confidence string
+	CWE        string // "CWE-89"; 빈 값이면 걸러내지 않는다
 	TaskID     string // 任务 id(字符串形式;空/非法 = 不按任务筛选)
 	Query      string // 名称/类型/摘要/证据/报告正文的模糊检索关键词
 	Sort       string // "severity" | "time"
@@ -193,6 +195,7 @@ func (f FindingFilter) where() (string, []any) {
 	add("status", f.Status)
 	add("vulnclass", f.VulnClass)
 	add("confidence", f.Confidence)
+	add("cwe", f.CWE)
 	// task_id 是 bigint 列,按整数比较(不能走上面的文本 add);空/非法值忽略。
 	if f.TaskID == FindingUnassignedTask {
 		conds = append(conds, "(f.task_id IS NULL OR t.id IS NULL)")
@@ -226,10 +229,11 @@ func (f FindingFilter) where() (string, []any) {
 		conds = append(conds, fmt.Sprintf(`(
 			COALESCE(f.name, '') ILIKE %s ESCAPE '\' OR
 			f.vulnclass ILIKE %s ESCAPE '\' OR
+			f.cwe ILIKE %s ESCAPE '\' OR
 			f.summary ILIKE %s ESCAPE '\' OR
 			f.evidence ILIKE %s ESCAPE '\' OR
 			COALESCE(f.report, '') ILIKE %s ESCAPE '\'
-		)`, placeholder, placeholder, placeholder, placeholder, placeholder))
+		)`, placeholder, placeholder, placeholder, placeholder, placeholder, placeholder))
 	}
 	if len(conds) == 0 {
 		return "", args
@@ -517,7 +521,7 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 		var aidsJSON string
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
-			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Confidence, &f.Report); err != nil {
+			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Confidence, &f.CWE, &f.Report); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
@@ -539,7 +543,14 @@ type FindingStats struct {
 	Observed    int                 `json:"observed"` // 재현 확인(직접 재현)
 	Inferred    int                 `json:"inferred"` // 추정(코드·동작 추론)
 	VulnClasses []string            `json:"vulnclasses"`
+	CWEs        []FindingCWEOption  `json:"cwes"`  // 많은 순
 	Tasks       []FindingTaskOption `json:"tasks"` // 有漏洞的任务(供「按任务」下拉)
+}
+
+// FindingCWEOption is one entry in the findings page's CWE filter.
+type FindingCWEOption struct {
+	CWE   string `json:"cwe"`
+	Count int    `json:"count"`
 }
 
 // FindingTaskOption is one entry in the 发现 page's 任务 filter: a task that has at
@@ -556,7 +567,7 @@ type FindingTaskOption struct {
 // FindingStats returns whole-table counts (by severity + pending) and the sorted
 // set of distinct vuln classes.
 func (d *DB) FindingStats() (*FindingStats, error) {
-	st := &FindingStats{VulnClasses: []string{}, Tasks: []FindingTaskOption{}}
+	st := &FindingStats{VulnClasses: []string{}, CWEs: []FindingCWEOption{}, Tasks: []FindingTaskOption{}}
 	err := d.QueryRow(`SELECT
 		COUNT(*),
 		COUNT(*) FILTER (WHERE status = 'pending'),
@@ -583,6 +594,22 @@ func (d *DB) FindingStats() (*FindingStats, error) {
 		st.VulnClasses = append(st.VulnClasses, vc)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	crows, err := d.Query(`SELECT cwe, COUNT(*) FROM findings WHERE cwe <> '' GROUP BY cwe ORDER BY COUNT(*) DESC, cwe`)
+	if err != nil {
+		return nil, err
+	}
+	defer crows.Close()
+	for crows.Next() {
+		var opt FindingCWEOption
+		if err := crows.Scan(&opt.CWE, &opt.Count); err != nil {
+			return nil, err
+		}
+		st.CWEs = append(st.CWEs, opt)
+	}
+	if err := crows.Err(); err != nil {
 		return nil, err
 	}
 
@@ -649,7 +676,7 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 		WHERE f.id = $1`, id).Scan(
 		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
-		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Confidence, &f.Report)
+		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Confidence, &f.CWE, &f.Report)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -757,6 +784,12 @@ func (d *DB) SetFindingName(id int64, name string) (int64, error) {
 // SetFindingVulnClass updates one finding's 漏洞类别 (+ node payload sync).
 func (d *DB) SetFindingVulnClass(id int64, vulnclass string) (int64, error) {
 	return d.setFindingCol(id, "vulnclass", "vulnclass", vulnclass)
+}
+
+// SetFindingCWE updates one finding's CWE number (+ node payload sync). cwe is
+// one NormalizeCWE returned; "" clears it.
+func (d *DB) SetFindingCWE(id int64, cwe string) (int64, error) {
+	return d.setFindingCol(id, "cwe", "cwe", cwe)
 }
 
 // FindingMeta is the standalone-row data (id, triage state, anchored assets) the

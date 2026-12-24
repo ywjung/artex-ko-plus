@@ -132,6 +132,7 @@ const EMPTY_STATS: FindingStats = {
   observed: 0,
   inferred: 0,
   vulnclasses: [],
+  cwes: [],
   tasks: [],
 };
 
@@ -143,6 +144,7 @@ export default function FindingsPage() {
   const [status, setStatus] = React.useState<"all" | FindingStatus>("all");
   const [vulnclass, setVulnclass] = React.useState<string>("all");
   const [confidence, setConfidence] = React.useState<"all" | "observed" | "inferred">("all");
+  const [cwe, setCwe] = React.useState<string>("all");
   const [task, setTask] = React.useState<string>("all");
   const [sort, setSort] = React.useState<"severity" | "time">("severity");
   const [search, setSearch] = React.useState("");
@@ -173,7 +175,7 @@ export default function FindingsPage() {
   const retestRefreshVersion = React.useRef(0);
   const [deepenDescription, setDeepenDescription] = React.useState("");
   const [deepening, setDeepening] = React.useState(false);
-  const filterFingerprint = JSON.stringify([severity, status, vulnclass, confidence, task, sort, query]);
+  const filterFingerprint = JSON.stringify([severity, status, vulnclass, confidence, cwe, task, sort, query]);
   const activeFilterFingerprint = React.useRef(filterFingerprint);
   activeFilterFingerprint.current = filterFingerprint;
 
@@ -222,6 +224,7 @@ export default function FindingsPage() {
           status?: unknown;
           vulnclass?: unknown;
           confidence?: unknown;
+          cwe?: unknown;
           task?: unknown;
           sort?: unknown;
         };
@@ -236,6 +239,7 @@ export default function FindingsPage() {
         if (parsed.confidence === "observed" || parsed.confidence === "inferred") {
           setConfidence(parsed.confidence);
         }
+        if (typeof parsed.cwe === "string" && parsed.cwe) setCwe(parsed.cwe);
         if (typeof parsed.task === "string" && parsed.task) setTask(parsed.task);
         if (parsed.sort === "severity" || parsed.sort === "time") setSort(parsed.sort);
       } catch {
@@ -249,9 +253,9 @@ export default function FindingsPage() {
     if (!preferencesHydrated) return;
     setLocalStorageValue(
       FINDING_LIST_PREFERENCE_KEY,
-      JSON.stringify({ view, severity, status, vulnclass, confidence, task, sort }),
+      JSON.stringify({ view, severity, status, vulnclass, confidence, cwe, task, sort }),
     );
-  }, [preferencesHydrated, confidence, severity, sort, status, task, view, vulnclass]);
+  }, [preferencesHydrated, confidence, cwe, severity, sort, status, task, view, vulnclass]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 300);
@@ -310,7 +314,7 @@ export default function FindingsPage() {
       await api.exportFindings({
         format: exportFormat,
         scope: exportScope,
-        filters: { severity, status, vulnclass, confidence, task, query, sort },
+        filters: { severity, status, vulnclass, confidence, cwe, task, query, sort },
         ids: [...selectedIds],
       });
       setExportOpen(false);
@@ -352,6 +356,7 @@ export default function FindingsPage() {
         status,
         vulnclass,
         confidence,
+        cwe,
         task,
         query,
         sort,
@@ -373,6 +378,7 @@ export default function FindingsPage() {
     status,
     vulnclass,
     confidence,
+    cwe,
     task,
     query,
     sort,
@@ -386,7 +392,7 @@ export default function FindingsPage() {
     const request = ++assetTreeRequest.current;
     setAssetTree((current) => ({ ...current, loading: true }));
     try {
-      const result = await api.findingAssetTree({ severity, status, vulnclass, confidence, task, query, sort });
+      const result = await api.findingAssetTree({ severity, status, vulnclass, confidence, cwe, task, query, sort });
       if (request !== assetTreeRequest.current || activeFilterFingerprint.current !== requestFilter) return;
       setAssetTree({
         nodes: result.nodes ?? [],
@@ -401,7 +407,7 @@ export default function FindingsPage() {
       setAssetTree((current) => ({ ...current, loading: false }));
       toast.error(t("toast.assetTreeFailed", { error: (e as Error).message }));
     }
-  }, [filterFingerprint, severity, status, vulnclass, confidence, task, query, sort, t]);
+  }, [filterFingerprint, severity, status, vulnclass, confidence, cwe, task, query, sort, t]);
 
   const refreshGroups = React.useCallback(async () => {
     const requestFilter = filterFingerprint;
@@ -415,6 +421,7 @@ export default function FindingsPage() {
         status,
         vulnclass,
         confidence,
+        cwe,
         task,
         query,
         sort,
@@ -426,7 +433,7 @@ export default function FindingsPage() {
     } catch {
       // Polling keeps the last successful snapshot visible.
     }
-  }, [filterFingerprint, page, pageSize, severity, status, vulnclass, confidence, task, query, sort]);
+  }, [filterFingerprint, page, pageSize, severity, status, vulnclass, confidence, cwe, task, query, sort]);
 
   const loadGroup = React.useCallback(
     async (key: string, groupPage: number, groupPageSize: number) => {
@@ -453,6 +460,7 @@ export default function FindingsPage() {
           status,
           vulnclass,
           confidence,
+          cwe,
           task: key,
           query,
           sort,
@@ -486,7 +494,7 @@ export default function FindingsPage() {
         }));
       }
     },
-    [filterFingerprint, severity, status, vulnclass, confidence, query, sort],
+    [filterFingerprint, severity, status, vulnclass, confidence, cwe, query, sort],
   );
 
   React.useEffect(() => {
@@ -648,6 +656,7 @@ export default function FindingsPage() {
   React.useEffect(() => {
     if (!statsLoaded) return;
     if (vulnclass !== "all" && !stats.vulnclasses.includes(vulnclass)) setVulnclass("all");
+    if (cwe !== "all" && !(stats.cwes ?? []).some((option) => option.cwe === cwe)) setCwe("all");
     if (
       task !== "all" &&
       task !== UNASSIGNED_TASK &&
@@ -655,7 +664,7 @@ export default function FindingsPage() {
     ) {
       setTask("all");
     }
-  }, [stats, statsLoaded, task, vulnclass]);
+  }, [cwe, stats, statsLoaded, task, vulnclass]);
 
   // updateStatus optimistically flips one finding's triage state, reverting on error.
   const updateStatus = React.useCallback(
@@ -706,7 +715,7 @@ export default function FindingsPage() {
         setEdit(null);
         return;
       }
-      setEdit({ name: f.name ?? "", vulnclass: f.vulnclass, severity: f.severity });
+      setEdit({ name: f.name ?? "", vulnclass: f.vulnclass, cwe: f.cwe ?? "", severity: f.severity });
       if (!f.finding_id || reports[key]) return;
       const fid = f.finding_id;
       setReports((r) => ({ ...r, [key]: { status: "loading", text: "" } }));
@@ -727,12 +736,19 @@ export default function FindingsPage() {
         const updated = await api.updateFinding(f.finding_id, {
           name: edit.name.trim(),
           vulnclass: edit.vulnclass.trim(),
+          cwe: edit.cwe.trim(),
           severity: edit.severity,
         });
         setFindings((cur) =>
           cur.map((x) =>
             isSameFinding(x, f)
-              ? { ...x, name: updated.name, vulnclass: updated.vulnclass, severity: updated.severity }
+              ? {
+                  ...x,
+                  name: updated.name,
+                  vulnclass: updated.vulnclass,
+                  cwe: updated.cwe,
+                  severity: updated.severity,
+                }
               : x,
           ),
         );
@@ -971,6 +987,20 @@ export default function FindingsPage() {
               {stats.vulnclasses.map((vc) => (
                 <SelectItem key={vc} value={vc}>
                   {vc}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Select value={cwe} onValueChange={setCwe}>
+            <SelectTrigger size="sm" className="w-36" aria-label={t("cwe.placeholder")}>
+              <SelectValue placeholder={t("cwe.placeholder")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("cwe.all")}</SelectItem>
+              {(stats.cwes ?? []).map((option) => (
+                <SelectItem key={option.cwe} value={option.cwe}>
+                  {t("cwe.option", { cwe: option.cwe, count: option.count })}
                 </SelectItem>
               ))}
             </SelectContent>

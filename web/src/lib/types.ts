@@ -500,6 +500,7 @@ export interface Finding {
   severity: Severity;
   status: FindingStatus;
   confidence?: "observed" | "inferred" | ""; // observed=직접 재현, inferred=추론; 빈 값=미표시
+  cwe?: string; // "CWE-89"; 없으면 모름
   summary: string;
   evidence: string;
   report?: string; // 详细报告(Markdown);仅详情接口返回,列表为空
@@ -561,6 +562,7 @@ export interface FindingStats {
   observed: number;
   inferred: number;
   vulnclasses: string[];
+  cwes: { cwe: string; count: number }[]; // 많은 순
   tasks: FindingTaskOption[];
 }
 
@@ -582,6 +584,7 @@ export interface FindingQuery {
   vulnclass?: string;
   // 재현 여부 筛选:observed / inferred;"all"/空 = 不筛选。
   confidence?: "all" | "observed" | "inferred";
+  cwe?: string; // "CWE-89"; "all"/빈 값 = 걸러내지 않음
   task?: string; // 任务 id;"all"/空 = 不按任务筛选
   query?: string;
   sort?: "severity" | "time";

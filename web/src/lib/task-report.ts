@@ -8,6 +8,7 @@ export interface ReportFinding {
   id: number;
   name: string;
   vulnclass: string;
+  cwe?: string;
   severity: string;
   status: string;
   summary: string;

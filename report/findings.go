@@ -106,6 +106,9 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 		if f.VulnClass != "" {
 			fmt.Fprintf(&b, "- **유형**: %s\n", f.VulnClass)
 		}
+		if f.CWE != "" {
+			fmt.Fprintf(&b, "- **CWE**: %s\n", f.CWE)
+		}
 		fmt.Fprintf(&b, "- **상태**: %s\n", nz(f.Status, "pending"))
 		if c := confidenceLabel(f.Confidence); c != "" {
 			fmt.Fprintf(&b, "- **재현 여부**: %s\n", c)
@@ -137,6 +140,9 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	fmt.Fprintf(&b, "# [%s] %s\n\n", strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
 	if f.VulnClass != "" {
 		fmt.Fprintf(&b, "- **유형**: %s\n", f.VulnClass)
+	}
+	if f.CWE != "" {
+		fmt.Fprintf(&b, "- **CWE**: %s\n", f.CWE)
 	}
 	fmt.Fprintf(&b, "- **심각도**: %s\n", nz(f.Severity, "info"))
 	fmt.Fprintf(&b, "- **상태**: %s\n", nz(f.Status, "pending"))
@@ -194,12 +200,13 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("\xEF\xBB\xBF") // UTF-8 BOM
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"ID", "이름", "유형", "심각도", "상태", "재현 여부", "소속 작업", "발견 시각", "개요", "트래픽 증거 개수", "트래픽 증거 ID"})
+	_ = w.Write([]string{"ID", "이름", "유형", "CWE", "심각도", "상태", "재현 여부", "소속 작업", "발견 시각", "개요", "트래픽 증거 개수", "트래픽 증거 ID"})
 	for _, f := range items {
 		_ = w.Write([]string{
 			fmt.Sprintf("%d", f.ID),
 			findingTitle(f),
 			f.VulnClass,
+			f.CWE,
 			nz(f.Severity, "info"),
 			nz(f.Status, "pending"),
 			confidenceLabel(f.Confidence),

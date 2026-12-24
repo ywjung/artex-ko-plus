@@ -286,6 +286,30 @@ func TestRetestFixedUpdatesFindingThroughConversation(t *testing.T) {
 	}
 }
 
+func TestPatchFindingCWE(t *testing.T) {
+	s, fid := newRetestServer(t)
+	for _, tc := range []struct {
+		body, want string
+		code       int
+	}{
+		{`{"cwe":"cwe-089"}`, "CWE-89", http.StatusOK},
+		{`{"cwe":"SQL Injection","status":"confirmed"}`, "CWE-89", http.StatusBadRequest},
+		{`{"cwe":" "}`, "", http.StatusOK},
+	} {
+		w := retestRequest(s.patchFinding, "PATCH", fid, tc.body)
+		if w.Code != tc.code {
+			t.Fatalf("%s: %d %s", tc.body, w.Code, w.Body)
+		}
+		f, err := s.m.pg.GetFinding(fid)
+		if err != nil || f.CWE != tc.want {
+			t.Fatalf("%s: stored %q, want %q (%v)", tc.body, f.CWE, tc.want, err)
+		}
+		if f.Status == db.FindingConfirmed {
+			t.Fatalf("%s: a refused request changed the status", tc.body)
+		}
+	}
+}
+
 func TestRetestValidationSeedingAndScope(t *testing.T) {
 	s, fid := newRetestServer(t)
 	for _, tc := range []struct {

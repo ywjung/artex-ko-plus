@@ -1173,6 +1173,8 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS evidence_version BIGINT NOT NULL D
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_evidence_version BIGINT NOT NULL DEFAULT 0;
 -- 재현 강도: observed(명령 출력/화면에서 직접 재현) | inferred(코드·동작으로 추론). 빈 값=표시 안 함.
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS confidence TEXT NOT NULL DEFAULT '';
+-- 취약점 종류의 공통 번호('CWE-89'). vulnclass 는 모델이 자유롭게 쓴 이름이라 같은 종류도 제각각이다. 빈 값=모름.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS cwe TEXT NOT NULL DEFAULT '';
 
 -- 작업에서 프로그램(target)을 고칠 때마다 취약점 스캐너로 점검한 결과. 한 행이 한 회차이고, 회차끼리 비교하는
 -- 것은 cvecheck 패키지가 읽을 때 한다. report 에는 스캐너 원문이 아니라 비교에 필요한 것(패키지와 버전,

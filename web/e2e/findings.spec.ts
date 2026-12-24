@@ -26,6 +26,7 @@ function backend() {
     status: "pending",
     confidence: index === 2 ? "observed" : index === 3 ? "inferred" : "",
     ts: "2026-12-23T01:00:00Z",
+    cwe: ["CWE-548", "CWE-552", "CWE-89", ""][index],
     traffic_count: 0,
   })) as Finding[];
   const retests: ActiveFindingRetest[] = [];
@@ -54,7 +55,10 @@ function backend() {
     if (call.method === "GET") {
       if (call.path === base) {
         const conf = call.query.get("confidence");
-        const items = conf ? findings.filter((finding) => finding.confidence === conf) : findings;
+        const cwe = call.query.get("cwe");
+        const items = findings.filter(
+          (finding) => (!conf || finding.confidence === conf) && (!cwe || finding.cwe === cwe),
+        );
         return { json: { items, total: items.length, page: 1, page_size: 20 } };
       }
       if (call.path === `${base}/stats`)
@@ -69,6 +73,7 @@ function backend() {
             observed: 1,
             inferred: 1,
             vulnclasses: ["실습"],
+            cwes: findings.flatMap(({ cwe }) => (cwe ? [{ cwe, count: 1 }] : [])),
             tasks: [{ id: 7, name: "실습 진단", description: "", count: findings.length }],
           },
         };
@@ -76,6 +81,7 @@ function backend() {
       if (call.path === `${base}/retests/active`) return { json: { retests } };
     }
     const id = call.path.match(/^\/exploration\/findings\/(\d+)$/)?.[1];
+    if (call.method === "GET" && id) return { json: { ...findings[Number(id) - 1], report: "" } };
     if (call.method === "PATCH" && id) {
       const finding = findings[Number(id) - 1];
       Object.assign(finding, call.body);
@@ -143,6 +149,31 @@ test("재현 여부 필터로 추정·재현 확인 취약점을 거를 수 있�
   expect(
     calls.some((call) => call.path === "/exploration/findings" && call.query.get("confidence") === "observed"),
   ).toBe(true);
+});
+
+test("CWE 번호를 보여 주고, 번호로 거르고, 행에서 고친다", async ({ page }) => {
+  const { calls, unexpected } = await open(page);
+  const row = (index: number) => page.locator("tr").filter({ hasText: NAMES[index] });
+  await expect(row(2).getByRole("link", { name: "CWE-89" })).toHaveAttribute(
+    "href",
+    "https://cwe.mitre.org/data/definitions/89.html",
+  );
+  await expect(row(3)).not.toContainText("CWE");
+
+  const toggle = row(3).first().locator("td").nth(1); // 가운데를 누르면 상태 상자가 열린다
+  await toggle.click();
+  await page.getByRole("textbox", { name: "CWE 번호" }).fill("CWE-79");
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(row(3).first()).toContainText("CWE-79");
+  expect(calls.find((call) => call.method === "PATCH")?.body).toMatchObject({ cwe: "CWE-79" });
+  await toggle.click();
+
+  await page.getByRole("combobox", { name: "CWE 번호" }).click();
+  await page.getByRole("option", { name: "CWE-89 · 1건" }).click();
+  await expect(row(2)).toBeVisible();
+  await expect(row(0)).toHaveCount(0);
+  await expect(row(3)).toHaveCount(0);
+  expect(unexpected).toEqual([]);
 });
 
 test("중복 후보에서 남길 것을 고르면 나머지만 중복이 된다", async ({ page }) => {

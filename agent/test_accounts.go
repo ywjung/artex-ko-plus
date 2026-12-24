@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/hmac"
@@ -10,13 +11,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/Autumn-27/artex/agentuser"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -113,6 +118,63 @@ func (t secretHidingTool) Call(ctx context.Context, in json.RawMessage, tc *acto
 	return res, err
 }
 
+// hideTestAccountFiles does the same to the text files a finished run leaves in its folder:
+// they are shown, archived and backed up. A script or a request body may hold a password
+// that the agent wrote out in spite of its instructions.
+func hideTestAccountFiles(dir string, accounts []TestAccount) {
+	secrets := testAccountSecrets(accounts)
+	if secrets == nil {
+		return
+	}
+	var errs []error
+	// With the rights of the agent, whose files they are: a link leads it nowhere new.
+	agentuser.As(func() {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			errs = append(errs, err)
+			return
+		}
+		defer root.Close()
+		_ = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.Type().IsRegular() {
+				err = hideInFile(root, path, secrets)
+			}
+			if err != nil {
+				errs = append(errs, err)
+			}
+			return nil // the others are still worth it
+		})
+	})
+	if len(errs) > 0 {
+		log.Printf("[test-accounts] %s: %d개 파일에서 비밀 값을 확인하지 못했습니다: %v", dir, len(errs), errs[0])
+	}
+}
+
+const maxHiddenFile = 64 << 20
+
+func hideInFile(root *os.Root, path string, secrets *strings.Replacer) error {
+	info, err := root.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.Size() > maxHiddenFile {
+		return fmt.Errorf("%s: %d바이트라 너무 큽니다", path, info.Size())
+	}
+	data, err := root.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	// Another length would break a database or an archive.
+	if bytes.IndexByte(data, 0) >= 0 {
+		return nil
+	}
+	shown := secrets.Replace(string(data))
+	if shown == string(data) {
+		return nil
+	}
+	return root.WriteFile(path, []byte(shown), info.Mode().Perm())
+}
+
 const testAccountCodeTool = "test_account_code"
 
 // testAccountList names the accounts, for every agent that plans or uses them.
@@ -168,7 +230,7 @@ func testAccountBlock(accounts []TestAccount) string {
 			"\n  폼 로그인: curl --data-urlencode \"password=${%[1]s:?}\" …"+
 			"\n  JSON 로그인: jq -nc --arg p \"${%[1]s:?}\" '{email:\"아이디\",password:$p}' | curl -H 'Content-Type: application/json' --data @- …", example)
 	}
-	b.WriteString("\n브라우저가 필요하면 Bash에서 NODE_PATH=$(npm root -g) node 로 playwright 스크립트를 실행하고 process.env 에서 읽으세요. 브라우저 도구에 비밀번호를 직접 적지 마세요. 값이나 값이 든 요청 본문을 화면에 출력하거나 파일에 저장하지 말고(도구 출력에서는 [시험 계정 …의 비밀번호]처럼 가려집니다. 대상의 응답에서 그렇게 보이면 대상이 비밀 값을 되돌려 준 것이니 그 사실을 기록하세요), record_fact·report_finding·재검증 증거에는 계정 이름만 적으세요. 이 계정의 비밀번호, 이메일, 2단계 인증을 바꾸거나 계정을 지우지 마세요. 로그인이 안 되면 다른 비밀번호를 추측하지 말고 무엇이 막혔는지 기록하세요.")
+	b.WriteString("\n브라우저가 필요하면 Bash에서 NODE_PATH=$(npm root -g) node 로 playwright 스크립트를 실행하고 process.env 에서 읽으세요. 브라우저 도구에 비밀번호를 직접 적지 마세요. 값이나 값이 든 요청 본문을 화면에 출력하거나 파일에 저장하지 말고(도구 출력에서는 [시험 계정 …의 비밀번호]처럼 가려집니다. 대상의 응답에서 그렇게 보이면 대상이 비밀 값을 되돌려 준 것이니 그 사실을 기록하세요. 파일에 적은 값도 실행이 끝나면 그렇게 바뀌어 다시 쓸 수 없습니다), record_fact·report_finding·재검증 증거에는 계정 이름만 적으세요. 이 계정의 비밀번호, 이메일, 2단계 인증을 바꾸거나 계정을 지우지 마세요. 로그인이 안 되면 다른 비밀번호를 추측하지 말고 무엇이 막혔는지 기록하세요.")
 	return b.String()
 }
 

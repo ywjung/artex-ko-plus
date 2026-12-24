@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base32"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"iter"
 	"net/url"
 	"os"
@@ -149,7 +151,7 @@ func TestAccountsReachCommandsOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			show, _ := json.Marshal(map[string]string{"command": "cat '" + leak + "'"})
-			command, _ := json.Marshal(map[string]string{"command": `printf %s "${ACCOUNT_7_PASSWORD-none}" > '` + out + `'`})
+			command, _ := json.Marshal(map[string]string{"command": `printf %s "${ACCOUNT_7_PASSWORD-none}" > '` + out + `'; printf 'saved: %s' "${ACCOUNT_7_PASSWORD-none}" > saved.txt`})
 			p := newScriptedAgent([2]string{"Bash", string(command)}, [2]string{testAccountCodeTool, `{"account_id":"7"}`}, [2]string{testAccountCodeTool, `{"account_id":9}`}, [2]string{"Bash", string(show)})
 			if err := start(p, dir); err != nil {
 				t.Fatal(err)
@@ -177,11 +179,64 @@ func TestAccountsReachCommandsOnly(t *testing.T) {
 			if want := map[bool]string{true: password, false: "none"}[signsIn]; string(got) != want {
 				t.Errorf("명령이 받은 비밀번호 %q, want %q", got, want)
 			}
+			if signsIn {
+				saved := ""
+				_ = filepath.WalkDir(dir, func(path string, _ fs.DirEntry, _ error) error {
+					if filepath.Base(path) == "saved.txt" {
+						data, _ := os.ReadFile(path)
+						saved += string(data)
+					}
+					return nil
+				})
+				if saved != "saved: [시험 계정 7의 비밀번호]" {
+					t.Errorf("작업 폴더에 남은 파일: %q", saved)
+				}
+			}
 			last := (*p.sent)[len(*p.sent)-1]
 			if strings.Contains(last, "valid_seconds") != signsIn || signsIn && !strings.Contains(last, "일회용 코드를 쓰는 시험 계정이 아닙니다") {
 				t.Errorf("일회용 코드: %s", last[max(0, len(last)-900):])
 			}
 		})
+	}
+}
+
+// Only what is surely text, and only in the folder of the run.
+func TestSecretsLeaveTheFilesOfARun(t *testing.T) {
+	const password, name = "longer-pass-1", "[시험 계정 3의 비밀번호]"
+	dir, outside := t.TempDir(), filepath.Join(t.TempDir(), "other.txt")
+	files := map[string][2]string{
+		"login.sh":           {"#!/bin/sh\ncurl -d p=" + password + " x\n", "#!/bin/sh\ncurl -d p=" + name + " x\n"},
+		"cmd-output/one.txt": {"a " + password + " b " + password, "a " + name + " b " + name},
+		"clean.txt":          {"nothing here", "nothing here"},
+		"state.db":           {"SQLite\x00" + password, "SQLite\x00" + password},
+	}
+	for file, text := range files {
+		path := filepath.Join(dir, file)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(text[0]), 0o750)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(os.WriteFile(outside, []byte(password), 0o600), os.Symlink(outside, filepath.Join(dir, "link.txt")), os.Symlink(filepath.Dir(outside), filepath.Join(dir, "folder"))); err != nil {
+		t.Fatal(err)
+	}
+	untouched, err := os.Stat(filepath.Join(dir, "clean.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hideTestAccountFiles(dir, []TestAccount{{ID: 3, Password: password}})
+	for file, text := range files {
+		if got, err := os.ReadFile(filepath.Join(dir, file)); err != nil || string(got) != text[1] {
+			t.Errorf("%s = %q, %v", file, got, err)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(dir, "login.sh")); err != nil || info.Mode().Perm() != 0o750 {
+		t.Errorf("실행 권한이 바뀌었습니다: %v %v", info, err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "clean.txt")); err != nil || !info.ModTime().Equal(untouched.ModTime()) {
+		t.Errorf("비밀이 없는 파일을 다시 썼습니다: %v", err)
+	}
+	if got, err := os.ReadFile(outside); err != nil || string(got) != password {
+		t.Errorf("폴더 밖의 파일을 고쳤습니다: %q %v", got, err)
 	}
 }
 

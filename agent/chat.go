@@ -119,6 +119,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// visible skills/MCP and lets the DB tools table filter/override. DefaultTools
 	// have no tools-table rows, so they always pass through.
 	accounts := testAccountsFrom(ctx)
+	defer hideTestAccountFiles(sessionWorkDir, accounts) // once the session below is closed, with its commands
 	base := append(agentuser.Tools(actool.DefaultTools()), testAccountTools(accounts)...)
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
 	ctx = withKoModel(ctx, c.prov)

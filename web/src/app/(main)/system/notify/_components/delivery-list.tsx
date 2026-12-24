@@ -140,6 +140,16 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
                           {t("delivery.statusChanged")}
                         </Badge>
                       )}
+                      {d.event_kind === "finding_overdue" && (
+                        <Badge variant="outline" className="shrink-0">
+                          {t("delivery.findingOverdue")}
+                        </Badge>
+                      )}
+                      {d.event_kind === "defense_regressed" && (
+                        <Badge variant="outline" className="shrink-0">
+                          {t("delivery.defenseRegressed")}
+                        </Badge>
+                      )}
                       {d.event_kind === "siem_anomaly" && (
                         <Badge variant="outline" className="shrink-0">
                           {t("delivery.siemAnomaly")}

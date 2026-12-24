@@ -71,6 +71,50 @@ func confidenceLabel(c string) string {
 	}
 }
 
+// decisionLines are the lines on what was decided about a finding: why its risk is
+// accepted and until when, or by when it is to be handled. day writes a date.
+func decisionLines(reason string, until, due *time.Time, now time.Time, day func(time.Time) string) string {
+	var out string
+	if reason != "" {
+		end := "기한 없음"
+		if until != nil {
+			end = day(*until) + "까지"
+		}
+		out += fmt.Sprintf("- **위험 수용 이유**: %s (%s)\n", markdownText(oneLine(reason)), end)
+	}
+	if due != nil {
+		out += "- **조치 기한**: " + day(*due)
+		if due.Before(now) {
+			out += " (지남)"
+		}
+		out += "\n"
+	}
+	return out
+}
+
+// cvssLine is the line on a finding's score, "" when it has none.
+func cvssLine(vector string) string {
+	score, ok := db.CVSSScore(vector)
+	if !ok {
+		return ""
+	}
+	name := "없음"
+	if level := db.CVSSSeverity(score); level != "" {
+		name = severityName(level)
+	}
+	return fmt.Sprintf("- **CVSS 3.1**: %.1f (%s) `%s`\n", score, name, vector)
+}
+
+func localDay(t time.Time) string { return t.Local().Format("2006-01-02") }
+
+// dayCell is a date in a CSV cell, empty when there is none.
+func dayCell(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return localDay(*t)
+}
+
 // FindingsMarkdown 은 여러 건의 findings 를 하나의 요약 보고서로 통합한다(요약 + 심각도별
 // 그룹화, 각 건은 유형/상태/소속 작업/증거/상세 보고서를 포함).
 func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
@@ -125,10 +169,12 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 		if f.CWE != "" {
 			fmt.Fprintf(&b, "- **CWE**: %s\n", f.CWE)
 		}
+		b.WriteString(cvssLine(f.CVSS))
 		fmt.Fprintf(&b, "- **상태**: %s\n", nz(f.Status, "pending"))
 		if c := confidenceLabel(f.Confidence); c != "" {
 			fmt.Fprintf(&b, "- **재현 여부**: %s\n", c)
 		}
+		b.WriteString(decisionLines(f.AcceptedReason, f.AcceptedUntil, f.DueAt, generatedAt, localDay))
 		if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
 			fmt.Fprintf(&b, "- **소속 작업**: %s\n", desc)
 		}
@@ -161,11 +207,13 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	if f.CWE != "" {
 		fmt.Fprintf(&b, "- **CWE**: %s\n", f.CWE)
 	}
+	b.WriteString(cvssLine(f.CVSS))
 	fmt.Fprintf(&b, "- **심각도**: %s\n", nz(f.Severity, "info"))
 	fmt.Fprintf(&b, "- **상태**: %s\n", nz(f.Status, "pending"))
 	if c := confidenceLabel(f.Confidence); c != "" {
 		fmt.Fprintf(&b, "- **재현 여부**: %s\n", c)
 	}
+	b.WriteString(decisionLines(f.AcceptedReason, f.AcceptedUntil, f.DueAt, generatedAt, localDay))
 	if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
 		fmt.Fprintf(&b, "- **소속 작업**: %s\n", desc)
 	}
@@ -218,8 +266,12 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("\xEF\xBB\xBF") // UTF-8 BOM
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"ID", "이름", "유형", "CWE", "심각도", "상태", "재현 여부", "소속 작업", "발견 시각", "개요", "트래픽 증거 개수", "트래픽 증거 ID"})
+	_ = w.Write([]string{"ID", "이름", "유형", "CWE", "심각도", "상태", "재현 여부", "소속 작업", "발견 시각", "개요", "트래픽 증거 개수", "트래픽 증거 ID", "조치 기한", "위험 수용 이유", "위험 수용 기한", "CVSS 점수", "CVSS 벡터"})
 	for _, f := range items {
+		score := ""
+		if v, ok := db.CVSSScore(f.CVSS); ok {
+			score = fmt.Sprintf("%.1f", v)
+		}
 		_ = w.Write([]string{
 			fmt.Sprintf("%d", f.ID),
 			findingTitle(f),
@@ -232,6 +284,7 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 			f.CreatedAt.Format("2006-01-02 15:04:05"),
 			strings.TrimSpace(f.Summary),
 			fmt.Sprint(len(f.TrafficBindings)), findingTrafficIDs(f),
+			dayCell(f.DueAt), f.AcceptedReason, dayCell(f.AcceptedUntil), score, f.CVSS,
 		})
 	}
 	w.Flush()

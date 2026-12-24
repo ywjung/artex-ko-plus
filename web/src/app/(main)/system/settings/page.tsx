@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import {
+  CalendarClockIcon,
   CpuIcon,
   FlaskConicalIcon,
   KeyboardIcon,
@@ -22,12 +23,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { type ChatSendMode, setChatSendMode, useChatSendMode, useChatSendModeOptions } from "@/lib/chat-send-mode";
-import type { Settings } from "@/lib/types";
+import type { Settings, Severity } from "@/lib/types";
 
 import { UpdateCard } from "./_components/update-card";
 
+const DUE_SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
+const MAX_DUE_DAYS = 3650; // as the server allows
+
 export default function SystemSettingsPage() {
   const t = useTranslations("settingsPage");
+  const tStatus = useTranslations("status");
   const richTags = {
     b: (chunks: React.ReactNode) => <b>{chunks}</b>,
     br: () => <br />,
@@ -54,6 +59,13 @@ export default function SystemSettingsPage() {
   const [pyInterp, setPyInterp] = React.useState("");
   const [workers, setWorkers] = React.useState("3");
   const [savingWorkers, setSavingWorkers] = React.useState(false);
+  const [dueDays, setDueDays] = React.useState<Record<Severity, string>>({
+    critical: "",
+    high: "",
+    medium: "",
+    low: "",
+  });
+  const [savingDueDays, setSavingDueDays] = React.useState(false);
   // 操作约束注入范围(默认都开)。
   const [injectPlanner, setInjectPlanner] = React.useState(true);
   const [injectWorker, setInjectWorker] = React.useState(true);
@@ -75,6 +87,14 @@ export default function SystemSettingsPage() {
     setGlobalProxyInput(s.global_proxy ?? "");
     setPyInterp(s.python_interpreter ?? "");
     setWorkers(String(s.workers ?? 3));
+    const days = s.finding_due_days;
+    if (days)
+      setDueDays({
+        critical: String(days.critical),
+        high: String(days.high),
+        medium: String(days.medium),
+        low: String(days.low),
+      });
     setInjectPlanner(s.constraints_inject_planner !== false);
     setInjectWorker(s.constraints_inject_worker !== false);
     setNoaCompaction(!!s.noa_compaction);
@@ -95,6 +115,23 @@ export default function SystemSettingsPage() {
       })
       .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))
       .finally(() => setSavingWorkers(false));
+  };
+
+  const saveDueDays = () => {
+    const days = DUE_SEVERITIES.map((severity) => [severity, Number(dueDays[severity])] as const);
+    if (days.some(([severity, n]) => !dueDays[severity].trim() || !Number.isInteger(n) || n < 0 || n > MAX_DUE_DAYS)) {
+      toast.error(t("dueDays.invalid", { max: MAX_DUE_DAYS }));
+      return;
+    }
+    setSavingDueDays(true);
+    api
+      .setSettings({ finding_due_days: Object.fromEntries(days) as Record<Severity, number> })
+      .then((s) => {
+        apply(s);
+        toast.success(t("dueDays.saved"));
+      })
+      .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))
+      .finally(() => setSavingDueDays(false));
   };
 
   const savePython = () => {
@@ -328,6 +365,40 @@ export default function SystemSettingsPage() {
               {autoRetest ? t("autoRetest.on") : t("autoRetest.off")}
             </Label>
             <Switch id="auto-retest" checked={autoRetest} disabled={!loaded} onCheckedChange={toggleAutoRetest} />
+          </CardContent>
+        </Card>
+
+        <Card className="mb-4 break-inside-avoid md:mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <CalendarClockIcon className="size-4" />
+              {t("dueDays.title")}
+            </CardTitle>
+            <CardDescription>{t.rich("dueDays.desc", richTags)}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {DUE_SEVERITIES.map((severity) => (
+                <div key={severity} className="flex flex-col gap-1.5">
+                  <Label htmlFor={`due-${severity}`} className="text-sm font-normal text-muted-foreground">
+                    {tStatus(`severity.${severity}`)}
+                  </Label>
+                  <Input
+                    id={`due-${severity}`}
+                    type="number"
+                    min={0}
+                    max={MAX_DUE_DAYS}
+                    className="font-mono text-sm"
+                    value={dueDays[severity]}
+                    disabled={!loaded || savingDueDays}
+                    onChange={(e) => setDueDays((days) => ({ ...days, [severity]: e.target.value }))}
+                  />
+                </div>
+              ))}
+            </div>
+            <Button className="self-start" onClick={saveDueDays} disabled={!loaded || savingDueDays}>
+              {t("save")}
+            </Button>
           </CardContent>
         </Card>
 

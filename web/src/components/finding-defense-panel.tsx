@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { DefenseStateBadge } from "@/components/defense-state-badge";
 import { FindingDefenseExecutionPanel } from "@/components/finding-defense-execution-panel";
 import { FindingDefenseScenarioPanel } from "@/components/finding-defense-scenario-panel";
+import { FindingDefenseSchedule } from "@/components/finding-defense-schedule";
 import { HelpLink } from "@/components/help-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -422,6 +423,8 @@ export function FindingDefensePanel({
             onRefresh={load}
             onRunningChange={(running) => setBusy(running ? "execution" : null)}
           />
+
+          {readOnly ? null : <FindingDefenseSchedule findingId={findingId} saved={data.schedule} />}
 
           <Card>
             <CardHeader className="flex flex-row flex-wrap justify-between gap-3">

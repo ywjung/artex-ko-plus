@@ -59,6 +59,9 @@ type DefenseExecution struct {
 	CollectError   string             `json:"-"`
 	CollectStopped bool               `json:"-"`
 	Collection     *DefenseCollection `json:"collection,omitempty"`
+	// Regression is what the defense did in an earlier run and not in this one:
+	// detection, prevention, detection+prevention, or "".
+	Regression string `json:"regression,omitempty"`
 }
 
 // DefenseCollection says when the logs of a finished run are read by themselves.
@@ -120,7 +123,7 @@ const executionSnapshotScopeSQL = `CASE WHEN jsonb_typeof(e.diagnosis_snapshot->
  FROM jsonb_array_elements(e.diagnosis_snapshot->'constraints') c),'[]'::jsonb)) END`
 
 const executionStateSQL = `CASE WHEN ((e.source_kind='file' AND e.source_id=0 AND e.source_revision=1 AND e.source_snapshot->>'kind'='file') OR (e.source_kind='splunk' AND s.enabled AND s.revision=e.source_revision AND s.config=e.source_snapshot->'config')) AND p.revision=(e.plan_snapshot->>'revision')::bigint AND f.evidence_version=e.evidence_version AND ` + defenseSourceFingerprintSQL + `=e.source_fingerprint AND ` + executionCurrentScopeSQL + `=` + executionSnapshotScopeSQL + ` THEN 'current' ELSE 'stale' END`
-const executionSelect = `SELECT e.id,e.finding_id,e.source_id,e.source_kind,e.retest_id,e.correlation_id::text,e.source_revision,e.source_snapshot,e.diagnosis_snapshot,e.plan_snapshot,e.evidence_version,e.source_fingerprint,e.baseline_id,e.remediation_note,e.created_at,e.collect_tries,e.collect_next,e.collect_error,e.collect_stopped,` + executionRetestSQL + `,` + executionStateSQL + `
+const executionSelect = `SELECT e.id,e.finding_id,e.source_id,e.source_kind,e.retest_id,e.correlation_id::text,e.source_revision,e.source_snapshot,e.diagnosis_snapshot,e.plan_snapshot,e.evidence_version,e.source_fingerprint,e.baseline_id,e.remediation_note,e.created_at,e.collect_tries,e.collect_next,e.collect_error,e.collect_stopped,e.regression,` + executionRetestSQL + `,` + executionStateSQL + `
  FROM finding_defense_executions e JOIN findings f ON f.id=e.finding_id
  LEFT JOIN finding_defense_plans p ON p.finding_id=f.id LEFT JOIN security_sources s ON s.id=e.source_id
  LEFT JOIN finding_retests r ON r.id=e.retest_id AND r.finding_id=e.finding_id `
@@ -128,7 +131,7 @@ const executionSelect = `SELECT e.id,e.finding_id,e.source_id,e.source_kind,e.re
 func scanDefenseExecution(row interface{ Scan(...any) error }) (*DefenseExecution, error) {
 	out := &DefenseExecution{Assessments: []*DefenseAssessment{}}
 	var plan, retest []byte
-	if err := row.Scan(&out.ID, &out.FindingID, &out.SourceID, &out.SourceKind, &out.RetestID, &out.CorrelationID, &out.SourceRevision, &out.SourceSnapshot, &out.DiagnosisSnapshot, &plan, &out.EvidenceVersion, &out.SourceFingerprint, &out.BaselineID, &out.RemediationNote, &out.CreatedAt, &out.CollectTries, &out.CollectNext, &out.CollectError, &out.CollectStopped, &retest, &out.State); err != nil {
+	if err := row.Scan(&out.ID, &out.FindingID, &out.SourceID, &out.SourceKind, &out.RetestID, &out.CorrelationID, &out.SourceRevision, &out.SourceSnapshot, &out.DiagnosisSnapshot, &plan, &out.EvidenceVersion, &out.SourceFingerprint, &out.BaselineID, &out.RemediationNote, &out.CreatedAt, &out.CollectTries, &out.CollectNext, &out.CollectError, &out.CollectStopped, &out.Regression, &retest, &out.State); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(plan, &out.PlanSnapshot); err != nil {
@@ -795,6 +798,9 @@ func (d *DB) saveDefenseAssessment(ctx context.Context, findingID, executionID i
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE finding_defense_executions SET collect_tries=0,collect_next=NULL,collect_error='',collect_stopped=false WHERE id=$1`, executionID); err != nil {
+		return nil, err
+	}
+	if err := noteDefenseRegressionTx(ctx, tx, e, out); err != nil {
 		return nil, err
 	}
 	return out, tx.Commit()

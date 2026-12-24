@@ -22,6 +22,28 @@ export interface ReportFinding {
   report_unversioned: boolean; // from which evidence it was written is not known
   retest?: { verdict: "reproduced" | "fixed" | "inconclusive"; at: string }; // the last with a verdict
   retest_flag?: Finding["retest_flag"];
+  cvss?: string;
+  cvss_score?: number;
+  accepted_reason?: string;
+  accepted_until?: string;
+  due_at?: string; // of an open finding
+}
+
+// An area of the OWASP testing guide, and what the task has to show for it (report/scope.go).
+export interface ScopeArea {
+  code: string;
+  name: string;
+  state: "found" | "tested" | "excluded" | "none"; // none: nothing says that it was tested
+  findings: number;
+  facts: number;
+  note: string; // what someone wrote, with note_state
+  note_state?: "tested" | "excluded";
+}
+
+export interface ReportScope {
+  areas: ScopeArea[];
+  unmarked: number; // facts that name no area
+  unplaced: number; // findings without one
 }
 
 export interface ReportCve {
@@ -45,6 +67,7 @@ export interface TaskReport {
   excluded: ReportFinding[]; // false positives and duplicates
   assets: number; // in the task's scope
   cve: ReportCve[];
+  scope: ReportScope;
 }
 
 export function severityOf(finding: Pick<ReportFinding, "severity">): ReportSeverity {
@@ -92,7 +115,12 @@ export function withoutTitle(markdown: string): string {
 }
 
 // reportFileName names a report's file by its task and the day it was made.
-export function reportFileName(report: Pick<TaskReport, "id" | "title">, made: Date, extension: string): string {
+export function reportFileName(
+  report: Pick<TaskReport, "id" | "title">,
+  made: Date,
+  extension: string,
+  shared = false,
+): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   const title = report.title
     .replace(/https?:\/\//g, "")
@@ -100,5 +128,5 @@ export function reportFileName(report: Pick<TaskReport, "id" | "title">, made: D
     .slice(0, 60)
     .replace(/^[-.]+|[-.]+$/g, "");
   const day = `${made.getFullYear()}${pad(made.getMonth() + 1)}${pad(made.getDate())}`;
-  return `${["보고서", `작업${report.id}`, title, day].filter(Boolean).join("_")}.${extension}`;
+  return `${[shared ? "보고서-공유용" : "보고서", `작업${report.id}`, title, day].filter(Boolean).join("_")}.${extension}`;
 }

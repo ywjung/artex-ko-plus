@@ -153,6 +153,8 @@ export function FilterSummary({ filter }: { filter: NotificationFilter }) {
   if (filter.task_ids?.length) parts.push(t("summary.taskCount", { n: filter.task_ids.length }));
   if (filter.asset_ids?.length) parts.push(t("summary.assetCount", { n: filter.asset_ids.length }));
   if (filter.on_status_change) parts.push(t("summary.statusChange"));
+  if (filter.on_finding_overdue) parts.push(t("summary.findingOverdue"));
+  if (filter.on_defense_regressed) parts.push(t("summary.defenseRegressed"));
   if (filter.on_siem_anomaly) parts.push(t("summary.siemAnomaly"));
   if (filter.on_siem_detection) parts.push(t("summary.siemDetection"));
   if (filter.on_siem_incident) parts.push(t("summary.siemIncident"));

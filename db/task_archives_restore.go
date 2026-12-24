@@ -94,6 +94,7 @@ WHERE relation.source_task_id=$1 LIMIT 1`, taskID).Scan(&dependent)
 		{`DELETE FROM task_asset_links WHERE task_id=$1`, []any{taskID}},
 		{`DELETE FROM task_llm_profiles WHERE task_id=$1`, []any{taskID}},
 		{`DELETE FROM task_cve_checks WHERE task_id=$1`, []any{taskID}},
+		{`DELETE FROM task_test_areas WHERE task_id=$1`, []any{taskID}},
 		{`DELETE FROM task_scope WHERE task_id=$1`, []any{taskID}},
 		{`DELETE FROM task_constraints WHERE exploration_id=$1`, []any{expID}},
 		{`DELETE FROM activity WHERE exploration_id=$1`, []any{expID}},
@@ -270,7 +271,7 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
 	} else {
 		warnings = append(warnings, warning...)
 	}
-	for _, table := range []string{"task_asset_links", "task_cve_checks", "findings"} {
+	for _, table := range []string{"task_asset_links", "task_cve_checks", "task_test_areas", "findings"} {
 		if err := insertArchiveRows(tx, table, remappedTables[table]); err != nil {
 			return nil, fmt.Errorf("restore %s: %w", table, err)
 		}
@@ -392,10 +393,12 @@ func insertArchiveRows(tx *sql.Tx, table string, raw json.RawMessage) error {
 	}
 	allowed := map[string]bool{
 		"exploration_nodes": true, "exploration_edges": true, "exploration_anchors": true,
-		"task_constraints": true, "activity": true, "task_asset_links": true, "task_cve_checks": true, "findings": true,
+		"task_constraints": true, "activity": true, "task_asset_links": true, "task_cve_checks": true, "task_test_areas": true, "findings": true,
 		"llm_records": true, "llm_usage": true, "skill_usage": true, "tool_usage": true,
 		"side_question_sessions": true, "side_question_requests": true,
 		"finding_defense_plans": true, "finding_defense_scenarios": true, "finding_defense_validations": true, "finding_defense_replays": true, "finding_defense_executions": true, "finding_defense_assessments": true,
+		"finding_changes":            true,
+		"finding_defense_schedules":  true,
 		"finding_investigations":     true,
 		"finding_investigation_runs": true,
 	}
@@ -430,7 +433,7 @@ func insertArchiveRows(tx *sql.Tx, table string, raw json.RawMessage) error {
 // verbatim, including source fingerprints: a remapped source asset should make
 // an old observation stale rather than silently rewrite what was observed.
 func restoreFindingDefenseTx(tx *sql.Tx, snapshot *TaskArchiveSnapshot) error {
-	for _, table := range []string{"finding_defense_plans", "finding_defense_scenarios", "finding_defense_validations", "finding_defense_replays", "finding_defense_executions", "finding_defense_assessments", "finding_investigations", "finding_investigation_runs"} {
+	for _, table := range []string{"finding_changes", "finding_defense_plans", "finding_defense_scenarios", "finding_defense_validations", "finding_defense_replays", "finding_defense_executions", "finding_defense_assessments", "finding_defense_schedules", "finding_investigations", "finding_investigation_runs"} {
 		raw := snapshot.Tables[table]
 		rows, err := decodeArchiveRows(raw)
 		if err != nil {
@@ -473,6 +476,13 @@ func restoreFindingDefenseTx(tx *sql.Tx, snapshot *TaskArchiveSnapshot) error {
 			}
 		}
 		if err := insertArchiveRows(tx, table, raw); err != nil {
+			return err
+		}
+	}
+	if rawRowCount(snapshot.Tables["finding_defense_schedules"]) > 0 {
+		// A target is not tested the moment its task is back because the time passed meanwhile.
+		if _, err := tx.Exec(`UPDATE finding_defense_schedules s SET next_at=now()+make_interval(days=>every_days) FROM findings f
+		WHERE f.id=s.finding_id AND f.task_id=$1 AND s.next_at<now()`, snapshot.TaskID); err != nil {
 			return err
 		}
 	}

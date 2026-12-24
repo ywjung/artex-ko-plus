@@ -26,6 +26,7 @@ func (s *Server) registerPurple(mux *http.ServeMux) {
 	s.registerInvestigations(mux)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/defense", s.getFindingDefense)
 	mux.HandleFunc("PUT /api/exploration/findings/{id}/defense", s.saveFindingDefense)
+	mux.HandleFunc("PUT /api/exploration/findings/{id}/defense/schedule", s.putDefenseSchedule)
 	mux.HandleFunc("POST /api/exploration/findings/{id}/defense/scenario/generate", s.generateFindingDefenseScenario)
 	mux.HandleFunc("POST /api/exploration/findings/{id}/defense/validations", s.addFindingDefenseValidation)
 	mux.HandleFunc("GET /api/purple/overview", s.purpleOverview)

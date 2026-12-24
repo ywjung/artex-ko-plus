@@ -11,7 +11,17 @@ const overview = (flow: Partial<AegisOverview["flow"]> & { open: number }, sourc
   offensive: { tasks: 2, active_tasks: 0, findings: flow.open, assets: 10 },
   defensive: { cases: 0, active_runs: 0, sources, observed_events: 0 },
   closed_loop: { cycles: 0 },
-  flow: { reproduced: 0, checked: 0, manual: 0, missed: 0, recurred: 0, conflict: 0, ...flow },
+  flow: {
+    reproduced: 0,
+    checked: 0,
+    manual: 0,
+    missed: 0,
+    recurred: 0,
+    conflict: 0,
+    overdue: 0,
+    regressed: 0,
+    ...flow,
+  },
   generated_at: "2026-12-24T00:00:00Z",
 });
 
@@ -25,7 +35,10 @@ async function dashboard(page: Page, data: AegisOverview) {
 }
 
 test("통합 현황은 단계마다 진행을 보여 주고 맨 앞의 남은 일을 다음 할 일로 표시한다", async ({ page }) => {
-  await dashboard(page, overview({ open: 30, reproduced: 30, checked: 2, manual: 2, missed: 3, recurred: 1 }, 1));
+  await dashboard(
+    page,
+    overview({ open: 30, reproduced: 30, checked: 2, manual: 2, missed: 3, recurred: 1, overdue: 4, regressed: 1 }, 1),
+  );
 
   await expect(page.getByText("재현 확인 30 / 30건")).toBeVisible();
   await expect(page.getByText("실행으로 확인 2 / 30건")).toBeVisible();
@@ -37,6 +50,8 @@ test("통합 현황은 단계마다 진행을 보여 주고 맨 앞의 남은 �
     ["탐지 못 한 3건 규칙 보완", "/function/purple/?filter=missed"],
     ["수동 기록만 있음 2건", "/function/purple/?filter=manual"],
     ["수정 후 재현 1건", "/function/findings/?retestFlag=recurred"],
+    ["조치 기한 지남 4건", "/function/findings/?due=overdue"],
+    ["탐지·차단이 약해짐 1건", "/function/purple/?filter=regressed"],
   ])
     await expect(page.getByRole("link", { name })).toHaveAttribute("href", href);
   await expect(page.getByText(/결정 확인 필요/)).toHaveCount(0);

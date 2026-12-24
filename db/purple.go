@@ -78,6 +78,7 @@ type FindingDefense struct {
 	State               string               `json:"state"`
 	EvidenceVersion     int64                `json:"evidence_version"`
 	SourceFingerprint   string               `json:"source_fingerprint"`
+	Schedule            *DefenseSchedule     `json:"schedule"` // nil: only when someone starts it
 }
 
 // suggestDefenseHypothesis describes what to verify, not what a control has
@@ -335,6 +336,9 @@ FROM security_sources WHERE enabled`).Scan(&out.SuggestedRuleFormat); err != nil
 	if err != nil {
 		return nil, err
 	}
+	if out.Schedule, err = defenseScheduleTx(ctx, tx, findingID); err != nil {
+		return nil, err
+	}
 	out.Plan, err = scanDefensePlan(tx.QueryRowContext(ctx, `SELECT `+defensePlanColumns+` FROM finding_defense_plans WHERE finding_id=$1`, findingID))
 	if err != nil {
 		return nil, err
@@ -497,6 +501,8 @@ type PurpleItem struct {
 	// none. Result is that verdict, detected or missed.
 	Basis  string `json:"basis"`
 	Result string `json:"result"`
+	// Regression is DefenseExecution.Regression of the last run.
+	Regression string `json:"regression,omitempty"`
 }
 
 type PurpleOverview struct {
@@ -518,13 +524,13 @@ const purpleOverviewCTE = `WITH base AS (
  COALESCE(v.prevention,'not_tested') AS prevention, GREATEST(f.created_at,p.updated_at,v.created_at,x.created_at) AS updated_at,
  COALESCE(x.state,'none') AS execution_state,
  COALESCE(x.status,'') AS execution_status, COALESCE(x.detection,'') AS execution_detection,
- COALESCE(x.prevention,'') AS execution_prevention, COALESCE(x.id::text,'') AS execution_id,
+ COALESCE(x.prevention,'') AS execution_prevention, COALESCE(x.id::text,'') AS execution_id, COALESCE(x.regression,'') AS regression,
  v.created_at AS recorded_at, x.judged_at, f.status IN ` + openFindingStatusSQL + ` AS open
  FROM findings f LEFT JOIN finding_defense_plans p ON p.finding_id=f.id
  LEFT JOIN LATERAL (SELECT id,plan_revision,evidence_version,source_fingerprint,detection,prevention,created_at
  FROM finding_defense_validations WHERE finding_id=f.id ORDER BY id DESC LIMIT 1) v ON true
  LEFT JOIN LATERAL (
- SELECT e.id,e.created_at,` + executionStateSQL + ` AS state,
+ SELECT e.id,e.created_at,e.regression,` + executionStateSQL + ` AS state,
  CASE WHEN e.retest_snapshot->>'status' IN ('completed','failed','stopped') THEN e.retest_snapshot->>'status'
  ELSE COALESCE(rr.status,e.retest_snapshot->>'status','unknown') END AS status,
  aa.detection,aa.prevention,aa.created_at AS judged_at
@@ -549,6 +555,7 @@ var purpleFilters = map[string]string{
 	"checked":   `open AND basis='run'`,
 	"manual":    `open AND basis='manual'`,
 	"missed":    `open AND result='missed'`,
+	"regressed": `open AND regression<>''`,
 }
 
 // GetPurpleOverview counts all findings, and lists those filter picks (purpleFilters).
@@ -578,7 +585,7 @@ func (d *DB) GetPurpleOverview(ctx context.Context, page, limit int, filter stri
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, purpleOverviewCTE+`SELECT finding_id,name,vulnclass,severity,finding_status,state,plan_revision,detection,prevention,updated_at,execution_state,execution_status,execution_detection,execution_prevention,execution_id,basis,result
+	rows, err := tx.QueryContext(ctx, purpleOverviewCTE+`SELECT finding_id,name,vulnclass,severity,finding_status,state,plan_revision,detection,prevention,updated_at,execution_state,execution_status,execution_detection,execution_prevention,execution_id,basis,result,regression
 	FROM overview WHERE `+where+` ORDER BY updated_at DESC,finding_id DESC LIMIT $1 OFFSET $2`, limit, int64(page-1)*int64(limit))
 	if err != nil {
 		return nil, err
@@ -586,7 +593,7 @@ func (d *DB) GetPurpleOverview(ctx context.Context, page, limit int, filter stri
 	defer rows.Close()
 	for rows.Next() {
 		item := &PurpleItem{}
-		if err := rows.Scan(&item.FindingID, &item.Name, &item.VulnClass, &item.Severity, &item.FindingStatus, &item.State, &item.PlanRevision, &item.Detection, &item.Prevention, &item.UpdatedAt, &item.ExecutionState, &item.ExecutionStatus, &item.ExecutionDetection, &item.ExecutionPrevention, &item.ExecutionID, &item.Basis, &item.Result); err != nil {
+		if err := rows.Scan(&item.FindingID, &item.Name, &item.VulnClass, &item.Severity, &item.FindingStatus, &item.State, &item.PlanRevision, &item.Detection, &item.Prevention, &item.UpdatedAt, &item.ExecutionState, &item.ExecutionStatus, &item.ExecutionDetection, &item.ExecutionPrevention, &item.ExecutionID, &item.Basis, &item.Result, &item.Regression); err != nil {
 			return nil, err
 		}
 		out.Items = append(out.Items, item)

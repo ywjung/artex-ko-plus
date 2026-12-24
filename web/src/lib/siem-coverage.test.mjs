@@ -1,4 +1,4 @@
-import { coverageColumns, coverageCounts, techniqueURL } from "./siem-coverage.ts";
+import { coverageColumns, coverageCounts, navigatorLayer, techniqueURL } from "./siem-coverage.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -39,4 +39,43 @@ test("techniqueURL links techniques and sub-techniques", () => {
   assert.equal(techniqueURL("T1595.002"), "https://attack.mitre.org/techniques/T1595/002/");
   assert.equal(techniqueURL("t1190"), undefined);
   assert.equal(techniqueURL("T1190/../x"), undefined);
+});
+
+test("navigatorLayer has a cell for each tactic of a technique, as layer format 4.5 names them", () => {
+  const names = {
+    title: "커버리지",
+    description: "설명",
+    status: (status) => `상태:${status}`,
+    rule: (name) => name.toUpperCase(),
+    ruleLabel: "규칙",
+  };
+  const layer = navigatorLayer(
+    {
+      techniques: [
+        { ...technique("T1190", ["initial_access"], "validated"), rules: [{ name: "sqli" }, { name: "xss" }] },
+        technique("T1078", ["persistence", "initial_access"], "detected"),
+        technique("T1595.002", ["not_a_tactic"]),
+        technique("nonsense", ["discovery"]),
+      ],
+    },
+    names,
+  );
+  assert.deepEqual(
+    layer.techniques.map((t) => [t.techniqueID, t.tactic, t.score, t.comment]),
+    [
+      ["T1190", "initial-access", 3, "상태:validated"],
+      ["T1078", "persistence", 2, "상태:detected"],
+      ["T1078", "initial-access", 2, "상태:detected"],
+      ["T1595.002", undefined, 1, "상태:rule"],
+    ],
+  );
+  assert.deepEqual(layer.techniques[0].metadata, [
+    { name: "규칙", value: "SQLI" },
+    { name: "규칙", value: "XSS" },
+  ]);
+  assert.deepEqual([layer.name, layer.domain, layer.versions.layer], ["커버리지", "enterprise-attack", "4.5"]);
+  // Colors and legend say the same.
+  for (const cell of layer.techniques)
+    assert.equal(layer.legendItems.find((item) => item.label === cell.comment).color, cell.color);
+  assert.equal(layer.gradient.colors.length, 3);
 });

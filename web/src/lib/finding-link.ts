@@ -9,6 +9,7 @@ export interface FindingFilters {
   vulnclass: string;
   confidence: "all" | "observed" | "inferred" | "unproven"; // unproven: anything but observed
   retestFlag: "all" | "recurred" | "conflict";
+  due: "all" | "overdue" | "soon"; // open ones past their deadline, or a week from it
   cwe: string;
   task: string;
 }
@@ -19,6 +20,7 @@ export const NO_FILTERS: FindingFilters = {
   vulnclass: "all",
   confidence: "all",
   retestFlag: "all",
+  due: "all",
   cwe: "all",
   task: "all",
 };
@@ -39,13 +41,16 @@ const ALLOWED: { [K in keyof FindingFilters]?: readonly string[] } = {
   ],
   confidence: ["observed", "inferred", "unproven"],
   retestFlag: ["recurred", "conflict"],
+  due: ["overdue", "soon"],
 };
 
 // How the user left the list, kept in the browser. The view is flat (one table), grouped
 // (by task) or asset (next to the asset tree).
 export const FINDING_VIEWS = ["flat", "grouped", "asset"] as const;
 export type FindingView = (typeof FINDING_VIEWS)[number];
-export type FindingSort = "severity" | "time";
+// priority: what to handle first (findingOrder in db/finding_triage.go).
+export const FINDING_SORTS = ["priority", "severity", "due", "time"] as const;
+export type FindingSort = (typeof FINDING_SORTS)[number];
 
 export interface FindingPreferences {
   filters: FindingFilters;
@@ -65,7 +70,7 @@ export function readPreferences(raw: string | null): FindingPreferences {
   return {
     filters: linkedFilters(new URLSearchParams(texts).toString()) ?? NO_FILTERS,
     view: FINDING_VIEWS.find((view) => view === saved.view) ?? "flat",
-    sort: saved.sort === "time" ? "time" : "severity",
+    sort: FINDING_SORTS.find((sort) => sort === saved.sort) ?? "severity",
   };
 }
 

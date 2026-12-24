@@ -12,6 +12,8 @@ export interface AegisFlow {
   missed: number; // checked or written down, and the defense did not notice
   recurred: number; // closed, then reproduced by a retest and open again
   conflict: number; // reproduced by a retest though someone decided otherwise
+  overdue: number; // past the deadline
+  regressed: number; // the defense missed what an earlier run showed it noticed
 }
 
 export interface FlowInput {
@@ -21,7 +23,7 @@ export interface FlowInput {
 }
 
 export type FlowTodo = "startTask" | "reproduce" | "connect" | "check" | "improve";
-export type FlowNote = "recurred" | "conflict" | "manual";
+export type FlowNote = "overdue" | "recurred" | "conflict" | "manual" | "regressed";
 
 export interface FlowStep {
   step: "attack" | "defend" | "improve";
@@ -33,7 +35,8 @@ export interface FlowStep {
   notes: { key: FlowNote; count: number; href: string }[];
 }
 
-export const purpleHref = (filter: "unchecked" | "missed" | "manual") => `/function/purple/?filter=${filter}`;
+export const purpleHref = (filter: "unchecked" | "missed" | "manual" | "regressed") =>
+  `/function/purple/?filter=${filter}`;
 
 export function flowSteps({ tasks, sources, flow }: FlowInput): FlowStep[] {
   const unproven = flow.open - flow.reproduced;
@@ -44,6 +47,7 @@ export function flowSteps({ tasks, sources, flow }: FlowInput): FlowStep[] {
     done: flow.reproduced,
     total: flow.open,
     notes: notes([
+      { key: "overdue", count: flow.overdue, href: findingsHref({ due: "overdue" }) },
       { key: "recurred", count: flow.recurred, href: findingsHref({ retestFlag: "recurred" }) },
       { key: "conflict", count: flow.conflict, href: findingsHref({ retestFlag: "conflict" }) },
     ]),
@@ -69,7 +73,12 @@ export function flowSteps({ tasks, sources, flow }: FlowInput): FlowStep[] {
         : { key: "check", count: unchecked, href: purpleHref("unchecked") };
 
   const judged = flow.checked + flow.manual;
-  const improve: FlowStep = { step: "improve", done: judged - flow.missed, total: judged, notes: [] };
+  const improve: FlowStep = {
+    step: "improve",
+    done: judged - flow.missed,
+    total: judged,
+    notes: notes([{ key: "regressed", count: flow.regressed, href: purpleHref("regressed") }]),
+  };
   if (flow.missed > 0) improve.todo = { key: "improve", count: flow.missed, href: purpleHref("missed") };
   return [attack, defend, improve];
 }

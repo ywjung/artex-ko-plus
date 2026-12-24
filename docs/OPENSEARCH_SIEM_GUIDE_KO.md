@@ -933,6 +933,7 @@ Security Analytics 탐지 규칙에 걸린 요청도 메신저로 받을 수 있
 - 대상은 경보 스트림의 탐지 로그 유형으로 **켜져 있는** 탐지기의 규칙과, 이 기간에 걸린 그 밖의 규칙(예: 그사이 끈 탐지기의 규칙)입니다.
 - ARTEX 검증은 [ARTEX 진단 요청 구분](#artex-진단-요청-구분)과 같은 기준(ARTEX가 발급한 검증 ID로, 그 진단 시간 안에 온 요청)으로 셉니다. 진단을 돌리지 않은 기간을 고르면 ARTEX 검증은 없습니다.
 - 규칙이 하나도 없는 기법은 나오지 않습니다. 이 카드는 "가진 규칙이 얼마나 확인됐나"를 보는 곳이고, 빠진 기법은 ATT&CK 매트릭스와 비교해 찾습니다.
+- **Navigator로 내보내기**를 누르면 이 카드를 [MITRE ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/)의 레이어 파일(형식 4.5)로 받습니다. Navigator에서 **Open Existing Layer → Upload from local**로 열면 매트릭스 전체 위에 색이 칠해져, 색이 없는 칸이 규칙이 없는 기법입니다. 색은 표시와 같이 규칙만(1점)·탐지됨(2점)·ARTEX 검증(3점)이고, 칸마다 규칙 이름이 들어 있습니다. 파일에는 규칙 이름과 상태만 있고 로그나 주소는 없지만, 어떤 공격을 못 잡는지 드러나므로 공개된 Navigator 대신 직접 띄운 것에서 열어도 됩니다. Navigator는 파일을 브라우저 안에서 엽니다.
 
 **연결 계정 권한**: 규칙 정의를 읽으려면 연결 계정에 `cluster:admin/opensearch/securityanalytics/detector/search`와 `cluster:admin/opensearch/securityanalytics/rule/search`가 있어야 합니다. `rule/search`가 없으면 이 기간에 걸린 규칙(탐지 결과에 태그가 실려 옴)만 넣으므로 **규칙만**은 나오지 않고, 카드에 빠진 권한을 적습니다. 실습 환경의 읽기 계정 `artex_reader`에는 `detector/search`만 있지만, `./scripts/opensearch-start.sh`가 남긴 [규칙 파일](#지난-로그-다시-검사)로 대신하므로 **규칙만**까지 모두 나옵니다.
 

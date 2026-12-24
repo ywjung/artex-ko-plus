@@ -9,6 +9,7 @@ import { ArrowLeftIcon, ArrowUpRightIcon, RotateCcwIcon, ShieldAlertIcon } from 
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { AcceptRiskDialog, type RiskDecision } from "@/components/accept-risk-dialog";
 import { CopyButton } from "@/components/copy-button";
 import { CweLink } from "@/components/cwe-link";
 import { FindingDefensePanel } from "@/components/finding-defense-panel";
@@ -25,8 +26,10 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
+import { dayOf } from "@/lib/finding-triage";
 import type { Finding, FindingStatus, Severity } from "@/lib/types";
 
+import { CvssValue, DueValue, FindingHistory } from "./decision";
 import { FindingLineageView } from "./lineage";
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
@@ -41,6 +44,9 @@ const FINDING_STATUSES: FindingStatus[] = [
   "duplicate",
   "risk_accepted",
 ];
+
+// The states a finding is still to be handled in, as openFindingStatusSQL has them.
+const OPEN_STATUSES = new Set<FindingStatus>(["pending", "in_progress", "confirmed"]);
 
 function fmtTime(ts: string) {
   return new Date(ts).toLocaleString("ko-KR");
@@ -62,6 +68,7 @@ function FindingDetailInner() {
   const contextTaskId = searchParams.get("context_task") ?? "";
   const [finding, setFinding] = React.useState<Finding | null>(null);
   const [loaded, setLoaded] = React.useState(false);
+  const [accepting, setAccepting] = React.useState(false);
   const [tab, setTab] = React.useState(
     ["defense", "investigation"].includes(searchParams.get("tab") ?? "")
       ? (searchParams.get("tab") ?? "overview")
@@ -107,6 +114,10 @@ function FindingDetailInner() {
   const changeStatus = React.useCallback(
     async (next: FindingStatus) => {
       if (!finding || finding.inherited || next === finding.status) return;
+      if (next === "risk_accepted") {
+        setAccepting(true);
+        return;
+      }
       const prev = finding.status;
       setFinding({ ...finding, status: next });
       try {
@@ -145,6 +156,11 @@ function FindingDetailInner() {
     } catch (e) {
       toast.error(t("toast.updateFailed", { error: (e as Error).message }));
     }
+  }
+
+  async function acceptRisk(decision: RiskDecision) {
+    setFinding(await api.setFindingStatus(id, "risk_accepted", decision));
+    toast.success(t("detail.statusChanged", { label: tStatus("finding.risk_accepted") }));
   }
 
   const title = finding.name || finding.vulnclass || t("table.unclassified");
@@ -231,6 +247,16 @@ function FindingDetailInner() {
                 </CardContent>
               </Card>
               <FindingRetestPanel key={id} findingId={id} readOnly={finding.inherited} onCompleted={load} />
+              <FindingHistory
+                findingId={id}
+                version={[
+                  finding.status,
+                  finding.severity,
+                  finding.cvss,
+                  finding.due_at,
+                  finding.accepted_until,
+                ].join()}
+              />
               <Card>
                 <CardHeader>
                   <CardTitle className="text-sm">{t("detail.evidence")}</CardTitle>
@@ -332,6 +358,25 @@ function FindingDetailInner() {
                   )}
                 </FieldRow>
 
+                {finding.status === "risk_accepted" ? (
+                  <FieldRow label={t("accept.field")}>
+                    <span className="whitespace-pre-line [overflow-wrap:anywhere]">
+                      {finding.accepted_reason || t("accept.noReason")}
+                    </span>
+                    <span className="text-muted-foreground text-xs">
+                      {finding.accepted_until
+                        ? t("accept.reopens", { day: dayOf(finding.accepted_until) })
+                        : t("accept.neverReopens")}
+                    </span>
+                  </FieldRow>
+                ) : null}
+
+                {OPEN_STATUSES.has(finding.status) ? (
+                  <FieldRow label={t("due.field")}>
+                    <DueValue finding={finding} onChanged={setFinding} />
+                  </FieldRow>
+                ) : null}
+
                 {/* 漏洞类型 */}
                 <FieldRow label={t("detail.fieldType")}>
                   {finding.vulnclass ? (
@@ -343,6 +388,10 @@ function FindingDetailInner() {
 
                 <FieldRow label="CWE">
                   {finding.cwe ? <CweLink cwe={finding.cwe} /> : <span className="text-muted-foreground">—</span>}
+                </FieldRow>
+
+                <FieldRow label="CVSS 3.1">
+                  <CvssValue finding={finding} onChanged={setFinding} />
                 </FieldRow>
 
                 {/* 涉及资产 */}
@@ -394,6 +443,7 @@ function FindingDetailInner() {
           <FindingLineageView findingId={finding.id} />
         </TabsContent>
       </div>
+      {accepting ? <AcceptRiskDialog name={title} onAccept={acceptRisk} onClose={() => setAccepting(false)} /> : null}
     </Tabs>
   );
 }

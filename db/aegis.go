@@ -35,6 +35,10 @@ type AegisOverview struct {
 		// Retests against a decision (findings.retest_flag), of any state.
 		Recurred int64 `json:"recurred"`
 		Conflict int64 `json:"conflict"`
+		// Overdue are open ones past their deadline, Regressed those the defense
+		// noticed or stopped before and not in the last run.
+		Overdue   int64 `json:"overdue"`
+		Regressed int64 `json:"regressed"`
 	} `json:"flow"`
 	GeneratedAt time.Time `json:"generated_at"`
 }
@@ -57,13 +61,14 @@ func (d *DB) GetAegisOverview(ctx context.Context) (*AegisOverview, error) {
  flow.checked,flow.manual,flow.missed,
  (SELECT count(*) FROM findings WHERE retest_flag='recurred'),
  (SELECT count(*) FROM findings WHERE retest_flag='conflict'),
+ (SELECT count(*) FROM findings f WHERE `+findingDueSQL+`<now()),flow.regressed,
  statement_timestamp()
  FROM (SELECT count(*) FILTER(WHERE `+purpleFilters["checked"]+`) AS checked,count(*) FILTER(WHERE `+purpleFilters["manual"]+`) AS manual,
- count(*) FILTER(WHERE `+purpleFilters["missed"]+`) AS missed FROM overview) flow`).Scan(
+ count(*) FILTER(WHERE `+purpleFilters["missed"]+`) AS missed,count(*) FILTER(WHERE `+purpleFilters["regressed"]+`) AS regressed FROM overview) flow`).Scan(
 		&out.Offensive.Tasks, &out.Offensive.ActiveTasks, &out.Offensive.Findings, &out.Offensive.Assets,
 		&out.Defensive.Cases, &out.Defensive.ActiveRuns, &out.Defensive.Sources, &out.Defensive.ObservedEvents,
 		&out.ClosedLoop.Cycles,
-		&out.Flow.Open, &out.Flow.Reproduced, &out.Flow.Checked, &out.Flow.Manual, &out.Flow.Missed, &out.Flow.Recurred, &out.Flow.Conflict, &out.GeneratedAt,
+		&out.Flow.Open, &out.Flow.Reproduced, &out.Flow.Checked, &out.Flow.Manual, &out.Flow.Missed, &out.Flow.Recurred, &out.Flow.Conflict, &out.Flow.Overdue, &out.Flow.Regressed, &out.GeneratedAt,
 	)
 	if err != nil {
 		return nil, err

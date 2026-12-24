@@ -18,6 +18,8 @@ test("an address without a filter it knows leaves the saved ones", () => {
 test("what was saved is read back, and what is missing or unknown becomes the default", () => {
   const saved = { filters: { ...NO_FILTERS, severity: "high", task: "7" }, view: "grouped", sort: "time" };
   assert.deepEqual(readPreferences(writePreferences(saved)), saved);
+  for (const sort of ["priority", "severity", "due"])
+    assert.equal(readPreferences(writePreferences({ ...saved, sort })).sort, sort);
   const defaults = { filters: NO_FILTERS, view: "flat", sort: "severity" };
   for (const raw of [null, "", "{", "null", "3", '{"view":"task","sort":1,"severity":["high"],"status":"nonsense"}'])
     assert.deepEqual(readPreferences(raw), defaults, String(raw));

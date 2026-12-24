@@ -319,12 +319,19 @@ type FindingDTO struct {
 	Status     string `json:"status"`               // pending | in_progress | confirmed | resolved | fixed | false_positive | ignored | dupli
 	Confidence string `json:"confidence,omitempty"` // observed | inferred; 빈 값=미표시cate | risk_accepted
 	CWE        string `json:"cwe,omitempty"`        // "CWE-89"; 빈 값=모름
+	CVSS       string `json:"cvss,omitempty"`       // a CVSS 3.1 base vector, with its score
 	Summary    string `json:"summary"`
 	Evidence   string `json:"evidence"`
 	Report     string `json:"report,omitempty"` // 详细报告(Markdown);仅详情接口返回,列表为空
 
 	LastRetest *db.LastFindingRetest `json:"last_retest,omitempty"` // 취약점 화면의 목록에서만 채운다
 	RetestFlag string                `json:"retest_flag,omitempty"` // recurred | conflict (db.RetestRecurred)
+
+	AcceptedReason string     `json:"accepted_reason,omitempty"` // of an accepted risk
+	AcceptedUntil  *time.Time `json:"accepted_until,omitempty"`
+	DueAt          *time.Time `json:"due_at,omitempty"` // of an open finding
+	DueChosen      bool       `json:"due_chosen,omitempty"`
+	CVSSScore      *float64   `json:"cvss_score,omitempty"`
 
 	IntentID        string            `json:"intent_id,omitempty"`
 	ParamID         string            `json:"param_id,omitempty"`
@@ -384,6 +391,14 @@ type findingPayload struct {
 	Evidence   json.RawMessage `json:"evidence"`
 	Confidence string          `json:"confidence"`
 	CWE        string          `json:"cwe"`
+	CVSS       string          `json:"cvss"`
+}
+
+func cvssScore(vector string) *float64 {
+	if score, ok := db.CVSSScore(vector); ok {
+		return &score
+	}
+	return nil
 }
 
 func findingDTO(n *db.Node) FindingDTO {
@@ -399,6 +414,8 @@ func findingDTO(n *db.Node) FindingDTO {
 		Evidence:   rawString(p.Evidence),
 		Confidence: p.Confidence,
 		CWE:        p.CWE,
+		CVSS:       p.CVSS,
+		CVSSScore:  cvssScore(p.CVSS),
 		TS:         rfc3339(n.CreatedAt),
 	}
 	if n.SourceTaskID > 0 {
@@ -428,6 +445,7 @@ func findingDTOsForOwner(taskID, description string, in []*db.Node, meta map[int
 			d.FindingID = i64s(m.ID)
 			d.Status = m.Status
 			d.TrafficCount = m.TrafficCount
+			d.AcceptedReason, d.AcceptedUntil, d.DueAt, d.DueChosen = m.AcceptedReason, m.AcceptedUntil, m.DueAt, m.DueChosen
 			d.Assets = findingAssetDTOs(m.AssetIDs, assets)
 		}
 		out = append(out, d)
@@ -465,11 +483,16 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		Status:     status,
 		Confidence: f.Confidence,
 		CWE:        f.CWE,
+		CVSS:       f.CVSS,
+		CVSSScore:  cvssScore(f.CVSS),
 		RetestFlag: f.RetestFlag,
-		Summary:    f.Summary,
-		Evidence:   f.Evidence,
-		Report:     f.Report,
-		TS:         rfc3339(f.CreatedAt),
+
+		AcceptedReason: f.AcceptedReason, AcceptedUntil: f.AcceptedUntil, DueAt: f.DueAt, DueChosen: f.DueChosen,
+
+		Summary:  f.Summary,
+		Evidence: f.Evidence,
+		Report:   f.Report,
+		TS:       rfc3339(f.CreatedAt),
 	}
 	d.Assets = findingAssetDTOs(f.AssetIDs, assets)
 	if f.TaskID != nil {

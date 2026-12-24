@@ -140,6 +140,8 @@ export type ChannelForm = {
   taskIDsText: string;
   assetIDsText: string;
   onStatusChange: boolean;
+  onFindingOverdue: boolean;
+  onDefenseRegressed: boolean;
   onSIEMAnomaly: boolean;
   onSIEMDetection: boolean;
   onSIEMIncident: boolean;
@@ -159,6 +161,8 @@ export const emptyForm = (kind: string): ChannelForm => ({
   taskIDsText: "",
   assetIDsText: "",
   onStatusChange: false,
+  onFindingOverdue: false,
+  onDefenseRegressed: false,
   onSIEMAnomaly: false,
   onSIEMDetection: false,
   onSIEMIncident: false,

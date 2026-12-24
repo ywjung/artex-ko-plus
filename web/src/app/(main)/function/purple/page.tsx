@@ -9,6 +9,7 @@ import { useTranslations } from "next-intl";
 
 import { DefenseStateBadge } from "@/components/defense-state-badge";
 import { DetectionGapsCard } from "@/components/detection-gaps-card";
+import { RegressionBadge } from "@/components/finding-badges";
 import { FindingDefenseBatchDialog } from "@/components/finding-defense-batch-dialog";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
@@ -214,7 +215,7 @@ function PurpleBoard() {
                       </NativeSelectOption>
                     ))}
                   </NativeSelect>
-                  {filter === "missed" ? (
+                  {filter === "missed" || filter === "regressed" ? (
                     <Button variant="outline" asChild>
                       <Link href="/closed-loop/">
                         {t("filter.improve")}
@@ -290,6 +291,7 @@ function PurpleBoard() {
                                   {t(`basis.${item.basis}`, { result: t(`detectionResult.${item.result}`) })}
                                 </Badge>
                               ) : null}
+                              <RegressionBadge value={item.regression} />
                             </div>
                           </TableCell>
                           <TableCell>

@@ -19,6 +19,7 @@ import type {
   SiemVerdict,
 } from "../src/lib/siem-api";
 import { type ApiCall, fakeApi } from "./fake-api";
+import { readFile } from "node:fs/promises";
 
 // The SIEM overview (Defensive → SIEM 개요) against a fake API: what the
 // screen asks for and what it does with the answers.
@@ -1093,6 +1094,20 @@ test.describe("SIEM 개요", () => {
     await expect(traversal).toHaveAttribute("title", /Path traversal attempt \(중간\): 이 기간 0건/);
     await expect(card).toContainText("기법 표시가 없는 규칙 1개: Odd header");
     await expect(card.getByRole("note")).toHaveCount(0);
+
+    const download = page.waitForEvent("download");
+    await card.getByRole("button", { name: "Navigator로 내보내기" }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^attack-navigator_\d{4}-\d\d-\d\d\.json$/);
+    const layer = JSON.parse(await readFile(await file.path(), "utf8"));
+    expect(layer).toMatchObject({ domain: "enterprise-attack", versions: { layer: "4.5" } });
+    expect(
+      layer.techniques.map((cell: Record<string, string>) => [cell.techniqueID, cell.tactic, cell.comment]),
+    ).toEqual([
+      ["T1595.002", "reconnaissance", "ARTEX 검증"],
+      ["T1190", "initial-access", "탐지됨"],
+      ["T1083", "discovery", "규칙만"],
+    ]);
     expect(api.unexpected).toEqual([]);
   });
 

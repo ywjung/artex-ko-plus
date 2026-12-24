@@ -322,3 +322,77 @@ func TestDefenseBatchStartsEveryChosenFinding(t *testing.T) {
 	close(turn)
 	waitRetestIdle(t, s)
 }
+
+// A finding with an interval is verified when its time comes, and says why when it cannot.
+func TestScheduledDefenseRuns(t *testing.T) {
+	s, fid := newRetestServer(t)
+	s.jwtKey = []byte("purple-test-only-signing-key-32-bytes")
+	_, source := executionAPISource(t, s, fid, securitysource.Config{BaseURL: "https://siem.invalid", Index: "main", AuditSourcetype: "audit", AlertSourcetype: "alert", CorrelationField: "verification_id", ActionField: "action"})
+	turn := make(chan struct{})
+	setRetestProvider(s, retestProvider{complete: func(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		select {
+		case <-turn:
+		case <-ctx.Done():
+			return llm.Message{}, "", llm.Usage{}, ctx.Err()
+		}
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("끝")}}, "end_turn", llm.Usage{}, nil
+	}})
+	put := func(body string) *httptest.ResponseRecorder {
+		return retestRequest(s.putDefenseSchedule, "PUT", fid, body)
+	}
+	for _, body := range []string{`{"every_days":30,"source_id":"999999999"}`, fmt.Sprintf(`{"every_days":3,"source_id":"%d"}`, source.ID), `{`} {
+		if w := put(body); w.Code != 400 {
+			t.Errorf("%s answered %d %s", body, w.Code, w.Body)
+		}
+	}
+	if w := put(fmt.Sprintf(`{"every_days":7,"source_id":"%d"}`, source.ID)); w.Code != 200 || !strings.Contains(w.Body.String(), `"every_days":7`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	runs := func() int {
+		t.Helper()
+		list, err := s.m.pg.ListDefenseExecutions(t.Context(), fid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	schedule := func() *db.DefenseSchedule {
+		t.Helper()
+		out, err := s.m.pg.GetFindingDefense(t.Context(), fid)
+		if err != nil || out.Schedule == nil {
+			t.Fatal(out, err)
+		}
+		return out.Schedule
+	}
+	pass := func() *db.DefenseSchedule { // its time has come
+		t.Helper()
+		if _, err := s.m.pg.Exec(`UPDATE finding_defense_schedules SET next_at=now() WHERE finding_id=$1`, fid); err != nil {
+			t.Fatal(err)
+		}
+		s.startScheduledDefenseRuns(t.Context())
+		return schedule()
+	}
+	before := runs()
+	s.startScheduledDefenseRuns(t.Context())
+	if runs() != before {
+		t.Fatal("started before its time")
+	}
+	if got := pass(); runs() != before+1 || got.Note != "" || time.Until(got.NextAt) < 6*24*time.Hour {
+		t.Fatalf("%d runs, %+v", runs()-before, got)
+	}
+	// While that one runs, the next waits an hour. With the connection off it waits a day.
+	if got := pass(); runs() != before+1 || !strings.Contains(got.Note, "진행 중") || time.Until(got.NextAt) > time.Hour {
+		t.Errorf("over a running one: %d runs, %+v", runs()-before, got)
+	}
+	close(turn)
+	waitRetestIdle(t, s)
+	if _, err := s.m.pg.SaveSecuritySource(t.Context(), source.ID, source.Revision, source.Name, source.Config, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := pass(); runs() != before+1 || !strings.Contains(got.Note, "로그 연결") || time.Until(got.NextAt) < 23*time.Hour {
+		t.Errorf("without its connection: %d runs, %+v", runs()-before, got)
+	}
+	if w := put(`{"every_days":0,"source_id":"0"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"schedule":null`) {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}

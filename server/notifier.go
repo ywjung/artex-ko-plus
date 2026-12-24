@@ -547,6 +547,9 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 		// 它从 query 参数 id 读取漏洞 id。
 		DetailPath: fmt.Sprintf("/function/findings/detail?id=%d", snap.FindingID),
 	}
+	if snap.Kind == notify.EventDefenseRegressed {
+		item.DetailPath += "&tab=defense"
+	}
 	if baseURL != "" {
 		item.DetailURL = baseURL + item.DetailPath
 	}

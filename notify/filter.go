@@ -22,6 +22,11 @@ type Filter struct {
 	VulnClassExclude []string `json:"vulnclass_exclude"`
 	// OnStatusChange 决定该渠道是否接收漏洞状态变更事件（仅 realtime 模式有意义）。
 	OnStatusChange bool `json:"on_status_change"`
+	// OnFindingOverdue opts the channel in to findings whose deadline passed, and
+	// OnDefenseRegressed to those the defense stopped noticing. Off by default; the
+	// conditions on findings apply to both.
+	OnFindingOverdue   bool `json:"on_finding_overdue"`
+	OnDefenseRegressed bool `json:"on_defense_regressed"`
 	// OnSIEMAnomaly opts the channel in to SIEM anomalies. Off by default, like
 	// status changes: a channel set up for vulnerabilities stays that way.
 	// Only MinSeverity applies to them; the task, asset and vulnerability class
@@ -99,7 +104,8 @@ func Match(f Filter, s Snapshot) bool {
 	}
 	// 状态变更事件只有显式开启的渠道才接收。默认关，因为绝大多数使用者
 	// 期望「推送」指的是「发现新漏洞」，而不是流水账式地跟进每个状态流转。
-	if s.Kind == EventFindingStatusChanged && !f.OnStatusChange {
+	if s.Kind == EventFindingStatusChanged && !f.OnStatusChange || s.Kind == EventFindingOverdue && !f.OnFindingOverdue ||
+		s.Kind == EventDefenseRegressed && !f.OnDefenseRegressed {
 		return false
 	}
 	if !AtLeast(s.Severity, f.MinSeverity) {

@@ -4,7 +4,7 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { CopyIcon, DownloadIcon, FileCodeIcon, FileTextIcon, PrinterIcon } from "lucide-react";
+import { CopyIcon, DownloadIcon, FileCodeIcon, FileTextIcon, PrinterIcon, Share2Icon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
@@ -18,6 +18,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -32,6 +33,7 @@ import { copyText } from "@/lib/utils";
 import { stamp } from "./cve-parts";
 import { reportPage } from "./report-document";
 import { ReportFindings } from "./report-findings";
+import { ReportScopeCard } from "./report-scope";
 
 type Output = "html" | "md" | "print" | "copy";
 
@@ -41,10 +43,10 @@ function DownloadMenu({ taskId, report }: { taskId: string; report: TaskReport }
   React.useEffect(() => dropPrintPage, []);
 
   // Each is made anew, so it holds what was found since the screen was opened.
-  async function make(output: Output) {
+  async function make(output: Output, shared = false) {
     setBusy(true);
     try {
-      const markdown = await api.taskReportMarkdown(taskId);
+      const markdown = await api.taskReportMarkdown(taskId, shared);
       const title = t("documentTitle", { title: report.title });
       if (output === "copy") {
         if (await copyText(markdown)) toast.success(t("copied"));
@@ -56,9 +58,10 @@ function DownloadMenu({ taskId, report }: { taskId: string; report: TaskReport }
         const type = output === "html" ? "text/html" : "text/markdown";
         downloadSecurityJSON(
           new Blob([text], { type: `${type};charset=utf-8` }),
-          reportFileName(report, new Date(), output),
+          reportFileName(report, new Date(), output, shared),
         );
-        toast.success(t("downloaded"));
+        if (shared) toast.success(t("downloaded"), { description: t("shareReadFirst") });
+        else toast.success(t("downloaded"));
       }
     } catch (e) {
       toast.error((e as Error).message);
@@ -75,7 +78,7 @@ function DownloadMenu({ taskId, report }: { taskId: string; report: TaskReport }
           {t("download")}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent align="end" className="w-72">
         <DropdownMenuItem onSelect={() => void make("html")}>
           <FileCodeIcon />
           {t("asHTML")}
@@ -92,6 +95,24 @@ function DownloadMenu({ taskId, report }: { taskId: string; report: TaskReport }
         <DropdownMenuItem onSelect={() => void make("copy")}>
           <CopyIcon />
           {t("copy")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="flex items-center gap-2">
+          <Share2Icon className="size-4" />
+          {t("share")}
+        </DropdownMenuLabel>
+        <p className="px-2 pb-1.5 text-muted-foreground text-xs">{t("shareHint")}</p>
+        <DropdownMenuItem onSelect={() => void make("html", true)}>
+          <FileCodeIcon />
+          {t("shareAsHTML")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void make("md", true)}>
+          <FileTextIcon />
+          {t("shareAsMarkdown")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void make("print", true)}>
+          <PrinterIcon />
+          {t("sharePrint")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -237,6 +258,18 @@ export function ReportTab({ taskId, onOpenCve }: { taskId: string; onOpenCve: ()
       },
     );
   }, [taskId]);
+  // After a small change the report stays on the screen while it is read again.
+  const refresh = React.useCallback(() => {
+    const id = ++asked.current;
+    api.taskReport(taskId).then(
+      (next) => {
+        if (id === asked.current) setReport(next);
+      },
+      (e) => {
+        if (id === asked.current) toast.error((e as Error).message);
+      },
+    );
+  }, [taskId]);
   React.useEffect(() => {
     load();
     return () => {
@@ -273,6 +306,7 @@ export function ReportTab({ taskId, onOpenCve }: { taskId: string; onOpenCve: ()
           <CardContent className="py-10 text-center text-muted-foreground text-sm">{t("noFindings")}</CardContent>
         </Card>
       )}
+      <ReportScopeCard taskId={taskId} scope={report.scope} onSaved={refresh} />
       {report.cve.length > 0 ? <Cve cve={report.cve} onOpen={onOpenCve} /> : null}
       {report.excluded.length > 0 ? (
         <Card>

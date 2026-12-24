@@ -7,6 +7,7 @@ import Link from "next/link";
 import {
   ArrowUpRightIcon,
   BugIcon,
+  CalendarX2Icon,
   ChevronRightIcon,
   CircleCheckIcon,
   ClockIcon,
@@ -21,6 +22,7 @@ import {
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { AcceptRiskDialog, type RiskDecision } from "@/components/accept-risk-dialog";
 import { DuplicateCandidates } from "@/components/duplicate-candidates";
 import { FindingRetestBatchDialog, FindingRetestDialog } from "@/components/finding-retest-dialog";
 import { StatusBadge } from "@/components/status-badge";
@@ -46,6 +48,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAddressQuery } from "@/hooks/use-address-query";
 import { api } from "@/lib/api";
 import {
+  FINDING_SORTS,
   type FindingFilters,
   type FindingSort,
   type FindingView,
@@ -58,6 +61,7 @@ import type {
   ActiveFindingRetest,
   Finding,
   FindingAssetNode,
+  FindingExportFormat,
   FindingGroup,
   FindingStats,
   FindingStatus,
@@ -134,6 +138,7 @@ const EMPTY_STATS: FindingStats = {
   low: 0,
   observed: 0,
   inferred: 0,
+  overdue: 0,
   vulnclasses: [],
   cwes: [],
   tasks: [],
@@ -148,6 +153,7 @@ function FindingsList() {
   const [vulnclass, setVulnclass] = React.useState<string>("all");
   const [confidence, setConfidence] = React.useState<FindingFilters["confidence"]>("all");
   const [retestFlag, setRetestFlag] = React.useState<FindingFilters["retestFlag"]>("all");
+  const [due, setDue] = React.useState<FindingFilters["due"]>("all");
   const [cwe, setCwe] = React.useState<string>("all");
   const [task, setTask] = React.useState<string>("all");
   const [sort, setSort] = React.useState<FindingSort>("severity");
@@ -170,6 +176,7 @@ function FindingsList() {
   const [page, setPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(10);
   const [deepenFinding, setDeepenFinding] = React.useState<Finding | null>(null);
+  const [accepting, setAccepting] = React.useState<Finding | null>(null);
   const [retestFinding, setRetestFinding] = React.useState<Finding | null>(null);
   const [retestIds, setRetestIds] = React.useState<string[] | null>(null);
   const [activeRetests, setActiveRetests] = React.useState<Record<string, ActiveFindingRetest>>({});
@@ -179,17 +186,11 @@ function FindingsList() {
   const retestRefreshVersion = React.useRef(0);
   const [deepenDescription, setDeepenDescription] = React.useState("");
   const [deepening, setDeepening] = React.useState(false);
-  const filterFingerprint = JSON.stringify([
-    severity,
-    status,
-    vulnclass,
-    confidence,
-    retestFlag,
-    cwe,
-    task,
-    sort,
-    query,
-  ]);
+  const filters = React.useMemo<FindingFilters>(
+    () => ({ severity, status, vulnclass, confidence, retestFlag, due, cwe, task }),
+    [severity, status, vulnclass, confidence, retestFlag, due, cwe, task],
+  );
+  const filterFingerprint = JSON.stringify([filters, sort, query]);
   const activeFilterFingerprint = React.useRef(filterFingerprint);
   activeFilterFingerprint.current = filterFingerprint;
 
@@ -230,16 +231,13 @@ function FindingsList() {
 
   // Filters that came with the address, and are not the user's own until they change one.
   const linked = React.useRef("");
-  const filters = React.useMemo<FindingFilters>(
-    () => ({ severity, status, vulnclass, confidence, retestFlag, cwe, task }),
-    [severity, status, vulnclass, confidence, retestFlag, cwe, task],
-  );
   const applyFilters = React.useCallback((next: FindingFilters) => {
     setSeverity(next.severity);
     setStatus(next.status);
     setVulnclass(next.vulnclass);
     setConfidence(next.confidence);
     setRetestFlag(next.retestFlag);
+    setDue(next.due);
     setCwe(next.cwe);
     setTask(next.task);
   }, []);
@@ -295,7 +293,7 @@ function FindingsList() {
   // 导出弹窗状态:范围(当前筛选/全部/选中) × 格式(md 单文件/md 分文件 zip/csv/json)。
   const [exportOpen, setExportOpen] = React.useState(false);
   const [exportScope, setExportScope] = React.useState<"filtered" | "all" | "selected">("filtered");
-  const [exportFormat, setExportFormat] = React.useState<"md-single" | "md-zip" | "csv" | "json">("md-single");
+  const [exportFormat, setExportFormat] = React.useState<FindingExportFormat>("md-single");
   const [exporting, setExporting] = React.useState(false);
 
   const toggleSelected = React.useCallback((id: string, checked: boolean) => {
@@ -330,7 +328,7 @@ function FindingsList() {
       await api.exportFindings({
         format: exportFormat,
         scope: exportScope,
-        filters: { severity, status, vulnclass, confidence, retestFlag, cwe, task, query, sort },
+        filters: { ...filters, query, sort },
         ids: [...selectedIds],
       });
       setExportOpen(false);
@@ -368,13 +366,7 @@ function FindingsList() {
       const result = await api.findingsPage({
         page: flatPage,
         pageSize: flatPageSize,
-        severity,
-        status,
-        vulnclass,
-        confidence,
-        retestFlag,
-        cwe,
-        task,
+        ...filters,
         query,
         sort,
         assetScope: activeAssetScope ?? undefined,
@@ -386,21 +378,7 @@ function FindingsList() {
       // Polling keeps the last successful snapshot visible.
       setFlat((current) => ({ ...current, loading: false }));
     }
-  }, [
-    activeAssetScope,
-    filterFingerprint,
-    flatPage,
-    flatPageSize,
-    severity,
-    status,
-    vulnclass,
-    confidence,
-    retestFlag,
-    cwe,
-    task,
-    query,
-    sort,
-  ]);
+  }, [activeAssetScope, filterFingerprint, filters, flatPage, flatPageSize, query, sort]);
 
   // loadAssetTree 取整棵资产树。树不随选中节点变化(否则选一下就塌成一条链),
   // 所以这里不带 assetScope。
@@ -411,13 +389,7 @@ function FindingsList() {
     setAssetTree((current) => ({ ...current, loading: true }));
     try {
       const result = await api.findingAssetTree({
-        severity,
-        status,
-        vulnclass,
-        confidence,
-        retestFlag,
-        cwe,
-        task,
+        ...filters,
         query,
         sort,
       });
@@ -435,7 +407,7 @@ function FindingsList() {
       setAssetTree((current) => ({ ...current, loading: false }));
       toast.error(t("toast.assetTreeFailed", { error: (e as Error).message }));
     }
-  }, [filterFingerprint, severity, status, vulnclass, confidence, retestFlag, cwe, task, query, sort, t]);
+  }, [filterFingerprint, filters, query, sort, t]);
 
   const refreshGroups = React.useCallback(async () => {
     const requestFilter = filterFingerprint;
@@ -445,13 +417,7 @@ function FindingsList() {
       const result = await api.findingGroups({
         page,
         pageSize,
-        severity,
-        status,
-        vulnclass,
-        confidence,
-        retestFlag,
-        cwe,
-        task,
+        ...filters,
         query,
         sort,
       });
@@ -462,7 +428,7 @@ function FindingsList() {
     } catch {
       // Polling keeps the last successful snapshot visible.
     }
-  }, [filterFingerprint, page, pageSize, severity, status, vulnclass, confidence, retestFlag, cwe, task, query, sort]);
+  }, [filterFingerprint, filters, page, pageSize, query, sort]);
 
   const loadGroup = React.useCallback(
     async (key: string, groupPage: number, groupPageSize: number) => {
@@ -485,12 +451,7 @@ function FindingsList() {
         const result = await api.findingsPage({
           page: groupPage,
           pageSize: groupPageSize,
-          severity,
-          status,
-          vulnclass,
-          confidence,
-          retestFlag,
-          cwe,
+          ...filters,
           task: key,
           query,
           sort,
@@ -524,7 +485,7 @@ function FindingsList() {
         }));
       }
     },
-    [filterFingerprint, severity, status, vulnclass, confidence, retestFlag, cwe, query, sort],
+    [filterFingerprint, filters, query, sort],
   );
 
   React.useEffect(() => {
@@ -698,12 +659,16 @@ function FindingsList() {
 
   // updateStatus optimistically flips one finding's triage state, reverting on error.
   const updateStatus = React.useCallback(
-    async (f: Finding, next: FindingStatus) => {
+    async (f: Finding, next: FindingStatus, decision?: RiskDecision) => {
       if (!f.finding_id || next === f.status) return;
+      if (next === "risk_accepted" && !decision) {
+        setAccepting(f);
+        return;
+      }
       const prev = f.status;
       setFindings((cur) => cur.map((x) => (isSameFinding(x, f) ? { ...x, status: next } : x)));
       try {
-        await api.setFindingStatus(f.finding_id, next);
+        await api.setFindingStatus(f.finding_id, next, decision);
         toast.success(t("toast.marked", { label: tStatus(`finding.${next}`) }));
         // refresh stat cards (pending count) and drop the row if it no longer matches the status filter
         api
@@ -720,6 +685,7 @@ function FindingsList() {
         refreshAfterMutation(f);
       } catch (e) {
         setFindings((cur) => cur.map((x) => (isSameFinding(x, f) ? { ...x, status: prev } : x)));
+        if (decision) throw e; // the dialog says so, and keeps what was written
         toast.error(t("toast.updateFailed", { error: (e as Error).message }));
       }
     },
@@ -864,6 +830,7 @@ function FindingsList() {
     { label: t("severity.low"), value: stats.low, tone: "text-slate-500", icon: InfoIcon },
     { label: t("stat.observed"), value: stats.observed, tone: "text-emerald-600", icon: CircleCheckIcon },
     { label: t("stat.inferred"), value: stats.inferred, tone: "text-amber-600", icon: FlaskConicalIcon },
+    { label: t("due.overdueStat"), value: stats.overdue, tone: "text-rose-600", icon: CalendarX2Icon },
   ];
 
   // 导出弹窗里「当前筛选」的条数:两个视图的筛选一致,只是统计口径来源不同。
@@ -1060,6 +1027,17 @@ function FindingsList() {
             </SelectContent>
           </Select>
 
+          <Select value={due} onValueChange={(v) => v && setDue(v as FindingFilters["due"])}>
+            <SelectTrigger size="sm" className="w-36" aria-label={t("due.field")}>
+              <SelectValue placeholder={t("due.field")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("due.filter.all")}</SelectItem>
+              <SelectItem value="overdue">{t("due.filter.overdue")}</SelectItem>
+              <SelectItem value="soon">{t("due.filter.soon")}</SelectItem>
+            </SelectContent>
+          </Select>
+
           <Select value={task} onValueChange={setTask}>
             <SelectTrigger size="sm" className="w-48">
               <SelectValue placeholder={t("task.placeholder")} />
@@ -1088,12 +1066,15 @@ function FindingsList() {
           </Select>
 
           <Select value={sort} onValueChange={(v) => setSort(v as FindingSort)}>
-            <SelectTrigger size="sm" className="w-36">
+            <SelectTrigger size="sm" className="w-36" aria-label={t("sort.label")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="severity">{t("sort.severity")}</SelectItem>
-              <SelectItem value="time">{t("sort.time")}</SelectItem>
+              {FINDING_SORTS.map((name) => (
+                <SelectItem key={name} value={name} title={name === "priority" ? t("sort.priorityHint") : undefined}>
+                  {t(`sort.${name}`)}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
 
@@ -1285,6 +1266,13 @@ function FindingsList() {
         )}
       </div>
 
+      {accepting ? (
+        <AcceptRiskDialog
+          name={accepting.name || accepting.vulnclass || t("table.unclassified")}
+          onAccept={(decision) => updateStatus(accepting, "risk_accepted", decision)}
+          onClose={() => setAccepting(null)}
+        />
+      ) : null}
       {retestIds ? (
         <FindingRetestBatchDialog
           findingIds={retestIds}
@@ -1412,6 +1400,9 @@ function FindingsList() {
                 </label>
                 <label htmlFor="export-format-json" className="flex items-center gap-2 text-sm">
                   <RadioGroupItem id="export-format-json" value="json" /> {t("exportDialog.formatJson")}
+                </label>
+                <label htmlFor="export-format-sarif" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-format-sarif" value="sarif" /> {t("exportDialog.formatSarif")}
                 </label>
               </RadioGroup>
             </div>

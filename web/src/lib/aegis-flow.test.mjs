@@ -2,7 +2,17 @@ import { flowSteps } from "./aegis-flow.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const none = { open: 0, reproduced: 0, checked: 0, manual: 0, missed: 0, recurred: 0, conflict: 0 };
+const none = {
+  open: 0,
+  reproduced: 0,
+  checked: 0,
+  manual: 0,
+  missed: 0,
+  recurred: 0,
+  conflict: 0,
+  overdue: 0,
+  regressed: 0,
+};
 const todos = (tasks, sources, open, reproduced, checked, missed) =>
   flowSteps({ tasks, sources, flow: { ...none, open, reproduced, checked, missed } }).map(({ todo }) => todo?.key);
 
@@ -39,14 +49,27 @@ test("a record by hand is no run, but is no longer to be checked either", () => 
   const [attack, defend, improve] = flowSteps({
     tasks: 1,
     sources: 1,
-    flow: { ...none, open: 10, reproduced: 10, checked: 3, manual: 2, missed: 1, recurred: 1, conflict: 2 },
+    flow: {
+      ...none,
+      open: 10,
+      reproduced: 10,
+      checked: 3,
+      manual: 2,
+      missed: 1,
+      recurred: 1,
+      conflict: 2,
+      overdue: 3,
+      regressed: 1,
+    },
   });
   assert.deepEqual([defend.done, defend.todo?.count], [3, 5]);
   assert.deepEqual(defend.notes, [{ key: "manual", count: 2, href: "/function/purple/?filter=manual" }]);
   assert.deepEqual([improve.done, improve.total], [4, 5]);
+  assert.deepEqual(improve.notes, [{ key: "regressed", count: 1, href: "/function/purple/?filter=regressed" }]);
   assert.deepEqual(
     attack.notes.map(({ key, count, href }) => [key, count, href]),
     [
+      ["overdue", 3, "/function/findings/?due=overdue"],
       ["recurred", 1, "/function/findings/?retestFlag=recurred"],
       ["conflict", 2, "/function/findings/?retestFlag=conflict"],
     ],

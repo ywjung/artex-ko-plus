@@ -3,6 +3,8 @@
 import { useTranslations } from "next-intl";
 
 import { Badge } from "@/components/ui/badge";
+import { dueState } from "@/lib/finding-triage";
+import type { DefenseRegression } from "@/lib/purple-api";
 import type { Finding } from "@/lib/types";
 
 const AMBER = "border-amber-500/50 text-amber-600 dark:text-amber-400";
@@ -42,6 +44,30 @@ export function RetestFlagBadge({ value }: { value: Finding["retest_flag"] }) {
       title={t(`${value}.title`)}
     >
       {t(`${value}.label`)}
+    </Badge>
+  );
+}
+
+// What the defense no longer notices or stops, that an earlier run showed it did.
+export function RegressionBadge({ value }: { value?: DefenseRegression }) {
+  const t = useTranslations("purple.regression");
+  if (!value) return null;
+  return (
+    <Badge variant="destructive" title={t("title")}>
+      {t(value === "detection+prevention" ? "both" : value)}
+    </Badge>
+  );
+}
+
+// That an open finding's deadline passed, or is a week off or nearer.
+export function DueBadge({ due }: { due: Finding["due_at"] }) {
+  const t = useTranslations("findings.due");
+  const at = due ? dueState(due) : undefined;
+  if (!at || at.state === "later") return null;
+  const overdue = at.state === "overdue";
+  return (
+    <Badge variant={overdue ? "destructive" : "outline"} className={overdue ? undefined : AMBER}>
+      {t(at.state, { n: at.days })}
     </Badge>
   );
 }

@@ -1,7 +1,7 @@
 // ARTEX domain model — types used across the UI.
 // Derived from the functional spec (section 7: 关键数据形状).
 
-import type { FindingFilters } from "./finding-link";
+import type { FindingFilters, FindingSort } from "./finding-link";
 
 export type TaskStatus = "created" | "queued" | "running" | "paused" | "done" | "failed" | "timeout";
 export type EngineMode = "exploring" | "paused" | "stalled" | "idle";
@@ -519,7 +519,26 @@ export interface Finding {
   // recurred: closed, then reproduced by a retest and open again; conflict: reproduced
   // though someone decided otherwise
   retest_flag?: "recurred" | "conflict";
+  accepted_reason?: string; // of an accepted risk
+  accepted_until?: string; // when it is opened again; absent: never by itself
+  due_at?: string; // of an open finding
+  due_chosen?: boolean; // picked by hand, not the days its severity gets
+  cvss?: string; // a CVSS 3.1 base vector
+  cvss_score?: number;
 }
+
+// FindingChange is a line of a finding's history (db/finding_triage.go).
+export interface FindingChange {
+  id: number;
+  field: "status" | "severity" | "cvss" | "due";
+  before: string;
+  after: string;
+  reason: string;
+  actor: "user" | "retest" | "system";
+  at: string;
+}
+
+export type FindingExportFormat = "md-single" | "md-zip" | "csv" | "json" | "sarif";
 
 // FindingsPage 是发现列表的服务端分页响应。
 export interface FindingsPage {
@@ -567,6 +586,7 @@ export interface FindingStats {
   low: number;
   observed: number;
   inferred: number;
+  overdue: number; // open, and past the deadline
   vulnclasses: string[];
   cwes: { cwe: string; count: number }[]; // 많은 순
   tasks: FindingTaskOption[];
@@ -590,10 +610,11 @@ export interface FindingQuery {
   vulnclass?: string;
   confidence?: FindingFilters["confidence"];
   retestFlag?: FindingFilters["retestFlag"];
+  due?: FindingFilters["due"];
   cwe?: string; // "CWE-89"; "all"/빈 값 = 걸러내지 않음
   task?: string; // 任务 id;"all"/空 = 不按任务筛选
   query?: string;
-  sort?: "severity" | "time";
+  sort?: FindingSort;
   // 资产树节点 key;选中一个节点 = 选中它的整棵子树。空 = 不按资产筛选。
   assetScope?: string;
 }
@@ -996,6 +1017,7 @@ export interface Settings {
   notify_enabled?: boolean; // 推送总开关，默认开；用于维护期一键止血
   notify_public_base_url?: string; // 漏洞详情回链的外部访问地址；空=消息不带回链
   notify_digest_interval_min?: number; // 汇总模式周期（分钟），默认 30
+  finding_due_days?: Record<Severity, number>; // 심각도별 조치 기한(일); 0=기한 없음
 }
 
 // ---- 漏洞 IM 推送 ----
@@ -1012,6 +1034,8 @@ export interface NotificationFilter {
   on_siem_anomaly?: boolean; // SIEM 이상 징후도 받을지. 이상 징후에는 min_severity 만 적용된다
   on_siem_detection?: boolean; // SIEM 탐지 결과(규칙별)도 받을지. min_severity 만 적용된다
   on_siem_incident?: boolean; // SIEM 사건(공격 연쇄, 종료한 사건의 재개)도 받을지. min_severity 만 적용된다
+  on_finding_overdue?: boolean; // 조치 기한이 지난 취약점도 받을지. 다른 조건도 모두 적용된다
+  on_defense_regressed?: boolean; // 앞서 탐지·차단하던 것을 놓친 방어 검증도 받을지. 다른 조건도 모두 적용된다
   on_siem_report?: boolean; // SIEM 자동 보고서가 준비됐다는 알림도 받을지. min_severity 와 관계없다
 }
 

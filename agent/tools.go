@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/wstg"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -1380,19 +1382,25 @@ const findingCWEGuide = "필수. 원인에 가장 가까운 CWE 번호 하나를
 	"CWE-552 외부에 노출된 파일, CWE-548 디렉터리 목록 노출, CWE-209 오류 메시지 정보 노출, CWE-942 과도한 CORS 허용, CWE-1395 취약한 구성요소. " +
 	"더 구체적인 번호가 없을 때만: CWE-200 정보 노출, CWE-287 인증 우회, CWE-693 보안 헤더 등 보호 장치 누락"
 
+// findingCVSSGuide leaves the score out: it is computed from the vector.
+const findingCVSSGuide = "필수. CVSS 3.1 기본 벡터를 적으세요(예: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N). 점수는 프로그램이 계산하므로 적지 마세요. " +
+	"가능한 최대 피해가 아니라 확인한 것만 반영하세요: PR 은 재현에 실제로 쓴 권한, UI 는 피해자의 행동이 필요했는지, C/I/A 는 실제로 읽거나 바꾸거나 멈춘 범위입니다. 판단할 근거가 없으면 빈 값으로 두세요(지어내지 마세요)."
+
 func (t *ToolSet) addFinding() actool.CoreTool {
 	return writeTool("report_finding", "확인된 취약점을 기록합니다. evidence 로 명령 출력, 로그 등 검증 가능한 증거를 제공하세요. 모든 보고에 confidence(observed=직접 재현 | inferred=추론)를 반드시 포함하세요. 작업 컨텍스트에서는 현재 intent_id 를 전달하세요. 반환되는 finding_id 는 독립된 취약점 기록 ID 이고, finding_node_id 는 탐색 노드 ID 입니다(첫 줄에 해당 노드 번호가 유지됩니다).", obj(map[string]any{
 		"vulnclass": str("취약점 분류"), "name": str("취약점 이름"), "severity": str(findingSeverityCriteria), "summary": str("발견 요약"),
 		"cwe":       str(findingCWEGuide),
+		"cvss":      str(findingCVSSGuide),
 		"intent_id": idp("현재 작업의 의도 id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "영향받는 자산 id"},
 		"evidence":         str("증거/PoC 텍스트"),
 		"confidence":       str("필수. 모든 취약점에 반드시 지정하세요. observed = 명령 출력·화면에서 직접 재현해 확인함 | inferred = 코드나 동작으로 추론함(직접 재현하지 않음). 재현했으면 observed, 아니면 inferred 로 분류하며 빈 값으로 두지 마세요. DOM XSS처럼 브라우저로만 확인되는 취약점을 재현 없이 보고할 때는 inferred 로 표시하세요."),
 		"evidence_hint_id": idp("선택: 이 작업에서 이 취약점에 대응하는 힌트 노드 ID 이며, 그 힌트의 구조화된 traffic_refs 를 자동으로 가져옵니다. 상속된 힌트나 다른 취약점의 힌트는 참조할 수 없습니다"),
 		"traffic_refs": map[string]any{"type": "array", "description": "선택. HTTP/HTTPS 취약점은 먼저 검색해 요청/응답이 실제로 취약점 결론을 뒷받침하는지 하나씩 확인한 뒤, 재현 순서대로 실제 ID 를 넣으세요. TCP 등 비 HTTP 취약점이거나 수집되지 않았거나 정확한 기록을 찾지 못한 경우에는 생략하거나 [] 를 전달하면 되며, 보고가 막히지 않습니다. 그 경우 evidence 에 이유를 설명하고 다른 검증 가능한 증거를 제공하세요. ID 를 추측하거나, 도메인/시간으로 연관을 추정하거나, 패킷을 채우려고 탐지를 반복하지 마세요. 용도: baseline 정상 대조 / proof 취약점 증명 / verification 추가 검증 / supporting 보조 증거.",
 			"items": obj(map[string]any{"traffic_id": str("traffic_search 가 반환한 실제 트래픽 ID"), "role": map[string]any{"type": "string", "enum": []string{"baseline", "proof", "verification", "supporting"}}, "note": str("이 트래픽이 취약점 결론을 어떻게 뒷받침하는지")}, "traffic_id")},
-	}, "vulnclass", "cwe", "severity", "summary", "confidence"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+	}, "vulnclass", "cwe", "cvss", "severity", "summary", "confidence"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 		var a struct {
 			VulnClass, Name, Severity, Summary, Evidence, Confidence string
+			CVSS                                                     json.RawMessage   `json:"cvss"`
 			CWE                                                      json.RawMessage   `json:"cwe"`
 			IntentID                                                 json.RawMessage   `json:"intent_id"`
 			AssetIDs                                                 []json.RawMessage `json:"asset_ids"`
@@ -1470,7 +1478,8 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		a.Summary = t.guardKo(gctx, a.Summary)
 		gcancel()
 		cwe, unreadCWE := cweArg(a.CWE)
-		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Confidence: normalizeConfidence(a.Confidence), CWE: cwe, Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
+		cvss, unreadCVSS := cvssArg(a.CVSS)
+		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Confidence: normalizeConfidence(a.Confidence), CWE: cwe, CVSS: cvss, Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
 			recorded, err = t.findingRecorder.Record(ctx, input, refs)
@@ -1502,11 +1511,16 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			EvidenceStatus string `json:"evidence_status"`
 			EvidenceNote   string `json:"evidence_note,omitempty"`
 			CWENote        string `json:"cwe_note,omitempty"`
+			CVSSNote       string `json:"cvss_note,omitempty"`
 		}{RecordedFinding: recorded, EvidenceStatus: "bound"}
 		if unreadCWE != "" {
 			// The finding is worth more than its number, so it is stored without one.
 			log.Printf("[finding] 취약점 %d: CWE 번호를 알아볼 수 없어 비워 둠: %q", recorded.FindingID, unreadCWE)
 			result.CWENote = fmt.Sprintf("취약점을 저장했지만 cwe 값 %q 에서 번호를 찾지 못해 CWE 를 비워 두었습니다. 취약점을 다시 등록하지 마세요(번호는 사용자가 취약점 화면에서 넣을 수 있습니다). 다음 보고부터는 CWE-89 형식으로 적으세요.", unreadCWE)
+		}
+		if unreadCVSS != "" {
+			log.Printf("[finding] 취약점 %d: CVSS 벡터를 알아볼 수 없어 비워 둠: %q", recorded.FindingID, unreadCVSS)
+			result.CVSSNote = fmt.Sprintf("취약점을 저장했지만 cvss 값 %q 은 CVSS 3.1 기본 벡터가 아니어서 비워 두었습니다. 취약점을 다시 등록하지 마세요. 다음 보고부터는 CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N 형식으로 적으세요.", unreadCVSS)
 		}
 		if len(recorded.Traffic.Bindings) == 0 {
 			result.EvidenceStatus = "not_bound"
@@ -1533,6 +1547,7 @@ type factItem struct {
 	Confidence string            `json:"confidence"` // observed（直接看到）| inferred（据现象推断）
 	IntentID   json.RawMessage   `json:"intent_id"`
 	AssetIDs   []json.RawMessage `json:"asset_ids"`
+	WSTG       json.RawMessage   `json:"wstg"` // the test areas it checked
 }
 
 // recordOneFact 写一条 fact 节点并连到意图（intent→yields→fact）。defaultIntent 为
@@ -1550,6 +1565,9 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	}
 	if c := strings.TrimSpace(it.Confidence); c != "" {
 		payload["confidence"] = c
+	}
+	if areas := testAreas(it.WSTG); len(areas) > 0 {
+		payload["wstg"] = areas
 	}
 	intent := pid(it.IntentID)
 	if intent <= 0 {
@@ -1573,6 +1591,39 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	return id, nil
 }
 
+func testAreaCodes() []string {
+	codes := make([]string, len(wstg.Areas))
+	for i, area := range wstg.Areas {
+		codes[i] = area.Code
+	}
+	return codes
+}
+
+func testAreaGuide() string {
+	names := make([]string, len(wstg.Areas))
+	for i, area := range wstg.Areas {
+		names[i] = area.Code + "=" + area.Name
+	}
+	return "이 사실이 실제로 시험한 OWASP WSTG 영역. 웹·API 시험이면 취약점이 없었다는 결론에도 반드시 적으세요(보고서가 이 값으로 시험한 영역과 하지 않은 영역을 나눕니다). 시험하지 않은 영역을 적지 마세요. 웹이 아니면 []. " + strings.Join(names, ", ")
+}
+
+// testAreas reads the areas of a fact as models write them: a list, or a text with commas.
+func testAreas(raw json.RawMessage) []string {
+	var items []string
+	if json.Unmarshal(raw, &items) != nil {
+		var one string
+		_ = json.Unmarshal(raw, &one)
+		items = strings.Split(one, ",")
+	}
+	var areas []string
+	for _, item := range items {
+		if area := wstg.Code(item); area != "" && !slices.Contains(areas, area) {
+			areas = append(areas, area)
+		}
+	}
+	return areas
+}
+
 func (t *ToolSet) recordFact() actool.CoreTool {
 	return t.writeExpTool("record_fact", "탐색 【사실/결론】을 탐색 그래프에 기록하고 그것을 만든 의도(intent_id)에 연결합니다. 탐색 결과를 기록하는 데 사용합니다. 핑거프린트/열거 같은 【긍정적 결론】과 '포트 닫힘'/'파라미터 주입 불가'/'로그인 입구 미발견' 같은 【부정적 결론】을 모두 포함합니다.\n"+
 		"⚠️한 번의 탐색에서 얻은 여러 관찰은 【하나의 사실로 요약】하세요. 여러 개로 쪼개지 말고, 하나의 사실로 합칠 수 있으면 가능한 한 하나의 사실로 표현하세요: summary=이번 결론을 요약한 한 문장, detail=관련 세부 사항(여러 구체 항목 포함 가능). 예: 핑거프린트 의도→사실 하나 {summary:'X 사이트의 기술 스택과 응답 특징을 식별함', detail:'nginx 1.25 / Vue3 / 200 / title=.. / body_len=..'}. 상태 코드, 핑거프린트, 제목을 각각 따로 기록하지 마세요. 의도 하나는 보통 사실 하나만 만들며, 너무 잘게 쪼개면 그래프가 끝없이 부풀어 오릅니다.\n"+
@@ -1582,13 +1633,14 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 		"  · confidence=observed(출력에서 직접 확인) | inferred(현상으로부터 추론).\n"+
 		"  · **부정적 결론**(주입 불가/포트 닫힘/입구 미발견 등)은 \"관찰 + 잠정적 해석\"만 쓰세요. 실제로 본 것을 서술하고, 방향을 포기할지는 플래너가 전체를 종합해 결정합니다. 반드시 evidence 를 주고, 수단을 다 써 보지 않았거나 증거가 약하면(한 번만 시도함, 그렇게 보임 등 포함) inferred 로, 확실히 다 써 보았고 직접 확인했을 때만 observed 로 표시하세요.",
 		obj(map[string]any{
-			"facts":      map[string]any{"type": "array", "description": "【서로 다른 결론이 여러 개일 때 사용】사실 배열이며, 원소 필드는 아래 최상위 필드(summary/detail/evidence/confidence/intent_id/asset_ids)와 같습니다. intent_id 를 생략하면 최상위 intent_id 를 사용합니다. 반환되는 ids 는 이 배열과 길이·순서가 같습니다.", "items": map[string]any{"type": "object"}},
+			"facts":      map[string]any{"type": "array", "description": "【서로 다른 결론이 여러 개일 때 사용】사실 배열이며, 원소 필드는 아래 최상위 필드(summary/detail/evidence/confidence/wstg/intent_id/asset_ids)와 같습니다. intent_id 를 생략하면 최상위 intent_id 를 사용합니다. 반환되는 ids 는 이 배열과 길이·순서가 같습니다.", "items": map[string]any{"type": "object"}},
 			"summary":    str("이번 탐색 결론을 【요약한 한 문장】(detail 의 개요)"),
 			"intent_id":  idp("이 사실을 만든 의도 id(당신이 받은 의도. 일괄 처리 시 각 항목의 기본값)"),
 			"detail":     str("이 사실의 관련 세부 사항: 이번 탐색에서 관찰한 여러 사실을 모두 여기에 적으세요"),
 			"evidence":   str("【한 줄】 핵심 증거: 명령 + 결론을 가장 잘 증명하는 출력 한두 줄. 반드시 간결하게 쓰고 큰 출력 덩어리를 붙이지 마세요(세부 사항은 detail 에)."),
 			"confidence": str("observed(출력에서 직접 확인) | inferred(현상으로부터 추론). 부정적 결론은 반드시 사실대로 표시하세요."),
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "관련 자산 id(선택, 0/1/여러 개): 이 사실이 어떤 자산과 관련되는지"},
+			"wstg":       map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": testAreaCodes()}, "description": testAreaGuide()},
 		}),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {

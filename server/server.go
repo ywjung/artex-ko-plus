@@ -376,6 +376,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			s.goTracked(func(c context.Context) { s.siemReports.Run(c) })
 			// 끝난 방어 검증 실행의 로그를 자동으로 조회해 판정을 저장한다(purple_execution_auto.go).
 			s.goTracked(s.collectFinishedDefenseRuns)
+			// 위험 수용 기한이 지난 취약점을 다시 열고, 조치 기한이 지난 것을 알린다(finding_triage.go).
+			s.goTracked(s.followUpFindings)
 		} else {
 			// 핵심 기능(취약점 IM 알림 전송)을 끄는 분기라 시작 로그를 남긴다. 이 변수는
 			// 통합 테스트 전용이므로, 운영에서 켜져 있으면 실수나 환경 상속을 의심할 단서가 된다.
@@ -969,6 +971,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/task-archives/delete/batch", s.deleteTaskArchivesBatch)
 	mux.HandleFunc("GET /api/tasks/{id}/report", s.taskReport)
 	mux.HandleFunc("GET /api/tasks/{id}/comparison", s.taskComparison)
+	mux.HandleFunc("PUT /api/tasks/{id}/test-areas/{area}", s.putTestArea)
 	mux.HandleFunc("GET /api/tasks/{id}/cve-checks", s.listCVEChecks)
 	mux.HandleFunc("POST /api/tasks/{id}/cve-checks", s.addCVECheck)
 	mux.HandleFunc("DELETE /api/tasks/{id}/cve-checks/{cid}", s.deleteCVECheck)
@@ -1047,6 +1050,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/exploration/findings/retests", s.startFindingRetests)
 	mux.HandleFunc("POST /api/exploration/findings/{id}/retests", s.startFindingRetest)
 	mux.HandleFunc("PATCH /api/exploration/findings/{id}", s.patchFinding)
+	mux.HandleFunc("GET /api/exploration/findings/{id}/changes", s.findingChanges)
 	mux.HandleFunc("DELETE /api/exploration/findings/{id}", s.deleteFinding)
 	mux.HandleFunc("GET /api/exploration/intents", s.intents)
 	mux.HandleFunc("GET /api/exploration/graph", s.explorationGraph)
@@ -2524,6 +2528,18 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 	case "csv":
 		setDownload("text/csv; charset=utf-8", "findings-"+stamp+".csv")
 		_, _ = w.Write(report.FindingsCSV(fs))
+	case "sarif":
+		labels := map[int64]string{}
+		for id, asset := range s.resolveFindingAssets(fs) {
+			labels[id] = assetLabel(asset)
+		}
+		raw, err := report.FindingsSARIF(fs, labels, BuildVersion)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		setDownload("application/sarif+json; charset=utf-8", "findings-"+stamp+".sarif")
+		_, _ = w.Write(raw)
 	case "json":
 		assets := s.resolveFindingAssets(fs)
 		out := make([]FindingDTO, 0, len(fs))
@@ -2615,14 +2631,27 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		Name      *string `json:"name"`
 		VulnClass *string `json:"vulnclass"`
 		CWE       *string `json:"cwe"`
+		CVSS      *string `json:"cvss"`
+		// With the status: why, and for an accepted risk when it is opened again.
+		Reason        string     `json:"reason"`
+		AcceptedUntil *time.Time `json:"accepted_until"`
+		DueAt         *string    `json:"due_at"` // RFC 3339; "" goes back to the days its severity gets
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "bad json: "+err.Error())
 		return
 	}
-	if body.Status == nil && body.Severity == nil && body.Name == nil && body.VulnClass == nil && body.CWE == nil {
-		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass/cwe")
+	if body.Status == nil && body.Severity == nil && body.Name == nil && body.VulnClass == nil && body.CWE == nil && body.CVSS == nil && body.DueAt == nil {
+		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass/cwe/cvss/due_at")
 		return
+	}
+	var cvss string
+	if body.CVSS != nil {
+		var err error
+		if cvss, err = db.NormalizeCVSS(*body.CVSS); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 	}
 	var cwe string
 	if body.CWE != nil {
@@ -2636,12 +2665,12 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "bad status: "+*body.Status)
 			return
 		}
-		// 走带通知的版本：状态更新与「状态变更推送事件」在同一事务里落库，
-		// 避免出现状态已改而推送事件丢失的窗口。事件登记失败不影响状态更新，
-		// 所以只记日志、不向调用方报错。
-		from, found, notified, err := s.m.pg.SetFindingStatusWithNotify(r.Context(), id, *body.Status)
+		// The state, its history and the notice of it are kept together or not at all; a
+		// notice that cannot be kept does not hold the state back, and is only logged.
+		change := db.StatusChange{Status: *body.Status, Reason: body.Reason, Until: body.AcceptedUntil}
+		from, found, notified, err := s.m.pg.TriageFinding(r.Context(), id, change)
 		if err != nil {
-			writeErr(w, 500, err.Error())
+			writeTriageErr(w, err)
 			return
 		}
 		if !found {
@@ -2650,6 +2679,26 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		}
 		if !notified && from != *body.Status {
 			log.Printf("[notify] 상태 변경 이벤트 미등록 finding=%d %s→%s(상태는 갱신됨)", id, from, *body.Status)
+		}
+	}
+	if body.DueAt != nil {
+		var due *time.Time
+		if *body.DueAt != "" {
+			at, err := time.Parse(time.RFC3339, *body.DueAt)
+			if err != nil {
+				writeErr(w, 400, "조치 기한을 날짜로 읽을 수 없습니다")
+				return
+			}
+			due = &at
+		}
+		found, err := s.m.pg.SetFindingDue(r.Context(), id, due)
+		if err != nil {
+			writeTriageErr(w, err)
+			return
+		}
+		if !found {
+			writeErr(w, 404, "finding not found")
+			return
 		}
 	}
 	if body.Severity != nil {
@@ -2691,6 +2740,17 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.CWE != nil {
 		n, err := s.m.pg.SetFindingCWE(id, cwe)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if n == 0 {
+			writeErr(w, 404, "finding not found")
+			return
+		}
+	}
+	if body.CVSS != nil {
+		n, err := s.m.pg.SetFindingCVSS(id, cvss)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -3686,6 +3746,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_enabled":             s.m.pg.GetBool(settingNotifyEnabled, true),
 		"notify_public_base_url":     notifyPublicBaseURL(s.m.pg),
 		"notify_digest_interval_min": notifyDigestIntervalMin(s.m.pg),
+		"finding_due_days":           s.findingDuePolicy(),
 	}
 }
 
@@ -3759,6 +3820,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NotifyEnabled    *bool   `json:"notify_enabled"`
 		NotifyBaseURL    *string `json:"notify_public_base_url"`
 		NotifyDigestMins *int    `json:"notify_digest_interval_min"`
+		// Days to handle a finding in, by severity.
+		FindingDueDays *db.FindingDuePolicy `json:"finding_due_days"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -3811,6 +3874,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := s.m.pg.SetSetting(settingNotifyDigestMinutes, strconv.Itoa(*req.NotifyDigestMins)); err != nil {
 			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.FindingDueDays != nil {
+		if err := s.m.pg.SetFindingDuePolicy(*req.FindingDueDays); err != nil {
+			writeErr(w, 400, err.Error())
 			return
 		}
 	}

@@ -51,6 +51,7 @@ func (s *Server) collectFinishedDefenseRuns(ctx context.Context) {
 			return
 		case <-tick.C:
 			s.collectDueDefenseRuns(ctx)
+			s.startScheduledDefenseRuns(ctx)
 		}
 	}
 }
@@ -165,12 +166,7 @@ func (s *Server) startDefenseExecutions(w http.ResponseWriter, r *http.Request) 
 	if pg == nil || !s.retesterReady(w, pg) {
 		return
 	}
-	source, err := pg.GetSecuritySource(r.Context(), in.SourceID)
-	if errors.Is(err, db.ErrSecuritySourceNotFound) || err == nil && (!source.Enabled || !securitysource.SupportsVerification(source.Config)) {
-		writeErr(w, http.StatusBadRequest, "켜져 있고 감사 로그와 경보를 모두 읽는 로그 연결을 고르세요")
-		return
-	}
-	if err != nil {
+	if err := verifiableSource(r.Context(), pg, in.SourceID); err != nil {
 		writePurpleError(w, err)
 		return
 	}
@@ -181,7 +177,7 @@ func (s *Server) startDefenseExecutions(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		seen[id] = true
-		created, err := s.queueDefenseExecution(r.Context(), pg, id, source.ID)
+		created, err := s.queueDefenseExecution(r.Context(), pg, id, in.SourceID)
 		switch {
 		case errors.Is(err, db.ErrFindingNotFound):
 			missing++
@@ -198,6 +194,15 @@ func (s *Server) startDefenseExecutions(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"started": started, "skipped": running, "missing": missing})
+}
+
+// verifiableSource refuses a log connection a run cannot be judged with.
+func verifiableSource(ctx context.Context, pg *db.DB, id int64) error {
+	source, err := pg.GetSecuritySource(ctx, id)
+	if errors.Is(err, db.ErrSecuritySourceNotFound) || err == nil && (!source.Enabled || !securitysource.SupportsVerification(source.Config)) {
+		return &purpleHTTPError{http.StatusBadRequest, "켜져 있고 감사 로그와 경보를 모두 읽는 로그 연결을 고르세요"}
+	}
+	return err
 }
 
 func (s *Server) queueDefenseExecution(ctx context.Context, pg *db.DB, findingID, sourceID int64) (bool, error) {
@@ -220,4 +225,87 @@ func (s *Server) queueDefenseExecution(ctx context.Context, pg *db.DB, findingID
 	}
 	s.queueFindingRetest(retest, conv)
 	return true, nil
+}
+
+// putDefenseSchedule sets how often a finding is verified by itself; 0 days stops it.
+//
+//	PUT /api/exploration/findings/{id}/defense/schedule {"every_days":30,"source_id":"1"}
+func (s *Server) putDefenseSchedule(w http.ResponseWriter, r *http.Request) {
+	id, ok := purpleFindingID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		EveryDays int   `json:"every_days"`
+		SourceID  int64 `json:"source_id,string"`
+	}
+	if !decodePurpleRequest(w, r, &in) {
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	if in.EveryDays != 0 {
+		if err := verifiableSource(r.Context(), pg, in.SourceID); err != nil {
+			writePurpleError(w, err)
+			return
+		}
+	}
+	if err := pg.SetDefenseSchedule(r.Context(), id, in.SourceID, in.EveryDays); err != nil {
+		writePurpleError(w, err)
+		return
+	}
+	out, err := pg.GetFindingDefense(r.Context(), id)
+	if err != nil {
+		writePurpleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// How long a scheduled run that could not be started waits: for something that passes by
+// itself, and for something a person has to change.
+const (
+	defenseScheduleBusy  = time.Hour
+	defenseScheduleBlock = 24 * time.Hour
+)
+
+// startScheduledDefenseRuns starts the runs whose time has come. They wait their turn
+// behind the retests that were asked for, one at a time.
+func (s *Server) startScheduledDefenseRuns(ctx context.Context) {
+	pg := s.m.pg
+	due, err := pg.DueDefenseSchedules(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("[purple] 정기 방어 검증 대상 확인 실패: %v", err)
+		}
+		return
+	}
+	if len(due) == 0 {
+		return
+	}
+	_, notReady := s.retesterReadyErr(pg)
+	for _, run := range due {
+		reason, retry := "", defenseScheduleBusy
+		if notReady != nil {
+			reason = notReady.Error()
+		} else if err := verifiableSource(ctx, pg, run.SourceID); err != nil {
+			_, reason = purpleErrorStatus(err)
+			retry = defenseScheduleBlock
+		} else if started, err := s.queueDefenseExecution(ctx, pg, run.FindingID, run.SourceID); errors.Is(err, db.ErrDefenseConflict) || err == nil && !started {
+			reason = "이 취약점의 다른 재검증이 진행 중이거나, 시작하는 사이 증거가 바뀌었습니다"
+		} else if err != nil {
+			_, reason = purpleErrorStatus(err)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err := pg.AdvanceDefenseSchedule(ctx, run.FindingID, reason, retry); err != nil {
+			log.Printf("[purple] 취약점 #%d 정기 방어 검증 일정 저장 실패: %v", run.FindingID, err)
+		}
+		if reason != "" {
+			log.Printf("[purple] 취약점 #%d 정기 방어 검증을 시작하지 못해 %s 뒤 다시 합니다: %s", run.FindingID, retry, reason)
+		}
+	}
 }

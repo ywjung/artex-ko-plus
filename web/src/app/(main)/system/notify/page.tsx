@@ -107,6 +107,8 @@ export default function NotifyPage() {
       taskIDsText: (f.task_ids ?? []).join(","),
       assetIDsText: (f.asset_ids ?? []).join(","),
       onStatusChange: f.on_status_change ?? false,
+      onFindingOverdue: f.on_finding_overdue ?? false,
+      onDefenseRegressed: f.on_defense_regressed ?? false,
       onSIEMAnomaly: f.on_siem_anomaly ?? false,
       onSIEMDetection: f.on_siem_detection ?? false,
       onSIEMIncident: f.on_siem_incident ?? false,
@@ -168,6 +170,8 @@ export default function NotifyPage() {
       task_ids: parseIDs(form.taskIDsText),
       asset_ids: parseIDs(form.assetIDsText),
       on_status_change: form.onStatusChange,
+      on_finding_overdue: form.onFindingOverdue,
+      on_defense_regressed: form.onDefenseRegressed,
       on_siem_anomaly: form.onSIEMAnomaly,
       on_siem_detection: form.onSIEMDetection,
       on_siem_incident: form.onSIEMIncident,
@@ -583,6 +587,28 @@ export default function NotifyPage() {
                       aria-label={t("aria.statusChange")}
                     />
                     {t("filter.onStatusChange")}
+                  </div>
+                  <div className="grid gap-1">
+                    <div className="flex items-center gap-2 text-sm">
+                      <Switch
+                        checked={form.onFindingOverdue}
+                        onCheckedChange={(v) => setF({ onFindingOverdue: v })}
+                        aria-label={t("aria.findingOverdue")}
+                      />
+                      {t("filter.onFindingOverdue")}
+                    </div>
+                    <p className="text-muted-foreground text-xs">{t("filter.findingOverdueHint")}</p>
+                  </div>
+                  <div className="grid gap-1">
+                    <div className="flex items-center gap-2 text-sm">
+                      <Switch
+                        checked={form.onDefenseRegressed}
+                        onCheckedChange={(v) => setF({ onDefenseRegressed: v })}
+                        aria-label={t("aria.defenseRegressed")}
+                      />
+                      {t("filter.onDefenseRegressed")}
+                    </div>
+                    <p className="text-muted-foreground text-xs">{t("filter.defenseRegressedHint")}</p>
                   </div>
                   <div className="grid gap-1">
                     <div className="flex items-center gap-2 text-sm">

@@ -8,7 +8,9 @@ import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, ChevronRightIcon } from "
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { AcceptRiskDialog, type RiskDecision } from "@/components/accept-risk-dialog";
 import { DuplicateCandidates } from "@/components/duplicate-candidates";
+import { DueBadge } from "@/components/finding-badges";
 import { StatusBadge } from "@/components/status-badge";
 import { TaskComparison } from "@/components/task-comparison";
 import { Badge } from "@/components/ui/badge";
@@ -74,6 +76,7 @@ function Row({
                   {t("sourceReadonly", { id: f.source_task_id })}
                 </Badge>
               )}
+              <DueBadge due={f.due_at} />
             </div>
             <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
           </div>
@@ -145,6 +148,7 @@ export function FindingsTab({ taskId }: { taskId: string }) {
   const t = useTranslations("taskDetail.findings");
   const tStatus = useTranslations("status");
   const [findings, setFindings] = React.useState<Finding[]>([]);
+  const [accepting, setAccepting] = React.useState<Finding | null>(null);
   const [sortPreference, setSortPreference] = useStoredSortPreference(
     FINDING_SORT_PREFERENCE_KEY,
     FINDING_SORT_FIELDS,
@@ -172,15 +176,20 @@ export function FindingsTab({ taskId }: { taskId: string }) {
   }, [load]);
 
   const onStatus = React.useCallback(
-    async (f: Finding, next: FindingStatus) => {
+    async (f: Finding, next: FindingStatus, decision?: RiskDecision) => {
       if (f.inherited || !f.finding_id || next === f.status) return;
+      if (next === "risk_accepted" && !decision) {
+        setAccepting(f);
+        return;
+      }
       const prev = f.status;
       setFindings((cur) => cur.map((x) => (x.id === f.id ? { ...x, status: next } : x)));
       try {
-        await api.setFindingStatus(f.finding_id, next);
+        await api.setFindingStatus(f.finding_id, next, decision);
         toast.success(t("markedAs", { label: tStatus(`finding.${next}`) }));
       } catch (e) {
         setFindings((cur) => cur.map((x) => (x.id === f.id ? { ...x, status: prev } : x)));
+        if (decision) throw e; // the dialog says so, and keeps what was written
         toast.error(t("updateFailed", { message: (e as Error).message }));
       }
     },
@@ -200,6 +209,13 @@ export function FindingsTab({ taskId }: { taskId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
+      {accepting ? (
+        <AcceptRiskDialog
+          name={findingLabel(accepting, t("unclassified"))}
+          onAccept={(decision) => onStatus(accepting, "risk_accepted", decision)}
+          onClose={() => setAccepting(null)}
+        />
+      ) : null}
       <TaskComparison taskId={taskId} refreshKey={fingerprint} />
       <DuplicateCandidates taskId={taskId} refreshKey={fingerprint} onChanged={load} />
       <Card className="overflow-hidden py-0">

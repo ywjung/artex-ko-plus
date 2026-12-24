@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -44,6 +45,11 @@ func (s *Server) buildTaskReport(r *http.Request, pg *db.DB, id int64) (*report.
 		return nil, err
 	}
 	out.SetFindings(found, retests)
+	records, err := pg.TaskTestRecords(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	out.SetScope(records)
 	if assets := s.m.Assets(); assets != nil && task.CoverageEnabled {
 		covered, err := assets.TaskCoverageWithSources(id)
 		if err != nil {
@@ -74,6 +80,9 @@ func (s *Server) writeTaskReport(w http.ResponseWriter, r *http.Request, id int6
 		return
 	}
 	out, err := s.buildTaskReport(r, pg, id)
+	if err == nil && r.URL.Query().Get("share") == "1" {
+		out = out.Shared()
+	}
 	switch {
 	case errors.Is(err, errTaskReportNoTask):
 		writeErr(w, 404, err.Error())
@@ -89,9 +98,10 @@ func (s *Server) writeTaskReport(w http.ResponseWriter, r *http.Request, id int6
 }
 
 // taskReport serves a task's report: what the screen shows, or a Markdown
-// document whose times are in the zone tz minutes east of UTC.
+// document whose times are in the zone tz minutes east of UTC. share=1 leaves out what
+// someone outside the team should not get (report.Task.Shared).
 //
-//	GET /api/tasks/{id}/report?format=md&tz=540
+//	GET /api/tasks/{id}/report?format=md&tz=540&share=1
 func (s *Server) taskReport(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathInt(r, "id")
 	if !ok || id <= 0 {
@@ -122,4 +132,45 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeTaskReport(w, r, id, true)
+}
+
+// putTestArea keeps what a person says of a test area no record tells of.
+//
+//	PUT /api/tasks/{id}/test-areas/{area} {"state":"tested|excluded|","note":""}
+func (s *Server) putTestArea(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := pathInt(r, "id")
+	if !ok || id <= 0 {
+		writeErr(w, 400, "작업 번호가 올바르지 않습니다")
+		return
+	}
+	var body struct {
+		State string `json:"state"`
+		Note  string `json:"note"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		writeErr(w, 400, "보낸 내용을 읽을 수 없습니다")
+		return
+	}
+	task, err := pg.GetTask(id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if task == nil {
+		writeErr(w, 404, errTaskReportNoTask.Error())
+		return
+	}
+	err = pg.SetTaskTestArea(r.Context(), id, r.PathValue("area"), body.State, body.Note)
+	switch {
+	case errors.Is(err, db.ErrTestArea) || errors.Is(err, db.ErrTestAreaNote):
+		writeErr(w, 400, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		writeJSON(w, 200, map[string]any{"ok": true})
+	}
 }

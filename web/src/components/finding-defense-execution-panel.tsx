@@ -8,6 +8,7 @@ import { CableIcon, DownloadIcon, PlayIcon, RefreshCwIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { RegressionBadge } from "@/components/finding-badges";
 import { FindingDefenseFileUpload } from "@/components/finding-defense-file-upload";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -715,6 +716,7 @@ export function FindingDefenseExecutionPanel({
                   <Badge variant={selected.state === "stale" ? "secondary" : "outline"}>
                     {selected.state === "stale" ? t("stale") : t("currentState")}
                   </Badge>
+                  <RegressionBadge value={selected.regression} />
                   <span className="text-xs text-muted-foreground">
                     {tp("revision", { n: selected.plan_snapshot.revision })}
                   </span>

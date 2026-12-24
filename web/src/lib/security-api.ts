@@ -1,5 +1,5 @@
 import { http } from "@/lib/api";
-import type { DefensePlan } from "@/lib/purple-api";
+import type { DefensePlan, DefenseRegression } from "@/lib/purple-api";
 import type { FindingRetest } from "@/lib/types";
 
 export interface SecurityLogStream {
@@ -202,6 +202,7 @@ export interface DefenseExecution {
   assessments: DefenseAssessment[];
   assessments_truncated: boolean;
   state: "current" | "stale";
+  regression?: DefenseRegression;
   // When the server reads the logs by itself; absent once the verdict is final
   collection?: {
     state: "waiting" | "retrying" | "stopped" | "expired";

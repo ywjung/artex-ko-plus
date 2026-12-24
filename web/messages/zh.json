@@ -314,7 +314,40 @@
       "stale": "编写以下内容后流量证据发生了变化，可能与当前证据不符。",
       "unversionedLabel": "待确认",
       "unversioned": "没有记录以下内容依据哪份流量证据编写，请确认是否与当前证据相符。",
-      "lastRetest": "最近一次复测"
+      "lastRetest": "最近一次复测",
+      "due": "处理期限",
+      "accepted": "接受风险的原因：",
+      "acceptedNoReason": "未填写。",
+      "acceptedUntil": "至 {day}",
+      "share": "对外共享版",
+      "shareHint": "去掉证据、复现步骤、代码和请求响应。摘要、原因和修复说明保持原文。",
+      "shareReadFirst": "摘要中引用的值可能仍在，发送前请通读。",
+      "shareAsHTML": "共享版网页 (.html)",
+      "shareAsMarkdown": "共享版 Markdown (.md)",
+      "sharePrint": "共享版打印 · 存为 PDF",
+      "testScope": {
+        "title": "测试范围与局限",
+        "description": "按 OWASP Web 安全测试指南（WSTG）的各领域显示本任务是否有测试记录。",
+        "noneHint": "{n} 个领域没有测试记录，这不代表没有漏洞。",
+        "area": "领域",
+        "result": "结果",
+        "findings": "漏洞",
+        "facts": "确认的事实",
+        "note": "依据",
+        "state": {
+          "found": "有漏洞",
+          "tested": "已测试",
+          "excluded": "不适用",
+          "none": "无测试记录"
+        },
+        "edit": "填写 {area} 的依据",
+        "notePlaceholder": "例如：没有登录功能的静态网站。",
+        "save": "保存",
+        "clear": "清除填写内容",
+        "failed": "保存失败：{error}",
+        "unmarked": "{n} 条未标注领域的事实未计入表中。",
+        "unplaced": "{n} 个无法归入领域的漏洞未计入表中，可能没有 CWE 或跨多个领域。"
+      }
     },
     "findings": {
       "columnFinding": "漏洞",
@@ -1486,7 +1519,8 @@
       "total": "发现总数",
       "pending": "待处理",
       "observed": "已复现",
-      "inferred": "推断"
+      "inferred": "推断",
+      "overdue": "已逾期"
     },
     "search": {
       "placeholder": "检索漏洞内容"
@@ -1529,7 +1563,11 @@
     },
     "sort": {
       "severity": "按严重度",
-      "time": "按时间"
+      "time": "按时间",
+      "label": "排序",
+      "priority": "按处理优先级",
+      "due": "按期限",
+      "priorityHint": "未关闭的在前，再依次按严重度、已复现、防御漏掉、期限临近排列。"
     },
     "retestSelected": "复测所选",
     "selectedCount": "已选 {count} 条",
@@ -1568,7 +1606,8 @@
       "formatCsv": "CSV 表格（.csv）",
       "formatJson": "JSON（.json）",
       "exporting": "导出中…",
-      "submit": "导出"
+      "submit": "导出",
+      "formatSarif": "SARIF 2.1.0（.sarif）· 供代码扫描工具使用"
     },
     "common": {
       "cancel": "取消",
@@ -1723,6 +1762,64 @@
         "proof": "漏洞证明",
         "verification": "补充验证",
         "supporting": "辅助证据"
+      }
+    },
+    "due": {
+      "field": "处理期限",
+      "none": "无期限",
+      "overdue": "{n, plural, =0 {已逾期} other {逾期 {n} 天}}",
+      "soon": "{n, plural, =0 {今天到期} other {剩 {n} 天}}",
+      "edit": "修改处理期限",
+      "byPolicy": "当前按设置中各严重度的期限。选择日期后改为该日。",
+      "chosen": "这是手动设定的期限，更改严重度也不会变。",
+      "reset": "恢复默认期限",
+      "filter": {
+        "all": "全部期限",
+        "overdue": "已逾期",
+        "soon": "7 天内到期"
+      }
+    },
+    "cvss": {
+      "edit": "修改 CVSS 向量",
+      "hint": "填写包含全部 8 个基础指标的 CVSS 3.1 向量后自动计算分数，不会更改严重度。",
+      "calculator": "打开 FIRST 计算器",
+      "clear": "清除",
+      "differs": "分数对应的等级与当前严重度（{severity}）不同。"
+    },
+    "accept": {
+      "title": "接受风险",
+      "description": "记录不修复「{name}」的原因，报告和变更记录中都会写明。",
+      "reason": "接受原因",
+      "reasonPlaceholder": "例如：仅内网可访问，且该功能下季度下线。",
+      "until": "接受期限",
+      "days": "{n} 天",
+      "date": "选择日期",
+      "none": "无期限",
+      "reopens": "{day} 之后重新打开。",
+      "neverReopens": "不会自动重新打开。",
+      "cancel": "取消",
+      "submit": "接受风险",
+      "failed": "保存失败：{error}",
+      "field": "接受原因",
+      "noReason": "未填写原因。"
+    },
+    "history": {
+      "title": "变更记录",
+      "loading": "加载中…",
+      "failed": "无法加载变更记录：{error}",
+      "empty": "暂无变更。更改状态、严重度、CVSS 或期限后会记录在此。",
+      "nothing": "无",
+      "to": "改为",
+      "field": {
+        "status": "状态",
+        "severity": "严重度",
+        "cvss": "CVSS",
+        "due": "处理期限"
+      },
+      "actor": {
+        "user": "用户",
+        "retest": "复测",
+        "system": "自动"
       }
     }
   },
@@ -3474,6 +3571,12 @@
       },
       "unsupportedDesc": "当前运行的版本。",
       "unsupported": "此发行版由源码直接构建，不支持自动更新。请更新仓库后重新构建以应用新版本。"
+    },
+    "dueDays": {
+      "title": "漏洞处理期限",
+      "desc": "按严重度设定从发现之日起几天内处理未关闭的漏洞。<b>0</b> 表示无期限。保存后立即应用于所有未手动设定期限的未关闭漏洞。<br></br>逾期后向已开启该通知的渠道推送一次。",
+      "invalid": "请全部填写 0 到 {max} 之间的天数",
+      "saved": "已保存处理期限"
     }
   },
   "llmPage": {
@@ -3836,7 +3939,9 @@
       "siemAnomaly": "接收 SIEM 异常迹象",
       "siemDetection": "接收 SIEM 检测结果",
       "siemIncident": "接收 SIEM 事件",
-      "siemReport": "接收 SIEM 报告"
+      "siemReport": "接收 SIEM 报告",
+      "findingOverdue": "接收逾期漏洞",
+      "defenseRegressed": "接收检测退化"
     },
     "toast": {
       "loadConfigFailed": "读取推送配置失败：{msg}",
@@ -3927,7 +4032,11 @@
       "onSIEMIncident": "同时推送 SIEM 攻击链、登录成功与重新活动的事件",
       "siemIncidentHint": "每 5 分钟检查已启用的 OpenSearch 连接的事件：侦察 → 攻击尝试 → 成功响应在 30 分钟内相连的攻击链，每个事件推送一次；猜测密码后登录成功，每个新账号推送一次；已关闭的事件出现新检测时，每次关闭后推送一次。已关闭事件的攻击链、登录成功和已静音风险通知的来源不推送。只受最低级别限制：攻击链与登录成功为高，重新活动的事件取命中规则的最高级别。",
       "onSIEMReport": "SIEM 自动报告就绪时推送",
-      "siemReportHint": "在 SIEM 概览的“报告”中开启每周或每月生成的连接，其报告生成后推送周期、待处理事项和链接。不附带报告文件，不受最低级别限制。"
+      "siemReportHint": "在 SIEM 概览的“报告”中开启每周或每月生成的连接，其报告生成后推送周期、待处理事项和链接。不附带报告文件，不受最低级别限制。",
+      "onFindingOverdue": "也推送逾期未处理的漏洞",
+      "findingOverdueHint": "未关闭漏洞逾期时推送一次；修改期限后，新期限到期时再次推送。以上条件全部适用。",
+      "onDefenseRegressed": "之前能检测或拦截、现在漏掉时推送",
+      "defenseRegressedHint": "防御验证中，同一日志连接之前检测到或拦截的攻击这次漏掉时，每次执行推送一次。以上条件全部适用。"
     },
     "severityOpt": {
       "all": "不限",
@@ -3950,7 +4059,9 @@
       "siemAnomaly": "含 SIEM 异常迹象",
       "siemDetection": "含 SIEM 检测结果",
       "siemIncident": "含 SIEM 事件",
-      "siemReport": "含 SIEM 报告"
+      "siemReport": "含 SIEM 报告",
+      "findingOverdue": "含逾期漏洞",
+      "defenseRegressed": "含检测退化"
     },
     "field": {
       "dingtalk": {
@@ -4059,7 +4170,9 @@
       "siemAnomaly": "SIEM 异常迹象",
       "siemDetection": "SIEM 检测",
       "siemIncident": "SIEM 事件",
-      "siemReport": "SIEM 报告"
+      "siemReport": "SIEM 报告",
+      "findingOverdue": "已逾期",
+      "defenseRegressed": "检测退化"
     },
     "unit": {
       "sec": "{n} 秒",
@@ -4547,11 +4660,33 @@
       "manual": "未关闭 · 仅手动记录",
       "missed": "未关闭 · 未检测到",
       "none": "没有符合条件的漏洞。",
-      "improve": "在攻防改进中完善规则"
+      "improve": "在攻防改进中完善规则",
+      "regressed": "未关闭 · 检测或拦截退化"
     },
     "basis": {
       "run": "执行结果 · {result}",
       "manual": "手动记录 · {result}"
+    },
+    "regression": {
+      "title": "同一日志连接的先前执行曾检测到或拦截。",
+      "detection": "检测退化",
+      "prevention": "拦截退化",
+      "both": "检测与拦截退化"
+    },
+    "schedule": {
+      "title": "定期重新验证",
+      "description": "按设定的间隔用同一日志连接重新执行防御验证，若之前检测或拦截的攻击被漏掉则通知。",
+      "every": "间隔",
+      "off": "关闭",
+      "days": "每 {n} 天",
+      "source": "日志连接",
+      "noSource": "没有可用的连接",
+      "save": "保存",
+      "saved": "已保存重新验证的间隔",
+      "stopped": "已关闭定期重新验证",
+      "next": "下次执行：{at}",
+      "failed": "上次未能启动：{reason}",
+      "cost": "每次执行都会在授权目标上实际复现漏洞，并产生一次复测的模型费用。误报、重复或忽略的漏洞会跳过。"
     }
   },
   "investigation": {
@@ -4867,7 +5002,9 @@
       "note": {
         "recurred": "修复后复现 {count} 个",
         "conflict": "需确认决定 {count} 个",
-        "manual": "仅有手动记录 {count} 个"
+        "manual": "仅有手动记录 {count} 个",
+        "overdue": "已逾期 {count} 个",
+        "regressed": "检测或拦截退化 {count} 个"
       }
     },
     "defensive": {
@@ -6213,7 +6350,15 @@
       "noHits": "本期间 0 条",
       "noTactic": "无战术",
       "none": "没有标注技术的规则。",
-      "untagged": "未标注技术的规则 {n} 条：{rules}"
+      "untagged": "未标注技术的规则 {n} 条：{rules}",
+      "navigator": {
+        "download": "导出到 Navigator",
+        "hint": "下载可用 MITRE ATT&CK Navigator 的 \"Open Existing Layer\" 打开的图层文件。",
+        "name": "检测覆盖 {day}",
+        "rule": "规则",
+        "description": "已启用的 {detectors} 个检测器中 {rules} 条规则覆盖的技术。无颜色的技术没有对应规则。",
+        "descriptionFired": "未能读取已启用的 {detectors} 个检测器的规则定义，仅包含本期间触发的 {rules} 条规则的技术。"
+      }
     },
     "block": {
       "button": "拦截",

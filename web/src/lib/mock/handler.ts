@@ -1070,6 +1070,7 @@ function mockTaskReport(taskID: string, markdown: boolean): TaskReport | Blob {
     excluded: findings.filter(wrong),
     assets: mockAssets.filter((asset) => asset.task_ids.includes(mockTaskAssetID(taskID) ?? -1)).length,
     cve: [],
+    scope: { areas: [], unmarked: 0, unplaced: 0 },
   };
   if (!markdown) return report;
   const body = report.findings.map((finding, i) => `### ${i + 1}. ${finding.name}\n\n${finding.summary}\n`);

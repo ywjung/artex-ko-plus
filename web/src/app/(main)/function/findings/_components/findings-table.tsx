@@ -17,7 +17,7 @@ import { useTranslations } from "next-intl";
 
 import { CopyButton } from "@/components/copy-button";
 import { CweLink } from "@/components/cwe-link";
-import { ConfidenceBadge, RetestFlagBadge } from "@/components/finding-badges";
+import { ConfidenceBadge, DueBadge, RetestFlagBadge } from "@/components/finding-badges";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
 import {
@@ -240,7 +240,13 @@ export function FindingsTable({
                     )}
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
                     <div className="flex flex-wrap gap-1">
+                      <DueBadge due={f.due_at} />
                       {f.cwe ? <CweLink cwe={f.cwe} /> : null}
+                      {f.cvss_score === undefined ? null : (
+                        <Badge variant="outline" className="tabular-nums" title={f.cvss}>
+                          CVSS {f.cvss_score.toFixed(1)}
+                        </Badge>
+                      )}
                       <Badge variant="outline">{t("table.trafficEvidence", { count: f.traffic_count ?? 0 })}</Badge>
                       <ConfidenceBadge value={f.confidence} />
                       <RetestFlagBadge value={f.retest_flag} />

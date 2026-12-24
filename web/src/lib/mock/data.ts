@@ -3419,6 +3419,7 @@ export const settings: Settings = {
   llm_pool_enabled: true,
   llm_pool_bind_fallback: false,
   noa_compaction: false,
+  finding_due_days: { critical: 7, high: 30, medium: 90, low: 120 },
 };
 
 // ── LLM 轮询（故障转移）──────────────────────────────────────────────────────

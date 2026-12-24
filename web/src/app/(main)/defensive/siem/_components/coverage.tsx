@@ -1,10 +1,20 @@
 "use client";
 
-import { ActivityIcon, CircleDashedIcon, LayoutGridIcon, type LucideIcon, ShieldCheckIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  CircleDashedIcon,
+  DownloadIcon,
+  LayoutGridIcon,
+  type LucideIcon,
+  ShieldCheckIcon,
+} from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { dayOf } from "@/lib/finding-triage";
+import { downloadSecurityJSON } from "@/lib/security-api";
 import {
   SIEM_COVERAGE_STATUSES,
   type SiemCoverage,
@@ -12,7 +22,7 @@ import {
   type SiemCoverageStatus,
   type SiemCoverageTechnique,
 } from "@/lib/siem-api";
-import { coverageColumns, coverageCounts, techniqueURL } from "@/lib/siem-coverage";
+import { coverageColumns, coverageCounts, navigatorLayer, techniqueURL } from "@/lib/siem-coverage";
 import { cn } from "@/lib/utils";
 
 // MITRE ATT&CK coverage of the detectors' rules, and how far each technique
@@ -105,6 +115,25 @@ export function CoverageCard({
   const t = useTranslations("siem.coverage");
   const columns = coverageColumns(coverage.techniques);
   const counts = coverageCounts(coverage.techniques);
+
+  function downloadLayer() {
+    const day = dayOf(new Date());
+    const layer = navigatorLayer(coverage, {
+      title: t("navigator.name", { day }),
+      description: t(coverage.read ? "navigator.description" : "navigator.descriptionFired", {
+        detectors: coverage.detectors,
+        rules: coverage.rules,
+      }),
+      status: (status) => t(`status.${status}`),
+      rule: ruleName,
+      ruleLabel: t("navigator.rule"),
+    });
+    downloadSecurityJSON(
+      new Blob([JSON.stringify(layer, null, 2)], { type: "application/json" }),
+      `attack-navigator_${day}.json`,
+    );
+  }
+
   return (
     <Card className="gap-3" data-testid="siem-coverage">
       <CardHeader>
@@ -125,6 +154,14 @@ export function CoverageCard({
             rules: coverage.rules,
           })}
         </CardDescription>
+        {columns.length > 0 ? (
+          <CardAction>
+            <Button size="sm" variant="outline" title={t("navigator.hint")} onClick={downloadLayer}>
+              <DownloadIcon />
+              {t("navigator.download")}
+            </Button>
+          </CardAction>
+        ) : null}
       </CardHeader>
       <CardContent className="space-y-3">
         {coverage.note ? (

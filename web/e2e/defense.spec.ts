@@ -245,8 +245,9 @@ const rule = {
 };
 const sigma = "title: '검색 SQL'\nlogsource:\n  category: artex_web\n";
 
+const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+
 function execution(endedAgo: number, collection: Partial<DefenseExecution["collection"]> = {}): DefenseExecution {
-  const at = (ago: number) => new Date(Date.now() - ago).toISOString();
   return {
     id: "5",
     finding_id: "9",
@@ -291,6 +292,7 @@ async function detail(
     evidence_version: 0,
     validations: [],
     state: "untested",
+    schedule: null,
     ...defense,
   };
   const base = "/exploration/findings/9";
@@ -299,6 +301,12 @@ async function detail(
     if (call.path === `${base}/defense` && call.method === "GET") return { json: state };
     if (call.path === `${base}/defense/executions`) return { json: { executions: runs } };
     if (call.path === `${base}/defense/scenario/generate`) return { json: state };
+    if (call.path === `${base}/defense/schedule`) {
+      const { every_days, source_id } = call.body as { every_days: number; source_id: string };
+      const next_at = new Date(Date.now() + every_days * 86_400_000).toISOString();
+      state.schedule = every_days ? { every_days, source_id, next_at, note: "" } : null;
+      return { json: state };
+    }
     if (call.path === "/purple/sources") return { json: { sources } };
     if (call.method === "GET") return { json: {} };
     return undefined;
@@ -365,4 +373,47 @@ test("규칙 초안은 연결된 SIEM의 형식을 먼저 고르고, 다른 형�
   await expect
     .poll(() => calls.find((call) => call.path.endsWith("/scenario/generate"))?.query.get("format"))
     .toBe("spl");
+});
+
+test("방어 검증을 주기적으로 다시 하게 정하고 끌 수 있으며, 시작하지 못한 이유를 보여 준다", async ({ page }) => {
+  const schedule = { every_days: 90, source_id: "3", next_at: at(-86_400_000), note: "재검증 모델이 없습니다" };
+  const { calls } = await detail(page, { schedule }, [splunkWithoutPassword, source], []);
+  const card = page.getByTestId("defense-schedule");
+  await expect(card.getByLabel("주기")).toHaveValue("90");
+  await expect(card).toContainText("지난번에 시작하지 못했습니다: 재검증 모델이 없습니다");
+  await expect(card.getByRole("button", { name: "저장" })).toBeDisabled();
+  // Only a connection that can be used is offered.
+  await expect(card.getByLabel("로그 연결").locator("option")).toHaveCount(1);
+
+  await card.getByLabel("주기").selectOption("7일마다");
+  await card.getByRole("button", { name: "저장" }).click();
+  await expect(card).not.toContainText("시작하지 못했습니다");
+  await expect(card).toContainText("다음 실행:");
+  const put = () => calls.findLast((call) => call.method === "PUT");
+  expect(put()).toMatchObject({
+    path: "/exploration/findings/9/defense/schedule",
+    body: { every_days: 7, source_id: "3" },
+  });
+
+  await card.getByLabel("주기").selectOption("끄기");
+  await card.getByRole("button", { name: "저장" }).click();
+  await expect(card).not.toContainText("다음 실행:");
+  expect(put()?.body).toMatchObject({ every_days: 0 });
+});
+
+test("쓰던 로그 연결을 쓸 수 없으면 다른 연결을 골라야 저장한다", async ({ page }) => {
+  const schedule = { every_days: 30, source_id: "77", next_at: at(-86_400_000), note: "" };
+  await detail(page, { schedule }, [source], []);
+  const card = page.getByTestId("defense-schedule");
+  await expect(card.getByLabel("로그 연결")).toHaveValue("");
+  await card.getByLabel("주기").selectOption("7일마다");
+  await expect(card.getByRole("button", { name: "저장" })).toBeDisabled();
+  await card.getByLabel("로그 연결").selectOption("3");
+  await expect(card.getByRole("button", { name: "저장" })).toBeEnabled();
+});
+
+test("앞서 탐지하던 것을 놓친 실행을 표시한다", async ({ page }) => {
+  const run = { ...execution(3_600_000), regression: "detection" as const };
+  await detail(page, {}, [source], [run]);
+  await expect(page.getByText("탐지 약해짐")).toBeVisible();
 });

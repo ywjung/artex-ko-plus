@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import type { ActiveFindingRetest, DuplicateGroup, Finding } from "../src/lib/types";
+import type { ActiveFindingRetest, DuplicateGroup, Finding, FindingChange } from "../src/lib/types";
 import { type ApiCall, type ApiReply, fakeApi } from "./fake-api";
 
 // The findings list against a fake API that keeps the state of each finding.
@@ -30,6 +30,7 @@ function backend() {
     traffic_count: 0,
   })) as Finding[];
   const retests: ActiveFindingRetest[] = [];
+  const changes: FindingChange[] = [];
   let distinct = false;
   const groups = (): DuplicateGroup[] => {
     const open = findings.slice(0, 2).filter((finding) => finding.status !== "duplicate");
@@ -59,7 +60,8 @@ function backend() {
         const items = findings.filter(
           (finding) =>
             (!conf || (conf === "unproven" ? finding.confidence !== "observed" : finding.confidence === conf)) &&
-            (!cwe || finding.cwe === cwe),
+            (!cwe || finding.cwe === cwe) &&
+            (call.query.get("due") !== "overdue" || (finding.due_at ?? "9") < new Date().toISOString()),
         );
         return { json: { items, total: items.length, page: 1, page_size: 20 } };
       }
@@ -74,6 +76,7 @@ function backend() {
             low: 0,
             observed: 1,
             inferred: 1,
+            overdue: findings.filter(({ due_at }) => due_at && due_at < new Date().toISOString()).length,
             vulnclasses: ["실습"],
             cwes: findings.flatMap(({ cwe }) => (cwe ? [{ cwe, count: 1 }] : [])),
             tasks: [{ id: 7, name: "실습 진단", description: "", count: findings.length }],
@@ -81,6 +84,7 @@ function backend() {
         };
       if (call.path === `${base}/duplicates`) return { json: { groups: groups() } };
       if (call.path === `${base}/retests/active`) return { json: { retests } };
+      if (/\/findings\/\d+\/changes$/.test(call.path)) return { json: { changes } };
     }
     const id = call.path.match(/^\/exploration\/findings\/(\d+)$/)?.[1];
     if (call.method === "GET" && id) return { json: { ...findings[Number(id) - 1], report: "" } };
@@ -118,7 +122,7 @@ function backend() {
     }
     return undefined;
   };
-  return { findings, retests, handle };
+  return { findings, retests, changes, handle };
 }
 
 async function open(page: Page, search = "") {
@@ -326,4 +330,120 @@ test("고른 취약점을 차례로 재검증하고, 모두 중지하면 결과�
   ]);
   await expect(row(2).getByRole("link", { name: /재검증 중지됨/ })).toHaveAttribute("href", /\/chat\/?\?c=103/);
   expect(unexpected).toEqual([]);
+});
+
+const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+
+test("위험을 수용하려면 이유를 적어야 하고, 저장하지 못하면 적은 것이 남는다", async ({ page }) => {
+  let refuse = true;
+  const state = backend();
+  const { calls } = await fakeApi(page, (call) =>
+    refuse && call.method === "PATCH" ? { status: 400, json: { error: "만료일이 지났습니다" } } : state.handle(call),
+  );
+  await page.goto("/function/findings/");
+  const row = page.locator("tr").filter({ hasText: NAMES[2] });
+  await row.getByRole("combobox").click();
+  await page.getByRole("option", { name: "위험 수용" }).click();
+  const dialog = page.getByRole("dialog", { name: "위험 수용" });
+  const submit = dialog.getByRole("button", { name: "위험 수용" });
+  await expect(dialog).toContainText(NAMES[2]);
+  await expect(submit).toBeDisabled();
+  expect(calls.filter((call) => call.method === "PATCH")).toEqual([]);
+
+  await dialog.getByLabel("수용하는 이유").fill("내부망 전용 시험 서버");
+  await dialog.getByLabel("수용 기간").selectOption("날짜 직접 고르기");
+  await expect(submit).toBeDisabled();
+  await dialog.getByLabel("수용 기간").selectOption("30일 동안");
+  await submit.click();
+  await expect(page.getByText("저장하지 못했습니다: 만료일이 지났습니다")).toBeVisible();
+  await expect(dialog.getByLabel("수용하는 이유")).toHaveValue("내부망 전용 시험 서버");
+  await expect(row).toContainText("처리 대기");
+
+  refuse = false;
+  await submit.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toContainText("위험 수용");
+  const body = calls.findLast((call) => call.method === "PATCH")?.body as Record<string, string>;
+  expect(body).toMatchObject({ status: "risk_accepted", reason: "내부망 전용 시험 서버" });
+  const days = (new Date(body.accepted_until).getTime() - Date.now()) / 86_400_000;
+  expect(days).toBeGreaterThan(30);
+  expect(days).toBeLessThan(31);
+});
+
+test("기한이 지난 취약점과 CVSS 점수를 목록에 보이고, 기한으로 거르고, 먼저 고칠 순서로 세운다", async ({ page }) => {
+  const { findings, calls, unexpected } = await open(page);
+  Object.assign(findings[0], {
+    due_at: inDays(-3),
+    cvss: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+    cvss_score: 5.3,
+  });
+  Object.assign(findings[1], { due_at: inDays(2) });
+  Object.assign(findings[2], { due_at: inDays(60) });
+  await page.reload();
+  const row = (index: number) => page.locator("tr").filter({ hasText: NAMES[index] });
+  await expect(row(0)).toContainText("기한 3일 지남");
+  await expect(row(0)).toContainText("CVSS 5.3");
+  await expect(row(1)).toContainText("기한 2일 남음");
+  await expect(row(2)).not.toContainText("기한");
+
+  await page.getByRole("combobox", { name: "정렬" }).click();
+  await page.getByRole("option", { name: "먼저 고칠 순서" }).click();
+  await page.getByRole("combobox", { name: "조치 기한" }).click();
+  await page.getByRole("option", { name: "기한 지남" }).click();
+  await expect(row(0)).toBeVisible();
+  await expect(row(1)).toHaveCount(0);
+  const last = calls.filter((call) => call.path === "/exploration/findings" && call.query.has("page")).at(-1);
+  expect([last?.query.get("due"), last?.query.get("sort")]).toEqual(["overdue", "priority"]);
+
+  // The filter holds for the export, and SARIF is one of its formats.
+  await page.getByRole("button", { name: "내보내기" }).first().click();
+  await page.getByRole("radio", { name: /SARIF 2\.1\.0/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "내보내기" }).click();
+  await expect.poll(() => calls.find((call) => call.path.endsWith("/export"))?.query.get("format")).toBe("sarif");
+  expect(calls.find((call) => call.path.endsWith("/export"))?.query.get("due")).toBe("overdue");
+  expect(unexpected.filter((call) => !call.includes("/export"))).toEqual([]);
+});
+
+test("상세에서 기한과 CVSS를 고치고, 바뀐 이력과 수용한 이유를 본다", async ({ page }) => {
+  const { findings, changes, calls } = await open(page);
+  Object.assign(findings[2], { due_at: inDays(-1), due_chosen: true, severity: "medium" });
+  changes.push({
+    id: 1,
+    field: "status",
+    before: "pending",
+    after: "risk_accepted",
+    reason: "내부망 전용",
+    actor: "user",
+    at: "2026-12-23T01:00:00Z",
+  });
+  await page.goto("/function/findings/detail/?id=3");
+  const history = page.getByTestId("finding-history");
+  await expect(history).toContainText("처리 대기→다음으로 변경위험 수용");
+  await expect(history).toContainText("내부망 전용");
+  await expect(history).toContainText("사용자");
+  await expect(page.getByText("기한 1일 지남")).toBeVisible();
+
+  await page.getByRole("button", { name: "조치 기한 변경" }).click();
+  await page.getByLabel("조치 기한 변경", { exact: true }).last().fill("2030-01-31");
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(page.getByText("2030-01-31")).toBeVisible();
+  await expect(page.getByText("기한 1일 지남")).toHaveCount(0);
+  const patches = () => calls.filter((call) => call.method === "PATCH").map((call) => call.body);
+  expect(patches().at(-1)).toEqual({ due_at: "2030-01-31T14:59:59.000Z" });
+  await page.getByRole("button", { name: "조치 기한 변경" }).click();
+  await page.getByRole("button", { name: "심각도별 기한으로" }).click();
+  await expect.poll(() => patches().at(-1)).toEqual({ due_at: "" });
+
+  await page.getByRole("button", { name: "CVSS 벡터 변경" }).click();
+  findings[2].cvss_score = 9.8; // what the server makes of the vector
+  await page.getByPlaceholder(/^CVSS:3\.1/).fill("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H");
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(page.getByText("9.8 · 심각")).toBeVisible();
+  await expect(page.getByText("점수의 등급이 지금 심각도(중간)와 다릅니다.")).toBeVisible();
+
+  Object.assign(findings[2], { status: "risk_accepted", accepted_reason: "내부망 전용", accepted_until: inDays(10) });
+  await page.reload();
+  await expect(page.getByText("내부망 전용").first()).toBeVisible();
+  await expect(page.getByText(/지나면 다시 열립니다/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "조치 기한 변경" })).toHaveCount(0);
 });

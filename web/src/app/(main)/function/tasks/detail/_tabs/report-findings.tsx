@@ -10,13 +10,14 @@ import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { Components } from "react-markdown";
 
-import { ConfidenceBadge, RetestFlagBadge } from "@/components/finding-badges";
+import { ConfidenceBadge, DueBadge, RetestFlagBadge } from "@/components/finding-badges";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { dayOf } from "@/lib/finding-triage";
 import { type ReportFinding, severityOf, withoutTitle } from "@/lib/task-report";
 
 import { stamp } from "./cve-parts";
@@ -57,6 +58,20 @@ function Finding({ finding }: { finding: ReportFinding }) {
             <dd className="text-foreground">{finding.cwe.replace("CWE-", "")}</dd>
           </div>
         ) : null}
+        {finding.cvss_score === undefined ? null : (
+          <div className="flex gap-1.5">
+            <dt>CVSS 3.1</dt>
+            <dd className="text-foreground tabular-nums" title={finding.cvss}>
+              {finding.cvss_score.toFixed(1)}
+            </dd>
+          </div>
+        )}
+        {finding.due_at ? (
+          <div className="flex gap-1.5">
+            <dt>{t("due")}</dt>
+            <dd className="text-foreground tabular-nums">{dayOf(finding.due_at)}</dd>
+          </div>
+        ) : null}
         <div className="flex gap-1.5">
           <dt>{t("foundAt")}</dt>
           <dd className="text-foreground tabular-nums">{stamp(finding.found_at)}</dd>
@@ -77,6 +92,12 @@ function Finding({ finding }: { finding: ReportFinding }) {
           <ArrowUpRightIcon className="size-3.5" />
         </Link>
       </dl>
+      {finding.status === "risk_accepted" ? (
+        <p className="whitespace-pre-line text-sm [overflow-wrap:anywhere]">
+          <span className="font-medium">{t("accepted")}</span> {finding.accepted_reason ?? t("acceptedNoReason")}
+          {finding.accepted_until ? ` (${t("acceptedUntil", { day: dayOf(finding.accepted_until) })})` : null}
+        </p>
+      ) : null}
       {finding.summary ? (
         <p className="whitespace-pre-line border-primary/40 border-l-2 pl-3 text-sm leading-relaxed [overflow-wrap:anywhere]">
           {finding.summary}
@@ -135,6 +156,7 @@ export function ReportFindings({ findings }: { findings: ReportFinding[] }) {
                     <StatusBadge domain="severity" value={severityOf(finding)} dot />
                   </span>
                   <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]">{finding.name}</span>
+                  <DueBadge due={finding.due_at} />
                   <RetestFlagBadge value={finding.retest_flag} />
                   <ConfidenceBadge value={finding.confidence} showNone />
                   <StatusBadge domain="finding" value={finding.status} className="font-normal" />

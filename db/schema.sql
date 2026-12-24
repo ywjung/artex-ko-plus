@@ -1197,6 +1197,38 @@ DO $$ BEGIN
     END IF;
 END $$;
 
+-- CVSS 3.1 기본 벡터('CVSS:3.1/AV:N/...'). 점수는 벡터에서 계산하므로 저장하지 않는다(db/finding_cvss.go). 빈 값=모름.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS cvss TEXT NOT NULL DEFAULT '';
+-- 위험 수용의 이유와 다시 볼 날. 상태가 risk_accepted 일 때만 값이 있고, 기한이 지나면 다시 연다(db/finding_triage.go).
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS accepted_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS accepted_until TIMESTAMPTZ;
+-- 조치 기한. due_at 은 사람이 정한 날이고, 없으면 due_from(다시 열린 때, 없으면 발견한 때)부터 심각도별 일수로 정한다.
+-- due_notified_at 은 기한이 지났다는 알림을 기록한 때.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS due_from TIMESTAMPTZ;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS due_notified_at TIMESTAMPTZ;
+
+-- 심각도별 일수는 settings 의 finding_due_days({"critical":7,...})에 있고, 0 이면 기한을 두지 않는다.
+CREATE OR REPLACE FUNCTION finding_due_at(severity TEXT, opened TIMESTAMPTZ, chosen TIMESTAMPTZ) RETURNS TIMESTAMPTZ LANGUAGE sql STABLE AS $$
+    SELECT COALESCE(chosen, (SELECT opened + make_interval(days => days) FROM (
+        SELECT COALESCE((SELECT (value::jsonb ->> severity)::int FROM settings WHERE key = 'finding_due_days'),
+            CASE severity WHEN 'critical' THEN 7 WHEN 'high' THEN 30 WHEN 'medium' THEN 90 WHEN 'low' THEN 120 ELSE 0 END) AS days
+    ) policy WHERE days > 0))
+$$;
+
+-- 취약점의 상태·심각도·기한이 언제, 누구에 의해, 왜 바뀌었는지. actor: user | retest | system.
+CREATE TABLE IF NOT EXISTS finding_changes (
+    id         BIGSERIAL PRIMARY KEY,
+    finding_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    field      TEXT NOT NULL,
+    before     TEXT NOT NULL DEFAULT '',
+    after      TEXT NOT NULL DEFAULT '',
+    reason     TEXT NOT NULL DEFAULT '',
+    actor      TEXT NOT NULL CHECK (actor IN ('user', 'retest', 'system')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_finding_changes ON finding_changes(finding_id, id DESC);
+
 -- 작업에서 프로그램(target)을 고칠 때마다 취약점 스캐너로 점검한 결과. 한 행이 한 회차이고, 회차끼리 비교하는
 -- 것은 cvecheck 패키지가 읽을 때 한다. report 에는 스캐너 원문이 아니라 비교에 필요한 것(패키지와 버전,
 -- 취약점)만 둔다. 같은 점검(sha256)은 한 대상에 한 번만 들어간다.
@@ -1213,6 +1245,17 @@ CREATE TABLE IF NOT EXISTS task_cve_checks (
     report        JSONB NOT NULL CHECK (jsonb_typeof(report) = 'object'),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (task_id, target, sha256)
+);
+
+-- 작업이 시험한 영역(OWASP WSTG, wstg 패키지) 가운데 기록만으로 알 수 없어 사람이 적은 것. 나머지는
+-- 사실 노드의 payload.wstg 와 취약점의 CWE 에서 센다(db/task_test_areas.go).
+CREATE TABLE IF NOT EXISTS task_test_areas (
+    task_id    BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    area       TEXT NOT NULL CHECK (char_length(area) <= 8),
+    state      TEXT NOT NULL CHECK (state IN ('tested', 'excluded')),
+    note       TEXT NOT NULL CHECK (note <> '' AND char_length(note) <= 500),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (task_id, area)
 );
 
 CREATE TABLE IF NOT EXISTS traffic_evidence_snapshots (
@@ -1723,6 +1766,16 @@ ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS collect_tries IN
 ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS collect_next TIMESTAMPTZ; -- 실패한 뒤 다시 조회할 시각
 ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS collect_error TEXT NOT NULL DEFAULT ''; -- 마지막 실패 이유
 ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS collect_stopped BOOLEAN NOT NULL DEFAULT false; -- 다시 조회해도 소용없어 멈춤
+-- 같은 로그 연결의 앞선 실행에서는 되던 것이 이번에 안 된 것(db/defense_schedule.go): detection, prevention, detection+prevention.
+ALTER TABLE finding_defense_executions ADD COLUMN IF NOT EXISTS regression TEXT NOT NULL DEFAULT '';
+-- 방어 재검증 주기. source_id 에 FK 를 두지 않아, 연결이 지워지면 이유(note)를 남기고 사람이 고칠 때까지 기다린다.
+CREATE TABLE IF NOT EXISTS finding_defense_schedules (
+    finding_id BIGINT PRIMARY KEY REFERENCES findings(id) ON DELETE CASCADE,
+    source_id  BIGINT NOT NULL,
+    every_days INTEGER NOT NULL CHECK (every_days IN (7, 30, 90)),
+    next_at    TIMESTAMPTZ NOT NULL,
+    note       TEXT NOT NULL DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS idx_finding_defense_executions_history ON finding_defense_executions(finding_id,id DESC);
 CREATE TABLE IF NOT EXISTS finding_defense_assessments (
     id BIGSERIAL PRIMARY KEY,

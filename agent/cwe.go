@@ -28,9 +28,28 @@ func cweArg(raw json.RawMessage) (cwe, unread string) {
 			written = append(written, s)
 		}
 	}
-	unread = strings.Join(written, ", ")
-	if r := []rune(unread); len(r) > 80 {
-		unread = string(r[:80]) + "…"
+	return "", shortArg(strings.Join(written, ", "))
+}
+
+// cvssArg reads a finding's vector. unread is what was written when it is not one.
+func cvssArg(raw json.RawMessage) (vector, unread string) {
+	var s string
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", ""
 	}
-	return "", unread
+	if json.Unmarshal(raw, &s) != nil {
+		s = string(raw) // 9.8
+	}
+	vector, err := db.NormalizeCVSS(s)
+	if err != nil {
+		return "", shortArg(strings.TrimSpace(s))
+	}
+	return vector, ""
+}
+
+func shortArg(s string) string {
+	if r := []rune(s); len(r) > 80 {
+		return string(r[:80]) + "…"
+	}
+	return s
 }

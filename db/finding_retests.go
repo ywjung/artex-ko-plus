@@ -363,7 +363,7 @@ func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
 		switch {
 		case current == before && (current == FindingFixed || current == FindingResolved):
 			flag = RetestRecurred
-			if _, _, _, _, err := setFindingStatusTx(context.Background(), tx, findingID, FindingConfirmed, retestRecurredNote); err != nil {
+			if _, _, _, _, err := setFindingStatusTx(context.Background(), tx, findingID, StatusChange{Status: FindingConfirmed, Actor: ChangeByRetest, Note: retestRecurredNote}); err != nil {
 				return err
 			}
 		case decided && current != FindingDuplicate: // a duplicate is reproduced like the one it repeats

@@ -25,6 +25,11 @@ const (
 const (
 	EventFindingCreated       = "finding_created"
 	EventFindingStatusChanged = "finding_status_changed"
+	// EventFindingOverdue is an open finding whose deadline passed.
+	EventFindingOverdue = "finding_overdue"
+	// EventDefenseRegressed is a finding whose request the defense noticed or stopped
+	// before, and no longer does.
+	EventDefenseRegressed = "defense_regressed"
 	// EventSIEMAnomaly is an unusual pattern the SIEM overview found in a log
 	// connection's audit requests. It names no finding (finding_id 0).
 	EventSIEMAnomaly = "siem_anomaly"

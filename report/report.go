@@ -29,6 +29,9 @@ type Task struct {
 	Excluded []Finding `json:"excluded"`
 	Assets   int       `json:"assets"` // in the task's scope
 	CVE      []CVE     `json:"cve"`
+	Scope    Scope     `json:"scope"`
+	// ForSharing: the evidence and the steps to reproduce were left out (Shared).
+	ForSharing bool `json:"for_sharing,omitempty"`
 }
 
 // Finding is a finding in a task's report.
@@ -37,6 +40,8 @@ type Finding struct {
 	Name      string    `json:"name"`
 	VulnClass string    `json:"vulnclass"`
 	CWE       string    `json:"cwe"`
+	CVSS      string    `json:"cvss,omitempty"` // a CVSS 3.1 base vector, with its score
+	CVSSScore *float64  `json:"cvss_score,omitempty"`
 	Severity  string    `json:"severity"`
 	Status    string    `json:"status"`
 	Summary   string    `json:"summary"`
@@ -54,6 +59,10 @@ type Finding struct {
 	// says of Status (db.RetestRecurred).
 	Retest     *Retest `json:"retest,omitempty"`
 	RetestFlag string  `json:"retest_flag,omitempty"`
+	// Of an accepted risk, why and until when; of an open finding, its deadline.
+	AcceptedReason string     `json:"accepted_reason,omitempty"`
+	AcceptedUntil  *time.Time `json:"accepted_until,omitempty"`
+	DueAt          *time.Time `json:"due_at,omitempty"`
 }
 
 type Retest struct {
@@ -74,13 +83,17 @@ type CVE struct {
 // SetFindings puts a task's findings where they belong in the report, with the
 // last verdict a retest of each came to.
 func (t *Task) SetFindings(found []*db.DBFinding, retests map[int64]*db.LastFindingRetest) {
-	t.Findings, t.Excluded = []Finding{}, []Finding{}
+	t.Findings, t.Excluded, t.Scope.Areas = []Finding{}, []Finding{}, []ScopeArea{}
 	found = append([]*db.DBFinding(nil), found...)
 	sortFindingsForExport(found)
 	for _, f := range found {
 		item := Finding{ID: f.ID, Name: findingTitle(f), VulnClass: f.VulnClass, CWE: f.CWE, Severity: f.Severity, Status: nz(f.Status, db.FindingPending),
 			Summary: strings.TrimSpace(f.Summary), Evidence: strings.TrimSpace(f.Evidence), Report: koreanSections(strings.TrimSpace(f.Report)), FoundAt: f.CreatedAt,
-			Confidence: f.Confidence, ReportStale: f.ReportStale(), ReportUnversioned: f.ReportUnversioned(), RetestFlag: f.RetestFlag}
+			Confidence: f.Confidence, ReportStale: f.ReportStale(), ReportUnversioned: f.ReportUnversioned(), RetestFlag: f.RetestFlag,
+			AcceptedReason: f.AcceptedReason, AcceptedUntil: f.AcceptedUntil, DueAt: f.DueAt}
+		if score, ok := db.CVSSScore(f.CVSS); ok {
+			item.CVSS, item.CVSSScore = f.CVSS, &score
+		}
 		if r := retests[f.ID]; r != nil {
 			item.Retest = &Retest{Verdict: r.Verdict, At: r.FinishedAt}
 		}
@@ -194,7 +207,11 @@ func (t *Task) Markdown(zone *time.Location) string {
 		end = at(*t.FinishedAt)
 	}
 	fmt.Fprintf(&b, "- **진단 기간**: %s ~ %s\n", at(t.StartedAt), end)
-	fmt.Fprintf(&b, "- **작성 시각**: %s (%s)\n\n", at(t.GeneratedAt), zone)
+	fmt.Fprintf(&b, "- **작성 시각**: %s (%s)\n", at(t.GeneratedAt), zone)
+	if t.ForSharing {
+		b.WriteString("- **공유용**: 원본 요청·응답과 증거, 재현 절차를 뺐습니다. 필요하면 작성한 곳에 요청하세요\n")
+	}
+	b.WriteString("\n")
 
 	b.WriteString("## 요약\n\n")
 	if len(t.Findings) == 0 {
@@ -234,10 +251,12 @@ func (t *Task) Markdown(zone *time.Location) string {
 			if f.CWE != "" {
 				fmt.Fprintf(&b, "- **CWE**: %s\n", markdownText(f.CWE))
 			}
+			b.WriteString(cvssLine(f.CVSS))
 			fmt.Fprintf(&b, "- **상태**: %s\n- **재현 여부**: %s\n", markdownText(f.statusText()), proofName(f.Confidence))
 			if f.Retest != nil {
 				fmt.Fprintf(&b, "- **마지막 재검증**: %s (%s)\n", nz(verdictNames[f.Retest.Verdict], f.Retest.Verdict), at(f.Retest.At))
 			}
+			b.WriteString(decisionLines(f.AcceptedReason, f.AcceptedUntil, f.DueAt, t.GeneratedAt, func(v time.Time) string { return v.In(zone).Format("2006-01-02") }))
 			fmt.Fprintf(&b, "- **발견 시각**: %s\n- **취약점 번호**: %d\n\n", at(f.FoundAt), f.ID)
 			if f.Summary != "" {
 				b.WriteString(plainLines(f.Summary) + "\n\n")
@@ -252,6 +271,7 @@ func (t *Task) Markdown(zone *time.Location) string {
 		}
 	}
 
+	b.WriteString(t.Scope.markdown())
 	if len(t.CVE) > 0 {
 		b.WriteString("## 알려진 취약점(CVE) 점검\n\n프로그램에 든 라이브러리와 OS 패키지를 버전으로 확인한 결과입니다.\n\n")
 		b.WriteString("| 대상 | 버전 | 점검 | 처음 | 지금 | 마지막 점검 |\n| --- | --- | ---: | ---: | ---: | --- |\n")

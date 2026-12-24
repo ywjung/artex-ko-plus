@@ -38,6 +38,7 @@ func findingFilterFromQuery(q url.Values) db.FindingFilter {
 		VulnClass:  normFilter(q.Get("vulnclass")),
 		Confidence: normFilter(q.Get("confidence")),
 		RetestFlag: normFilter(q.Get("retest_flag")),
+		Due:        normFilter(q.Get("due")),
 		CWE:        normFilter(q.Get("cwe")),
 		// task_id(独立于会切到「按任务节点」分支的 task 参数):全局表按任务筛选。
 		TaskID:     normFilter(q.Get("task_id")),

@@ -57,7 +57,7 @@ type Item struct {
 // several kinds, SIEM events (all from log connections) or security events.
 func itemNoun(items []Item) string {
 	nouns := map[string]string{EventSIEMAnomaly: "SIEM 이상 징후", EventSIEMDetection: "SIEM 탐지", EventSIEMIncident: "SIEM 사건",
-		EventSIEMReport: "SIEM 보고서"}
+		EventSIEMReport: "SIEM 보고서", EventFindingOverdue: "기한 지난 취약점", EventDefenseRegressed: "탐지 약화"}
 	count, siem := map[string]int{}, 0
 	for _, it := range items {
 		count[it.Kind]++
@@ -65,11 +65,14 @@ func itemNoun(items []Item) string {
 			siem++
 		}
 	}
-	if siem == 0 {
+	if len(items) == 0 {
 		return "취약점"
 	}
 	if noun := nouns[items[0].Kind]; noun != "" && count[items[0].Kind] == len(items) {
 		return noun
+	}
+	if siem == 0 {
+		return "취약점"
 	}
 	if siem == len(items) {
 		return "SIEM 이벤트"

@@ -48,6 +48,15 @@ const report: TaskReport = {
   ],
   assets: 40,
   cve: [{ target: "app", version: "4", rounds: 4, first: 53, now: 0, scanned_at: "2026-12-23T03:00:00Z" }],
+  scope: {
+    areas: [
+      { code: "ATHN", name: "인증", state: "found", findings: 1, facts: 2, note: "" },
+      { code: "INPV", name: "입력값 검증", state: "tested", findings: 0, facts: 3, note: "" },
+      { code: "CRYP", name: "암호화", state: "none", findings: 0, facts: 0, note: "" },
+    ],
+    unmarked: 4,
+    unplaced: 0,
+  },
 };
 
 // As report/report.go writes it, with what a hostile target could leave in it.
@@ -86,6 +95,7 @@ async function open(page: Page, answer: () => { status?: number; json?: unknown 
   const api = await fakeApi(page, (call) => {
     if (call.path === "/tasks/7/report")
       return call.query.get("format") === "md" ? { body: markdown, contentType: "text/markdown" } : answer();
+    if (call.method === "PUT" && call.path.startsWith("/tasks/7/test-areas/")) return { json: { ok: true } };
     if (call.path === "/tasks/7/cve-checks") return { json: { targets: [], findings: {} } };
     if (call.path === "/tasks") return { json: { tasks: [task] } };
     if (call.path === "/tasks/7") return { json: task };
@@ -169,7 +179,7 @@ test("the report is downloaded as Markdown and as a page that runs and loads not
   const take = async (item: string) => {
     await page.getByRole("button", { name: "내려받기" }).click();
     const download = page.waitForEvent("download");
-    await page.getByRole("menuitem", { name: item }).click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
     return download;
   };
 
@@ -206,7 +216,7 @@ test("the report is downloaded as Markdown and as a page that runs and loads not
 test("the report prints from a frame that may run no script", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "내려받기" }).click();
-  await page.getByRole("menuitem", { name: "인쇄 · PDF 저장" }).click();
+  await page.getByRole("menuitem", { name: "인쇄 · PDF 저장", exact: true }).click();
   const frame = page.locator("#print-page");
   await expect(frame).toHaveAttribute("sandbox", "allow-same-origin allow-modals");
   await expect(frame.contentFrame().locator("h1")).toHaveText("침투 테스트 보고서: 실습 진단");
@@ -223,4 +233,64 @@ test("a report that cannot be made says why and can be asked for again", async (
   refuse = false;
   await page.getByRole("button", { name: "다시 시도" }).click();
   await expect(page.getByText("등록된 취약점이 없습니다")).toBeVisible();
+});
+
+test("시험한 기록이 없는 영역을 알리고, 사람이 근거를 적어 넣는다", async ({ page }) => {
+  let areas = report.scope.areas;
+  const { calls } = await open(page, () => ({ json: { ...report, scope: { ...report.scope, areas } } }));
+  const card = page.getByTestId("report-scope");
+  await expect(card).toContainText("1개 영역은 시험한 기록이 없습니다. 취약점이 없다는 뜻이 아닙니다.");
+  await expect(card).toContainText("영역을 적지 않은 사실 4건");
+  const row = (name: string) => card.getByRole("row").filter({ hasText: name });
+  await expect(row("인증")).toContainText("취약점 있음");
+  await expect(row("입력값 검증")).toContainText("시험함");
+  await expect(row("암호화")).toContainText("시험 기록 없음");
+
+  await card.getByRole("button", { name: "암호화 근거 적기" }).click();
+  await expect(page.getByRole("button", { name: "저장", exact: true })).toBeDisabled();
+  await page.getByLabel("결과", { exact: true }).selectOption("해당 없음");
+  await page.getByLabel("근거", { exact: true }).fill("암호화한 통신이 없는 실습 서버");
+  areas = areas.map((area) =>
+    area.code === "CRYP"
+      ? { ...area, state: "excluded", note: "암호화한 통신이 없는 실습 서버", note_state: "excluded" }
+      : area,
+  );
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(row("암호화")).toContainText("해당 없음");
+  await expect(row("암호화")).toContainText("암호화한 통신이 없는 실습 서버");
+  await expect(card).not.toContainText("시험한 기록이 없습니다");
+  expect(calls.find((call) => call.method === "PUT")).toMatchObject({
+    path: "/tasks/7/test-areas/CRYP",
+    body: { state: "excluded", note: "암호화한 통신이 없는 실습 서버" },
+  });
+});
+
+test("외부 공유용 보고서는 서버가 뺀 것으로 받고, 읽어 보라고 알린다", async ({ page }) => {
+  const { calls } = await open(page);
+  await page.getByRole("button", { name: "내려받기" }).click();
+  await expect(page.getByRole("menu")).toContainText("증거, 재현 단계, 코드와 요청·응답을 뺍니다");
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "공유용 Markdown (.md)" }).click();
+  expect((await download).suggestedFilename()).toMatch(/^보고서-공유용_작업7_/);
+  expect(calls.find((call) => call.query.get("format") === "md")?.query.get("share")).toBe("1");
+  await expect(page.getByText("보내기 전에 읽어 보세요")).toBeVisible();
+});
+
+test("수용한 위험의 이유와 조치 기한, CVSS 점수를 보고서에 보인다", async ({ page }) => {
+  const accepted = finding({
+    id: 5,
+    name: "낡은 라이브러리",
+    status: "risk_accepted",
+    accepted_reason: "다음 분기에 없앨 서버",
+    accepted_until: "2027-03-31T14:59:59Z",
+    cvss_score: 7.5,
+  });
+  const late = finding({ id: 6, name: "기한 지난 것", due_at: "2026-01-31T14:59:59Z" });
+  await open(page, () => ({ json: { ...report, findings: [accepted, late], excluded: [] } }));
+  const rows = page.getByTestId("report-finding");
+  await page.getByRole("button", { name: "모두 펼치기" }).click();
+  await expect(rows.first()).toContainText("위험을 수용한 이유: 다음 분기에 없앨 서버 (2027-03-31까지)");
+  await expect(rows.first()).toContainText("CVSS 3.17.5");
+  await expect(rows.nth(1)).toContainText("조치 기한2026-01-31");
+  await expect(rows.nth(1)).toContainText(/기한 \d+일 지남/);
 });

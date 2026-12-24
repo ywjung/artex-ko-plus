@@ -31,10 +31,15 @@ type DBFinding struct {
 	Worker          string
 	AssetIDs        []int64
 	Status          string
-	Confidence      string // observed(직접 재현) | inferred(추론); 빈 값=미표시
-	CWE             string // "CWE-89"; 빈 값=모름
-	RetestFlag      string // RetestRecurred | RetestConflict; 빈 값=재검증과 처리 상태가 맞음
-	Report          string // 详细报告(Markdown);仅 GetFinding 填充,列表查询不带
+	Confidence      string     // observed(직접 재현) | inferred(추론); 빈 값=미표시
+	CWE             string     // "CWE-89"; 빈 값=모름
+	RetestFlag      string     // RetestRecurred | RetestConflict; 빈 값=재검증과 처리 상태가 맞음
+	CVSS            string     // a CVSS 3.1 base vector; see CVSSScore
+	AcceptedReason  string     // why the risk is accepted, and until when; only of a risk_accepted one
+	AcceptedUntil   *time.Time // nil: no end
+	DueAt           *time.Time // when an open one is to be handled; nil: no deadline
+	DueChosen       bool       // someone chose DueAt, rather than the days its severity gets
+	Report          string     // 详细报告(Markdown);仅 GetFinding 填充,列表查询不带
 	CreatedAt       time.Time
 	TaskDescription string // populated via LEFT JOIN on tasks
 }
@@ -134,7 +139,22 @@ const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.n
 	       f.evidence, f.worker, f.asset_ids, COALESCE(f.status, 'pending'), f.created_at,
 	       COALESCE(t.description, '') AS task_description, f.evidence_version, f.report_evidence_version,
  (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),
-	       COALESCE(f.confidence, ''), COALESCE(f.cwe, ''), f.retest_flag`
+	       COALESCE(f.confidence, ''), COALESCE(f.cwe, ''), f.retest_flag,
+	       f.accepted_reason, f.accepted_until, ` + findingDueSQL + `, f.due_at IS NOT NULL, f.cvss`
+
+// scanFinding reads a row selected via findingSelectCols, and what more follows them.
+func scanFinding(row interface{ Scan(...any) error }, more ...any) (*DBFinding, error) {
+	f := &DBFinding{}
+	var assets string
+	if err := row.Scan(append([]any{&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
+		&f.Summary, &f.Evidence, &f.Worker, &assets, &f.Status, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion,
+		&f.ReportEvidenceVersion, &f.TrafficCount, &f.Confidence, &f.CWE, &f.RetestFlag,
+		&f.AcceptedReason, &f.AcceptedUntil, &f.DueAt, &f.DueChosen, &f.CVSS}, more...)...); err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(assets), &f.AssetIDs)
+	return f, nil
+}
 
 // scanFindings materializes rows selected via findingSelectCols.
 func scanFindings(rows interface {
@@ -144,13 +164,10 @@ func scanFindings(rows interface {
 }) ([]*DBFinding, error) {
 	var out []*DBFinding
 	for rows.Next() {
-		f := &DBFinding{}
-		var aidsJSON string
-		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Confidence, &f.CWE, &f.RetestFlag); err != nil {
+		f, err := scanFinding(rows)
+		if err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
 		out = append(out, f)
 	}
 	return out, rows.Err()
@@ -186,10 +203,11 @@ type FindingFilter struct {
 	// 空 = 不按재현 여부筛选。FindingUnproven = 재현을 확인하지 않은 모든 것.
 	Confidence string
 	RetestFlag string // RetestRecurred | RetestConflict
+	Due        string // FindingOverdue | FindingDueSoon
 	CWE        string // "CWE-89"; 빈 값이면 걸러내지 않는다
 	TaskID     string // 任务 id(字符串形式;空/非法 = 不按任务筛选)
 	Query      string // 名称/类型/摘要/证据/报告正文的模糊检索关键词
-	Sort       string // "severity" | "time"
+	Sort       string // "severity" | "time" | "due" | "priority" (findingOrder)
 	// AssetScope 是资产树的节点 key(a:<id> / c:<id> / r:<domain> / __none__),
 	// 选中一个节点等于选中它的整棵子树。空 = 不按资产筛选。
 	AssetScope string
@@ -209,6 +227,8 @@ const FindingUnassignedTask = "__unassigned__"
 const (
 	FindingOpen     = "open"     // Status: still to be handled
 	FindingUnproven = "unproven" // Confidence: not observed, whether inferred or not recorded
+	FindingOverdue  = "overdue"  // Due: open, and past its deadline
+	FindingDueSoon  = "soon"     // Due: open, and its deadline is within a week
 )
 
 // where builds the WHERE clause (shared by the page and count queries) plus its
@@ -237,6 +257,12 @@ func (f FindingFilter) where() (string, []any) {
 		add("confidence", f.Confidence)
 	}
 	add("retest_flag", f.RetestFlag)
+	switch f.Due {
+	case FindingOverdue:
+		conds = append(conds, findingDueSQL+" < now()")
+	case FindingDueSoon:
+		conds = append(conds, findingDueSQL+" BETWEEN now() AND now() + interval '7 days'")
+	}
 	add("cwe", f.CWE)
 	// task_id 是 bigint 列,按整数比较(不能走上面的文本 add);空/非法值忽略。
 	if f.TaskID == FindingUnassignedTask {
@@ -308,18 +334,14 @@ func (d *DB) ListFindingsPage(f FindingFilter, page, pageSize int) ([]*DBFinding
 		return []*DBFinding{}, total, nil
 	}
 
-	order := "f.created_at DESC, f.id DESC"
-	if f.Sort == "severity" {
-		// critical > high > medium > low > 其它, then newest first.
-		order = `CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, f.created_at DESC, f.id DESC`
-	}
+	order, join := findingOrder(f.Sort)
 	pageArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
 	q := fmt.Sprintf(`
 		SELECT %s
 		FROM findings f
-		LEFT JOIN tasks t ON f.task_id = t.id%s
+		LEFT JOIN tasks t ON f.task_id = t.id%s%s
 		ORDER BY %s
-		LIMIT $%d OFFSET $%d`, findingSelectCols, where, order, len(args)+1, len(args)+2)
+		LIMIT $%d OFFSET $%d`, findingSelectCols, join, where, order, len(args)+1, len(args)+2)
 	rows, err := d.Query(q, pageArgs...)
 	if err != nil {
 		return nil, 0, err
@@ -374,7 +396,7 @@ func (d *DB) ListFindingGroups(f FindingFilter, page, pageSize int) ([]FindingGr
 	}
 
 	order := "MAX(f.created_at) DESC, t.id DESC NULLS LAST"
-	if f.Sort == "severity" {
+	if f.Sort != "" && f.Sort != "time" { // the orders of findings all begin with, or stand for, how bad they are
 		order = `MAX(CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) DESC, MAX(f.created_at) DESC, t.id DESC NULLS LAST`
 	}
 	pageArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
@@ -559,14 +581,12 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 
 	var out []*DBFinding
 	for rows.Next() {
-		f := &DBFinding{}
-		var aidsJSON string
-		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
-			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Confidence, &f.CWE, &f.RetestFlag, &f.Report); err != nil {
+		var text string
+		f, err := scanFinding(rows, &text)
+		if err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
+		f.Report = text
 		out = append(out, f)
 	}
 	return out, rows.Err()
@@ -584,6 +604,7 @@ type FindingStats struct {
 	Low         int                 `json:"low"`
 	Observed    int                 `json:"observed"` // 재현 확인(직접 재현)
 	Inferred    int                 `json:"inferred"` // 추정(코드·동작 추론)
+	Overdue     int                 `json:"overdue"`  // open, and past the deadline
 	VulnClasses []string            `json:"vulnclasses"`
 	CWEs        []FindingCWEOption  `json:"cwes"`  // 많은 순
 	Tasks       []FindingTaskOption `json:"tasks"` // 有漏洞的任务(供「按任务」下拉)
@@ -618,8 +639,9 @@ func (d *DB) FindingStats() (*FindingStats, error) {
 		COUNT(*) FILTER (WHERE severity = 'medium'),
 		COUNT(*) FILTER (WHERE severity = 'low'),
 		COUNT(*) FILTER (WHERE confidence = 'observed'),
-		COUNT(*) FILTER (WHERE confidence = 'inferred')
-		FROM findings`).Scan(&st.Total, &st.Pending, &st.Critical, &st.High, &st.Medium, &st.Low, &st.Observed, &st.Inferred)
+		COUNT(*) FILTER (WHERE confidence = 'inferred'),
+		COUNT(*) FILTER (WHERE `+findingDueSQL+` < now())
+		FROM findings f`).Scan(&st.Total, &st.Pending, &st.Critical, &st.High, &st.Medium, &st.Low, &st.Observed, &st.Inferred, &st.Overdue)
 	if err != nil {
 		return nil, err
 	}
@@ -710,22 +732,18 @@ func (d *DB) FindingStats() (*FindingStats, error) {
 // full Markdown report), or nil when no row has that id. Unlike the list queries
 // it also selects `report` — that column is only needed on the detail page.
 func (d *DB) GetFinding(id int64) (*DBFinding, error) {
-	f := &DBFinding{}
-	var aidsJSON string
-	err := d.QueryRow(`SELECT `+findingSelectCols+`, COALESCE(f.report, '')
+	var text string
+	f, err := scanFinding(d.QueryRow(`SELECT `+findingSelectCols+`, COALESCE(f.report, '')
 		FROM findings f
 		LEFT JOIN tasks t ON f.task_id = t.id
-		WHERE f.id = $1`, id).Scan(
-		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
-		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Confidence, &f.CWE, &f.RetestFlag, &f.Report)
-	if err == sql.ErrNoRows {
+		WHERE f.id = $1`, id), &text)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
+	f.Report = text
 	return f, nil
 }
 
@@ -814,7 +832,18 @@ func (d *DB) setFindingCol(id int64, col, jsonKey, val string) (int64, error) {
 // SetFindingSeverity updates one finding's severity (+ node payload sync). Returns
 // rows affected (0 when no finding has that id).
 func (d *DB) SetFindingSeverity(id int64, severity string) (int64, error) {
-	return d.setFindingCol(id, "severity", "severity", severity)
+	var before string
+	if err := d.QueryRow(`SELECT severity FROM findings WHERE id=$1`, id).Scan(&before); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n, err := d.setFindingCol(id, "severity", "severity", severity)
+	if err != nil || n == 0 || before == severity {
+		return n, err
+	}
+	return n, addFindingChange(context.Background(), d, id, FindingChange{Field: "severity", Before: before, After: severity, Actor: ChangeByUser})
 }
 
 // SetFindingName updates one finding's 漏洞名称 (+ node payload sync). Empty name is
@@ -834,6 +863,22 @@ func (d *DB) SetFindingCWE(id int64, cwe string) (int64, error) {
 	return d.setFindingCol(id, "cwe", "cwe", cwe)
 }
 
+// SetFindingCVSS sets a finding's vector, one NormalizeCVSS returned; "" clears it.
+func (d *DB) SetFindingCVSS(id int64, vector string) (int64, error) {
+	var before string
+	if err := d.QueryRow(`SELECT cvss FROM findings WHERE id=$1`, id).Scan(&before); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n, err := d.setFindingCol(id, "cvss", "cvss", vector)
+	if err != nil || n == 0 || before == vector {
+		return n, err
+	}
+	return n, addFindingChange(context.Background(), d, id, FindingChange{Field: "cvss", Before: before, After: vector, Actor: ChangeByUser})
+}
+
 // FindingMeta is the standalone-row data (id, triage state, anchored assets) the
 // per-task view grafts onto its exploration-node findings.
 type FindingMeta struct {
@@ -842,6 +887,11 @@ type FindingMeta struct {
 	ID       int64
 	Status   string
 	AssetIDs []int64
+
+	AcceptedReason string
+	AcceptedUntil  *time.Time
+	DueAt          *time.Time
+	DueChosen      bool
 }
 
 // FindingMetaByNodeID maps a task's finding node ids to their standalone-row
@@ -859,8 +909,9 @@ func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
 	if taskID <= 0 {
 		return out, nil
 	}
-	rows, err := d.Query(`SELECT node_id, id, COALESCE(status,'pending'), asset_ids, (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=findings.id) FROM findings
-		WHERE task_id=$1 AND node_id IS NOT NULL`, taskID)
+	rows, err := d.Query(`SELECT f.node_id, f.id, COALESCE(f.status,'pending'), f.asset_ids, (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),
+		f.accepted_reason, f.accepted_until, `+findingDueSQL+`, f.due_at IS NOT NULL FROM findings f
+		WHERE f.task_id=$1 AND f.node_id IS NOT NULL`, taskID)
 	if err != nil {
 		return out, err
 	}
@@ -869,7 +920,7 @@ func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
 		var nid int64
 		var m FindingMeta
 		var aidsJSON string
-		if err := rows.Scan(&nid, &m.ID, &m.Status, &aidsJSON, &m.TrafficCount); err != nil {
+		if err := rows.Scan(&nid, &m.ID, &m.Status, &aidsJSON, &m.TrafficCount, &m.AcceptedReason, &m.AcceptedUntil, &m.DueAt, &m.DueChosen); err != nil {
 			return out, err
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &m.AssetIDs)

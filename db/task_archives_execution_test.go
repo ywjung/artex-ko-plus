@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestPurpleExecutionArchivePreservesEvidenceWithoutLiveSourceOrRetest(t *testing.T) {
@@ -66,6 +67,12 @@ func testDefenseExecutionArchive(t *testing.T, legacyDiagnosis, fileMode bool) {
 	if _, err := d.SaveDefenseAssessment(ctx, finding.FindingID, execution.ID, proof); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.SetDefenseSchedule(ctx, finding.FindingID, 1, 30); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE finding_defense_schedules SET next_at=now()-interval '1 day' WHERE finding_id=$1`, finding.FindingID); err != nil {
+		t.Fatal(err)
+	}
 	before, err := d.GetDefenseExecution(ctx, finding.FindingID, execution.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +103,7 @@ func testDefenseExecutionArchive(t *testing.T, legacyDiagnosis, fileMode bool) {
 			t.Fatal(err)
 		}
 		for _, row := range rows {
-			for _, later := range []string{"diagnosis_snapshot", "source_kind", "collect_tries", "collect_next", "collect_error", "collect_stopped"} {
+			for _, later := range []string{"diagnosis_snapshot", "source_kind", "collect_tries", "collect_next", "collect_error", "collect_stopped", "regression"} {
 				delete(row, later)
 			}
 		}
@@ -152,6 +159,9 @@ func testDefenseExecutionArchive(t *testing.T, legacyDiagnosis, fileMode bool) {
 	after, err := d.GetDefenseExecution(ctx, finding.FindingID, execution.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if state, err := d.GetFindingDefense(ctx, finding.FindingID); err != nil || state.Schedule == nil || state.Schedule.EveryDays != 30 || time.Until(state.Schedule.NextAt) < 29*24*time.Hour {
+		t.Fatalf("the schedule after a restore: %+v %v", state, err)
 	}
 	wantState := "stale"
 	if fileMode {

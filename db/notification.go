@@ -464,7 +464,7 @@ func assetDisplayName(typ, domain, ip, url, appName, bundleID string) string {
 func (d *DB) SetFindingStatusWithNotify(ctx context.Context, id int64, status string) (from string, found bool, notified bool, err error) {
 	err = d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
 		var txErr error
-		from, found, _, notified, txErr = SetFindingStatusTx(ctx, tx, id, status)
+		from, found, _, notified, txErr = setFindingStatusTx(ctx, tx, id, StatusChange{Status: status, Actor: ChangeByUser})
 		return txErr
 	})
 	return from, found, notified, err
@@ -481,12 +481,14 @@ func (d *DB) SetFindingStatusWithNotify(ctx context.Context, id int64, status st
 // 返回 from=变更前状态、found=漏洞是否存在、changed=状态是否真的变了、
 // notified=事件是否登记成功（登记失败不影响状态更新，见 RecordNotificationEventTx）。
 func SetFindingStatusTx(ctx context.Context, tx *sql.Tx, id int64, status string) (from string, found bool, changed bool, notified bool, err error) {
-	return setFindingStatusTx(ctx, tx, id, status, "")
+	return setFindingStatusTx(ctx, tx, id, StatusChange{Status: status, Actor: ChangeByRetest})
 }
 
-// setFindingStatusTx puts note, if any, before the summary the notice shows.
-// Setting the state again as it is settles a retest that contradicted it.
-func setFindingStatusTx(ctx context.Context, tx *sql.Tx, id int64, status, note string) (from string, found bool, changed bool, notified bool, err error) {
+// setFindingStatusTx sets the state and what goes with it, and keeps the change in the
+// finding's history. Setting the state again as it is settles a retest that contradicted
+// it, and for an accepted risk takes the new reason and end, if there is a reason.
+func setFindingStatusTx(ctx context.Context, tx *sql.Tx, id int64, change StatusChange) (from string, found bool, changed bool, notified bool, err error) {
+	status := change.Status
 	var (
 		vulnclass, name, severity, summary string
 		taskID                             sql.NullInt64
@@ -505,21 +507,41 @@ FROM findings WHERE id=$1 FOR UPDATE`, id).
 	if from == status {
 		// 状态没有真的变化就不登记事件：重复提交同一个值、幂等重放都不该
 		// 产生推送噪音。
-		_, err := tx.ExecContext(ctx, `UPDATE findings SET retest_flag='' WHERE id=$1 AND retest_flag=$2`, id, RetestConflict)
-		return from, true, false, false, err
+		if _, err := tx.ExecContext(ctx, `UPDATE findings SET retest_flag='' WHERE id=$1 AND retest_flag=$2`, id, RetestConflict); err != nil {
+			return from, true, false, false, err
+		}
+		if status != FindingRiskAccepted || change.Reason == "" {
+			return from, true, false, false, nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE findings SET accepted_reason=$2,accepted_until=$3 WHERE id=$1`, id, change.Reason, change.Until); err != nil {
+			return from, true, false, false, err
+		}
+		return from, true, false, false, addFindingChange(ctx, tx, id, change.history(from))
 	}
 	// A finding that came back stays marked until it is closed.
 	keep := ""
 	if openFindingStatus(status) {
 		keep = RetestRecurred
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE findings SET status=$2,retest_flag=CASE WHEN retest_flag=$3 THEN retest_flag ELSE '' END WHERE id=$1`, id, status, keep); err != nil {
+	reason, until := "", (*time.Time)(nil)
+	if status == FindingRiskAccepted {
+		reason, until = change.Reason, change.Until
+	}
+	// The deadline of a finding that is opened again starts over.
+	reopened := openFindingStatus(status) && !openFindingStatus(from)
+	if _, err := tx.ExecContext(ctx, `UPDATE findings SET status=$2,retest_flag=CASE WHEN retest_flag=$3 THEN retest_flag ELSE '' END,
+		accepted_reason=$4,accepted_until=$5,
+		due_from=CASE WHEN $6 THEN now() ELSE due_from END,due_at=CASE WHEN $6 THEN NULL ELSE due_at END,
+		due_notified_at=CASE WHEN $6 THEN NULL ELSE due_notified_at END WHERE id=$1`, id, status, keep, reason, until, reopened); err != nil {
+		return from, true, false, false, err
+	}
+	if err := addFindingChange(ctx, tx, id, change.history(from)); err != nil {
 		return from, true, false, false, err
 	}
 	var assets []int64
 	_ = json.Unmarshal(assetIDs, &assets)
-	if note != "" {
-		summary = strings.TrimSpace(note + " " + summary)
+	if change.Note != "" {
+		summary = strings.TrimSpace(change.Note + " " + summary)
 	}
 	notified = RecordNotificationEventTx(ctx, tx, notify.EventFindingStatusChanged, id, notify.Snapshot{
 		Kind:       notify.EventFindingStatusChanged,

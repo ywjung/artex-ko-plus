@@ -69,6 +69,7 @@ type webhookTemplateData struct {
 
 type webhookItem struct {
 	// Kind is the event kind (finding_created, finding_status_changed,
+	// finding_overdue, defense_regressed,
 	// siem_anomaly, siem_detection, siem_incident, siem_report, access_alert or
 	// test), so one template can tell vulnerabilities, SIEM events and the rest apart.
 	Kind          string

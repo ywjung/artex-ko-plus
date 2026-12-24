@@ -74,6 +74,17 @@ export interface DefenseScenario {
   }[];
 }
 
+// The finding is verified against a log connection every so many days (db/defense_schedule.go).
+export interface DefenseSchedule {
+  every_days: number;
+  source_id: string;
+  next_at: string;
+  note: string; // why the last one could not be started
+}
+
+/** What a run lost that an earlier one had: noticed, stopped, or both; "" when nothing. */
+export type DefenseRegression = "" | "detection" | "prevention" | "detection+prevention";
+
 export interface FindingDefense {
   source_fingerprint: string;
   plan: DefensePlan | null;
@@ -83,6 +94,7 @@ export interface FindingDefense {
   evidence_version: number;
   validations: DefenseValidation[];
   state: DefenseState;
+  schedule: DefenseSchedule | null;
 }
 
 export interface DefenseValidationInput {
@@ -129,6 +141,7 @@ export interface PurpleOverview {
     execution_prevention?: "blocked" | "not_blocked" | "inconclusive";
     basis?: "" | "run" | "manual"; // what the current verdict rests on
     result?: "" | "detected" | "missed";
+    regression?: DefenseRegression; // of the last run
   }[];
   total: number;
   page: number;
@@ -136,7 +149,7 @@ export interface PurpleOverview {
 }
 
 // Of the findings still to be handled; the same words as purpleFilters in db/purple.go.
-export const PURPLE_FILTERS = ["all", "unchecked", "checked", "manual", "missed"] as const;
+export const PURPLE_FILTERS = ["all", "unchecked", "checked", "manual", "missed", "regressed"] as const;
 export type PurpleFilter = (typeof PURPLE_FILTERS)[number];
 
 const defensePath = (id: string) => `/exploration/findings/${encodeURIComponent(id)}/defense`;
@@ -154,6 +167,12 @@ export const purpleApi = {
     http<FindingDefense>(`${defensePath(id)}/validations`, {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+  // everyDays 0 stops it.
+  setSchedule: (id: string, everyDays: number, sourceId: string) =>
+    http<FindingDefense>(`${defensePath(id)}/schedule`, {
+      method: "PUT",
+      body: JSON.stringify({ every_days: everyDays, source_id: sourceId }),
     }),
   overview: (page: number, limit: number, filter: PurpleFilter) =>
     http<PurpleOverview>(`/purple/overview?page=${page}&limit=${limit}&filter=${filter}`),

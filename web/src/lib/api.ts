@@ -41,7 +41,9 @@ import type {
   ExplorationNodeQuery,
   Finding,
   FindingAssetTree,
+  FindingChange,
   FindingDeepenResponse,
+  FindingExportFormat,
   FindingGroupsPage,
   FindingQuery,
   FindingRetest,
@@ -217,6 +219,7 @@ function findingFilterParams(q: Omit<FindingQuery, "page" | "pageSize">): URLSea
   if (q.vulnclass && q.vulnclass !== "all") p.set("vulnclass", q.vulnclass);
   if (q.confidence && q.confidence !== "all") p.set("confidence", q.confidence);
   if (q.retestFlag && q.retestFlag !== "all") p.set("retest_flag", q.retestFlag);
+  if (q.due && q.due !== "all") p.set("due", q.due);
   if (q.cwe && q.cwe !== "all") p.set("cwe", q.cwe);
   if (q.task && q.task !== "all") p.set("task_id", q.task);
   if (q.query?.trim()) p.set("q", q.query.trim());
@@ -569,7 +572,7 @@ export const api = {
   // exportFindings 触发发现页导出并下载文件。scope=selected 时传 ids(finding_id 列表);
   // scope=filtered 时传当前筛选(沿用 FindingQuery 的筛选字段);scope=all 忽略筛选。
   exportFindings: async (opts: {
-    format: "md-single" | "md-zip" | "csv" | "json";
+    format: FindingExportFormat;
     scope: "filtered" | "all" | "selected";
     filters?: Omit<FindingQuery, "page" | "pageSize">;
     ids?: string[];
@@ -672,7 +675,16 @@ export const api = {
   },
   // 漏洞链路:该漏洞节点回溯到任务初始节点的子图(节点 + 关系)。
   findingLineage: (id: string) => get<{ nodes: TaskNode[]; edges: Edge[] }>(`/exploration/findings/${id}/lineage`),
-  setFindingStatus: (id: string, status: FindingStatus) => patch<Finding>(`/exploration/findings/${id}`, { status }),
+  // decision: why, and until when, a risk is accepted; the reason of any other change is only kept in the history.
+  setFindingStatus: (id: string, status: FindingStatus, decision: { reason?: string; accepted_until?: string } = {}) =>
+    patch<Finding>(`/exploration/findings/${id}`, { status, ...decision }),
+  // due: "" goes back to the days its severity gets.
+  setFindingDue: (id: string, due: string) => patch<Finding>(`/exploration/findings/${id}`, { due_at: due }),
+  setFindingCVSS: (id: string, cvss: string) => patch<Finding>(`/exploration/findings/${id}`, { cvss }),
+  findingChanges: (id: string) =>
+    get<{ changes: FindingChange[] }>(`/exploration/findings/${encodeURIComponent(id)}/changes`).then((r) =>
+      arr(r.changes),
+    ),
   setFindingSeverity: (id: string, severity: Severity) => patch<Finding>(`/exploration/findings/${id}`, { severity }),
   // 一次保存漏洞的名称/类别/严重等级(发现列表行内编辑用),只传出现的字段。
   updateFinding: (
@@ -881,11 +893,19 @@ export const api = {
   taskComparison: (id: string | number, base?: string) =>
     get<TaskComparison>(`/tasks/${id}/comparison${base ? `?base=${encodeURIComponent(base)}` : ""}`),
   taskReport: (id: string | number) => http<TaskReport>(`/tasks/${id}/report`),
-  // The report as one document, its times in the browser's zone.
-  taskReportMarkdown: async (id: string | number) => {
+  // The report as one document, its times in the browser's zone. shared: without the
+  // evidence and the steps to reproduce, for someone outside the team.
+  taskReportMarkdown: async (id: string | number, shared = false) => {
     const query = new URLSearchParams({ format: "md", tz: String(-new Date().getTimezoneOffset()) });
+    if (shared) query.set("share", "1");
     return (await http<Blob>(`/tasks/${id}/report?${query}`, undefined, "blob")).text();
   },
+  // "" takes back what someone wrote of the area.
+  putTestArea: (id: string | number, area: string, state: "tested" | "excluded" | "", note: string) =>
+    http<{ ok: boolean }>(`/tasks/${id}/test-areas/${encodeURIComponent(area)}`, {
+      method: "PUT",
+      body: JSON.stringify({ state, note }),
+    }),
   chatMentions: (kind: string, query: string, signal?: AbortSignal, cursor = "") =>
     http<{ items: ChatMention[]; next_cursor?: string }>(
       `/chat/mentions?${new URLSearchParams({ kind, q: query, cursor })}`,

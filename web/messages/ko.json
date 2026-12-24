@@ -5823,6 +5823,10 @@
       "detections": "탐지 결과"
     },
     "detector": {
+      "stopped": "꺼진 탐지기가 {n}개 있습니다",
+      "stoppedItem": "{name}: {time}부터 꺼짐, 규칙 {rules}개",
+      "stoppedMore": "외 {n}개",
+      "stoppedHint": "이 탐지기의 규칙으로는 지금 들어오는 로그를 검사하지 않습니다. 일부러 끈 것이 아니면 Security Analytics에서 다시 켜세요.",
       "off": "켜진 탐지기가 없습니다",
       "offHint": "지금 들어오는 로그를 탐지 규칙으로 검사하지 않아, 공격이 와도 탐지 결과와 알림이 없습니다. Security Analytics에서 탐지기를 켜세요.",
       "missed": "탐지기가 켜져 있는데도 놓친 요청이 {n}건 있습니다",

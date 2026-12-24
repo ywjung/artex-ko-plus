@@ -75,7 +75,7 @@ import {
 } from "./_components/parts";
 import { PracticeBlockCard } from "./_components/practice-block";
 import { ReportButton } from "./_components/report";
-import { DetectorAlert, RetroBadge, RetroNote } from "./_components/retro";
+import { DetectorAlert, RetroBadge, RetroNote, StoppedDetectorsAlert } from "./_components/retro";
 import { RuleExamplesButton } from "./_components/rule-examples";
 import { AnomalyGuide } from "./_components/rule-guide";
 import { type TraceQuery, TraceSheet } from "./_components/trace-sheet";
@@ -777,6 +777,7 @@ export default function SiemOverviewPage() {
       ) : null}
 
       <DetectorAlert watch={data?.detections?.watch} />
+      <StoppedDetectorsAlert watch={data?.detections?.watch} />
 
       {loading && !data ? (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">

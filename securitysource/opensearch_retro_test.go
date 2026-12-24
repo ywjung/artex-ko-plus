@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -92,9 +94,60 @@ func TestRuleBookSince(t *testing.T) {
 			{"_source":{"detector_type":"a","enabled":false,"last_update_time":%d}}]}}`,
 			changed.Add(-time.Hour).UnixMilli(), changed.UnixMilli(), changed.Add(-2*time.Hour).UnixMilli(), changed.Add(-3*time.Hour).UnixMilli(), changed.Add(time.Hour).UnixMilli())
 	})
-	list, err := searchDetectors(t.Context(), c, auth, []string{"a"})
+	list, _, err := searchDetectors(t.Context(), c, auth, []string{"a"})
 	if err != nil || len(list) != 2 || !list[0].since.Equal(changed) || !list[1].since.Equal(changed.Add(-2*time.Hour)) {
 		t.Fatalf("detectors = %+v, %v", list, err)
+	}
+}
+
+// TestRuleBookStopped: a detector turned off in the range is told of beside
+// the enabled ones, but not one turned off before, nor one the practice lab's
+// setup replaced.
+func TestRuleBookStopped(t *testing.T) {
+	at := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	detector := func(id, name string, enabled bool, changed time.Time, rules int) map[string]any {
+		ids := make([]map[string]any, rules)
+		for i := range ids {
+			ids[i] = map[string]any{"id": fmt.Sprintf("%s-r%d", id, i)}
+		}
+		source := map[string]any{"name": name, "detector_type": "a", "enabled": enabled, "enabled_time": nil, "last_update_time": changed.UnixMilli(),
+			"inputs": []any{map[string]any{"detector_input": map[string]any{"custom_rules": ids, "pre_packaged_rules": []any{}}}}}
+		if enabled {
+			source["enabled_time"] = changed.UnixMilli()
+		}
+		return map[string]any{"_id": id, "_source": source}
+	}
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/detectors/_search") {
+			_, _ = fmt.Fprint(w, `{"hits":{"hits":[]}}`)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"hits": map[string]any{"hits": []any{
+			detector("on", "web", true, at.Add(-5*time.Hour), 10),
+			detector("first", "web-2", false, at.Add(-2*time.Hour), 1),
+			detector("last", "web-3", false, at.Add(-time.Hour), 3),
+			detector("before", "kept off", false, at.Add(-30*24*time.Hour), 2),
+			detector("old", retiredDetectorPrefix+"20261220-010000", false, at.Add(-2*time.Hour), 8),
+		}}})
+	})
+	watch := readRuleBook(t.Context(), c, auth, []string{"a"}, nil).watch(at.Add(-24*time.Hour), at)
+	want := []StoppedDetector{{ID: "last", Name: "web-3", At: at.Add(-time.Hour), Rules: 3}, {ID: "first", Name: "web-2", At: at.Add(-2 * time.Hour), Rules: 1}}
+	if watch == nil || watch.Detectors != 1 || !reflect.DeepEqual(watch.Stopped, want) {
+		t.Fatalf("watch = %+v, want stopped %+v", watch, want)
+	}
+}
+
+// The setup script names the detectors it retires; the two must agree, or each
+// change of a practice rule would be told of as a detector turned off.
+func TestRetiredDetectorPrefix(t *testing.T) {
+	raw, err := os.ReadFile("../scripts/opensearch-setup.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := regexp.MustCompile(`(?m)^DETECTOR = "([^"]+)"$`).FindSubmatch(raw)
+	suffix := regexp.MustCompile(`(?m)^RETIRED_PREFIX = f"\{DETECTOR\}([^"]+)"$`).FindSubmatch(raw)
+	if name == nil || suffix == nil || string(name[1])+string(suffix[1]) != retiredDetectorPrefix {
+		t.Fatalf("the setup script retires as %q%q, the app looks for %q", name, suffix, retiredDetectorPrefix)
 	}
 }
 
@@ -199,7 +252,7 @@ func TestRuleBookWatch(t *testing.T) {
 		"the last of them":   {ruleBook{listed: true, detectors: []ruleDetector{{since: late}, {since: early}}}, &OverviewWatch{Detectors: 2, Since: &late}},
 		"one without a time": {ruleBook{listed: true, detectors: []ruleDetector{{since: late}, {}}}, &OverviewWatch{Detectors: 2}},
 	} {
-		if got := c.book.watch(); !reflect.DeepEqual(got, c.want) {
+		if got := c.book.watch(time.Time{}, time.Time{}); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, c.want)
 		}
 	}

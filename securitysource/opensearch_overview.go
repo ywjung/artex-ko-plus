@@ -1202,7 +1202,7 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 		}
 		again, retroOut, err := retroAgain(wait, c, auth, plans, retro, out.Start, out.End, retroFields(out.Fields), found, d.Truncated)
 		cancel()
-		d.Watch = retro.watch()
+		d.Watch = retro.watch(out.Start, out.End)
 		d.Watch.miss(again, out.Start, out.End)
 		if retro.missedOnly {
 			again, retroOut = make([][]findingAlert, len(plans)), nil

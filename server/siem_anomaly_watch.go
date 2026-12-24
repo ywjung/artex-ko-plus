@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"log"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -94,7 +96,8 @@ type siemAnomalyWatch struct {
 	// unreachable is logged once and not every few minutes.
 	lastErr map[int64]string
 	// lastWatch keeps what each connection's detectors were doing a round
-	// ago: missing requests, or off, is told once two rounds agree.
+	// ago: missing requests, or off (all or one), is told once two rounds
+	// agree.
 	lastWatch map[int64]securitysource.OverviewWatch
 }
 
@@ -241,7 +244,8 @@ func (w *siemAnomalyWatch) queueIngest(ctx context.Context, source *db.SecurityS
 
 // queueDetector queues a notice when a connection's detectors miss requests
 // their rules match, or none is enabled, and reports how many: one a cooldown,
-// and one more once ten times as many are missed. A detector that is being
+// and one more once ten times as many are missed. While others stay enabled,
+// each detector turned off is told of once. A detector that is being
 // replaced, or catches up after the machine slept, is given one round.
 func (w *siemAnomalyWatch) queueDetector(ctx context.Context, source *db.SecuritySource, found *securitysource.OverviewDetections) int {
 	if found == nil || found.Watch == nil {
@@ -251,21 +255,32 @@ func (w *siemAnomalyWatch) queueDetector(ctx context.Context, source *db.Securit
 	last, seen := w.lastWatch[source.ID]
 	now := *found.Watch
 	w.lastWatch[source.ID] = now
-	off := now.Detectors == 0 && last.Detectors == 0
-	if !seen || !off && (now.Missed == 0 || last.Missed == 0) {
+	if !seen {
 		return 0
 	}
-	key, snap := siemDetectorNotice(source.ID, source.Name, now)
-	ok, err := w.pg.RecordSIEMAnomaly(ctx, db.SIEMNotice{SourceID: source.ID, Key: key, Cooldown: siemAnomalyCooldown,
-		Count: now.Missed, Surge: siemDetectionSurge, Snapshot: snap})
-	if err != nil {
-		log.Printf("[siem-watch] 연결 %d 탐지기 알림 기록 실패: %v", source.ID, err)
-		return 0
+	n := 0
+	queue := func(key string, snap notify.Snapshot, count int) {
+		ok, err := w.pg.RecordSIEMAnomaly(ctx, db.SIEMNotice{SourceID: source.ID, Key: key, Cooldown: siemAnomalyCooldown,
+			Count: count, Surge: siemDetectionSurge, Snapshot: snap})
+		if err != nil {
+			log.Printf("[siem-watch] 연결 %d 탐지기 알림 기록 실패: %v", source.ID, err)
+		} else if ok {
+			n++
+		}
 	}
-	if ok {
-		return 1
+	if now.Detectors == 0 && last.Detectors == 0 || now.Missed > 0 && last.Missed > 0 {
+		key, snap := siemDetectorNotice(source.ID, source.Name, now)
+		queue(key, snap, now.Missed)
 	}
-	return 0
+	if now.Detectors > 0 { // else the notice above says all of them are off
+		for _, d := range now.Stopped {
+			if slices.ContainsFunc(last.Stopped, func(o securitysource.StoppedDetector) bool { return o.ID == d.ID && o.At.Equal(d.At) }) {
+				key, snap := siemStoppedDetectorNotice(source.ID, source.Name, d)
+				queue(key, snap, 0)
+			}
+		}
+	}
+	return n
 }
 
 // queueDetections queues, for each detection rule that matched on a
@@ -582,6 +597,19 @@ func siemDetectorNotice(sourceID int64, sourceName string, d securitysource.Over
 	}
 	snap.Summary = sourceName + ": " + detail + " · 탐지기가 돌고 있는지, 로그가 탐지기가 보는 인덱스에 쌓이는지 확인하세요"
 	return siemDetectorKeyPrefix + "missed", snap
+}
+
+// siemStoppedDetectorNotice is the notice of one detector turned off while
+// others run: nothing else tells that its rules check no logs. The key names
+// this turning off, so that the next one is news again.
+func siemStoppedDetectorNotice(sourceID int64, sourceName string, d securitysource.StoppedDetector) (string, notify.Snapshot) {
+	name := clipRunes(cmp.Or(d.Name, d.ID), siemAnomalyTitleSubject)
+	return fmt.Sprintf("%sstopped:%s:%d", siemDetectorKeyPrefix, d.ID, d.At.Unix()), notify.Snapshot{
+		Kind: notify.EventSIEMAnomaly, VulnClass: "SIEM 탐지기", Name: "탐지기 꺼짐 · " + name, Severity: "high",
+		Summary: fmt.Sprintf("%s: 탐지기가 %s부터 꺼져 있습니다 · 이 탐지기의 규칙 %s개로는 지금 들어오는 로그를 검사하지 않습니다"+
+			" · 일부러 끈 것이 아니면 Security Analytics에서 다시 켜세요", sourceName, d.At.In(time.Local).Format("01/02 15:04 MST"), siemCount(d.Rules)),
+		Link: siemWatchLink(sourceID, nil),
+	}
 }
 
 // siemElapsed says a length of time in Korean, to the minute under two days.

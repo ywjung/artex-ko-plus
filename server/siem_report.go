@@ -371,6 +371,9 @@ func (r *siemReport) points() []string {
 			case w.Missed > 0:
 				out = append(out, fmt.Sprintf("탐지기가 켜져 있는데도 탐지 결과에서 빠진 요청 %s건", siemCount(w.Missed)))
 			}
+			if n := len(w.Stopped); n > 0 && w.Detectors > 0 {
+				out = append(out, fmt.Sprintf("이 기간에 꺼져 지금도 꺼져 있는 탐지기 %s개", siemCount(n)))
+			}
 			if from, to := r.unchecked(); from.Before(to) {
 				out = append(out, fmt.Sprintf("탐지 규칙으로 검사하지 못한 로그: %s ~ %s", r.at(from), r.at(to)))
 			}
@@ -586,6 +589,14 @@ func (r *siemReport) scope(doc *report.Document) {
 		doc.Para(fmt.Sprintf("검사 범위: 지금 탐지기는 %s부터 켜져 있습니다. %s", r.at(*w.Since), before))
 	default:
 		doc.Para(fmt.Sprintf("검사 범위: 지금 탐지기는 이 기간이 끝난 뒤(%s)에 켰습니다. %s", r.at(*w.Since), before))
+	}
+	if w != nil && len(w.Stopped) > 0 && w.Detectors > 0 {
+		doc.Para("다음 탐지기는 이 기간에 꺼져 지금도 꺼져 있습니다. 꺼진 뒤의 로그는 그 탐지기의 규칙으로 검사하지 않았습니다.")
+		items := make([]string, len(w.Stopped))
+		for i, d := range w.Stopped {
+			items[i] = fmt.Sprintf("%s: %s부터, 규칙 %s개", cmp.Or(d.Name, d.ID), r.at(d.At), siemCount(d.Rules))
+		}
+		doc.List(items...)
 	}
 }
 

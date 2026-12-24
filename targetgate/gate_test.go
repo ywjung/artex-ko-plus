@@ -386,6 +386,17 @@ func TestLargeInputIsFast(t *testing.T) {
 	start := time.Now()
 	g.CheckCommand(context.Background(), 0, "httpx -l hosts.txt", dir)
 	g.CheckCommand(context.Background(), 0, "python3 - <<EOF\n"+strings.Repeat("x = a.b.c(1.2, '10.0.6.1')\n", lines)+"EOF", dir)
+
+	// The check for ARTEX's own services takes scripts apart.
+	own := ownGate()
+	for _, part := range []string{
+		"juice-shop:8787\n", "print(a, data=b\n", "a1 = a0; requests.post(T, data=a1)\n", "((((", `"`,
+		"curl -d \"$a\" juice-shop:8787; a=$b\n", "bash <<A\n", "connect(host=x, (port=8787\n",
+	} {
+		text := strings.Repeat(part, 4*lines/len(part))
+		own.CheckScript(context.Background(), 0, "http://juice-shop:8787\n"+text, nil)
+		own.CheckCommand(context.Background(), 0, "nc juice-shop 8787\n"+text, dir)
+	}
 	if d := time.Since(start); d > 5*time.Second && !raceDetector {
 		t.Errorf("took %s", d)
 	} else {

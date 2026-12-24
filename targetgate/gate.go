@@ -161,7 +161,7 @@ func (g *Gate) CheckTool(ctx context.Context, taskID int64, tool string, input [
 		if g == nil || json.Unmarshal(input, &value) != nil {
 			return Verdict{}
 		}
-		if v := g.checkOwn(ctx, jsonTargets("", withoutTyped(value))); v.Blocked {
+		if v := g.checkOwn(ctx, jsonTargets("", withoutTyped("", value))); v.Blocked {
 			return v
 		}
 		return g.checkRules(ctx, taskID, func() []target { return jsonTargets("", value) })
@@ -190,9 +190,13 @@ func (g *Gate) CheckCommand(ctx context.Context, taskID int64, command, workDir 
 		}
 		files = append(files, source{filepath.Base(file.name), text})
 	}
-	own := g.ownTargets(withoutPayloads(command))
+	own := g.ownInShell(command)
 	for _, f := range files {
-		own = append(own, g.ownTargets(f.text)...)
+		if shellScript(f.name, f.text) {
+			own = append(own, g.ownInShell(f.text)...)
+		} else {
+			own = append(own, g.ownInScript(f.text)...)
+		}
 	}
 	if v := g.checkOwn(ctx, own); v.Blocked {
 		return v
@@ -215,7 +219,7 @@ func (g *Gate) CheckScript(ctx context.Context, taskID int64, code string, args 
 	if g == nil {
 		return Verdict{}
 	}
-	if v := g.checkOwn(ctx, g.ownTargets(code+"\n"+strings.Join(args, " "))); v.Blocked {
+	if v := g.checkOwn(ctx, append(g.ownInScript(code), g.ownInScript(strings.Join(args, " "))...)); v.Blocked {
 		return v
 	}
 	return g.checkRules(ctx, taskID, func() []target {

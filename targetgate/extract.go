@@ -591,6 +591,12 @@ func programOf(words []string) (string, int) {
 				i++
 			}
 			i++ // the duration
+		case w == "sshpass":
+			for i+1 < len(words) && strings.HasPrefix(words[i+1], "-") {
+				if i++; len(words[i]) == 2 && strings.Contains("pfdP", words[i][1:]) {
+					i++ // the password, or where it is
+				}
+			}
 		case wrappers[w]:
 			for i+1 < len(words) && strings.HasPrefix(words[i+1], "-") {
 				i++

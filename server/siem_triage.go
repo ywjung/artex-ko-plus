@@ -32,6 +32,7 @@ func (s *Server) registerSIEMTriage(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/purple/sources/{sourceID}/triage", s.listSIEMTriage)
 	mux.HandleFunc("PUT /api/purple/sources/{sourceID}/triage", s.saveSIEMTriage)
 	mux.HandleFunc("GET /api/purple/sources/{sourceID}/rule-examples", s.siemRuleExamples)
+	mux.HandleFunc("GET /api/purple/sources/{sourceID}/detection-gaps", s.siemDetectionGaps)
 }
 
 // listSIEMTriage lists a connection's reviews.

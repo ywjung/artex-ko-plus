@@ -8,6 +8,7 @@ import { ArrowUpRightIcon, PlayIcon, RefreshCwIcon, ShieldCheckIcon } from "luci
 import { useTranslations } from "next-intl";
 
 import { DefenseStateBadge } from "@/components/defense-state-badge";
+import { DetectionGapsCard } from "@/components/detection-gaps-card";
 import { FindingDefenseBatchDialog } from "@/components/finding-defense-batch-dialog";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
@@ -141,6 +142,7 @@ export default function PurplePage() {
                 ))}
               </CardContent>
             </Card>
+            <DetectionGapsCard />
             <h3 className="text-sm font-medium">{t("manualRecord")}</h3>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7" aria-busy={loading}>
               {METRICS.map((key) => (

@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import type { FindingDefense, PurpleOverview } from "../src/lib/purple-api";
 import type { DefenseExecution, SecuritySource } from "../src/lib/security-api";
+import type { DetectionGap, DetectionGaps } from "../src/lib/siem-api";
 import type { Finding } from "../src/lib/types";
 import { type ApiCall, type ApiReply, fakeApi } from "./fake-api";
 
@@ -41,16 +42,98 @@ const item = (id: string, over: Partial<PurpleOverview["items"][number]> = {}): 
   ...over,
 });
 
+const overview = (items: PurpleOverview["items"]): PurpleOverview => ({
+  stats: {
+    total_findings: items.length,
+    planned: 0,
+    validated: 0,
+    needs_revalidation: 0,
+    detected: 0,
+    missed: 0,
+    blocked: 0,
+    execution_total: 0,
+    execution_detected: 0,
+    execution_missed: 0,
+    execution_blocked: 0,
+    execution_inconclusive: 0,
+  },
+  items,
+  total: items.length,
+  page: 1,
+  limit: 20,
+});
+
+const noGaps: DetectionGaps = {
+  open: 3,
+  detected: 3,
+  absent: 0,
+  no_path: 0,
+  setting: 0,
+  unrecorded: [],
+  rules: 8,
+  gaps: [],
+  warnings: [],
+};
+
+test("로그에 있지만 규칙에 걸리지 않는 취약점을 보여 주고 규칙 초안으로 잇는다", async ({ page }) => {
+  const gap = (id: string, name: string, path: string, hard: boolean): DetectionGap => ({
+    finding_id: id,
+    task_id: "7",
+    name,
+    vulnclass: "실습",
+    severity: "high",
+    hard,
+    requests: 4,
+    succeeded: 3,
+    log_paths: [path],
+    last: new Date(Date.now() - 86_400_000).toISOString(),
+  });
+  const gaps = [
+    gap("21", "리뷰 저장형 XSS", "/rest/products/1/reviews", false),
+    gap("22", "장바구니 BOLA", "/rest/basket/2", true),
+  ];
+  let answer: ApiReply = {
+    json: { ...noGaps, open: 10, detected: 4, absent: 1, no_path: 1, setting: 1, unrecorded: ["23"], gaps },
+  };
+  await fakeApi(page, (call): ApiReply | undefined => {
+    if (call.path === "/purple/overview") return { json: overview([item("21"), item("22")]) };
+    if (call.path === "/purple/sources") return { json: { sources: [splunkWithoutPassword, source] } };
+    if (call.path === "/purple/sources/3/detection-gaps") return answer;
+    return undefined;
+  });
+  await page.goto("/function/purple/");
+
+  await expect(
+    page.getByText("열린 취약점 10건을 규칙 8개와 비교했습니다. 규칙에 걸림 4건, 걸리지 않음 2건."),
+  ).toBeVisible();
+  const review = page.getByRole("row", { name: /리뷰 저장형 XSS/ });
+  await expect(review.getByText("4건 (성공 응답 3건)")).toBeVisible();
+  await expect(review.getByRole("link", { name: "규칙 초안 만들기" })).toHaveAttribute("href", /id=21&tab=defense/);
+  await expect(review.getByRole("link", { name: "요청 보기" })).toHaveAttribute(
+    "href",
+    /\/defensive\/siem\/?\?source=3&range=7d&trace=1&path=%2Frest%2Fproducts%2F1%2Freviews&from=/,
+  );
+  const basket = page.getByRole("row", { name: /장바구니 BOLA/ });
+  await expect(basket.getByText("요청 하나로는 구분하기 어려움")).toBeVisible();
+  await expect(basket.getByRole("link", { name: "방어 검증 열기" })).toBeVisible();
+
+  // A log without the query and the body cannot show the attack, so no rule is missing.
+  await expect(page.getByText(/규칙으로 판정할 수 없는 취약점 1건/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "#23" })).toHaveAttribute("href", /id=23&tab=defense/);
+
+  // When the rules cannot be read, no finding may look unnoticed.
+  answer = { status: 400, json: { error: "연결 계정에 규칙 정의를 읽을 권한이 없습니다" } };
+  await page.getByRole("button", { name: "다시 확인" }).click();
+  await expect(page.getByText(/탐지 규칙과 비교하지 못했습니다: .*권한이 없습니다/)).toBeVisible();
+  await expect(review.getByText("4건 (성공 응답 3건)")).toHaveCount(0);
+});
+
 test("목록에서 여러 취약점을 골라 한 번에 방어 검증한다", async ({ page }) => {
   const items = [item("11"), item("12"), item("13")];
   let started: ApiCall | undefined;
   await fakeApi(page, (call): ApiReply | undefined => {
-    if (call.path === "/purple/overview") {
-      const zero = { planned: 0, validated: 0, needs_revalidation: 0, detected: 0, missed: 0, blocked: 0 };
-      const none = { execution_detected: 0, execution_missed: 0, execution_blocked: 0, execution_inconclusive: 0 };
-      const stats = { total_findings: 3, ...zero, execution_total: 0, ...none };
-      return { json: { stats, items, total: 3, page: 1, limit: 20 } satisfies PurpleOverview };
-    }
+    if (call.path === "/purple/overview") return { json: overview(items) };
+    if (call.path === "/purple/sources/3/detection-gaps") return { json: noGaps };
     if (call.path === "/purple/sources") return { json: { sources: [splunkWithoutPassword, source] } };
     if (call.path === "/purple/executions" && call.method === "POST") {
       started = call;

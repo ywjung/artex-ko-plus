@@ -4475,6 +4475,27 @@
       "start": "开始验证",
       "started": "已开始 {count} 项防御验证。",
       "startedSome": "已开始 {count} 项，跳过 {skipped} 项（正在进行或无法执行）。"
+    },
+    "gaps": {
+      "title": "日志中存在但未命中检测规则的漏洞",
+      "description": "在日志中查找诊断或复测期间到达漏洞路径的请求，并用当前启用的检测规则进行匹配。只读取已保存的日志，不发送请求。",
+      "source": "要比较的日志连接",
+      "recheck": "重新检查",
+      "failed": "无法与检测规则比较：{message}",
+      "summary": "已将 {open} 个未关闭漏洞与 {rules} 条规则比较：命中 {detected} 个，未命中 {gaps} 个。",
+      "unknown": "未能比较的漏洞：日志中没有请求 {absent} 个，路径未知 {noPath} 个，不体现在请求中的配置问题 {setting} 个。同一路径的其他攻击命中时也计为命中。",
+      "unrecorded": "有 {count} 个漏洞的日志没有保留查询和请求体，无法用规则判定。进行防御验证后将用新请求比较。",
+      "none": "没有未命中规则的漏洞。",
+      "finding": "漏洞",
+      "severity": "严重程度",
+      "path": "日志中的路径",
+      "inLog": "日志中的请求",
+      "next": "下一步",
+      "requests": "{count} 条（成功响应 {succeeded} 条）",
+      "hard": "单个请求难以区分",
+      "viewRequests": "查看请求",
+      "draftRule": "生成规则草稿",
+      "openDefense": "打开防御验证"
     }
   },
   "investigation": {

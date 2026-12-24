@@ -1,5 +1,6 @@
 import { http } from "@/lib/api";
 import type { SiemReportRange } from "@/lib/siem-report";
+import type { Severity } from "@/lib/types";
 
 // In-app SIEM overview of one OpenSearch log connection (read-only
 // aggregations; see securitysource/opensearch_overview.go).
@@ -724,7 +725,35 @@ function siemQuery(range: SiemRange, index: string) {
   return query;
 }
 
+/** An open finding whose requests are in the log while no detection rule matches them. */
+export interface DetectionGap {
+  finding_id: string;
+  task_id: string;
+  name: string;
+  vulnclass: string;
+  severity: Severity;
+  hard: boolean; // one request looks like normal use, so a rule can hardly tell it apart
+  requests: number;
+  succeeded: number;
+  log_paths: string[];
+  last?: string;
+}
+
+export interface DetectionGaps {
+  open: number;
+  detected: number;
+  absent: number;
+  no_path: number;
+  setting: number;
+  unrecorded: string[]; // the attack travels in the query or the body, which the log lacks
+  rules: number;
+  gaps: DetectionGap[];
+  warnings: string[];
+}
+
 export const siemApi = {
+  detectionGaps: (sourceId: string) =>
+    http<DetectionGaps>(`/purple/sources/${encodeURIComponent(sourceId)}/detection-gaps`),
   overview: (sourceId: string, range: SiemRange, index: string) =>
     http<SiemOverview>(`/purple/sources/${encodeURIComponent(sourceId)}/overview?${siemQuery(range, index)}`),
   mutes: (sourceId: string) => http<SiemAnomalyMute[]>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes`),

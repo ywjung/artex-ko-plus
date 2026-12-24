@@ -141,6 +141,12 @@
     "verOld": "旧版",
     "viewTasks": "查看任务"
   },
+  "loadFailure": {
+    "title": "未能从服务器加载信息",
+    "description": "显示为空或“无”的项目实际上可能存在。原因：{reason}",
+    "reload": "刷新",
+    "here": "服务器出错，未能加载。"
+  },
   "header": {
     "updateBadge": "新版本 {latest}",
     "updateBadgeShort": "新版本",
@@ -2264,6 +2270,7 @@
     "editorDescFallback": "提示词、配置、可见资源与工具绑定"
   },
   "logsPage": {
+    "streamFailed": "实时日志连接已断开",
     "title": "系统日志",
     "subtitle": "后端实时日志流(planner / worker / 数据库 / 流量 …)",
     "filterPlaceholder": "过滤(文本 / tag)…",

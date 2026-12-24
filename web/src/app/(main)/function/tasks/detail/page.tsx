@@ -46,7 +46,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { api } from "@/lib/api";
+import { api, saysNo } from "@/lib/api";
 import { helpDocUrl, SCREEN_GUIDE_ID, screenHelpSection } from "@/lib/help-docs";
 import type { LLMProfile, Task } from "@/lib/types";
 
@@ -219,12 +219,14 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
 function TaskDetailInner() {
   const t = useTranslations("taskDetail");
   const th = useTranslations("help");
+  const tFailure = useTranslations("loadFailure");
   const router = useRouter();
   const searchParams = useSearchParams();
   const id = searchParams.get("id") ?? "";
   const [task, setTask] = React.useState<Task | null>(null);
   const [paused, setPaused] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
   // ?tab= opens one tab: scripts/cve-check.sh prints such a link.
   const [tab, setTab] = React.useState<string>(
     () => TAB_VALUES.find((value) => value === searchParams.get("tab")) ?? "sessions",
@@ -278,8 +280,9 @@ function TaskDetailInner() {
         setTask(base);
         setPaused(at?.paused ?? base.paused ?? false);
       })
-      .catch(() => {
+      .catch((e) => {
         // Keep the last rendered task state during a transient poll failure.
+        setFailed(!saysNo(e));
       })
       .finally(() => {
         if (taskLoadInFlight.current === id) {
@@ -322,7 +325,9 @@ function TaskDetailInner() {
   if (!task) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
-        <p className="text-muted-foreground">{loaded ? t("header.notFound", { id }) : t("header.loading")}</p>
+        <p className="text-muted-foreground">
+          {failed ? tFailure("here") : loaded ? t("header.notFound", { id }) : t("header.loading")}
+        </p>
         {loaded && (
           <Button asChild variant="outline">
             <Link href="/function/tasks">

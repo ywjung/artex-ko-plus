@@ -141,6 +141,12 @@
     "verOld": "구버전",
     "viewTasks": "작업 보기"
   },
+  "loadFailure": {
+    "title": "서버에서 정보를 불러오지 못했습니다",
+    "description": "비어 있거나 ‘없음’으로 보이는 항목이 실제로는 있을 수 있습니다. 이유: {reason}",
+    "reload": "새로 고침",
+    "here": "서버 오류로 불러오지 못했습니다."
+  },
   "header": {
     "updateBadge": "새 버전 {latest}",
     "updateBadgeShort": "새 버전",
@@ -2264,6 +2270,7 @@
     "editorDescFallback": "프롬프트·설정·노출 자원·도구 연결"
   },
   "logsPage": {
+    "streamFailed": "실시간 로그 연결이 끊겼습니다",
     "title": "시스템 로그",
     "subtitle": "백엔드 실시간 로그 스트림 (planner / worker / 데이터베이스 / 트래픽 …)",
     "filterPlaceholder": "필터 (텍스트 / tag)…",

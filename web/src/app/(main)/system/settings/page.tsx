@@ -157,9 +157,11 @@ export default function SystemSettingsPage() {
   React.useEffect(() => {
     api
       .settings()
-      .then(apply)
-      .catch(() => undefined)
-      .finally(() => setLoaded(true));
+      .then((s) => {
+        apply(s);
+        setLoaded(true);
+      })
+      .catch(() => undefined); // The form stays shut: to save it would replace the real settings with empty ones.
   }, [apply]);
 
   const toggleTraffic = (v: boolean) => {
@@ -168,7 +170,10 @@ export default function SystemSettingsPage() {
     api
       .setSettings({ traffic_capture: v })
       .then(apply)
-      .catch(() => setTrafficCapture(!v)) // revert on failure
+      .catch((e) => {
+        setTrafficCapture(!v); // revert on failure
+        toast.error(t("toast.saveFailed", { error: (e as Error).message }));
+      })
       .finally(() => setSaving(false));
   };
 
@@ -177,7 +182,10 @@ export default function SystemSettingsPage() {
     api
       .setSettings({ auto_retest_on_done: v })
       .then(apply)
-      .catch(() => setAutoRetest(!v)); // revert on failure
+      .catch((e) => {
+        setAutoRetest(!v); // revert on failure
+        toast.error(t("toast.saveFailed", { error: (e as Error).message }));
+      });
   };
 
   const toggleInjectPlanner = (v: boolean) => {
@@ -185,7 +193,10 @@ export default function SystemSettingsPage() {
     api
       .setSettings({ constraints_inject_planner: v })
       .then(apply)
-      .catch(() => setInjectPlanner(!v)); // revert on failure
+      .catch((e) => {
+        setInjectPlanner(!v); // revert on failure
+        toast.error(t("toast.saveFailed", { error: (e as Error).message }));
+      });
   };
 
   const toggleAgentTrafficBinding = (v: boolean) => {
@@ -209,7 +220,10 @@ export default function SystemSettingsPage() {
     api
       .setSettings({ constraints_inject_worker: v })
       .then(apply)
-      .catch(() => setInjectWorker(!v)); // revert on failure
+      .catch((e) => {
+        setInjectWorker(!v); // revert on failure
+        toast.error(t("toast.saveFailed", { error: (e as Error).message }));
+      });
   };
 
   const toggleNoaCompaction = (v: boolean) => {

@@ -25,7 +25,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api } from "@/lib/api";
+import { api, saysNo } from "@/lib/api";
 import { dayOf } from "@/lib/finding-triage";
 import type { Finding, FindingStatus, Severity } from "@/lib/types";
 
@@ -68,6 +68,7 @@ function FindingDetailInner() {
   const contextTaskId = searchParams.get("context_task") ?? "";
   const [finding, setFinding] = React.useState<Finding | null>(null);
   const [loaded, setLoaded] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
   const [accepting, setAccepting] = React.useState(false);
   const [tab, setTab] = React.useState(
     ["defense", "investigation"].includes(searchParams.get("tab") ?? "")
@@ -78,6 +79,7 @@ function FindingDetailInner() {
   const tPurple = useTranslations("purple");
   const tInvestigation = useTranslations("investigation");
   const tStatus = useTranslations("status");
+  const tFailure = useTranslations("loadFailure");
 
   const load = React.useCallback(() => {
     if (!id) {
@@ -87,7 +89,10 @@ function FindingDetailInner() {
     api
       .getFinding(id, contextTaskId || undefined)
       .then((f) => setFinding(f))
-      .catch(() => setFinding(null))
+      .catch((e) => {
+        setFinding(null);
+        setFailed(!saysNo(e));
+      })
       .finally(() => setLoaded(true));
   }, [contextTaskId, id]);
   React.useEffect(() => {
@@ -135,7 +140,9 @@ function FindingDetailInner() {
   if (!finding) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
-        <p className="text-muted-foreground">{loaded ? t("detail.notFound", { id }) : t("common.loading")}</p>
+        <p className="text-muted-foreground">
+          {failed ? tFailure("here") : loaded ? t("detail.notFound", { id }) : t("common.loading")}
+        </p>
         {loaded && (
           <Button asChild variant="outline">
             <Link href="/function/findings">

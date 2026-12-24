@@ -229,7 +229,7 @@ test("a report that cannot be made says why and can be asked for again", async (
       ? { status: 500, json: { error: "데이터베이스에 연결할 수 없습니다" } }
       : { json: { ...report, findings: [], excluded: [], cve: [], assets: 0 } },
   );
-  await expect(page.getByText("데이터베이스에 연결할 수 없습니다")).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText("데이터베이스에 연결할 수 없습니다")).toBeVisible();
   refuse = false;
   await page.getByRole("button", { name: "다시 시도" }).click();
   await expect(page.getByText("등록된 취약점이 없습니다")).toBeVisible();

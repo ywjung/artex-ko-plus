@@ -6,7 +6,8 @@ import { useTranslations } from "next-intl";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { sseUrl } from "@/lib/api";
+import { http, sseUrl } from "@/lib/api";
+import { followLoad } from "@/lib/load-failures";
 import { MOCK } from "@/lib/mock/enabled";
 import type { LogLine } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -105,6 +106,8 @@ export default function LogsPage() {
       return;
     }
     const es = new EventSource(sseUrl("/api/logs/stream?since=0"));
+    es.onopen = () => followLoad("/logs/stream")();
+    es.onerror = () => followLoad("/logs/stream")(t("streamFailed"));
     es.onmessage = (e) => {
       if (pausedRef.current) return;
       try {
@@ -115,7 +118,7 @@ export default function LogsPage() {
       }
     };
     return () => es.close();
-  }, []);
+  }, [t]);
 
   // Mark "has more" once we have any db_id in view.
   React.useEffect(() => {
@@ -127,9 +130,7 @@ export default function LogsPage() {
     setLoadingHistory(true);
     try {
       const params = minDbId > 0 ? `?before=${minDbId}&limit=200` : `?limit=200`;
-      const res = await fetch(`/api/logs/history${params}`);
-      if (!res.ok) return;
-      const data = (await res.json()) as { items: LogLine[]; has_more: boolean };
+      const data = await http<{ items: LogLine[]; has_more: boolean }>(`/logs/history${params}`);
       if (data.items?.length) {
         // Assign synthetic seq numbers below current minimum to keep dedup working.
         setLines((prev) => {
@@ -151,6 +152,8 @@ export default function LogsPage() {
         });
       }
       setHasMore(data.has_more ?? false);
+    } catch {
+      // The notice of the page says so.
     } finally {
       setLoadingHistory(false);
     }

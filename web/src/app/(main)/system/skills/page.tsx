@@ -311,6 +311,7 @@ export default function SkillsPage() {
   // file editor
   const [fileContent, setFileContent] = React.useState("");
   const [fileLoading, setFileLoading] = React.useState(false);
+  const [fileFailed, setFileFailed] = React.useState(false);
   const [dirty, setDirty] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
 
@@ -455,15 +456,14 @@ export default function SkillsPage() {
       return;
     }
     setFileLoading(true);
+    setFileFailed(false);
+    setDirty(false);
     api
       .readSkillFile(selected.skill, selected.path)
-      .then((c) => {
-        setFileContent(c);
-        setDirty(false);
-      })
-      .catch(() => toast.error(t("readFileFailed")))
+      .then(setFileContent)
+      .catch(() => setFileFailed(true)) // The editor would show the file before this one.
       .finally(() => setFileLoading(false));
-  }, [selected, t]);
+  }, [selected]);
 
   // ── Expand helpers ────────────────────────────────────────────────────────
   function toggleExpanded(key: string) {
@@ -1152,8 +1152,8 @@ export default function SkillsPage() {
                   {saving ? t("saving") : t("save")}
                 </Button>
               </div>
-              {fileLoading ? (
-                <p className="text-xs text-muted-foreground">{t("loading")}</p>
+              {fileLoading || fileFailed ? (
+                <p className="text-xs text-muted-foreground">{fileLoading ? t("loading") : t("readFileFailed")}</p>
               ) : (
                 <Textarea
                   className="flex-1 resize-none font-mono text-xs"

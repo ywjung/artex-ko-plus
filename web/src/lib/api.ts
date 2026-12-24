@@ -5,6 +5,7 @@ import type { OllamaRemoteOptions, OllamaStatus } from "./types";
 // are passed through and formatted at the call site.
 
 import type { ChatMention } from "@/lib/chat-mentions";
+import { followLoad } from "@/lib/load-failures";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
 import type { TaskReport } from "@/lib/task-report";
@@ -132,8 +133,27 @@ export class HttpError extends Error {
   }
 }
 
+// saysNo: the server answered, and that is its answer ("no such finding"). Any other error
+// leaves open what it would have said. 403 is the refusal of the address one comes from.
+export function saysNo(error: unknown): boolean {
+  return error instanceof HttpError && error.status < 500 && error.status !== 403;
+}
+
 export async function http<T>(path: string, init?: RequestInit, responseType: "json" | "blob" = "json"): Promise<T> {
   if (MOCK) return mockHandle<T>(init?.method ?? "GET", path, init?.body ?? null);
+  if ((init?.method ?? "GET") !== "GET") return send<T>(path, init, responseType);
+  const over = followLoad(path);
+  try {
+    const answer = await send<T>(path, init, responseType);
+    over();
+    return answer;
+  } catch (error) {
+    if (!saysNo(error) && !init?.signal?.aborted) over((error as Error).message);
+    throw error;
+  }
+}
+
+async function send<T>(path: string, init: RequestInit | undefined, responseType: "json" | "blob"): Promise<T> {
   const token = getToken();
   const r = await fetch(`/api${path}`, {
     ...init,
@@ -142,6 +162,11 @@ export async function http<T>(path: string, init?: RequestInit, responseType: "j
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers as Record<string, string> | undefined),
     },
+  }).catch((error) => {
+    if (init?.signal?.aborted) throw error;
+    throw new Error("서버에 연결하지 못했습니다. 앱이 켜져 있는지, 네트워크가 연결되어 있는지 확인하세요", {
+      cause: error,
+    });
   });
   // 로그인·비밀번호 변경이 돌려주는 401 은 "입력이 틀렸다"는 뜻이다. 로그인 화면으로 보내면 안내가
   // 뜨기도 전에 화면이 새로 그려지고, 비밀번호 변경에서는 멀쩡한 로그인이 지워진다.
@@ -151,7 +176,7 @@ export async function http<T>(path: string, init?: RequestInit, responseType: "j
       document.cookie = "artex_token=; path=/; max-age=0";
       window.location.href = "/login";
     }
-    throw new Error("인증되지 않았습니다");
+    throw new HttpError("인증되지 않았습니다", r.status);
   }
   if (!r.ok) {
     const fallback = `${init?.method ?? "GET"} ${path}: ${r.status}`;

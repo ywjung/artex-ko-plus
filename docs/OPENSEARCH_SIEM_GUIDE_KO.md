@@ -197,7 +197,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -G --data-urlencode 'q=<script>alert(1)
 curl -s -o /dev/null -w '%{http_code}\n' -G --data-urlencode 'file=../../../../etc/passwd' http://127.0.0.1:8791/
 ```
 
-본문에 담긴 공격(규칙 *SQL injection attempt*·*Cross-site scripting attempt*, high). 프록시는 로그인의 `email`과 피드백의 `comment`만 `body_fields`에 남기고, 비밀번호는 남기지 않습니다. 첫 요청은 `AND 1=2`로 아무 계정과도 맞지 않아 401이 나오고, 둘째 요청은 CAPTCHA가 틀려 401이 나오며 피드백은 저장되지 않습니다.
+본문에 담긴 공격(규칙 *SQL injection attempt*·*Cross-site scripting attempt*, high). 프록시는 로그인의 `email`과 피드백의 `comment`를 `body_fields`에 남깁니다. 그 밖의 JSON 필드는 값에 공격 구문에 쓰이는 문자나 단어(`<`, `'`, `=`, `union` 등)가 있을 때만 남기므로, 공격이 어느 필드에 담겨도 규칙이 잡고 평범한 입력은 기록되지 않습니다. 비밀번호·토큰·보안 답변·카드 번호 필드는 값과 상관없이 남기지 않습니다. 첫 요청은 `AND 1=2`로 아무 계정과도 맞지 않아 401이 나오고, 둘째 요청은 CAPTCHA가 틀려 401이 나오며 피드백은 저장되지 않습니다.
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' --data "{\"email\":\"nobody@practice.invalid' AND 1=2--\",\"password\":\"wrong\"}" http://127.0.0.1:8791/rest/user/login
@@ -1077,6 +1077,7 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 - 새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다. 그 전 로그에서 새 규칙에 걸리는 요청은 SIEM 개요에 [소급 탐지](#지난-로그-다시-검사)로 나옵니다. 이전 탐지기는 꺼서 `artex-practice-juice-shop-old-<UTC 시각>`으로 남기므로, 바꾸기 전 탐지 결과도 ARTEX와 대시보드에 계속 보입니다. 이전 탐지기는 최근 3개까지 남기고, 더 오래된 것의 탐지 결과는 더 이상 조회되지 않습니다(지금 규칙에도 걸리는 요청은 소급 탐지로 보입니다).
 - 횟수를 세는 집계 규칙(`count() by ... > N`)은 넣지 마세요. 이 실습 구성에서는 조건이 한 번 충족되면 1분마다 같은 탐지 결과가 계속 생깁니다. 반복 로그인 실패는 대시보드의 **인증** 구역에서 봅니다.
 - 규칙을 OpenSearch에 배포하기 전에 후보 규칙을 시험하려면 **Closed-loop**의 규칙 평가를 씁니다. 실행 UUID의 감사로그를 OpenSearch에서 읽어 와 ARTEX가 직접 평가하며, OpenSearch의 탐지기와 규칙은 바꾸지 않습니다. 자세한 내용은 [실습 문서](OPENSEARCH_PRACTICE_KO.md#siem으로-쓰기-진단-실행-검증과-규칙-평가)를 보세요.
+- **요청만 보고는 못 잡는 공격이 있습니다.** 규칙이 읽는 것은 요청의 메서드·경로·쿼리·`body_fields`뿐입니다. 요청 자체는 정상으로 보이고 악성 여부가 응답 내용이나 인증 맥락에 있는 공격 — 남의 식별자로 바꿔 접근하는 권한 우회(IDOR·BOLA), `alg=none`처럼 위조한 토큰, 응답으로 빠져나가는 대량 데이터 노출 — 은 Sigma 규칙으로 안정적으로 잡히지 않습니다. 이런 건은 규칙을 억지로 만들기보다 ARTEX의 [침해 조사](#6단계-artex에서-침해-조사)와 취약점 기록에서 확인하세요.
 
 ### 오탐을 규칙 검사에 넣기
 

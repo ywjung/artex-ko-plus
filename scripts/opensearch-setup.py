@@ -272,7 +272,7 @@ def index_mappings():
             "id": keyword, "target": keyword, "path": keyword, "query": keyword, "method": keyword, "status": {"type": "integer"},
             # 감사 프록시가 넘겨준 응답 본문 크기. 상태 코드와 함께 공격이 거부됐는지 데이터를 받아 갔는지 가른다.
             "response_bytes": {"type": "long"},
-            # 감사 프록시가 정해 둔 JSON 요청(로그인 email, 피드백 comment)에서만 남기는 본문 필드(이름=값&...).
+            # 감사 프록시가 JSON 본문에서 남긴 필드(이름=값&...): 로그인 email, 피드백 comment, 공격으로 보이는 값.
             "body_fields": keyword, "body_too_large": {"type": "boolean"},
             # 수집 파이프라인이 더하는 정규화 사본(NORMALIZED). 탐지 규칙이 대소문자·인코딩 우회를 볼 때 쓴다.
             "query_norm": keyword, "body_fields_norm": keyword,

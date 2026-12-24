@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import {
-  createBlocklist, createPracticeProxy, defaultGateway, forwardedClient, parseBlocklist, trustedProxies,
+  SUSPICIOUS, createBlocklist, createPracticeProxy, defaultGateway, forwardedClient, parseBlocklist, trustedProxies,
 } from './practice-audit-proxy.mjs';
 
 const UUID = '11111111-2222-4333-8444-555555555555';
@@ -76,7 +76,7 @@ test('query string is recorded (attack payload kept) with sensitive parameter va
   assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('do-not-log-token'), false);
 });
 
-test('named fields of a login or feedback JSON body are recorded; the password and other bodies are not', async (t) => {
+test('named fields of a login or feedback JSON body are recorded; the password and ordinary bodies are not', async (t) => {
   const bodies = [];
   const f = await fixture(t, (req, res) => {
     const chunks = [];
@@ -104,6 +104,34 @@ test('named fields of a login or feedback JSON body are recorded; the password a
   assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('do-not-log-password'), false);
   // The body is passed on unchanged whether or not its fields are recorded.
   assert.deepEqual(bodies, [login, feedback, login, '{"email": "broken', JSON.stringify({ email: 'x@y.z', password: 'do-not-log-password' }), large]);
+});
+
+test('an attack in any other JSON field is recorded; what people type and any secret is not', async (t) => {
+  const f = await fixture(t);
+  const headers = { 'content-type': 'application/json' };
+  const post = (path, body) => request(f.port, path, { method: 'POST', headers, chunks: [JSON.stringify(body)] });
+  await post('/api/Users', { email: '<script>alert(1)</script>', username: 'plain name', password: '<do-not-log>' });
+  // A password reset carries the new password as new/repeat and the answer to a security question.
+  await post('/rest/user/reset-password', { email: 'jim@juice-sh.op', answer: "do-not-log'", new: 'do-not-log=1', repeat: 'do-not-log=1' });
+  await post('/api/Cards', { fullName: "O'Neil", cardNum: "do-not-log'", nested: { note: '<do-not-log>' } });
+  await post('/api/Complaints', { message: 'my order is late', count: 3 });
+  await post('/rest/user/login', { note: '<b>', email: 'jim@juice-sh.op', password: 'do-not-log' });
+  const audit = rows(f.dir, 'audit.jsonl');
+  assert.deepEqual(audit.map((row) => row.body_fields), [
+    'email=<script>alert(1)</script>', undefined, "fullName=O'Neil", undefined, 'email=jim@juice-sh.op&note=<b>',
+  ]);
+  // An extra field cannot hide the account from the count of failed logins.
+  assert.equal(audit[4].user, 'jim@juice-sh.op');
+  assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('do-not-log'), false);
+});
+
+test('every example attack of the injection rules looks suspicious in a body field', () => {
+  for (const rule of ['sql_injection', 'xss_attempt']) {
+    const events = JSON.parse(readFileSync(new URL(`../lab/practice-opensearch/tests/rule-events/${rule}.json`, import.meta.url), 'utf8'));
+    const values = events.positive.map((e) => e.body_fields ?? e.query).filter(Boolean).map((v) => v.slice(v.indexOf('=') + 1));
+    assert.ok(values.length > 3, `${rule} has examples`);
+    for (const value of values) assert.ok(SUSPICIOUS.test(value), `${rule}: ${value}`);
+  }
 });
 
 test('a login names its account; an injection, another path and an unread body do not', async (t) => {

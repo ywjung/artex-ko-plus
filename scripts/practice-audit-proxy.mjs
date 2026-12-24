@@ -156,43 +156,63 @@ function sanitizeQuery(search) {
   return parts.join('&');
 }
 
-// Request bodies are not recorded, except the named fields of these JSON requests,
-// where well-known attacks on the practice target travel: SQL injection in the
-// login email and script in a feedback comment. Only the named fields are kept,
-// as name=value joined by & like the query string, so the password and the rest
-// of the body never reach the journal. A body over BODY_LIMIT is not read.
-export const BODY_FIELDS = new Map([
+// Request bodies are recorded only in part. Two fields where well-known attacks on
+// the practice target travel are always kept: the login email (SQL injection) and
+// the feedback comment (stored script). Any other top-level string field of a JSON
+// body is kept only when its value looks like an attack (SUSPICIOUS), so a payload
+// is visible to the SIEM rules wherever it is sent while names, addresses and
+// answers people type are not. A field that carries a secret is never kept,
+// whatever its value: the password change sends the new password as new/repeat.
+// Kept as name=value joined by & like the query string. Nested values are not
+// looked at, and a body over BODY_LIMIT is not read.
+const RECORDED_FIELDS = new Map([
   ['POST /rest/user/login', ['email']],
   ['POST /api/Feedbacks', ['comment']],
 ]);
+const SECRET_FIELD = /^(new|repeat|current|old|confirm|answer|pin|cvv|cvc)$|pass|card/i;
+// Every pattern the SQL injection and script rules look for in body_fields has one
+// of these; the test checks it against the example events of the rules.
+export const SUSPICIOUS = /[<>'"`(=;%\\]|javascript:|document\.cookie|\b(union|information_schema)\b|\border\W+by\b|\bwaitfor\b/i;
 const BODY_LIMIT = 16 * 1024;
+const BODY_FIELD_MAX = 32;
 
-function bodyFieldNames(method, path) {
-  return BODY_FIELDS.get(`${method} ${path.replace(/\/+$/, '')}`) ?? null;
+function isJSON(contentType) {
+  return /^application\/json\b/i.test(contentType ?? '');
 }
 
-function bodyFields(names, contentType, raw) {
-  if (!/^application\/json\b/i.test(contentType ?? '')) return null;
-  let body;
-  try { body = JSON.parse(raw.toString('utf8')); } catch { return null; }
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+function jsonBody(raw) {
+  try {
+    const body = JSON.parse(raw.toString('utf8'));
+    return body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+  } catch { return null; }
+}
+
+function bodyFields(method, path, body) {
+  const always = RECORDED_FIELDS.get(`${method} ${path.replace(/\/+$/, '')}`) ?? [];
   const parts = [];
-  for (const name of names) {
-    const value = body[name];
-    if (typeof value === 'string' || typeof value === 'number') parts.push(`${name}=${printable(String(value), 512)[0]}`);
+  const keep = (name) => parts.push(`${printable(name, 64)[0]}=${printable(String(body[name]), 512)[0]}`);
+  for (const name of always) {
+    if (typeof body[name] === 'string' || typeof body[name] === 'number') keep(name);
+  }
+  for (const [name, value] of Object.entries(body)) {
+    if (parts.length >= BODY_FIELD_MAX) break;
+    if (always.includes(name) || typeof value !== 'string') continue;
+    if (SENSITIVE_PARAM.test(name) || SECRET_FIELD.test(name) || !SUSPICIOUS.test(value)) continue;
+    keep(name);
   }
   return parts.length ? parts.join('&') : null;
 }
 
 // The account a login names, so the SIEM can count failures by account: only
 // a value that looks like an email address, in lower case so that one account
-// is counted once however it was typed. An injection in the email field is not an account; it stays in
-// body_fields.
+// is counted once however it was typed. An injection in the email field is not an
+// account; it stays in body_fields. Read from the body itself, so that extra
+// fields in the request cannot hide the account from the count.
 const ACCOUNT = /^[\w.+-]{1,128}@[\w.-]{1,126}$/;
 
 function loginAccount(path, body) {
-  if (path.replace(/\/+$/, '') !== '/rest/user/login' || !body?.startsWith('email=')) return null;
-  const email = body.slice('email='.length).trim().toLowerCase();
+  if (path.replace(/\/+$/, '') !== '/rest/user/login' || typeof body?.email !== 'string') return null;
+  const email = body.email.trim().toLowerCase();
   return ACCOUNT.test(email) ? email : null;
 }
 
@@ -413,10 +433,10 @@ export function createPracticeProxy({
     const match = path.matches;
     delete path.matches;
     const fields = { ...correlation(req), ...requester(req, trusted), method: req.method, ...path };
-    const bodyNames = path.invalid_path ? null : bodyFieldNames(req.method, path.path);
+    const wantBody = !path.invalid_path && isJSON(req.headers['content-type']);
     const bodyChunks = [];
     let bodySize = 0;
-    if (bodyNames) {
+    if (wantBody) {
       req.on('data', (chunk) => {
         bodySize += chunk.length;
         if (bodySize <= BODY_LIMIT) bodyChunks.push(chunk);
@@ -438,9 +458,9 @@ export function createPracticeProxy({
       if (recorded) return;
       recorded = true;
       const forwarded = upstreamComplete && res.writableFinished && transportError === null;
-      const body = bodyNames && bodySize > 0 && bodySize <= BODY_LIMIT
-        ? bodyFields(bodyNames, req.headers['content-type'], Buffer.concat(bodyChunks)) : null;
-      const account = loginAccount(fields.path, body);
+      const json = wantBody && bodySize > 0 && bodySize <= BODY_LIMIT ? jsonBody(Buffer.concat(bodyChunks)) : null;
+      const body = json && bodyFields(req.method, fields.path, json);
+      const account = loginAccount(fields.path, json);
       const refused = blocked !== null && res.writableFinished && transportError === null;
       let action = forwarded ? 'allowed' : 'unknown';
       let observed = forwarded ? 'proxy_response' : 'proxy_error';
@@ -452,7 +472,7 @@ export function createPracticeProxy({
         ...fields,
         ...(body ? { body_fields: body.slice(0, 2048) } : {}),
         ...(account ? { user: account } : {}),
-        ...(bodyNames && bodySize > BODY_LIMIT ? { body_too_large: true } : {}),
+        ...(wantBody && bodySize > BODY_LIMIT ? { body_too_large: true } : {}),
         status: upstreamStatus, ...(upstreamStatus === null ? {} : { response_bytes: responseBytes }),
         ...(refused ? { status: 403, response_bytes: Buffer.byteLength(BLOCKED_BODY), block_id: blocked.id } : {}),
         action,

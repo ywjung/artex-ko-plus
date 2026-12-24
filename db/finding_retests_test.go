@@ -240,3 +240,52 @@ func TestRetestFixedTriageOnlyAfterSuccessfulCompletion(t *testing.T) {
 		})
 	}
 }
+
+// Reproducing a finding marks it observed, on the finding and on its node; a verdict
+// that shows nothing, or a retest that did not finish, leaves what the reporter said.
+func TestRetestReproducedMarksFindingObserved(t *testing.T) {
+	for _, tc := range []struct{ verdict, terminal, before, want string }{
+		{"reproduced", "completed", "", "observed"},
+		{"reproduced", "completed", "inferred", "observed"},
+		{"reproduced", "stopped", "inferred", "inferred"},
+		{"fixed", "completed", "inferred", "inferred"},
+		{"inconclusive", "completed", "", ""},
+	} {
+		t.Run(tc.verdict+"/"+tc.terminal+"/"+tc.before, func(t *testing.T) {
+			d, fid := retestDB(t)
+			expID, err := d.CreateExploration("retest confidence", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, expID) })
+			var nodeID int64
+			if err := d.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,payload)
+				VALUES($1,'finding','confirmed',jsonb_build_object('confidence',$2::text)) RETURNING id`, expID, tc.before).Scan(&nodeID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.Exec(`UPDATE findings SET confidence=$2,node_id=$3 WHERE id=$1`, fid, tc.before, nodeID); err != nil {
+				t.Fatal(err)
+			}
+			r, c, _, err := d.CreateFindingRetest(t.Context(), fid, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.StartFindingRetest(t.Context(), r.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.RecordFindingRetestResult(t.Context(), c.ID, tc.verdict, "summary", "proof"); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.FinishFindingRetest(r.ID, tc.terminal, ""); err != nil {
+				t.Fatal(err)
+			}
+			var onFinding, onNode string
+			if err := d.QueryRow(`SELECT f.confidence, n.payload->>'confidence' FROM findings f JOIN exploration_nodes n ON n.id=f.node_id WHERE f.id=$1`, fid).Scan(&onFinding, &onNode); err != nil {
+				t.Fatal(err)
+			}
+			if onFinding != tc.want || onNode != tc.want {
+				t.Fatalf("finding=%q node=%q, want %q", onFinding, onNode, tc.want)
+			}
+		})
+	}
+}

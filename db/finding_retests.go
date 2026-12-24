@@ -331,6 +331,18 @@ func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
 			return err
 		}
 	}
+	// A completed retest that reproduced the finding is evidence of its own, so the
+	// finding is marked observed whatever the model that reported it said, or left
+	// out. The other verdicts say nothing about how it was found and leave it alone.
+	if finalStatus == "completed" && verdict == "reproduced" {
+		if _, err := tx.Exec(`UPDATE findings SET confidence='observed' WHERE id=$1`, findingID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE exploration_nodes SET payload=jsonb_set(payload,'{confidence}','"observed"')
+			WHERE id=(SELECT node_id FROM findings WHERE id=$1)`, findingID); err != nil {
+			return err
+		}
+	}
 	if err := snapshotDefenseRetestTx(context.Background(), tx, id); err != nil {
 		return err
 	}

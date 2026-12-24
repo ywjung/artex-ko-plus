@@ -101,3 +101,18 @@ func TestFindingsSARIF(t *testing.T) {
 		t.Fatalf("%d of 3 results have locations", n)
 	}
 }
+
+// The schema of SARIF 2.1.0 has artifactLocation.uri as a uri-reference (RFC 3986).
+func TestSARIFAddresses(t *testing.T) {
+	for asset, want := range map[string]string{
+		"GET http://h.test/a b?q=<x> y&z=100%&a[]=1|2": "http://h.test/a%20b?q=%3Cx%3E%20y&z=100%25&a%5B%5D=1%7C2",
+		"http://h.test/s?q=a+b%20c&d=e/f?g":            "http://h.test/s?q=a+b%20c&d=e/f?g",
+		"http://h.test/가?이름=값":                         "http://h.test/%EA%B0%80?%EC%9D%B4%EB%A6%84=%EA%B0%92",
+		"http://[::1]:80/#/s?q=<i>":                    "http://[::1]:80/#/s?q=%3Ci%3E",
+	} {
+		location := newSARIFLocation(asset)
+		if location.Physical == nil || location.Physical.Artifact.URI != want || location.Logical[0].Name != asset {
+			t.Errorf("%s: %+v", asset, location.Physical)
+		}
+	}
+}

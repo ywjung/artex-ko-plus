@@ -86,7 +86,11 @@ type sarifSuppression struct {
 
 var sarifLevels = map[string]string{"critical": "error", "high": "error", "medium": "warning", "low": "note"}
 
-var httpMethod = regexp.MustCompile(`^[A-Z]+ `)
+var (
+	httpMethod = regexp.MustCompile(`^[A-Z]+ `)
+	// notInQuery is what RFC 3986 does not let a query hold, and the escapes it does.
+	notInQuery = regexp.MustCompile("%[0-9A-Fa-f]{2}|[^A-Za-z0-9._~!$&'()*+,;=:@/?-]")
+)
 
 // FindingsSARIF writes findings as a SARIF log. assets are the names of their assets by
 // id. A finding that is not open any more is there too, suppressed, with the reason.
@@ -159,6 +163,13 @@ func newSARIFLocation(asset string) sarifLocation {
 	out := sarifLocation{Logical: []sarifLogical{{Name: asset, Kind: "resource"}}}
 	address := httpMethod.ReplaceAllString(asset, "")
 	if u, err := url.Parse(address); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		// net/url keeps a query as it was written; a SARIF reader wants a valid address.
+		u.RawQuery = notInQuery.ReplaceAllStringFunc(u.RawQuery, func(bad string) string {
+			if strings.HasPrefix(bad, "%") && len(bad) == 3 {
+				return bad // an escape already
+			}
+			return url.PathEscape(bad)
+		})
 		out.Physical = &sarifPhysical{}
 		out.Physical.Artifact.URI = u.String()
 	}

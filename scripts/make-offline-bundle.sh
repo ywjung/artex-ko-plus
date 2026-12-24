@@ -68,22 +68,40 @@ set --
 [ "$with_opensearch" = false ] || set -- --opensearch
 python3 -I scripts/offline-compose.py --version "$version" "$@" "$root/docker-compose.local.yml" >"$work/images"
 
-printf '앱 이미지를 빌드합니다(%s). 이 기기와 CPU 가 다르면 오래 걸립니다...\n' "$platform"
+# fetch <이름> <저장소> <붙일 이름>: 그 CPU 의 이미지를 받는다. 이름으로 받으면 이 기기에서 쓰는 같은 이름의
+# 이미지가 다른 CPU 의 것으로 바뀔 수 있으므로 내용(digest)으로 받는다.
+fetch() {
+  digest=$(docker buildx imagetools inspect --raw "$1" | python3 -I scripts/offline-compose.py --digest "$platform")
+  docker pull --quiet --platform "$platform" "$2@$digest" >/dev/null
+  docker tag "$2@$digest" "$3"
+}
+. scripts/local-env.sh
+. scripts/prebuilt-image.sh
+local_env_load
+if prebuilt_wanted && prebuilt_published; then
+  printf '이미지를 받습니다(%s)...\n' "$platform"
+else
+  prebuilt_ref=
+  printf '앱 이미지를 빌드합니다(%s). 이 기기와 CPU 가 다르면 오래 걸립니다...\n' "$platform"
+fi
 while IFS='|' read -r kind source target; do
   printf '  %s\n' "$target"
   case "$kind" in
     build)
+      if [ "$source" = Dockerfile.local ] && [ -n "$prebuilt_ref" ]; then
+        fetch "$prebuilt_ref" "$prebuilt_repository" "$target"
+        docker image rm "$prebuilt_repository@$digest" >/dev/null 2>&1 || true
+        printf '%s\n' "$target" >>"$root/offline/images.txt"
+        continue
+      fi
       # shellcheck disable=SC2086 # 빌드 인자는 한 이미지에만 있다.
       docker build --quiet --platform "$platform" --build-arg "ARTEX_VERSION=$version" -f "$source" -t "$target" . >/dev/null
       ;;
     pull)
-      # 이름으로 받으면 이 기기에서 쓰는 같은 이름의 이미지가 다른 CPU 의 것으로 바뀔 수 있다. 내용(digest)으로 받는다.
-      digest=$(docker buildx imagetools inspect --raw "$source" | python3 -I scripts/offline-compose.py --digest "$platform")
       repository=${source%@*}
       last=${repository##*/}
       repository=${repository%"$last"}${last%%:*}
-      docker pull --quiet --platform "$platform" "$repository@$digest" >/dev/null
-      docker tag "$repository@$digest" "$target"
+      fetch "$source" "$repository" "$target"
       ;;
   esac
   printf '%s\n' "$target" >>"$root/offline/images.txt"

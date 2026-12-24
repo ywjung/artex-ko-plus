@@ -207,7 +207,7 @@ cd artex-ko-plus
 curl -fsSL https://raw.githubusercontent.com/ywjung/artex-ko-plus/main/install.sh | bash -s -- --server --allow 10.20.30.15
 ```
 
-`install.sh`는 메모리·디스크·포트를 먼저 확인하고, 소스에서 이미지를 빌드해 띄웁니다. 처음에는 이미지와 의존성을 약 3 GB 받으며 몇 분 걸립니다. 옵션 없이 실행하면 설치 방식을 물어봅니다.
+`install.sh`는 메모리·디스크·포트를 먼저 확인하고, 받은 소스와 같은 커밋으로 [미리 만들어 둔 이미지](https://github.com/ywjung/artex-ko-plus/pkgs/container/artex-ko-plus)를 받아 띄웁니다(Intel·AMD와 ARM). 그 이미지가 아직 없거나 소스를 고쳤으면 그 자리에서 빌드합니다. 옵션 없이 실행하면 설치 방식을 물어봅니다.
 
 | 하려는 일 | 볼 문서 |
 |---|---|
@@ -236,7 +236,7 @@ curl -fsSL https://raw.githubusercontent.com/ywjung/artex-ko-plus/main/install.s
 # 이 기기가 설치할 준비가 됐는지만 확인(바꾸는 것 없음)
 ./scripts/preflight.sh
 
-# 변경된 소스를 빌드해 다시 실행
+# 다시 실행(고친 소스가 있으면 빌드해서 반영)
 ./scripts/local-start.sh
 
 # 스택의 컨테이너를 모두 멈추고 저장된 데이터는 유지
@@ -248,7 +248,7 @@ curl -fsSL https://raw.githubusercontent.com/ywjung/artex-ko-plus/main/install.s
 # 에이전트의 브라우저 도구·자주 쓰는 프로그램이 제대로 갖춰졌는지 확인(설치 직후·다른 서버에 올린 뒤)
 ./scripts/verify-agent.sh
 
-# 백업한 뒤 새 소스를 받아 다시 빌드
+# 백업한 뒤 새 버전으로 올리기
 ./scripts/local-update.sh
 
 # 별도 임시 DB와 모의 모델·Splunk를 이용한 통합 테스트
@@ -299,7 +299,7 @@ PLAYWRIGHT_CHANNEL=chrome npm run test:e2e
 
 화면 상단의 **버전**은 빌드한 소스의 커밋 날짜와 커밋 ID입니다(예: `20261220-381644b`). 커밋하지 않은 변경이 있으면 끝에 `-dirty`가 붙습니다. 서버에 어느 소스가 올라가 있는지 확인할 때 씁니다.
 
-루트의 `docker-compose.yml`은 내려간 상류 이미지(autumn27/artex)를 받는 기반 프로젝트 경로라 이 확장에서는 쓰지 않습니다. `install.sh`와 `./scripts/local-start.sh`는 `docker-compose.local.yml`로 소스에서 빌드합니다.
+루트의 `docker-compose.yml`은 내려간 상류 이미지(autumn27/artex)를 받는 기반 프로젝트 경로라 이 확장에서는 쓰지 않습니다. `install.sh`와 `./scripts/local-start.sh`는 `docker-compose.local.yml`을 쓰고, 앱 이미지는 `ghcr.io/ywjung/artex-ko-plus`에서 지금 커밋의 것을 받거나 소스에서 빌드합니다.
 
 ### 다른 기기에 같은 구성 만들기
 
@@ -374,7 +374,7 @@ PLAYWRIGHT_CHANNEL=chrome npm run test:e2e
 - **새 서버로 옮길 때**는 소스를 받은 뒤 `local-start.sh`를 실행하기 전에 `local-restore.sh <백업 폴더> --yes`를 실행합니다. 백업의 비밀값과 원격 접속 설정까지 그대로 옮깁니다. 백업에 OpenSearch 데이터가 없으면 OpenSearch는 꺼진 채로 뜨므로, 필요하면 `./scripts/opensearch-start.sh`로 켭니다.
 - `--keep`을 주지 않으면 오래된 백업을 지우지 않습니다.
 - **날마다 자동으로 받으려면** `./scripts/local-backup-schedule.sh`를 한 번 실행합니다. 날마다 03:30에 받고 최근 14개만 남깁니다(macOS는 launchd, Linux는 crontab에 등록). `--time 01:00 --keep 30`으로 바꾸고, `--with-opensearch`로 OpenSearch 데이터도 담고, `--status`로 확인하고, `--remove`로 지웁니다. 기록은 `backups/backup.log`에 쌓입니다. 백업할 시각에 기기가 꺼져 있거나 Docker가 돌고 있지 않으면 그날은 건너뜁니다. 백업을 다른 디스크나 서버로 옮기는 일은 하지 않으므로 따로 챙기세요.
-- `./scripts/local-update.sh`는 새 소스를 받기 전에 백업부터 합니다. 방금 백업했으면 `--no-backup`으로 건너뛰고, 새 커밋이 없어도 다시 빌드하려면 `--rebuild`를 줍니다. 직접 고친 파일 때문에 새 소스를 그대로 받을 수 없으면 아무것도 바꾸지 않고 멈춥니다. 올린 뒤 문제가 생기면 스크립트가 알려 주는 명령으로 예전 커밋에 돌아가 다시 빌드합니다.
+- `./scripts/local-update.sh`는 새 소스를 받기 전에 백업부터 합니다. 방금 백업했으면 `--no-backup`으로 건너뛰고, 새 커밋이 없어도 소스에서 다시 빌드하려면 `--rebuild`를 줍니다. 직접 고친 파일 때문에 새 소스를 그대로 받을 수 없으면 아무것도 바꾸지 않고 멈춥니다. 올린 뒤 문제가 생기면 스크립트가 알려 주는 명령으로 예전 커밋에 돌아갑니다.
 - 진행 중인 작업이 있으면 그 작업의 파일과 DB가 조금 어긋날 수 있습니다. 조용한 시간에 받으세요.
 
 ### 실습 환경
@@ -488,4 +488,4 @@ flowchart LR
 
 ## 라이선스와 면책
 
-AegisLoop는 원본 ARTEX 및 한국어판의 저작권 표시를 유지하며 [AGPL-3.0](LICENSE)으로 배포됩니다. 소프트웨어는 보증 없이 제공됩니다. 자세한 조건은 라이선스 파일을 확인하세요.
+AegisLoop는 원본 ARTEX 및 한국어판의 저작권 표시를 유지하며 [AGPL-3.0](LICENSE)으로 배포됩니다. 소프트웨어는 보증 없이 제공됩니다. 자세한 조건은 라이선스 파일을 확인하세요. 공개 이미지에 함께 든 오픈소스의 라이선스 원문은 이미지 안의 `/usr/share/doc/`에 있습니다(앱에 들어간 것은 그 아래 `artex/`).

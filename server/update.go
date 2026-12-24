@@ -31,7 +31,7 @@ const (
 	updateErrNotReleaseFmt      = "현재 버전 %q 은(는) 정식 릴리스 버전이 아니므로 원클릭 업데이트를 사용할 수 없습니다"
 	updateErrAlreadyLatestFmt   = "이미 최신 버전입니다 (%s)"
 	updateErrInProgress         = "이미 업데이트가 진행 중입니다"
-	updateErrUnsupported        = "이 배포판은 자동 업데이트를 지원하지 않습니다. 저장소를 갱신한 뒤 다시 빌드하세요"
+	updateErrUnsupported        = "이 배포판은 화면에서 업데이트하지 않습니다. 서버에서 ./scripts/local-update.sh 를 실행하세요"
 	updateErrRollbackInProgress = "업데이트가 진행 중이어서 롤백할 수 없습니다"
 )
 

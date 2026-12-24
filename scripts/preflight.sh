@@ -9,6 +9,7 @@
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 . scripts/local-env.sh
+. scripts/prebuilt-image.sh
 local_env_load
 
 with_remote=''
@@ -60,13 +61,22 @@ case "$arch" in
   *) bad "이 CPU($arch)에서 도는 이미지가 없습니다. x86_64 나 arm64 기기가 필요합니다." ;;
 esac
 
+# 이 버전의 이미지를 받아 쓸 수 있으면 빌드에 드는 메모리와 디스크가 필요 없다.
+ready=false
+if [ -f offline/images.txt ]; then
+  ready=true
+elif prebuilt_wanted && { [ "$(prebuilt_revision "${ARTEX_LOCAL_IMAGE:-artex-ko-local:dev}")" = "$prebuilt_commit" ] || prebuilt_published; }; then
+  ready=true
+  ok '이 버전의 이미지를 받아서 씁니다(빌드하지 않습니다)'
+fi
+
 gib=$((memory / 1024 / 1024 / 1024))
 need=6
 [ -z "$with_opensearch" ] || need=8
 # Docker 가 알려 주는 값은 늘 조금 모자란다(8 GB 기기는 7.x). 한 단계 낮춰 견준다.
 if [ "$gib" -ge $((need - 1)) ]; then
   ok "Docker 가 쓸 수 있는 메모리 $gib GB"
-elif [ "$gib" -ge 3 ]; then
+elif [ "$gib" -ge 3 ] || [ "$ready" = true ]; then
   note "Docker 가 쓸 수 있는 메모리가 $gib GB 입니다. ${need} GB 이상을 권합니다. 모자라면 빌드나 작업이 중간에 끊길 수 있습니다."
 else
   bad "Docker 가 쓸 수 있는 메모리가 $gib GB 뿐입니다. 화면을 빌드하는 데만 3 GB 가 필요합니다."
@@ -75,8 +85,8 @@ fi
 # 이미지는 Docker 의 폴더에, 데이터와 백업은 이 폴더에 쌓인다. Docker Desktop 의 폴더는 이 기기에서 보이지 않는다.
 free_gb() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1024 / 1024 }'; }
 space_need=15
-[ -z "$with_opensearch" ] || space_need=22
-[ ! -d offline ] || space_need=10
+[ "$ready" = false ] || space_need=10
+[ -z "$with_opensearch" ] || space_need=$((space_need + 7))
 space=$(free_gb .)
 root_space=$(free_gb "$docker_root")
 if [ -n "$root_space" ] && [ "$root_space" -lt "${space:-0}" ]; then
@@ -85,7 +95,7 @@ fi
 if [ "${space:-0}" -ge "$space_need" ]; then
   ok "디스크의 남은 공간 $space GB"
 else
-  note "디스크의 남은 공간이 ${space:-?} GB 입니다. 처음 빌드하는 데 $space_need GB 쯤 필요합니다."
+  note "디스크의 남은 공간이 ${space:-?} GB 입니다. 처음 설치하는 데 $space_need GB 쯤 필요합니다."
 fi
 
 if [ "$(uname -s)" = Linux ] && [ -n "$with_opensearch" ]; then
@@ -118,7 +128,9 @@ fi
 # 이미지와 의존성을 받는 곳. 오프라인 묶음(offline/)으로 설치하면 닿지 않아도 된다.
 if [ ! -d offline ] && command -v curl >/dev/null 2>&1; then
   blocked=''
-  for url in https://registry-1.docker.io/v2/ https://registry.npmjs.org/ https://proxy.golang.org/; do
+  set -- https://registry-1.docker.io/v2/
+  [ "$ready" = true ] || set -- "$@" https://registry.npmjs.org/ https://proxy.golang.org/
+  for url in "$@"; do
     code=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 10 "$url" 2>/dev/null || true)
     case "$code" in
       '' | 000) blocked="$blocked ${url#https://}" ;;

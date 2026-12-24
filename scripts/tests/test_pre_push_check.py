@@ -27,7 +27,8 @@ def ci_steps():
 class PrePushCheckTest(unittest.TestCase):
     def test_runs_every_ci_check(self):
         jobs = ci_steps()
-        self.assertEqual(set(jobs), {"go", "web", "repo", "advisory"}, "CI 작업이 바뀌었으면 스크립트도 맞춘다")
+        # publish 는 검사가 아니라 통과한 커밋의 이미지를 올리는 작업이다.
+        self.assertEqual(set(jobs), {"go", "web", "repo", "advisory", "publish"}, "CI 작업이 바뀌었으면 스크립트도 맞춘다")
         checks = ", ".join(re.findall(r"check '([^']+)'", SCRIPT.read_text(encoding="utf-8"))).split(", ")
         for job in ("go", "web", "repo"):
             self.assertGreaterEqual(len(jobs[job]), 3, job)

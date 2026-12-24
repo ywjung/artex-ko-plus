@@ -1,0 +1,136 @@
+# main 의 검사가 끝난 커밋의 앱 이미지를 만들어 공개 저장소(ghcr.io)에 올린다. ci.yml 이 부른다.
+# 설치 스크립트는 같은 커밋의 이미지가 있으면 빌드하지 않고 받아 쓴다(scripts/prebuilt-image.sh).
+#
+#   build    Intel/AMD 용과 ARM 용을 각각 그 CPU 의 기기에서 만들어 이름 없이 올린다
+#   name     둘을 하나로 묶어 커밋 ID 로 이름을 붙인다
+#   install  로그인하지 않은 새 기기에서 받아 설치해 본다
+#   latest   설치까지 되면 latest 를 이 커밋으로 옮긴다
+#
+# 이미지에는 다시 나눠 줘도 되는 것만 넣는다. 브라우저는 Google Chrome 이 아니라 Debian 의 Chromium 이고
+# (scripts/use-debian-chromium.sh), 함께 든 오픈소스의 라이선스 원문은 /usr/share/doc/artex 에 있다.
+# 올리는 권한을 쓰는 동안에는 다른 사람이 만든 액션을 부르지 않고 docker 명령만 쓴다.
+name: 이미지 올리기
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/ywjung/artex-ko-plus
+
+jobs:
+  build:
+    name: 만들기 (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    outputs:
+      amd64: ${{ steps.push.outputs.amd64 }}
+      arm64: ${{ steps.push.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 저장소 로그인
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # 지난 이미지의 층을 다시 쓴다. 그래야 새 버전을 받을 때 바뀐 층만 내려받는다.
+      - name: 만들어 올리기
+        id: push
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          . scripts/local-env.sh
+          docker buildx create --use >/dev/null
+          docker buildx build --file Dockerfile.local --platform "linux/$ARCH" \
+            --build-arg "ARTEX_VERSION=$(local_env_version)" \
+            --build-arg "ARTEX_OS_WEEK=$(date -u +%G-%V)" \
+            --label "org.opencontainers.image.title=AegisLoop" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$(local_env_version)" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0" \
+            --cache-from "type=registry,ref=$IMAGE:latest" --cache-to type=inline \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file /tmp/built.json --progress plain .
+          printf '%s=%s\n' "$ARCH" "$(jq -er '."containerimage.digest"' /tmp/built.json)" >> "$GITHUB_OUTPUT"
+
+  name:
+    name: 이름 붙이기
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - name: 저장소 로그인
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: 두 CPU 용을 하나로 묶기
+        env:
+          AMD64: ${{ needs.build.outputs.amd64 }}
+          ARM64: ${{ needs.build.outputs.arm64 }}
+        run: |
+          docker buildx imagetools create --tag "$IMAGE:$GITHUB_SHA" \
+            --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
+            --annotation "index:org.opencontainers.image.licenses=AGPL-3.0" \
+            --annotation "index:org.opencontainers.image.description=AegisLoop 앱 이미지. 설치: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            "$IMAGE@$AMD64" "$IMAGE@$ARM64"
+          docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA"
+
+  install:
+    name: 받아서 설치 (${{ matrix.arch }})
+    needs: name
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 로그인하지 않고 받을 수 있는지
+        run: |
+          docker manifest inspect "$IMAGE:$GITHUB_SHA" >/dev/null ||
+            { echo "::error::로그인하지 않고는 받을 수 없습니다. 패키지 설정(Package settings)에서 공개(Public)로 바꿔 주세요."; exit 1; }
+      - name: 설치
+        run: ./install.sh --local --yes
+      - name: 빌드하지 않고 이 커밋의 이미지를 썼는지
+        run: |
+          used=$(docker compose --env-file .env.local -f docker-compose.local.yml images artex --format json | jq -r '.[0].ID')
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$used")
+          health=$(curl -fsS http://127.0.0.1:8787/api/health)
+          . scripts/local-env.sh
+          printf '이미지의 커밋: %s\n%s\n' "$revision" "$health"
+          [ "$revision" = "$GITHUB_SHA" ]
+          printf '%s' "$health" | grep -qF "\"version\":\"$(local_env_version)\""
+
+  latest:
+    name: latest 옮기기
+    needs: install
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - name: 저장소 로그인
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$GITHUB_SHA"

@@ -31,6 +31,8 @@ if [ "${CI:-}" != true ] && [ -e .env.local ] && [ ! -e .smoke ]; then
   exit 2
 fi
 : > .smoke
+# 시험은 늘 이 소스로 빌드한 이미지를 본다. 올려 둔 이미지를 받지 않는다.
+export ARTEX_PREBUILT=0
 
 app_port=${ARTEX_LOCAL_PORT:-8787}
 target_port=${ARTEX_PRACTICE_PORT:-3000}

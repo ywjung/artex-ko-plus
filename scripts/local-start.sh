@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build and start the local source checkout without changing upstream deployment.
+# 이 폴더의 소스로 스택을 띄운다. 같은 커밋으로 만들어 둔 이미지가 있으면 받고, 없으면 빌드한다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 umask 077
@@ -86,17 +86,27 @@ if practice_opensearch_enabled; then
 else
   local_env_check_ports "$ports" || exit 1
 fi
-# 화면 상단에 보이는 버전: 커밋 날짜와 커밋 ID. 커밋하지 않은 변경이 있으면 -dirty 가 붙는다.
-# git 저장소가 아니면(압축 파일로 받은 소스) local-dev 로 둔다.
-if [ -z "${ARTEX_VERSION:-}" ] && commit=$(git describe --always --dirty --abbrev=7 2>/dev/null); then
-  ARTEX_VERSION="$(git log -1 --format=%cd --date=format:%Y%m%d 2>/dev/null)-$commit"
-fi
-case "${ARTEX_VERSION:-}" in
-  '' | *[!A-Za-z0-9._-]*) ARTEX_VERSION=local-dev ;;
-esac
+ARTEX_VERSION=${ARTEX_VERSION:-$(local_env_version)}
 export ARTEX_VERSION
 docker compose "$@" config --quiet
-docker compose "$@" up -d --build --wait --wait-timeout 300
+. scripts/prebuilt-image.sh
+app_image=${ARTEX_LOCAL_IMAGE:-artex-ko-local:dev}
+old_image=$(docker image inspect --format '{{.Id}}' "$app_image" 2>/dev/null || true)
+if prebuilt_use "$app_image"; then
+  # 앱 말고 직접 빌드하는 것(켜 둔 원격 접속 포워더 등)은 작으므로 그대로 빌드한다.
+  # 그런 것이 없을 때 나오는 경고는 숨긴다.
+  # shellcheck disable=SC2046 # 서비스 이름을 낱말로 나눠 넘긴다.
+  docker --log-level error compose "$@" build --quiet $(docker compose "$@" config --services | grep -vx artex)
+  docker compose "$@" up -d --no-build --wait --wait-timeout 300
+  # 받아 쓰던 예전 버전의 이미지는 지운다. 다른 곳에서 쓰고 있으면 Docker 가 남겨 둔다.
+  if [ -n "$old_image" ] && [ "$old_image" != "$(docker image inspect --format '{{.Id}}' "$app_image")" ] &&
+    [ -n "$(prebuilt_revision "$old_image")" ]; then
+    docker image rm "$old_image" >/dev/null 2>&1 || true
+  fi
+else
+  [ -f offline/images.txt ] || printf '%s 소스에서 빌드합니다.\n' "$prebuilt_why"
+  docker compose "$@" up -d --build --wait --wait-timeout 300
+fi
 
 app=$(docker compose "$@" ps -q artex)
 if [ "$opensearch_outdated" = true ]; then

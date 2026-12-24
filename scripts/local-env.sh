@@ -4,7 +4,7 @@
 # 프로젝트 이름을 바꿔 적은 설치에서는, 셸에 같은 값을 다시 주지 않으면 스크립트가 기본값을 보고 다른
 # 포트를 확인하거나 다른 볼륨을 백업한다. 스크립트마다 처음에 local_env_load 를 부르면 둘이 같아진다.
 # 셸에서 준 값이 있으면 그것이 이긴다(compose 와 같다).
-local_env_keys='ARTEX_PROJECT_NAME ARTEX_LOCAL_IMAGE ARTEX_REMOTE_IMAGE
+local_env_keys='ARTEX_PROJECT_NAME ARTEX_LOCAL_IMAGE ARTEX_REMOTE_IMAGE ARTEX_PREBUILT
   ARTEX_LOCAL_PORT ARTEX_LOCAL_PROXY_PORT ARTEX_LOCAL_REMOTE_PORT
   ARTEX_PRACTICE ARTEX_PRACTICE_PORT ARTEX_PRACTICE_AUDIT_PORT
   ARTEX_PRACTICE_OS_PORT ARTEX_PRACTICE_DASHBOARDS_PORT
@@ -49,6 +49,20 @@ local_env_remember() {
     local_env_append "$local_env_key" "$local_env_found"
   done
   unset local_env_key local_env_found
+}
+
+# 화면 상단에 보이는 버전: 커밋 날짜와 커밋 ID. 커밋하지 않은 변경이 있으면 -dirty 가 붙는다.
+# git 저장소가 아니면(압축 파일로 받은 소스) local-dev 로 둔다.
+local_env_version() {
+  version_now=local-dev
+  if version_commit=$(git describe --always --dirty --abbrev=7 2>/dev/null); then
+    version_now=$(git log -1 --format=%cd --date=format:%Y%m%d 2>/dev/null)-$version_commit
+  fi
+  case "$version_now" in
+    '' | *[!A-Za-z0-9._-]*) version_now=local-dev ;;
+  esac
+  printf '%s' "$version_now"
+  unset version_now version_commit
 }
 
 # ── 포트 ──────────────────────────────────────────────────────────────────────────────────

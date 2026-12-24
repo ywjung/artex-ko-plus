@@ -145,7 +145,7 @@ ensure_docker(){
   exec sg docker -c 'exec bash ./install.sh'
 }
 
-# ── Docker 로 빌드해 띄우기 ───────────────────────────────────────────────────
+# ── Docker 로 띄우기 ───────────────────────────────────────────────────
 ssh_client(){ local a=${SSH_CLIENT:-${SSH_CONNECTION:-}}; printf '%s' "${a%% *}"; }
 
 install_docker(){
@@ -182,7 +182,7 @@ install_docker(){
   if [ -f offline/images.txt ]; then
     info '함께 온 이미지로 띄웁니다(인터넷을 쓰지 않습니다)…'
   else
-    info '소스에서 이미지를 빌드해 띄웁니다. 처음에는 받는 것이 있어 몇 분 걸립니다…'
+    info '이미지를 준비해 띄웁니다. 처음에는 받는 것이 있어 몇 분 걸립니다…'
   fi
   if [ "$mode" = restore ]; then
     ./scripts/local-restore.sh "$restore" --yes

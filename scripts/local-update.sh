@@ -1,12 +1,12 @@
 #!/bin/sh
-# AegisLoop 를 새 버전으로 올린다: 백업 → 소스 받기 → 다시 빌드 → 상태 확인.
+# AegisLoop 를 새 버전으로 올린다: 백업 → 소스 받기 → 이미지 받기(없으면 빌드) → 상태 확인.
 #
 #   ./scripts/local-update.sh               새 커밋이 있으면 올린다
-#   ./scripts/local-update.sh --rebuild     새 커밋이 없어도 다시 빌드한다
+#   ./scripts/local-update.sh --rebuild     새 커밋이 없어도 소스에서 다시 빌드한다
 #   ./scripts/local-update.sh --no-backup   백업을 건너뛴다(방금 받아 뒀을 때)
 #
 # 소스는 지금 브랜치가 따라가는 원격에서 `git pull --ff-only` 로 받는다. 직접 고친 파일이 있어 그대로
-# 받을 수 없으면 아무것도 바꾸지 않고 멈춘다. 빌드하는 동안에는 예전 버전이 계속 돌고, 빌드가 끝난 뒤
+# 받을 수 없으면 아무것도 바꾸지 않고 멈춘다. 이미지를 준비하는 동안에는 예전 버전이 계속 돌고, 그 뒤
 # 컨테이너를 바꾸는 잠깐만 끊긴다. 진행 중인 작업이 있으면 끝난 뒤에 올린다.
 #
 # 올린 뒤 문제가 생기면 예전 커밋으로 돌아가 다시 빌드한다(스크립트가 끝에 명령을 알려 준다). DB 까지
@@ -73,9 +73,10 @@ if [ "$before" != "$upstream" ]; then
   fi
 fi
 
-printf '\n다시 빌드해 띄우는 중... (몇 분 걸립니다)\n'
+if [ "$rebuild" = 1 ]; then export ARTEX_PREBUILT=0; fi
+printf '\n새 버전을 준비해 띄우는 중... (몇 분 걸립니다)\n'
 if ! ARTEX_START_SUMMARY=0 ./scripts/local-start.sh; then
-  printf '\n빌드하거나 띄우지 못했습니다. 예전 버전으로 돌아가려면:\n  git reset --hard %s && ./scripts/local-start.sh\n' "$before" >&2
+  printf '\n띄우지 못했습니다. 예전 버전으로 돌아가려면:\n  git reset --hard %s && ./scripts/local-start.sh\n' "$before" >&2
   exit 1
 fi
 
@@ -90,4 +91,4 @@ printf '\n올렸습니다. 지금 버전: %s\n' "$version"
 if [ "$before" != "$(git rev-parse HEAD)" ]; then
   printf '문제가 있으면 예전 버전으로: git reset --hard %s && ./scripts/local-start.sh\n' "$(git rev-parse --short "$before")"
 fi
-printf '빌드할 때마다 Docker 빌드 캐시가 늘어납니다. 디스크가 모자라면 docker builder prune 으로 비우세요.\n'
+printf '소스에서 빌드하면 Docker 빌드 캐시가 늘어납니다. 디스크가 모자라면 docker builder prune 으로 비우세요.\n'

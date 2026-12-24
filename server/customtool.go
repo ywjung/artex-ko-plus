@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
@@ -186,7 +187,9 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	tc := &actool.ToolContext{WorkingDir: workDir}
+	ctx, end := agentuser.Begin(ctx)
+	defer end()
+	tc := &actool.ToolContext{WorkingDir: workDir, Env: agentuser.RunEnv(ctx)}
 	var res actool.Result
 	switch req.Kind {
 	case "command":
@@ -462,6 +465,7 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 	defer cancel()
 	name, args := agentuser.Command(interp, tmp)
 	c := exec.CommandContext(runCtx, name, args...)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Dir = workDir
 	c.Env = append(os.Environ(), sessionEnv...) // 会话代理 env
 	for k, v := range params {                  // 标量参数镜像成 TOOL_<NAME>
@@ -471,7 +475,7 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 	}
 	pj, _ := json.Marshal(params)
 	c.Stdin = bytes.NewReader(pj) // 参数 JSON 走 stdin
-	out, err := c.CombinedOutput()
+	out, err := combinedOutput(runCtx, c)
 	body := string(out)
 	if runCtx.Err() == context.DeadlineExceeded {
 		body += "\n... [시간 초과로 종료] ..."
@@ -479,6 +483,30 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 		body += "\n[exit: " + err.Error() + "]"
 	}
 	return body, nil
+}
+
+// combinedOutput is the method of that name of c, a program with a process group of its
+// own, except that ctx ends all of it. That method waits for everyone who holds the
+// output open, so a scanner that the script had started kept the tool going past its
+// time limit and past the stop of the task.
+func combinedOutput(ctx context.Context, c *exec.Cmd) ([]byte, error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	c.Stdout, c.Stderr = w, w
+	err = c.Start()
+	w.Close()
+	if err != nil {
+		return nil, err
+	}
+	defer context.AfterFunc(ctx, func() {
+		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+		_ = r.SetReadDeadline(time.Now().Add(time.Second)) // for one that left the group
+	})()
+	out, _ := io.ReadAll(r)
+	return out, c.Wait()
 }
 
 // ---------- http:原生请求 + 代理 ----------

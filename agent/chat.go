@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Autumn-27/artex/agentuser"
@@ -119,10 +120,12 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// visible skills/MCP and lets the DB tools table filter/override. DefaultTools
 	// have no tools-table rows, so they always pass through.
 	accounts := testAccountsFrom(ctx)
-	defer hideTestAccountFiles(sessionWorkDir, accounts) // once the session below is closed, with its commands
+	defer hideTestAccountFiles(sessionWorkDir, accounts) // once the run below is over, with its commands
 	base := append(agentuser.Tools(actool.DefaultTools()), testAccountTools(accounts)...)
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
 	ctx = withKoModel(ctx, c.prov)
+	ctx, end := agentuser.Begin(ctx)
+	defer end()
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
 	tools = markRequests(hideTestAccountSecrets(tools, accounts), requestMarkFrom(ctx))
@@ -150,7 +153,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		DeepSeekSearchAPIKey:  ws.DeepSeekAPIKey,
 		DeepSeekSearchModel:   ws.DeepSeekModel,
 		WebSearchProxy:        ws.Proxy,
-		BashEnv:               append(proxyEnv(c.proxyAddr, c.proxyCACert), testAccountEnv(accounts)...), // Bash 子命令默认走代理+信任 CA
+		BashEnv:               slices.Concat(proxyEnv(c.proxyAddr, c.proxyCACert), testAccountEnv(accounts), agentuser.RunEnv(ctx)), // Bash 子命令默认走代理+信任 CA
 		WorkingDir:            sessionWorkDir,
 		MaxTurns:              maxTurns,
 		MaxDuration:           maxDuration,

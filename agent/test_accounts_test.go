@@ -90,6 +90,48 @@ func (p scriptedAgent) Complete(ctx context.Context, req llm.CompletionRequest) 
 	return acc.Message(), acc.StopReason, acc.Usage, nil
 }
 
+// agentRuns are the ways an agent runs, each with p in place of the model.
+func agentRuns(t *testing.T, accounts func() []TestAccount) map[string]func(ctx context.Context, p scriptedAgent, dir string) error {
+	d := testDB(t)
+	t.Cleanup(func() { _ = d.Close() })
+	expID, err := d.CreateExploration("시험 계정", "시험")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, expID) })
+	ts := d.Exploration(expID)
+	return map[string]func(ctx context.Context, p scriptedAgent, dir string) error{
+		"worker": func(ctx context.Context, p scriptedAgent, dir string) error {
+			payload := map[string]any{"summary": "로그인해서 확인"}
+			id, err := ts.AddNode("intent", payload, 0, "running", "planner", nil)
+			if err != nil {
+				return err
+			}
+			raw, _ := json.Marshal(payload)
+			w := NewWorker(p, "test", dir, nil, 0, 8)
+			w.SetTestAccounts(accounts)
+			_, _, err = w.Execute(ctx, "work", expID, nil, ts, &db.Node{ID: id, Payload: raw}, nil, nil, nil, nil)
+			return err
+		},
+		"retester": func(ctx context.Context, p scriptedAgent, dir string) error {
+			_, err := NewChatAgent(p, "test", dir, nil, 0).Chat(WithTestAccounts(ctx, accounts()), "assistant", "s1", "확인", 8, 0, false, nil)
+			return err
+		},
+		"planner": func(ctx context.Context, p scriptedAgent, dir string) error {
+			pl := NewPlanner(p, "test", dir, nil, 0, 8)
+			pl.SetTestAccounts(accounts)
+			_, _, err := pl.Plan(ctx, expID, d.Assets(), ts, "시험", nil, nil)
+			return err
+		},
+		"mainagent": func(ctx context.Context, p scriptedAgent, dir string) error {
+			m := NewMainAgent(p, "test", dir, nil, 0, 8)
+			m.SetTestAccounts(accounts)
+			_, err := m.Chat(ctx, expID, 0, d.Assets(), ts, "시험", "확인", nil, nil, nil, nil, nil)
+			return err
+		},
+	}
+}
+
 // TestAccountsReachCommandsOnly: a command has the password, and nothing the model is
 // sent does, not even when a tool answers with it. The planner and the main agent hear of
 // the accounts and get no password.
@@ -101,46 +143,7 @@ func TestAccountsReachCommandsOnly(t *testing.T) {
 			{ID: 9, Label: "관리자", Username: "root", Note: "비밀번호 없이 들어갑니다"},
 		}
 	}
-	d := testDB(t)
-	t.Cleanup(func() { _ = d.Close() })
-	expID, err := d.CreateExploration("시험 계정", "시험")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, expID) })
-	ts := d.Exploration(expID)
-
-	run := map[string]func(p scriptedAgent, dir string) error{
-		"worker": func(p scriptedAgent, dir string) error {
-			payload := map[string]any{"summary": "로그인해서 확인"}
-			id, err := ts.AddNode("intent", payload, 0, "running", "planner", nil)
-			if err != nil {
-				return err
-			}
-			raw, _ := json.Marshal(payload)
-			w := NewWorker(p, "test", dir, nil, 0, 8)
-			w.SetTestAccounts(accounts)
-			_, _, err = w.Execute(t.Context(), "work", expID, nil, ts, &db.Node{ID: id, Payload: raw}, nil, nil, nil, nil)
-			return err
-		},
-		"retester": func(p scriptedAgent, dir string) error {
-			_, err := NewChatAgent(p, "test", dir, nil, 0).Chat(WithTestAccounts(t.Context(), accounts()), "assistant", "s1", "확인", 8, 0, false, nil)
-			return err
-		},
-		"planner": func(p scriptedAgent, dir string) error {
-			pl := NewPlanner(p, "test", dir, nil, 0, 8)
-			pl.SetTestAccounts(accounts)
-			_, _, err := pl.Plan(t.Context(), expID, d.Assets(), ts, "시험", nil, nil)
-			return err
-		},
-		"mainagent": func(p scriptedAgent, dir string) error {
-			m := NewMainAgent(p, "test", dir, nil, 0, 8)
-			m.SetTestAccounts(accounts)
-			_, err := m.Chat(t.Context(), expID, 0, d.Assets(), ts, "시험", "확인", nil, nil, nil, nil, nil)
-			return err
-		},
-	}
-	for who, start := range run {
+	for who, start := range agentRuns(t, accounts) {
 		t.Run(who, func(t *testing.T) {
 			dir := t.TempDir()
 			out, leak := filepath.Join(dir, "got"), filepath.Join(dir, "leak")
@@ -156,7 +159,7 @@ func TestAccountsReachCommandsOnly(t *testing.T) {
 			command, _ := json.Marshal(map[string]string{"command": `printf %s "${ACCOUNT_7_PASSWORD-none}" > '` + out + `'; printf 'saved: %s' "${ACCOUNT_7_PASSWORD-none}" > saved.txt`})
 			p := newScriptedAgent([2]string{"Bash", string(command)}, [2]string{testAccountCodeTool, `{"account_id":"7"}`}, [2]string{testAccountCodeTool, `{"account_id":9}`}, [2]string{"Bash", string(show)},
 				[2]string{"Bash", string(background)}, [2]string{"TaskOutput", `{"task_id":"task_3","block":true}`})
-			if err := start(p, dir); err != nil {
+			if err := start(t.Context(), p, dir); err != nil {
 				t.Fatal(err)
 			}
 			got, err := os.ReadFile(out)

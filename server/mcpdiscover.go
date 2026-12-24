@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/agentuser"
@@ -44,9 +46,15 @@ func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 		if m.Command == "" {
 			return nil, errors.New(errMCPStdioNoCommand)
 		}
-		// Agents drive the server, so it runs with their rights.
+		// Agents drive the server, so it runs with their rights and ends with their run.
 		command, args := agentuser.Command(m.Command, jsonStrSlice(m.Args)...)
-		return mcp.NewStdioClient(ctx, m.Name, command, jsonStrMap(m.Env), args...)
+		env := map[string]string{}
+		for _, entry := range agentuser.RunEnv(ctx) {
+			name, value, _ := strings.Cut(entry, "=")
+			env[name] = value
+		}
+		maps.Copy(env, jsonStrMap(m.Env))
+		return mcp.NewStdioClient(ctx, m.Name, command, env, args...)
 	case "http":
 		if m.URL == "" {
 			return nil, errors.New(errMCPHTTPNoURL)
@@ -66,6 +74,8 @@ func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 // discoverAndCacheMCP connects to one MCP, lists its tools, and persists the tool
 // names to mcp_tools_cache so the UI shows them without a live connection.
 func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error {
+	ctx, end := agentuser.Begin(ctx)
+	defer end()
 	cl, err := connectMCP(ctx, m)
 	if err != nil {
 		return err

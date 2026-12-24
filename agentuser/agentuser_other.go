@@ -14,3 +14,7 @@ func writable(string) bool { return true }
 func allowTraverse(string) {}
 
 func hand(string) error { return nil }
+
+func sweep() {}
+
+func ticks() uint64 { return 0 }

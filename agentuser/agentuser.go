@@ -57,6 +57,7 @@ func Setup(dataDir string) bool {
 		return false
 	}
 	current = id
+	sweep() // after a crash the app starts again next to what its agents left running
 	allowTraverse(id.data)
 	// The SDK starts "bash" and "rg" by name. These come first and switch the user.
 	_ = os.Setenv("PATH", helpers+"/bin:"+os.Getenv("PATH"))

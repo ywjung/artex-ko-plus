@@ -488,6 +488,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		SystemPrompt:           system,
 		DynamicBoundary:        boundary,
 		Tools:                  tools,
+		DisallowedTools:        toolsPastHiding(accounts),
 		DeferredTools:          def.Deferred,
 		UnlockSet:              def.Unlock,
 		PermissionMode:         permission.ModeBypass,

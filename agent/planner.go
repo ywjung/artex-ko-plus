@@ -467,6 +467,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		SystemPrompt:           system,
 		DynamicBoundary:        boundary,
 		Tools:                  tools,
+		DisallowedTools:        toolsPastHiding(accounts),
 		DeferredTools:          def.Deferred,
 		UnlockSet:              def.Unlock,
 		PermissionMode:         permission.ModeBypass,

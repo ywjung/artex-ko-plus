@@ -133,6 +133,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
 		Tools:           tools,
+		DisallowedTools: toolsPastHiding(accounts),
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,

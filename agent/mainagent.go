@@ -154,6 +154,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
 		Tools:           tools,
+		DisallowedTools: toolsPastHiding(accounts),
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,

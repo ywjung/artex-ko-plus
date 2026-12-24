@@ -15,6 +15,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -100,15 +101,39 @@ func hideTestAccountSecrets(tools []actool.CoreTool, accounts []TestAccount) []a
 	return out
 }
 
+// toolsPastHiding are the tools that the SDK adds itself, whose answers nothing here can
+// change: the output of a command in the background, which Read shows as well.
+func toolsPastHiding(accounts []TestAccount) []string {
+	if testAccountSecrets(accounts) == nil {
+		return nil
+	}
+	return []string{"TaskOutput"}
+}
+
+// What Bash says about a command in the background.
+var useTaskOutput = regexp.MustCompile(`Use TaskOutput\{task_id:"[^"]*"\}(?: or Read)? to read`)
+
 type secretHidingTool struct {
 	actool.CoreTool
 	secrets *strings.Replacer
 }
 
 func (t secretHidingTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
+	if t.Name() == "shell_open" {
+		var args struct {
+			Mode string `json:"mode"`
+		}
+		if _ = json.Unmarshal(in, &args); args.Mode == "dispatch" || args.Mode == "monitor" {
+			// These report what the program printed past this tool.
+			return actool.Errorf("시험 계정이 있는 작업에서는 mode 를 interactive 나 hands-free 로 여세요. 출력은 shell_read 로 읽습니다"), nil
+		}
+	}
 	res, err := t.CoreTool.Call(ctx, in, tc)
 	for i := range res.Content {
 		res.Content[i].Text = t.secrets.Replace(res.Content[i].Text)
+		if t.Name() == "Bash" {
+			res.Content[i].Text = useTaskOutput.ReplaceAllString(res.Content[i].Text, "Use Read to read")
+		}
 	}
 	if err != nil {
 		if shown := t.secrets.Replace(err.Error()); shown != err.Error() {

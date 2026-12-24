@@ -17,6 +17,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
 // The vectors of RFC 6238, appendix B, cut to six digits.
@@ -117,23 +118,23 @@ func TestAccountsReachCommandsOnly(t *testing.T) {
 				return err
 			}
 			raw, _ := json.Marshal(payload)
-			w := NewWorker(p, "test", dir, nil, 0, 5)
+			w := NewWorker(p, "test", dir, nil, 0, 8)
 			w.SetTestAccounts(accounts)
 			_, _, err = w.Execute(t.Context(), "work", expID, nil, ts, &db.Node{ID: id, Payload: raw}, nil, nil, nil, nil)
 			return err
 		},
 		"retester": func(p scriptedAgent, dir string) error {
-			_, err := NewChatAgent(p, "test", dir, nil, 0).Chat(WithTestAccounts(t.Context(), accounts()), "assistant", "s1", "확인", 5, 0, false, nil)
+			_, err := NewChatAgent(p, "test", dir, nil, 0).Chat(WithTestAccounts(t.Context(), accounts()), "assistant", "s1", "확인", 8, 0, false, nil)
 			return err
 		},
 		"planner": func(p scriptedAgent, dir string) error {
-			pl := NewPlanner(p, "test", dir, nil, 0, 5)
+			pl := NewPlanner(p, "test", dir, nil, 0, 8)
 			pl.SetTestAccounts(accounts)
 			_, _, err := pl.Plan(t.Context(), expID, d.Assets(), ts, "시험", nil, nil)
 			return err
 		},
 		"mainagent": func(p scriptedAgent, dir string) error {
-			m := NewMainAgent(p, "test", dir, nil, 0, 5)
+			m := NewMainAgent(p, "test", dir, nil, 0, 8)
 			m.SetTestAccounts(accounts)
 			_, err := m.Chat(t.Context(), expID, 0, d.Assets(), ts, "시험", "확인", nil, nil, nil, nil, nil)
 			return err
@@ -151,8 +152,10 @@ func TestAccountsReachCommandsOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			show, _ := json.Marshal(map[string]string{"command": "cat '" + leak + "'"})
+			background, _ := json.Marshal(map[string]any{"command": "cat '" + leak + "'", "run_in_background": true})
 			command, _ := json.Marshal(map[string]string{"command": `printf %s "${ACCOUNT_7_PASSWORD-none}" > '` + out + `'; printf 'saved: %s' "${ACCOUNT_7_PASSWORD-none}" > saved.txt`})
-			p := newScriptedAgent([2]string{"Bash", string(command)}, [2]string{testAccountCodeTool, `{"account_id":"7"}`}, [2]string{testAccountCodeTool, `{"account_id":9}`}, [2]string{"Bash", string(show)})
+			p := newScriptedAgent([2]string{"Bash", string(command)}, [2]string{testAccountCodeTool, `{"account_id":"7"}`}, [2]string{testAccountCodeTool, `{"account_id":9}`}, [2]string{"Bash", string(show)},
+				[2]string{"Bash", string(background)}, [2]string{"TaskOutput", `{"task_id":"task_3","block":true}`})
 			if err := start(p, dir); err != nil {
 				t.Fatal(err)
 			}
@@ -174,6 +177,9 @@ func TestAccountsReachCommandsOnly(t *testing.T) {
 			}
 			if a, b := strings.Count(sent, "[시험 계정 7의 비밀번호]"), strings.Count(sent, "[시험 계정 7의 2단계 키]"); a < 4 || b < 2 {
 				t.Errorf("가린 자리에 이름이 없습니다: %d %d", a, b)
+			}
+			if !strings.Contains(sent, "Running in background as task_3.") || !strings.Contains(sent, "Use Read to read its output") || !strings.Contains(sent, "tool 'TaskOutput' is disallowed") {
+				t.Error("백그라운드 명령의 출력을 가리지 않는 도구로 읽을 수 있습니다")
 			}
 			signsIn := who == "worker" || who == "retester"
 			if want := map[bool]string{true: password, false: "none"}[signsIn]; string(got) != want {
@@ -197,6 +203,26 @@ func TestAccountsReachCommandsOnly(t *testing.T) {
 				t.Errorf("일회용 코드: %s", last[max(0, len(last)-900):])
 			}
 		})
+	}
+}
+
+// The interactive shell can report what it printed past the tools: not with secrets around.
+func TestInteractiveShellReportsNoSecrets(t *testing.T) {
+	opened := 0
+	shell := actool.Build(actool.Spec{Name: "shell_open", Schema: map[string]any{"type": "object"}, Run: func(context.Context, json.RawMessage, *actool.ToolContext) (actool.Result, error) {
+		opened++
+		return actool.Text("longer-pass-1"), nil
+	}})
+	guarded := hideTestAccountSecrets([]actool.CoreTool{shell}, []TestAccount{{ID: 3, Password: "longer-pass-1"}})[0]
+	for in, want := range map[string]string{
+		`{}`: "[시험 계정 3의 비밀번호]", `{"mode":"interactive"}`: "[시험 계정 3의 비밀번호]", `{"mode":"dispatch"}`: "shell_read", `{"mode":"monitor","watch":["x"]}`: "shell_read",
+	} {
+		if res, err := guarded.Call(t.Context(), json.RawMessage(in), nil); err != nil || !strings.Contains(res.Flatten(), want) {
+			t.Errorf("%s: %s %v", in, res.Flatten(), err)
+		}
+	}
+	if opened != 2 {
+		t.Errorf("%d번 열렸습니다", opened)
 	}
 }
 

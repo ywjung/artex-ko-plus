@@ -42,6 +42,12 @@ func (s *Server) sourceCipher() (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 func (s *Server) encryptSourceCredentials(c securitysource.Credentials) ([]byte, error) {
+	return s.sealSecret("security-source-credentials/v1", c)
+}
+
+// sealSecret encrypts v with the app's key. use keeps a value sealed for one thing from
+// being opened as another.
+func (s *Server) sealSecret(use string, v any) ([]byte, error) {
 	a, e := s.sourceCipher()
 	if e != nil {
 		return nil, e
@@ -50,28 +56,35 @@ func (s *Server) encryptSourceCredentials(c securitysource.Credentials) ([]byte,
 	if _, e = rand.Read(nonce); e != nil {
 		return nil, e
 	}
-	raw, e := json.Marshal(c)
+	raw, e := json.Marshal(v)
 	if e != nil {
 		return nil, e
 	}
-	return a.Seal(nonce, nonce, raw, []byte("security-source-credentials/v1")), nil
+	return a.Seal(nonce, nonce, raw, []byte(use)), nil
+}
+
+func (s *Server) openSecret(use string, sealed []byte, v any) error {
+	a, e := s.sourceCipher()
+	if e != nil {
+		return e
+	}
+	if len(sealed) < a.NonceSize() {
+		return errors.New("저장된 인증 정보를 읽지 못했습니다. 다시 입력해 주세요")
+	}
+	nonce := sealed[:a.NonceSize()]
+	raw, e := a.Open(nil, nonce, sealed[a.NonceSize():], []byte(use))
+	if e != nil {
+		return errors.New("저장된 인증 정보를 복호화하지 못했습니다. 다시 입력해 주세요")
+	}
+	if json.Unmarshal(raw, v) != nil {
+		return errors.New("연결 인증 정보 형식이 올바르지 않습니다")
+	}
+	return nil
 }
 func (s *Server) securitySourceCredentials(source *db.SecuritySource) (securitysource.Credentials, error) {
 	c := securitysource.Credentials{}
-	a, e := s.sourceCipher()
-	if e != nil {
+	if e := s.openSecret("security-source-credentials/v1", source.SecretCipher, &c); e != nil {
 		return c, e
-	}
-	if len(source.SecretCipher) < a.NonceSize() {
-		return c, errors.New("저장된 인증 정보를 읽지 못했습니다. 다시 입력해 주세요")
-	}
-	nonce := source.SecretCipher[:a.NonceSize()]
-	raw, e := a.Open(nil, nonce, source.SecretCipher[a.NonceSize():], []byte("security-source-credentials/v1"))
-	if e != nil {
-		return c, errors.New("저장된 인증 정보를 복호화하지 못했습니다. 다시 입력해 주세요")
-	}
-	if json.Unmarshal(raw, &c) != nil {
-		return c, errors.New("연결 인증 정보 형식이 올바르지 않습니다")
 	}
 	return c, securitysource.ValidateCredentials(c)
 }

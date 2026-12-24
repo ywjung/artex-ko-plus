@@ -38,6 +38,7 @@ type Planner struct {
 	webSearch         WebSearchOpts                          // web_search tool backend selection (off by default)
 	workDir           string                                 // shared work dir (surfaced in prompt as artifact-output target)
 	injectConstraints func() bool                            // resolver: inject task operation constraints into system prompt? (nil = yes)
+	testAccounts      func() []TestAccount                   // resolver: the target's accounts this task may use (nil = none)
 	nonStreamingFn    func() bool                            // resolver: use non-streaming (Complete) path? (nil = streaming)
 	noaEnabledFn      func() bool                            // resolver: use experimental noa compaction? (nil = off)
 	maxTokensFn       func() int                             // resolver: per-reply output cap (nil/0 = send no cap)
@@ -123,6 +124,10 @@ func (p *Planner) SetWebSearch(o WebSearchOpts) { p.webSearch = o }
 // constraints get injected into the planner system prompt. Read per round so the
 // settings toggle takes effect without rebuilding the agent. nil = inject (default).
 func (p *Planner) SetConstraintInject(fn func() bool) { p.injectConstraints = fn }
+
+// SetTestAccounts wires the resolver for the accounts of the target (nil = none). The
+// planner is told their names, to plan what needs a login; the workers sign in.
+func (p *Planner) SetTestAccounts(fn func() []TestAccount) { p.testAccounts = fn }
 
 // wantConstraints reports whether constraint injection is enabled (default yes).
 func (p *Planner) wantConstraints() bool { return p.injectConstraints == nil || p.injectConstraints() }
@@ -409,6 +414,11 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	ctx = withKoModel(ctx, p.prov)
 	tools, def, cleanup := AugmentTools(ctx, "planner", base)
 	defer cleanup()
+	var accounts []TestAccount
+	if p.testAccounts != nil && diagnosticGuard == nil {
+		accounts = p.testAccounts()
+	}
+	tools = hideTestAccountSecrets(tools, accounts) // a worker may have left one in a file
 	if diagnosticGuard != nil {
 		permitted := make([]actool.CoreTool, 0, len(tools))
 		for _, tool := range tools {
@@ -440,6 +450,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	if p.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,框定探索边界
 	}
+	sysBody += testAccountPlanBlock(accounts)
 	if diagnosticGuard != nil {
 		sysBody += "\n\n진단 후속 작업: Planner는 저장된 탐색 근거와 Worker의 결과로만 다음 의도를 계획하세요. 직접 Bash·웹 요청·MCP를 실행하지 마세요. 범위 밖 경로는 의도로 만들지 마세요."
 	}

@@ -540,11 +540,19 @@ func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string, ta
 // withFindingTask counts the LLM calls made with ctx toward the task that found the
 // finding, if it has one.
 func (s *Server) withFindingTask(ctx context.Context, findingID int64) context.Context {
+	if task := s.findingTaskID(findingID); task != "" {
+		return llmrec.WithTaskID(ctx, task)
+	}
+	return ctx
+}
+
+// findingTaskID is the task a finding came from, and empty when it has none.
+func (s *Server) findingTaskID(findingID int64) string {
 	finding, err := s.m.pg.GetFinding(findingID)
 	if err != nil || finding == nil || finding.TaskID == nil {
-		return ctx
+		return ""
 	}
-	return llmrec.WithTaskID(ctx, strconv.FormatInt(*finding.TaskID, 10))
+	return strconv.FormatInt(*finding.TaskID, 10)
 }
 
 // Register cancellation before returning 202, so an immediate stop/delete cannot
@@ -596,6 +604,8 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 		}
 		if r != nil {
 			ctx = s.withFindingTask(ctx, r.FindingID)
+			// What needed a login to find needs one to be tried again.
+			ctx = agent.WithTestAccounts(ctx, s.taskTestAccounts(s.findingTaskID(r.FindingID)))
 		}
 		if r != nil && r.Status == "pending" {
 			defer func() {

@@ -23,6 +23,7 @@ import {
 import { useTranslations } from "next-intl";
 
 import { StatusBadge } from "@/components/status-badge";
+import { TaskAccountsCard } from "@/components/task-accounts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -702,6 +703,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           )}
         </CardContent>
       </Card>
+      <TaskAccountsCard taskId={taskId} />
       <TaskInterceptRulesCard taskId={taskId} />
       {coverage?.enabled && coverage.scope_rows > 0 && (
         <Card>

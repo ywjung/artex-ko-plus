@@ -118,13 +118,15 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// Pure assistant: DefaultTools as the base; AugmentTools layers in the key's
 	// visible skills/MCP and lets the DB tools table filter/override. DefaultTools
 	// have no tools-table rows, so they always pass through.
-	base := agentuser.Tools(actool.DefaultTools())
+	accounts := testAccountsFrom(ctx)
+	base := append(agentuser.Tools(actool.DefaultTools()), testAccountTools(accounts)...)
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
 	ctx = withKoModel(ctx, c.prov)
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
+	tools = hideTestAccountSecrets(tools, accounts)
 
-	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
+	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir)+testAccountBlock(accounts), def)
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,
@@ -146,7 +148,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		DeepSeekSearchAPIKey:  ws.DeepSeekAPIKey,
 		DeepSeekSearchModel:   ws.DeepSeekModel,
 		WebSearchProxy:        ws.Proxy,
-		BashEnv:               proxyEnv(c.proxyAddr, c.proxyCACert), // Bash 子命令默认走代理+信任 CA
+		BashEnv:               append(proxyEnv(c.proxyAddr, c.proxyCACert), testAccountEnv(accounts)...), // Bash 子命令默认走代理+信任 CA
 		WorkingDir:            sessionWorkDir,
 		MaxTurns:              maxTurns,
 		MaxDuration:           maxDuration,

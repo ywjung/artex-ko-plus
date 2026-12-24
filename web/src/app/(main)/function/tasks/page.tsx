@@ -48,6 +48,7 @@ import { toast } from "sonner";
 import { AssetInterceptRulesEditor } from "@/components/asset-intercept-rules-editor";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
+import { TaskAccountsEditor } from "@/components/task-accounts";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { TaskTemplateControls } from "@/components/task-template-controls";
 import {
@@ -96,6 +97,7 @@ import {
   FieldLabel,
   FieldLegend,
   FieldSet,
+  FieldTitle,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
@@ -130,6 +132,7 @@ import type {
   DeleteTaskResult,
   LLMProfile,
   Task,
+  TaskAccountInput,
   TaskArchive,
   TaskArchiveState,
   TaskCategory,
@@ -3155,6 +3158,7 @@ function CreateTaskSheet({
   const [seedFirstIntent, setSeedFirstIntent] = React.useState(false); // 创建时下发种子意图,worker 免等首轮 planner 直接开跑;默认关闭,走标准先规划再执行
   const [coverageEnabled, setCoverageEnabled] = React.useState(true); // 资产覆盖度功能;默认开。关闭=不计算/展示覆盖度、不累积范围、隐藏范围类工具(company 关联不受影响)
   const [interceptRules, setInterceptRules] = React.useState<AssetInterceptRuleInput[]>([]); // 任务级资产拦截规则(仅本任务生效,不进全局表)
+  const [accounts, setAccounts] = React.useState<TaskAccountInput[]>([]);
   // 方式1 文件上传:建任务前把文件暂存到 drafts/<draftId>/uploads/,拿回绝对路径追加进描述。
   const [uploading, setUploading] = React.useState(false);
   const [uploadCount, setUploadCount] = React.useState(0);
@@ -3224,6 +3228,7 @@ function CreateTaskSheet({
         interceptRules: interceptRules
           .map((r) => ({ ...r, pattern: r.pattern.trim() }))
           .filter((r) => r.pattern !== ""),
+        accounts,
       });
       toast.success(t("create.createdToast"));
       setName("");
@@ -3239,6 +3244,7 @@ function CreateTaskSheet({
       setSeedFirstIntent(false);
       setCoverageEnabled(true);
       setInterceptRules([]);
+      setAccounts([]);
       setUploadCount(0);
       draftIdRef.current = "";
       setOpen(false);
@@ -3369,6 +3375,11 @@ function CreateTaskSheet({
                 portalContainer={sheetContentRef}
               />
               <FieldDescription>{t("create.companyHint")}</FieldDescription>
+            </Field>
+            <Field>
+              <FieldTitle>{t("create.accountsLabel")}</FieldTitle>
+              <TaskAccountsEditor value={accounts} onChange={setAccounts} />
+              <FieldDescription>{t("create.accountsHint")}</FieldDescription>
             </Field>
             <Field>
               <FieldLabel htmlFor="task-intercept-rules">{t("create.interceptLabel")}</FieldLabel>

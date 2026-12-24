@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import type { Task } from "../src/lib/types";
+import type { Task, TaskAccount, TaskAccountInput } from "../src/lib/types";
 import { type ApiHandler, fakeApi, test } from "./fake-api";
 
 // The task list: finding a task, pausing and resuming, creating and deleting.
@@ -231,4 +231,128 @@ test("deleting asks first and removes related data only when told to", async ({ 
       delete_llm_records: false,
     },
   ]);
+});
+
+test("a new task takes the accounts it signs in with", async ({ page }) => {
+  const { errors, unexpected, sent } = await open(page, [], (call) =>
+    call.method === "POST" && call.path === "/tasks"
+      ? { status: 201, json: task({ id: "13", status: "queued" }) }
+      : undefined,
+  );
+  await page.getByRole("button", { name: "새 작업" }).click();
+  const sheet = page.getByRole("dialog", { name: "새 작업" });
+  await sheet.getByLabel("설명", { exact: true }).fill("http://shop.test 진단");
+  await sheet.getByLabel("목표", { exact: true }).fill("권한 시험");
+
+  const form = page.getByRole("dialog", { name: /시험 계정 (추가|수정)/ });
+  const add = async (label: string, username: string, password: string) => {
+    await sheet.getByRole("button", { name: "계정 추가" }).click();
+    await expect(form.getByRole("button", { name: "저장" })).toBeDisabled();
+    await form.getByLabel("이름", { exact: true }).fill(label);
+    await form.getByLabel("아이디").fill(username);
+    await form.getByLabel("비밀번호", { exact: true }).fill(password);
+    await form.getByRole("button", { name: "저장" }).click();
+    await expect(form).toHaveCount(0);
+  };
+  await add("사용자 A", "alice", " pw a ");
+  await add("사용자 B", "bob", "pw b");
+  await add("관리자", "root", "pw c");
+  await sheet.getByRole("button", { name: "관리자 삭제" }).click();
+
+  // Edited, an account keeps the password that is not written again.
+  await sheet.getByRole("button", { name: "사용자 A 수정" }).click();
+  await expect(form.getByLabel("비밀번호", { exact: true })).toHaveValue("");
+  await form.getByLabel("로그인 주소(선택)").fill("http://shop.test/login");
+  await form.getByRole("button", { name: "저장" }).click();
+  await expect(sheet.getByRole("list", { name: "시험 계정" }).getByRole("listitem")).toHaveCount(2);
+  await expect(sheet).not.toContainText("pw a");
+
+  await sheet.getByRole("button", { name: "생성", exact: true }).click();
+  await expect(page.getByText("작업을 만들었습니다")).toBeVisible();
+  expect((sent("POST", "/tasks")[0] as { accounts: TaskAccountInput[] }).accounts).toEqual([
+    { label: "사용자 A", username: "alice", login_url: "http://shop.test/login", note: "", password: " pw a " },
+    { label: "사용자 B", username: "bob", login_url: "", note: "", password: "pw b" },
+  ]);
+
+  // The next task starts without them.
+  await page.getByRole("button", { name: "새 작업" }).click();
+  await expect(sheet.getByRole("list", { name: "시험 계정" })).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test("the accounts of a task are added, changed and deleted without showing a secret", async ({ page }) => {
+  const saved = (id: number, over: Partial<TaskAccount>): TaskAccount => ({
+    id,
+    label: "",
+    login_url: "",
+    username: "",
+    note: "",
+    has_password: true,
+    has_totp: false,
+    unreadable: false,
+    created_at: "",
+    updated_at: "",
+    ...over,
+  });
+  let accounts = [
+    saved(4, { label: "사용자 A", username: "alice", has_totp: true }),
+    saved(5, { label: "옛 계정", username: "old", unreadable: true }),
+  ];
+  const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
+  const { calls } = await fakeApi(page, (call) => {
+    if (call.path === "/tasks/7/accounts" && call.method === "GET") return { json: { accounts } };
+    if (call.path === "/tasks/7/accounts") {
+      const input = call.body as TaskAccountInput;
+      if (input.totp === "123456") return { status: 400, json: { error: "2단계 인증 키가 아닙니다" } };
+      accounts = [...accounts, saved(6, { label: input.label, username: input.username, has_totp: true })];
+      return { status: 201, json: accounts[2] };
+    }
+    if (call.path === "/tasks/7/accounts/4") return { json: accounts[0] };
+    if (call.path === "/tasks/7/accounts/5") {
+      accounts = accounts.filter((a) => a.id !== 5);
+      return { json: { ok: true } };
+    }
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    return undefined;
+  });
+  const bodies = (method: string, path: string) =>
+    calls.filter((call) => call.method === method && call.path === path).map((call) => call.body);
+  await page.goto("/function/tasks/detail/?id=7&tab=overview");
+
+  const list = page.getByRole("list", { name: "시험 계정" });
+  await expect(list.getByRole("listitem").filter({ hasText: "사용자 A" })).toContainText("일회용 코드");
+  await expect(list.getByRole("listitem").filter({ hasText: "옛 계정" })).toContainText("다시 입력 필요");
+
+  const form = page.getByRole("dialog");
+  await page.getByRole("button", { name: "계정 추가" }).click();
+  await form.getByLabel("이름", { exact: true }).fill("관리자");
+  await form.getByLabel("아이디").fill("root");
+  await form.getByLabel("비밀번호", { exact: true }).fill("pw");
+  await form.getByLabel("2단계 인증 키", { exact: true }).fill("123456");
+  await form.getByRole("button", { name: "저장" }).click();
+  // A refusal keeps what was typed.
+  await expect(form.getByRole("alert")).toHaveText("2단계 인증 키가 아닙니다");
+  await expect(form.getByLabel("비밀번호", { exact: true })).toHaveValue("pw");
+  await form.getByLabel("2단계 인증 키", { exact: true }).fill("GEZDGNBVGY3TQOJQ");
+  await form.getByRole("button", { name: "저장" }).click();
+  await expect(list.getByRole("listitem").filter({ hasText: "관리자" })).toBeVisible();
+
+  // The password is left out, so it stays; the key is cleared.
+  await page.getByRole("button", { name: "사용자 A 수정" }).click();
+  await form.getByLabel("저장된 2단계 인증 키 지우기").click();
+  await form.getByRole("button", { name: "저장" }).click();
+  await expect(form).toHaveCount(0);
+  expect(bodies("PATCH", "/tasks/7/accounts/4")).toEqual([
+    { label: "사용자 A", username: "alice", login_url: "", note: "", totp: "" },
+  ]);
+
+  await page.getByRole("button", { name: "옛 계정 삭제" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await confirm.getByRole("button", { name: "취소" }).click();
+  expect(bodies("DELETE", "/tasks/7/accounts/5")).toHaveLength(0);
+  await page.getByRole("button", { name: "옛 계정 삭제" }).click();
+  await confirm.getByRole("button", { name: "삭제", exact: true }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
 });

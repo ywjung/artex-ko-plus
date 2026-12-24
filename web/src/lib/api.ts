@@ -88,6 +88,8 @@ import type {
   SSTask,
   Stats,
   Task,
+  TaskAccount,
+  TaskAccountInput,
   TaskArchive,
   TaskArchivePage,
   TaskAssetMutation,
@@ -267,6 +269,7 @@ export const api = {
     planHeartbeatSeconds?: number;
     coverageEnabled?: boolean;
     interceptRules?: AssetInterceptRuleInput[];
+    accounts?: TaskAccountInput[];
   }) =>
     post<Task>("/tasks", {
       name: input.name ?? "",
@@ -281,6 +284,7 @@ export const api = {
       plan_heartbeat_seconds: input.planHeartbeatSeconds ?? 0, // 0 = 后端归一到默认 600(10min)
       coverage_enabled: input.coverageEnabled ?? true, // 默认开;false=关闭资产覆盖度功能
       intercept_rules: input.interceptRules ?? [], // 任务级资产拦截规则
+      accounts: input.accounts ?? [],
     }),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
@@ -415,6 +419,14 @@ export const api = {
   // 删除约束。
   deleteConstraint: (id: string, constraintId: string) =>
     del<{ ok: boolean }>(`/tasks/${id}/constraints/${constraintId}`),
+
+  // The accounts a task may sign in to the target with.
+  taskAccounts: (id: string) =>
+    get<{ accounts: TaskAccount[] | null }>(`/tasks/${id}/accounts`).then((r) => arr(r.accounts)),
+  addTaskAccount: (id: string, input: TaskAccountInput) => post<TaskAccount>(`/tasks/${id}/accounts`, input),
+  updateTaskAccount: (id: string, accountId: number, input: TaskAccountInput) =>
+    patch<TaskAccount>(`/tasks/${id}/accounts/${accountId}`, input),
+  deleteTaskAccount: (id: string, accountId: number) => del<{ ok: boolean }>(`/tasks/${id}/accounts/${accountId}`),
 
   // ---- 任务级资产拦截/允许规则（总览）----
   taskInterceptRules: (id: string) =>

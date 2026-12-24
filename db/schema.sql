@@ -1258,6 +1258,23 @@ CREATE TABLE IF NOT EXISTS task_test_areas (
     PRIMARY KEY (task_id, area)
 );
 
+-- 작업이 대상에 로그인할 때 쓰는 시험 계정. sealed 는 비밀번호와 일회용 코드의 씨앗을 앱의 키로
+-- 암호화한 것이다. 작업을 보관해도 보관 파일에 넣지 않고 여기에 남으며, 작업을 지우면 함께 지워진다.
+CREATE TABLE IF NOT EXISTS task_accounts (
+    id           BIGSERIAL PRIMARY KEY,
+    task_id      BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    label        TEXT NOT NULL CHECK (label <> '' AND char_length(label) <= 60),
+    login_url    TEXT NOT NULL DEFAULT '',
+    username     TEXT NOT NULL CHECK (username <> ''),
+    note         TEXT NOT NULL DEFAULT '',
+    has_password BOOLEAN NOT NULL DEFAULT false,
+    has_totp     BOOLEAN NOT NULL DEFAULT false,
+    sealed       BYTEA,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_task_accounts_task ON task_accounts(task_id);
+
 CREATE TABLE IF NOT EXISTS traffic_evidence_snapshots (
     id TEXT PRIMARY KEY,
     source_traffic_id TEXT NOT NULL,

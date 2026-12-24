@@ -433,6 +433,8 @@ test("상세에서 기한과 CVSS를 고치고, 바뀐 이력과 수용한 이�
   await page.getByRole("button", { name: "조치 기한 변경" }).click();
   await page.getByRole("button", { name: "심각도별 기한으로" }).click();
   await expect.poll(() => patches().at(-1)).toEqual({ due_at: "" });
+  // Its own save button is there until it has closed.
+  await expect(page.getByRole("button", { name: "심각도별 기한으로" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "CVSS 벡터 변경" }).click();
   findings[2].cvss_score = 9.8; // what the server makes of the vector

@@ -468,6 +468,30 @@ export interface TaskConstraint {
   ts?: string;
 }
 
+// An account of the target that a task may sign in with. Its secrets are never sent back.
+export interface TaskAccount {
+  id: number;
+  label: string;
+  login_url: string;
+  username: string;
+  note: string;
+  has_password: boolean;
+  has_totp: boolean;
+  unreadable: boolean; // the secret has to be given again
+  created_at: string;
+  updated_at: string;
+}
+
+// A secret left out stays as it is saved, and an empty one is removed.
+export interface TaskAccountInput {
+  label: string;
+  login_url: string;
+  username: string;
+  note: string;
+  password?: string;
+  totp?: string;
+}
+
 // ---- Findings ----
 export type Severity = "critical" | "high" | "medium" | "low";
 

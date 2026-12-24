@@ -1,3 +1,4 @@
+import type { AegisFlow } from "@/lib/aegis-flow";
 import { http } from "@/lib/api";
 import type { InvestigationAgentRun, InvestigationAgentRunSummary } from "@/lib/investigation-agent-api";
 import type {
@@ -64,6 +65,7 @@ export interface AegisOverview {
   offensive: { tasks: number; active_tasks: number; findings: number; assets: number };
   defensive: { cases: number; active_runs: number; sources: number; observed_events: number };
   closed_loop: { cycles: number };
+  flow: AegisFlow;
   generated_at: string;
 }
 

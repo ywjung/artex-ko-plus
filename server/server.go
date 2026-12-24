@@ -966,6 +966,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/task-archives/{id}", s.queueTaskArchiveDelete)
 	mux.HandleFunc("POST /api/task-archives/delete/batch", s.deleteTaskArchivesBatch)
 	mux.HandleFunc("GET /api/tasks/{id}/report", s.taskReport)
+	mux.HandleFunc("GET /api/tasks/{id}/comparison", s.taskComparison)
 	mux.HandleFunc("GET /api/tasks/{id}/cve-checks", s.listCVEChecks)
 	mux.HandleFunc("POST /api/tasks/{id}/cve-checks", s.addCVECheck)
 	mux.HandleFunc("DELETE /api/tasks/{id}/cve-checks/{cid}", s.deleteCVECheck)

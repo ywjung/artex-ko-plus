@@ -91,6 +91,7 @@ import type {
   TaskAssetMutation,
   TaskAssetScopeMutation,
   TaskCategory,
+  TaskComparison,
   TaskConstraint,
   TaskGoal,
   TaskLLMResolutions,
@@ -876,6 +877,8 @@ export const api = {
     ).then((r) => ({ ...r, deliveries: arr(r.deliveries) }));
   },
   notifyRetryDelivery: (id: number) => post<{ ok: boolean }>(`/notify/deliveries/${id}/retry`),
+  taskComparison: (id: string | number, base?: string) =>
+    get<TaskComparison>(`/tasks/${id}/comparison${base ? `?base=${encodeURIComponent(base)}` : ""}`),
   taskReport: (id: string | number) => http<TaskReport>(`/tasks/${id}/report`),
   // The report as one document, its times in the browser's zone.
   taskReportMarkdown: async (id: string | number) => {

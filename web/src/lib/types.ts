@@ -737,6 +737,17 @@ export interface DuplicateGroup {
   }[];
 }
 
+// A diagnosis next to an earlier one of the same target (db/task_compare.go).
+export type ComparedFinding = DuplicateGroup["findings"][number];
+
+export interface TaskComparison {
+  base: { id: number; name: string; status: string; first_run_at: string } | null;
+  candidates: { id: number; name: string; status: string; first_run_at: string }[];
+  remaining: { current: ComparedFinding; previous: ComparedFinding; path?: string; returned: boolean }[];
+  added: ComparedFinding[];
+  missing: ComparedFinding[];
+}
+
 export interface ActiveFindingRetest {
   id: number;
   finding_id: string;

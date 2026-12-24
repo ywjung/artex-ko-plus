@@ -1442,6 +1442,25 @@
     "markedDistinct": "다시 묶어 제안하지 않습니다",
     "failed": "처리하지 못했습니다: {error}"
   },
+  "taskComparison": {
+    "title": "이전 진단(#{id}) 대비: 새로 발견 {added} · 남음 {remaining} · 이번에 안 보임 {missing}",
+    "base": "비교할 이전 진단",
+    "previous": "이전 #{id}",
+    "returned": "다시 나타남",
+    "added": {
+      "title": "새로 발견 {count}건",
+      "hint": "이전 진단에는 없던 취약점입니다."
+    },
+    "remaining": {
+      "title": "남음 {count}건",
+      "hint": "이전 진단에도 있던 취약점입니다. 수정됨으로 닫았던 것은 '다시 나타남'으로 표시합니다."
+    },
+    "missing": {
+      "title": "이번에 안 보임 {count}건",
+      "hint": "이번 진단에서 보고되지 않았습니다. 고쳐졌다는 뜻은 아니니 재검증으로 확인하세요."
+    },
+    "boundary": "종류와 위치(경로)가 겹치면 같은 취약점으로 봅니다. 모델을 쓰지 않는 규칙이라 놓치거나 잘못 묶을 수 있습니다."
+  },
   "findings": {
     "title": "취약점",
     "subtitle": "작업 전반 취약점 집계",
@@ -4705,6 +4724,24 @@
         "attack": "진단 · 재현 근거 확보",
         "defend": "취약점 기반 헌팅 · 탐지 확인",
         "improve": "규칙 개선 · 비교 평가"
+      },
+      "next": "다음 할 일",
+      "progress": {
+        "attack": "재현 확인 {done} / {total}건",
+        "defend": "방어 확인 {done} / {total}건",
+        "improve": "탐지됨 {done} / {total}건"
+      },
+      "noProgress": {
+        "attack": "처리할 취약점이 없습니다",
+        "defend": "확인할 취약점이 없습니다",
+        "improve": "방어를 확인한 취약점이 없습니다"
+      },
+      "todo": {
+        "startTask": "진단 작업 시작",
+        "reproduce": "{count}건 재검증하기",
+        "connect": "로그 연결 등록",
+        "check": "{count}건 방어 검증하기",
+        "improve": "탐지 못 한 {count}건 규칙 보완"
       },
       "metricsBoundary": "진단·평가 수치는 저장된 작업 기준입니다. 자율 헌팅 수치는 조회한 최근 최대 50건 기준이며, 탐지 정확도·오탐률은 Closed-loop의 정답 라벨이 있는 평가 데이터로 계산합니다.",
       "recentHunts": "최근 자율 헌팅",

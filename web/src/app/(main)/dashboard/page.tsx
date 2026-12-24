@@ -21,8 +21,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHuntingStatusLabel } from "@/hooks/use-hunting-status-label";
+import { type FlowStep, flowSteps } from "@/lib/aegis-flow";
 import { type AegisOverview, aegisApi } from "@/lib/defensive-api";
 import { type HuntingRunSummary, huntingApi, huntingRunActive } from "@/lib/hunting-api";
+import { cn } from "@/lib/utils";
 
 export default function DashboardPage() {
   const t = useTranslations("Aegis");
@@ -98,6 +100,10 @@ export default function DashboardPage() {
       secondary: t("overview.loopCounts"),
     },
   ];
+  const steps: FlowStep[] = data?.flow
+    ? flowSteps({ tasks: data.offensive.tasks, sources: data.defensive.sources, flow: data.flow })
+    : (["attack", "defend", "improve"] as const).map((step) => ({ step, done: 0, total: 0 }));
+  const next = steps.find((item) => item.todo);
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -156,13 +162,31 @@ export default function DashboardPage() {
           <CardDescription>{t("overview.flowHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="grid items-center gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
-            {["attack", "defend", "improve"].map((step, i) => (
-              <React.Fragment key={step}>
-                {i ? <ArrowRightIcon className="hidden size-4 text-muted-foreground md:block" /> : null}
-                <div className="rounded-lg border bg-background/80 p-4">
-                  <span className="text-xs font-medium text-muted-foreground">0{i + 1}</span>
-                  <p className="mt-1 font-medium text-sm">{t(`overview.flow.${step}`)}</p>
+          <div className="grid items-stretch gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
+            {steps.map((item, i) => (
+              <React.Fragment key={item.step}>
+                {i ? <ArrowRightIcon className="hidden size-4 self-center text-muted-foreground md:block" /> : null}
+                <div className={cn("rounded-lg border bg-background/80 p-4", item === next && "border-primary")}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">0{i + 1}</span>
+                    {item === next ? <Badge>{t("overview.next")}</Badge> : null}
+                  </div>
+                  <p className="mt-1 font-medium text-sm">{t(`overview.flow.${item.step}`)}</p>
+                  {data?.flow ? (
+                    <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                      {item.total
+                        ? t(`overview.progress.${item.step}`, { done: item.done, total: item.total })
+                        : t(`overview.noProgress.${item.step}`)}
+                    </p>
+                  ) : null}
+                  {item.todo ? (
+                    <Button asChild size="sm" variant={item === next ? "default" : "outline"} className="mt-3">
+                      <Link href={item.todo.href}>
+                        {t(`overview.todo.${item.todo.key}`, { count: item.todo.count })}
+                        <ArrowRightIcon />
+                      </Link>
+                    </Button>
+                  ) : null}
                 </div>
               </React.Fragment>
             ))}

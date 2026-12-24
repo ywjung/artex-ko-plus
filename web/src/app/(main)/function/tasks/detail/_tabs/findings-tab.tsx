@@ -10,6 +10,7 @@ import { toast } from "sonner";
 
 import { DuplicateCandidates } from "@/components/duplicate-candidates";
 import { StatusBadge } from "@/components/status-badge";
+import { TaskComparison } from "@/components/task-comparison";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
@@ -199,6 +200,7 @@ export function FindingsTab({ taskId }: { taskId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
+      <TaskComparison taskId={taskId} refreshKey={fingerprint} />
       <DuplicateCandidates taskId={taskId} refreshKey={fingerprint} onChanged={load} />
       <Card className="overflow-hidden py-0">
         <CardContent className="px-0">

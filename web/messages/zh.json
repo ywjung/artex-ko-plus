@@ -1442,6 +1442,25 @@
     "markedDistinct": "不再作为重复提示",
     "failed": "操作失败：{error}"
   },
+  "taskComparison": {
+    "title": "与诊断 #{id} 对比：新发现 {added} · 仍存在 {remaining} · 本次未出现 {missing}",
+    "base": "对比的早先诊断",
+    "previous": "早先 #{id}",
+    "returned": "再次出现",
+    "added": {
+      "title": "新发现 {count} 个",
+      "hint": "早先的诊断中没有的漏洞。"
+    },
+    "remaining": {
+      "title": "仍存在 {count} 个",
+      "hint": "早先的诊断中也有的漏洞。曾标记为已修复的会显示“再次出现”。"
+    },
+    "missing": {
+      "title": "本次未出现 {count} 个",
+      "hint": "本次诊断没有报告。这不代表已修复，请通过复测确认。"
+    },
+    "boundary": "类型和位置（路径）重合即视为同一漏洞。该规则不使用模型，可能遗漏或误判。"
+  },
   "findings": {
     "title": "发现",
     "subtitle": "跨任务漏洞汇总",
@@ -4705,6 +4724,24 @@
         "attack": "诊断与复现证据",
         "defend": "基于漏洞的狩猎与检测验证",
         "improve": "规则改进与对比评估"
+      },
+      "next": "下一步",
+      "progress": {
+        "attack": "已复现 {done} / {total}",
+        "defend": "已核对防御 {done} / {total}",
+        "improve": "已检测到 {done} / {total}"
+      },
+      "noProgress": {
+        "attack": "没有待处理的漏洞",
+        "defend": "没有待核对的漏洞",
+        "improve": "还没有核对过防御的漏洞"
+      },
+      "todo": {
+        "startTask": "开始诊断任务",
+        "reproduce": "复测 {count} 个漏洞",
+        "connect": "添加日志连接",
+        "check": "验证 {count} 个漏洞的防御",
+        "improve": "为 {count} 个未检测到的漏洞改进规则"
       },
       "metricsBoundary": "诊断与评估统计基于已保存的任务。自主狩猎统计仅涵盖最近最多 50 条记录；检测准确度和误报率由 Closed-loop 使用带真值标签的评估数据计算。",
       "recentHunts": "最近的自主威胁狩猎",

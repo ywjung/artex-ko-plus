@@ -212,6 +212,15 @@ func (d *DB) DuplicateGroups(ctx context.Context, taskID int64) ([]DuplicateGrou
 	if err != nil {
 		return nil, err
 	}
+	distinct, err := d.distinctPairs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return groupDuplicates(all, distinct), nil
+}
+
+// distinctPairs are the findings a person declared different, as (lower id, higher id).
+func (d *DB) distinctPairs(ctx context.Context) (map[[2]int64]bool, error) {
 	rows, err := d.QueryContext(ctx, `SELECT low_id, high_id FROM finding_distinct_pairs`)
 	if err != nil {
 		return nil, err
@@ -225,10 +234,7 @@ func (d *DB) DuplicateGroups(ctx context.Context, taskID int64) ([]DuplicateGrou
 		}
 		distinct[p] = true
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return groupDuplicates(all, distinct), nil
+	return distinct, rows.Err()
 }
 
 // groupDuplicates joins each finding (in id order) to the first group in which it is

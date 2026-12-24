@@ -53,7 +53,7 @@ func purpleAPIFixture(t *testing.T) (*Server, int64, func(string, string, string
 func TestPurpleAPIRequiresAuthentication(t *testing.T) {
 	s := &Server{jwtKey: []byte("purple-test-only-signing-key-32-bytes")}
 	for _, route := range []struct{ method, path string }{
-		{"GET", "/api/purple/overview"}, {"GET", "/api/exploration/findings/1/defense"},
+		{"GET", "/api/purple/overview"}, {"POST", "/api/purple/executions"}, {"GET", "/api/exploration/findings/1/defense"},
 		{"PUT", "/api/exploration/findings/1/defense"}, {"POST", "/api/exploration/findings/1/defense/validations"},
 	} {
 		w := httptest.NewRecorder()

@@ -374,6 +374,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			s.goTracked(func(c context.Context) { newSIEMAnomalyWatch(s).Run(c) })
 			// 자동 보고서를 켠 연결의 지난 주·지난 달 SIEM 보고서를 만들어 보관한다(siem_report_auto.go).
 			s.goTracked(func(c context.Context) { s.siemReports.Run(c) })
+			// 끝난 방어 검증 실행의 로그를 자동으로 조회해 판정을 저장한다(purple_execution_auto.go).
+			s.goTracked(s.collectFinishedDefenseRuns)
 		} else {
 			// 핵심 기능(취약점 IM 알림 전송)을 끄는 분기라 시작 로그를 남긴다. 이 변수는
 			// 통합 테스트 전용이므로, 운영에서 켜져 있으면 실수나 환경 상속을 의심할 단서가 된다.

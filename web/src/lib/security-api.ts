@@ -48,6 +48,11 @@ export function supportsExecutionVerification(source: SecuritySource): boolean {
   return streams.some((stream) => stream.kind === "audit") && streams.some((stream) => stream.kind === "alert");
 }
 
+/** Whether a run can be verified against this connection now. */
+export function readyForVerification(source: SecuritySource): boolean {
+  return source.enabled && source.credential_set && supportsExecutionVerification(source);
+}
+
 export interface SecuritySource {
   id: string;
   name: string;

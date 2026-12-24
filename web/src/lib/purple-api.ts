@@ -150,4 +150,9 @@ export const purpleApi = {
       body: JSON.stringify(input),
     }),
   overview: (page: number, limit: number) => http<PurpleOverview>(`/purple/overview?page=${page}&limit=${limit}`),
+  startExecutions: (ids: string[], sourceId: string) =>
+    http<{ started: number; skipped: number; missing: number }>("/purple/executions", {
+      method: "POST",
+      body: JSON.stringify({ ids: ids.map(Number), source_id: sourceId }),
+    }),
 };

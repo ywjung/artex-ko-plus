@@ -65,7 +65,10 @@ func purpleFindingID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func writePurpleError(w http.ResponseWriter, err error) {
+	var refused *purpleHTTPError
 	switch {
+	case errors.As(err, &refused):
+		writeErr(w, refused.code, refused.msg)
 	case errors.Is(err, db.ErrDefenseExecutionNotFound):
 		writeErr(w, http.StatusNotFound, "방어 검증 실행을 찾을 수 없습니다")
 	case errors.Is(err, db.ErrFindingNotFound):

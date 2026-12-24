@@ -4329,7 +4329,9 @@
       "remediationRecorded": "已记录的改进措施",
       "collect": "查询连接日志与告警",
       "collected": "已保存实际日志和告警判定。",
-      "settling": "诊断结束后方可查询。请等待结束后至少 60 秒以便日志到达。查询不完整时不会判定为漏检。",
+      "settling": "诊断结束 3 分钟后会自动查询日志并给出判定。如需更早查看，可在结束 60 秒后手动查询。查询不完整时不会判定为未检测。",
+      "autoDue": "将在 {time} 左右自动查询日志，离开此页面也会执行。",
+      "autoOverdue": "自动查询未能得到判定。请点击查询按钮查看原因。",
       "detectionTitle": "基于证据的检测",
       "preventionTitle": "日志证实的阻断",
       "detection": {
@@ -4458,6 +4460,21 @@
         "truncated": "受处理上限排除"
       },
       "connectionModeShort": "日志连接"
+    },
+    "batch": {
+      "open": "对所选 {count} 项进行防御验证",
+      "pick": "请选择要验证的漏洞",
+      "selectPage": "选择本页全部漏洞",
+      "selectOne": "选择漏洞 #{id}",
+      "title": "对 {count} 个漏洞进行防御验证",
+      "description": "用 ARTEX 重新诊断每个漏洞，并根据日志判定其请求是否被检测、阻断。",
+      "noteOrder": "逐个依次执行。会向目标发送真实请求，每个漏洞都会产生模型费用。",
+      "notePlan": "没有防御计划的漏洞会先用建议的检测假设生成计划。",
+      "noteLogs": "诊断结束 3 分钟后自动查询日志，并在此列表显示判定。",
+      "cancel": "取消",
+      "start": "开始验证",
+      "started": "已开始 {count} 项防御验证。",
+      "startedSome": "已开始 {count} 项，跳过 {skipped} 项（正在进行或无法执行）。"
     }
   },
   "investigation": {

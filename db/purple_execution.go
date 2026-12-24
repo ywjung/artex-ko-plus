@@ -330,6 +330,32 @@ func (d *DB) GetDefenseExecutionForCollection(ctx context.Context, findingID, id
 	return e, tx.Commit()
 }
 
+// DueDefenseExecution is a finished run whose logs nobody has read yet.
+type DueDefenseExecution struct{ FindingID, ID int64 }
+
+// DueDefenseExecutions lists the completed runs against a log connection that ended at
+// least delay and at most maxAge ago and have no verdict.
+func (d *DB) DueDefenseExecutions(ctx context.Context, delay, maxAge time.Duration) ([]DueDefenseExecution, error) {
+	rows, err := d.QueryContext(ctx, `SELECT e.finding_id,e.id FROM finding_defense_executions e
+ WHERE e.source_kind='splunk' AND e.retest_snapshot->>'status'='completed'
+ AND (e.retest_snapshot->>'finished_at')::timestamptz BETWEEN now()-$2*interval '1 second' AND now()-$1*interval '1 second'
+ AND NOT EXISTS(SELECT 1 FROM finding_defense_assessments a WHERE a.execution_id=e.id)
+ ORDER BY e.id LIMIT 50`, delay.Seconds(), maxAge.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DueDefenseExecution
+	for rows.Next() {
+		var run DueDefenseExecution
+		if err := rows.Scan(&run.FindingID, &run.ID); err != nil {
+			return nil, err
+		}
+		out = append(out, run)
+	}
+	return out, rows.Err()
+}
+
 func (d *DB) ListDefenseExecutions(ctx context.Context, findingID int64) ([]*DefenseExecution, error) {
 	tx, err := d.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {

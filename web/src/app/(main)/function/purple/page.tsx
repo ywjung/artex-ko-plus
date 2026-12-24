@@ -4,16 +4,18 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { ArrowUpRightIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
+import { ArrowUpRightIcon, PlayIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { DefenseStateBadge } from "@/components/defense-state-badge";
+import { FindingDefenseBatchDialog } from "@/components/finding-defense-batch-dialog";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -44,6 +46,8 @@ export default function PurplePage() {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState("");
   const [refresh, setRefresh] = React.useState(0);
+  const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set());
+  const [verifying, setVerifying] = React.useState(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh explicitly reloads the same page at the user's request.
   React.useEffect(() => {
@@ -65,6 +69,19 @@ export default function PurplePage() {
       alive = false;
     };
   }, [page, limit, refresh]);
+
+  const running =
+    data?.items.some(({ execution_status: status }) => status === "pending" || status === "running") ?? false;
+  React.useEffect(() => {
+    if (!running || loading) return;
+    const timer = setTimeout(() => setRefresh((value) => value + 1), 10_000);
+    return () => clearTimeout(timer);
+  }, [running, loading]);
+
+  const pageIds = data?.items.map((item) => item.finding_id) ?? [];
+  const picked = pageIds.filter((id) => selected.has(id)).length;
+  const toggle = (ids: string[], on: boolean) =>
+    setSelected((current) => new Set(on ? [...current, ...ids] : [...current].filter((id) => !ids.includes(id))));
 
   const coverage = data?.stats.total_findings
     ? Math.round((data.stats.validated / data.stats.total_findings) * 100)
@@ -152,9 +169,15 @@ export default function PurplePage() {
               </CardContent>
             </Card>
             <Card className="gap-0 overflow-hidden py-0">
-              <CardHeader className="py-5">
-                <CardTitle>{t("findingsTitle")}</CardTitle>
-                <CardDescription>{t("findingsDescription")}</CardDescription>
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 py-5">
+                <div className="flex flex-col gap-1.5">
+                  <CardTitle>{t("findingsTitle")}</CardTitle>
+                  <CardDescription>{t("findingsDescription")}</CardDescription>
+                </div>
+                <Button disabled={!selected.size} onClick={() => setVerifying(true)}>
+                  <PlayIcon />
+                  {selected.size ? t("batch.open", { count: selected.size }) : t("batch.pick")}
+                </Button>
               </CardHeader>
               {data.total === 0 ? (
                 <Empty className="border-t py-14">
@@ -175,7 +198,14 @@ export default function PurplePage() {
                   <Table aria-busy={loading}>
                     <TableHeader>
                       <TableRow>
-                        <TableHead className="pl-6">{t("finding")}</TableHead>
+                        <TableHead className="w-8 pl-6">
+                          <Checkbox
+                            aria-label={t("batch.selectPage")}
+                            checked={picked === pageIds.length || (picked > 0 && "indeterminate")}
+                            onCheckedChange={(on) => toggle(pageIds, on === true)}
+                          />
+                        </TableHead>
+                        <TableHead>{t("finding")}</TableHead>
                         <TableHead>{t("severity")}</TableHead>
                         <TableHead>{t("execution.tableTitle")}</TableHead>
                         <TableHead>{t("execution.manualState")}</TableHead>
@@ -187,7 +217,14 @@ export default function PurplePage() {
                     <TableBody>
                       {data.items.map((item) => (
                         <TableRow key={item.finding_id}>
-                          <TableCell className="max-w-xs pl-6">
+                          <TableCell className="pl-6">
+                            <Checkbox
+                              aria-label={t("batch.selectOne", { id: item.finding_id })}
+                              checked={selected.has(item.finding_id)}
+                              onCheckedChange={(on) => toggle([item.finding_id], on === true)}
+                            />
+                          </TableCell>
+                          <TableCell className="max-w-xs">
                             <Link
                               className="block truncate font-medium hover:underline"
                               href={`/function/findings/detail?id=${encodeURIComponent(item.finding_id)}&tab=defense`}
@@ -276,6 +313,16 @@ export default function PurplePage() {
           </>
         ) : null}
       </div>
+      {verifying ? (
+        <FindingDefenseBatchDialog
+          findingIds={[...selected]}
+          onClose={() => setVerifying(false)}
+          onStarted={() => {
+            setSelected(new Set());
+            setRefresh((value) => value + 1);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

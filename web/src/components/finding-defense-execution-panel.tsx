@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { HttpError } from "@/lib/api";
+import { autoCollect } from "@/lib/defense-collect";
 import type { FindingDefense } from "@/lib/purple-api";
 import {
   type DefenseAssessment,
@@ -26,9 +27,9 @@ import {
   type DefenseExecution,
   type DefenseFileConfig,
   downloadSecurityJSON,
+  readyForVerification,
   type SecuritySource,
   securityApi,
-  supportsExecutionVerification,
 } from "@/lib/security-api";
 
 const SELECT_CLASS = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50";
@@ -280,7 +281,8 @@ export function FindingDefenseExecutionPanel({
   const tp = useTranslations("purple");
   const fieldId = React.useId();
   const tu = useTranslations("purple.upload");
-  const [sourceKind, setSourceKind] = React.useState<"file" | "splunk">("file");
+  // Until the user picks: a log connection when one can be used, else a file.
+  const [chosenKind, setChosenKind] = React.useState<"file" | "splunk" | null>(null);
   const [fileConfig, setFileConfig] = React.useState<DefenseFileConfig>({ ...DEFAULT_FILE_CONFIG });
   const [sources, setSources] = React.useState<SecuritySource[] | null>(null);
   const [sourceId, setSourceId] = React.useState("");
@@ -298,13 +300,15 @@ export function FindingDefenseExecutionPanel({
   const [visible, setVisible] = React.useState(true);
   const seq = React.useRef(0);
   const selected = executions?.find((execution) => execution.id === selectedId);
-  const readySources =
-    sources?.filter((source) => source.enabled && source.credential_set && supportsExecutionVerification(source)) ?? [];
+  const readySources = sources?.filter(readyForVerification) ?? [];
+  const sourceKind = chosenKind ?? (readySources.length ? "splunk" : "file");
   const sourceReady =
     sourceKind === "file"
       ? Object.values(fileConfig).every((value) => value.trim())
       : readySources.some((source) => source.id === sourceId);
   const hasActive = executions?.some(active) ?? false;
+  const collection = selected ? autoCollect(selected, Date.now()) : null;
+  const awaitsLogs = collection !== null && !collection.overdue;
 
   const sourceSeq = React.useRef(0);
   const loadSources = React.useCallback(async () => {
@@ -315,18 +319,17 @@ export function FindingDefenseExecutionPanel({
       if (request !== sourceSeq.current) return;
       const rows = result.sources ?? [];
       setSources(rows);
-      setSourceId((current) => current || rows.find((source) => source.enabled && source.credential_set)?.id || "");
+      setSourceId((current) => current || rows.find(readyForVerification)?.id || "");
     } catch (e) {
       if (request === sourceSeq.current) setSourceError((e as Error).message);
     }
   }, []);
   React.useEffect(() => {
-    if (sourceKind !== "splunk") return;
     void loadSources();
     return () => {
       sourceSeq.current++;
     };
-  }, [loadSources, sourceKind]);
+  }, [loadSources]);
 
   const load = React.useCallback(async () => {
     const request = ++seq.current;
@@ -365,10 +368,10 @@ export function FindingDefenseExecutionPanel({
   }, []);
 
   React.useEffect(() => {
-    if (!visible || !hasActive || loading || busy || historyError) return;
-    const timer = setTimeout(() => void load(), 5000);
+    if (!visible || !(hasActive || awaitsLogs) || loading || busy || historyError) return;
+    const timer = setTimeout(() => void load(), hasActive ? 5000 : 15_000);
     return () => clearTimeout(timer);
-  }, [visible, hasActive, loading, busy, historyError, load]);
+  }, [visible, hasActive, awaitsLogs, loading, busy, historyError, load]);
 
   const start = async () => {
     if (
@@ -527,7 +530,7 @@ export function FindingDefenseExecutionPanel({
                   className={SELECT_CLASS}
                   value={sourceKind}
                   onChange={(event) => {
-                    setSourceKind(event.target.value as "file" | "splunk");
+                    setChosenKind(event.target.value as "file" | "splunk");
                     setBaselineId("");
                   }}
                 >
@@ -790,6 +793,15 @@ export function FindingDefenseExecutionPanel({
                 <p className="text-xs text-muted-foreground">
                   {executionSourceKind(selected) === "file" ? tu("periodHelp") : t("settling")}
                 </p>
+                {collection ? (
+                  <p className="text-sm" role="status">
+                    {collection.overdue
+                      ? t("autoOverdue")
+                      : t("autoDue", {
+                          time: new Date(collection.due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                        })}
+                  </p>
+                ) : null}
               </div>
               {executionSourceKind(selected) === "file" && active(selected) ? (
                 <p className="text-sm text-muted-foreground">{tu("waitForDiagnosis")}</p>

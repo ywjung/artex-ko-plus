@@ -19,6 +19,7 @@ import (
 var defenseCollectSlots = make(chan struct{}, 2)
 
 func (s *Server) registerPurpleExecutions(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/purple/executions", s.startDefenseExecutions)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/defense/executions", s.listDefenseExecutions)
 	mux.HandleFunc("POST /api/exploration/findings/{id}/defense/executions", s.startDefenseExecution)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/defense/executions/compare", s.compareDefenseExecutions)
@@ -153,64 +154,61 @@ func (s *Server) collectDefenseExecution(w http.ResponseWriter, r *http.Request)
 	if pg == nil {
 		return
 	}
-	execution, err := pg.GetDefenseExecutionForCollection(r.Context(), id, executionID)
-	if err != nil {
-		writePurpleError(w, err)
-		return
-	}
-	if execution.SourceKind == "file" {
-		writeErr(w, http.StatusConflict, "파일 연결 실행입니다. 감사·경보 로그 파일을 업로드해 주세요")
-		return
-	}
-	query, windowComplete, err := defenseExecutionWindow(execution, time.Now().UTC())
-	if err != nil {
-		writeErr(w, http.StatusConflict, err.Error())
-		return
-	}
-	source, err := pg.GetSecuritySource(r.Context(), execution.SourceID)
-	if errors.Is(err, db.ErrSecuritySourceNotFound) {
-		writePurpleError(w, db.ErrDefenseConflict)
-		return
-	}
-	if err != nil {
-		writePurpleError(w, err)
-		return
-	}
-	var sourceSnapshot db.SecuritySource
-	if json.Unmarshal(execution.SourceSnapshot, &sourceSnapshot) != nil || sourceSnapshot.ID != source.ID || sourceSnapshot.Revision != source.Revision || !securitysource.EqualConfig(sourceSnapshot.Config, source.Config) || source.Revision != execution.SourceRevision || !source.Enabled {
-		writeErr(w, http.StatusConflict, "보안 로그 연결이 변경됐습니다. 현재 설정으로 새 검증 실행을 시작해 주세요")
-		return
-	}
-	credentials, err := s.securitySourceCredentials(source)
-	if err != nil {
-		writeErr(w, http.StatusConflict, "저장된 보안 로그 인증 정보를 확인해 주세요")
-		return
-	}
-	select {
-	case defenseCollectSlots <- struct{}{}:
-		defer func() { <-defenseCollectSlots }()
-	default:
-		writeErr(w, http.StatusTooManyRequests, "다른 증거 수집이 진행 중입니다. 잠시 후 다시 시도해 주세요")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	evidence, err := securitysource.Fetch(ctx, source.Config, credentials, query)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, "보안 로그 증거를 수집하지 못했습니다. 연결 설정과 소스 상태를 확인해 주세요")
-		return
-	}
-	if !windowComplete {
-		evidence.Complete = false
-		evidence.Warnings = append(evidence.Warnings, "진단 종료 후 60초의 관측 기간이 아직 끝나지 않았습니다. 이후 다시 수집해 주세요")
-	}
-	assessment, err := pg.SaveDefenseAssessment(ctx, id, executionID, evidence)
+	assessment, err := s.collectDefenseEvidence(r.Context(), pg, id, executionID)
 	if err != nil {
 		writePurpleError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, assessment)
+}
+
+// collectDefenseEvidence reads the logs of one finished run from its log connection and
+// stores the verdict they support. Refusals are *purpleHTTPError or db errors.
+func (s *Server) collectDefenseEvidence(ctx context.Context, pg *db.DB, id, executionID int64) (*db.DefenseAssessment, error) {
+	execution, err := pg.GetDefenseExecutionForCollection(ctx, id, executionID)
+	if err != nil {
+		return nil, err
+	}
+	if execution.SourceKind == "file" {
+		return nil, &purpleHTTPError{http.StatusConflict, "파일 연결 실행입니다. 감사·경보 로그 파일을 업로드해 주세요"}
+	}
+	query, windowComplete, err := defenseExecutionWindow(execution, time.Now().UTC())
+	if err != nil {
+		return nil, &purpleHTTPError{http.StatusConflict, err.Error()}
+	}
+	source, err := pg.GetSecuritySource(ctx, execution.SourceID)
+	if errors.Is(err, db.ErrSecuritySourceNotFound) {
+		return nil, db.ErrDefenseConflict
+	}
+	if err != nil {
+		return nil, err
+	}
+	var sourceSnapshot db.SecuritySource
+	if json.Unmarshal(execution.SourceSnapshot, &sourceSnapshot) != nil || sourceSnapshot.ID != source.ID || sourceSnapshot.Revision != source.Revision || !securitysource.EqualConfig(sourceSnapshot.Config, source.Config) || source.Revision != execution.SourceRevision || !source.Enabled {
+		return nil, &purpleHTTPError{http.StatusConflict, "보안 로그 연결이 변경됐습니다. 현재 설정으로 새 검증 실행을 시작해 주세요"}
+	}
+	credentials, err := s.securitySourceCredentials(source)
+	if err != nil {
+		return nil, &purpleHTTPError{http.StatusConflict, "저장된 보안 로그 인증 정보를 확인해 주세요"}
+	}
+	select {
+	case defenseCollectSlots <- struct{}{}:
+		defer func() { <-defenseCollectSlots }()
+	default:
+		return nil, &purpleHTTPError{http.StatusTooManyRequests, "다른 증거 수집이 진행 중입니다. 잠시 후 다시 시도해 주세요"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	evidence, err := securitysource.Fetch(ctx, source.Config, credentials, query)
+	if err != nil {
+		return nil, &purpleHTTPError{http.StatusBadGateway, "보안 로그 증거를 수집하지 못했습니다. 연결 설정과 소스 상태를 확인해 주세요"}
+	}
+	if !windowComplete {
+		evidence.Complete = false
+		evidence.Warnings = append(evidence.Warnings, "진단 종료 후 60초의 관측 기간이 아직 끝나지 않았습니다. 이후 다시 수집해 주세요")
+	}
+	return pg.SaveDefenseAssessment(ctx, id, executionID, evidence)
 }
 
 func (s *Server) compareDefenseExecutions(w http.ResponseWriter, r *http.Request) {

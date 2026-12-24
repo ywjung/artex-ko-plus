@@ -221,9 +221,9 @@ function DocView({ doc }: { doc: HelpDoc }) {
     <div
       ref={columns}
       style={{ height }}
-      className="grid gap-6 p-4 lg:grid-cols-[14rem_minmax(0,1fr)] lg:px-6 lg:pt-6 lg:pb-0 2xl:grid-cols-[14rem_minmax(0,1fr)_14rem]"
+      className="grid gap-6 p-4 lg:px-6 lg:pt-6 lg:pb-0 xl:grid-cols-[14rem_minmax(0,1fr)] 2xl:grid-cols-[14rem_minmax(0,1fr)_14rem]"
     >
-      <aside className="hidden lg:block lg:min-h-0 lg:overflow-y-auto">
+      <aside className="hidden min-h-0 overflow-y-auto xl:block">
         <DocList activeId={doc.id} />
       </aside>
       <article ref={article} className="min-w-0 lg:min-h-0 lg:overflow-y-auto lg:pr-3 [&>div]:max-w-4xl">
@@ -234,7 +234,7 @@ function DocView({ doc }: { doc: HelpDoc }) {
             aria-label={t("docs")}
             value={doc.id}
             onChange={(event) => router.push(helpDocUrl(event.target.value))}
-            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm lg:hidden"
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm xl:hidden"
           >
             {GROUPS.map((group) => (
               <optgroup key={group} label={t(`group.${group}`)}>

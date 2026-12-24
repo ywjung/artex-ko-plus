@@ -28,4 +28,14 @@ test("a guide's link to another guide stays in the help screen", async ({ page }
   await expect(page).toHaveURL(/doc=reading-results/);
   await expect(page.getByRole("heading", { level: 1, name: "결과 읽고 분석하기" })).toBeVisible();
   await expect(page.getByRole("article").locator("svg[id^='help-diagram-']").first()).toBeVisible();
+  // Two lines in one box keep their distance: the label is measured in the font it is drawn in.
+  const gap = await page
+    .getByRole("article")
+    .locator("svg[id^='help-diagram-'] g.node text:has(tspan + tspan)")
+    .first()
+    .evaluate((label) => {
+      const [first, second] = [...label.querySelectorAll("tspan")].map((line) => Number(line.getAttribute("y")));
+      return (second - first) / Number.parseFloat(getComputedStyle(label).fontSize);
+    });
+  expect(gap).toBeGreaterThan(1);
 });

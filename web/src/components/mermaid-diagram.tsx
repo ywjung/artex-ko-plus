@@ -41,7 +41,9 @@ export function MermaidDiagram({
           startOnLoad: false,
           securityLevel: "strict",
           theme: dark ? "dark" : "default",
-          fontFamily: "inherit",
+          // The real name: Mermaid measures labels on a canvas, where "inherit" is
+          // no font and falls back to 10px, so boxes and lines come out too small.
+          fontFamily: getComputedStyle(document.body).fontFamily,
         });
         const { svg } = await mermaid.render(`help-diagram-${id}-${dark ? "d" : "l"}`, code);
         if (live && target.current) {

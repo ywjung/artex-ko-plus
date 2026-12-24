@@ -14,6 +14,10 @@ import (
 
 const ownApp, ownLLM = "ARTEX 앱", "ARTEX가 쓰는 LLM 서버"
 
+// The forwarder as a service of docker-compose.local.yml. The port is the one inside;
+// the one other devices use may differ.
+const forwarderService, forwarderPort = "remote-access", 8790
+
 // SetListenAddr records where the app listens, so agents can be kept away from it.
 func (s *Server) SetListenAddr(addr string) {
 	s.cfgMu.Lock()
@@ -28,7 +32,7 @@ func (s *Server) SetListenAddr(addr string) {
 // profile and the database. targetgate keeps agents from testing them.
 func (s *Server) ownServices() []targetgate.Endpoint {
 	s.remote.mu.RLock()
-	remoteAddr := s.remote.listen
+	remoteAddr, forwarder := s.remote.listen, s.remote.forwarder
 	s.remote.mu.RUnlock()
 	s.cfgMu.Lock()
 	appAddr, urls := s.listenAddr, []string{s.llmCfg.BaseURL}
@@ -46,6 +50,16 @@ func (s *Server) ownServices() []targetgate.Endpoint {
 	for _, p := range strings.Split(os.Getenv("ARTEX_PUBLISHED_PORTS"), ",") {
 		if port, _ := strconv.Atoi(strings.TrimSpace(p)); port > 0 {
 			out = append(out, targetgate.Endpoint{Name: ownApp, Host: "host.docker.internal", Port: port})
+		}
+	}
+	// Other devices come in through the forwarder, which tells the app its port. It runs
+	// on the host, or next to the app in Compose.
+	if forwarder.port > 0 && s.remoteNow().Sub(forwarder.seenAt) < remoteForwarderAlive {
+		for _, host := range []string{"localhost", "host.docker.internal"} {
+			out = append(out, targetgate.Endpoint{Name: ownApp, Host: host, Port: forwarder.port})
+		}
+		if forwarder.container {
+			out = append(out, targetgate.Endpoint{Name: ownApp, Host: forwarderService, Port: forwarderPort})
 		}
 	}
 	if s.m.pgEndpoint.Port > 0 {

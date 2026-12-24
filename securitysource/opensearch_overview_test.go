@@ -410,6 +410,38 @@ func TestOverviewDetectionsMarkARTEX(t *testing.T) {
 	}
 }
 
+// The detection notices go through the rules of the overview, so a rule that
+// matched less than ten others still has to be among them.
+func TestOverviewDetectionsKeepEveryRule(t *testing.T) {
+	at := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	start, end := at.Add(-time.Hour), at.Add(time.Hour)
+	const matched = overviewTopN + 2
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		findings := []map[string]any{}
+		for n := range matched {
+			docs := []map[string]any{}
+			for i := range matched - n { // the later rules match less
+				docs = append(docs, overviewFindingDoc("logs-web-1", fmt.Sprintf("a%d-%d", n, i), at, "10.0.0.7", "/s"))
+			}
+			findings = append(findings, overviewFinding(fmt.Sprintf("f%d", n), at.Add(time.Minute), fmt.Sprintf("Rule %02d", n), []string{"low"}, docs...))
+		}
+		_, _ = w.Write(osFindings(findings...))
+	})
+	c, err := validateOpenSearch(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans := appendFindingsPlan(nil, LogStream{Index: "logs-web-*", Kind: "alert", Findings: "artex_web"}, start, end)
+	out := &Overview{Start: start, End: end, Fields: OverviewFields{SourceIP: "source_ip", Path: "path"}}
+	d := overviewDetections(t.Context(), c, auth, plans, out, overviewTimeline{start: start, end: end, step: 30 * time.Minute}, nil, false, nil)
+	if len(d.Rules) != matched {
+		t.Fatalf("overview kept %d of %d matched rules", len(d.Rules), matched)
+	}
+	if last := d.Rules[matched-1]; last.Name != fmt.Sprintf("Rule %02d", matched-1) || last.Count != 1 {
+		t.Fatalf("least matched rule = %+v", last)
+	}
+}
+
 func TestOpenSearchOverviewPartial(t *testing.T) {
 	// Two audit indexes whose fields differ are searched apart and added up
 	// (approximately); a missing Security Analytics plugin only empties the

@@ -1046,6 +1046,27 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  test("규칙이 10개를 넘게 걸리면 많이 걸린 10개를 먼저 보이고 나머지는 더 보기로 펼친다", async ({ page }) => {
+    const many = structuredClone(overview);
+    if (!many.detections) throw new Error("the fixture has no detections");
+    const [first] = many.detections.rules;
+    many.detections.rules = Array.from({ length: 12 }, (_, n) => ({
+      ...first,
+      name: `Custom rule ${String(n + 1).padStart(2, "0")}`,
+      count: 12 - n,
+    }));
+    const { api } = await open(page, undefined, undefined, many);
+    const rules = rulesCard(page).getByRole("button", { name: /Custom rule/ });
+    await expect(rules).toHaveCount(10);
+    await expect(rules.last()).toContainText("Custom rule 10");
+    await rulesCard(page).getByRole("button", { name: "더 보기 (남은 2개)" }).click();
+    await expect(rules).toHaveCount(12);
+    await expect(rules.last()).toContainText("Custom rule 12");
+    await rulesCard(page).getByRole("button", { name: "접기" }).click();
+    await expect(rules).toHaveCount(10);
+    expect(api.unexpected).toEqual([]);
+  });
+
   test("탐지 규칙이 다루는 ATT&CK 기법을 전술별로 보이고, 걸렸는지와 ARTEX로 검증됐는지 가른다", async ({ page }) => {
     const { api } = await open(page);
     const card = page.getByTestId("siem-coverage");

@@ -84,6 +84,8 @@ import { TriageCard, type TriageSave } from "./_components/triage";
 const SOURCE_KEY = "artex.siem.source";
 const RANGE_KEY = "artex.siem.range";
 const REFRESH_KEY = "artex.siem.refresh";
+// Rules shown before "더 보기"; the server sends every rule that matched.
+const RULES_SHOWN = 10;
 
 function eligible(source: SecuritySource) {
   return securitySourceType(source.config) === "opensearch" && source.enabled && source.credential_set;
@@ -356,6 +358,8 @@ export default function SiemOverviewPage() {
   // The load going on started by itself, and how many of those failed in a row.
   const [quiet, setQuiet] = React.useState(false);
   const [failures, setFailures] = React.useState(0);
+  // Whether the rules past the first few are shown too.
+  const [allRules, setAllRules] = React.useState(false);
   // Drill-down steps; empty means the trace is closed.
   const [trace, setTrace] = React.useState<TraceQuery[]>([]);
   // The address holds the view once the one it was opened with is applied.
@@ -983,7 +987,7 @@ export default function SiemOverviewPage() {
                     <p className="text-muted-foreground text-xs">{t("detection.none")}</p>
                   ) : (
                     <ul className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs lg:grid-cols-2 2xl:grid-cols-1">
-                      {detections.rules.map((rule) => {
+                      {detections.rules.slice(0, allRules ? undefined : RULES_SHOWN).map((rule) => {
                         const muted = ruleMute(mutes, rule.name);
                         return (
                           <li key={`${rule.name}-${rule.level}`} className="flex min-w-0 items-start gap-1">
@@ -1059,6 +1063,19 @@ export default function SiemOverviewPage() {
                       })}
                     </ul>
                   )}
+                  {detections.rules.length > RULES_SHOWN ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="mt-1 text-xs"
+                      aria-expanded={allRules}
+                      onClick={() => setAllRules(!allRules)}
+                    >
+                      {allRules
+                        ? t("detection.rulesLess")
+                        : t("detection.rulesMore", { n: (detections.rules.length - RULES_SHOWN).toLocaleString() })}
+                    </Button>
+                  ) : null}
                   <MuteRules
                     mutes={mutes.filter((m) => m.kind === SIEM_MUTE_DETECTION)}
                     label={(m) => t("detection.mute.label", { rule: ruleName(m.subject) })}

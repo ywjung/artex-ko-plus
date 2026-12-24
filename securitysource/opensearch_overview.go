@@ -1315,7 +1315,8 @@ func overviewDetections(ctx context.Context, c Config, auth Credentials, plans [
 	slices.SortFunc(d.Rules, func(a, b OverviewRule) int {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Level, b.Level))
 	})
-	d.Rules = d.Rules[:min(len(d.Rules), overviewTopN)]
+	// Every rule that matched is kept: the notices go through this list, and
+	// one cut from it would never be told of. The page shows it a part at a time.
 	d.Levels = levels.top(len(levels))
 	d.Tactics, d.Techniques, d.Sources = tactics.top(len(tactics)), techniques.top(overviewTopN), sources.top(overviewTopN)
 	slices.SortStableFunc(d.Recent, func(a, b OverviewFinding) int { return b.Time.Compare(a.Time) })

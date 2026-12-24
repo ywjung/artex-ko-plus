@@ -1984,6 +1984,7 @@
     "removeTitle": "删除测试账号「{label}」？",
     "removeDescription": "已保存的密码和两步验证密钥会一并删除，无法恢复。正在执行的步骤在结束前仍会使用此账号。",
     "removeConfirm": "删除",
+    "unhiddenHint": "少于 8 个字符或只含字母的密码无法在工具输出和执行记录中遮蔽。建议使用 8 个字符以上并混入数字或符号的密码。",
     "unreadable": "需要重新输入",
     "unreadableHint": "无法读取已保存的密码，因此不使用此账号。请在编辑中重新输入密码和两步验证密钥。",
     "loadFailed": "无法加载测试账号：{error}",

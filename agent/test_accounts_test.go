@@ -292,3 +292,15 @@ func TestNoAccountsSayNothing(t *testing.T) {
 		t.Fatal("계정이 없으면 아무것도 덧붙이지 않아야 합니다")
 	}
 }
+
+// The same cases as web/src/lib/test-account.test.mjs: the form warns by this rule.
+func TestHidesPassword(t *testing.T) {
+	for password, want := range map[string]bool{
+		"": false, "short-1": false, "onlyletters": false, "비밀번호는글자뿐": false,
+		"longer-1": true, "12345678": true, "letters1": true, "비번12": true,
+	} {
+		if HidesPassword(password) != want {
+			t.Errorf("%q: %v", password, !want)
+		}
+	}
+}

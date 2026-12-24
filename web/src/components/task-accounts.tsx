@@ -31,6 +31,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
+import { hidesPassword } from "@/lib/test-account";
 import type { TaskAccount, TaskAccountInput } from "@/lib/types";
 
 const MAX_ACCOUNTS = 10;
@@ -38,6 +39,7 @@ const MAX_ACCOUNTS = 10;
 // What the list and the form need to know of an account, saved or not yet.
 type Shown = Pick<TaskAccount, "label" | "username" | "login_url" | "note" | "has_password" | "has_totp"> & {
   unreadable?: boolean;
+  password_unhidden?: boolean;
 };
 
 // A secret, such as the password: kept as it is when left empty, or cleared.
@@ -176,6 +178,7 @@ function AccountDialog({
             <SecretField
               id={`${id}-password`}
               label={t("password")}
+              hint={password && !hidesPassword(password) ? t("unhiddenHint") : undefined}
               saved={account?.has_password ?? false}
               value={password}
               onChange={setPassword}
@@ -252,6 +255,7 @@ function AccountRow({ account, onEdit, onRemove }: { account: Shown; onEdit: () 
           {account.unreadable ? <Badge variant="destructive">{t("unreadable")}</Badge> : null}
         </div>
         {account.unreadable ? <p className="text-destructive text-xs">{t("unreadableHint")}</p> : null}
+        {account.password_unhidden ? <p className="text-muted-foreground text-xs">{t("unhiddenHint")}</p> : null}
         {account.login_url || account.note ? (
           <p className="text-muted-foreground text-xs break-all">
             {[account.login_url, account.note].filter(Boolean).join(" · ")}
@@ -292,7 +296,12 @@ export function TaskAccountsEditor({
 }) {
   const t = useTranslations("taskAccounts");
   const [editing, setEditing] = React.useState<number | "new" | null>(null);
-  const shown = value.map((a) => ({ ...a, has_password: !!a.password, has_totp: !!a.totp }));
+  const shown = value.map((a) => ({
+    ...a,
+    has_password: !!a.password,
+    has_totp: !!a.totp,
+    password_unhidden: !!a.password && !hidesPassword(a.password),
+  }));
 
   function save(input: TaskAccountInput) {
     if (editing === "new") {

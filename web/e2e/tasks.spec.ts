@@ -291,12 +291,13 @@ test("the accounts of a task are added, changed and deleted without showing a se
     has_password: true,
     has_totp: false,
     unreadable: false,
+    password_unhidden: false,
     created_at: "",
     updated_at: "",
     ...over,
   });
   let accounts = [
-    saved(4, { label: "사용자 A", username: "alice", has_totp: true }),
+    saved(4, { label: "사용자 A", username: "alice", has_totp: true, password_unhidden: true }),
     saved(5, { label: "옛 계정", username: "old", unreadable: true }),
   ];
   const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
@@ -324,12 +325,19 @@ test("the accounts of a task are added, changed and deleted without showing a se
   const list = page.getByRole("list", { name: "시험 계정" });
   await expect(list.getByRole("listitem").filter({ hasText: "사용자 A" })).toContainText("일회용 코드");
   await expect(list.getByRole("listitem").filter({ hasText: "옛 계정" })).toContainText("다시 입력 필요");
+  // A password that cannot be masked says so, saved or being typed.
+  await expect(list.getByText("가리지 못합니다")).toHaveCount(1);
+  await expect(list.getByRole("listitem").filter({ hasText: "사용자 A" })).toContainText("가리지 못합니다");
 
   const form = page.getByRole("dialog");
   await page.getByRole("button", { name: "계정 추가" }).click();
   await form.getByLabel("이름", { exact: true }).fill("관리자");
   await form.getByLabel("아이디").fill("root");
+  await expect(form.getByText("가리지 못합니다")).toHaveCount(0);
+  await form.getByLabel("비밀번호", { exact: true }).fill("longer-1");
+  await expect(form.getByText("가리지 못합니다")).toHaveCount(0);
   await form.getByLabel("비밀번호", { exact: true }).fill("pw");
+  await expect(form.getByText("가리지 못합니다")).toBeVisible();
   await form.getByLabel("2단계 인증 키", { exact: true }).fill("123456");
   await form.getByRole("button", { name: "저장" }).click();
   // A refusal keeps what was typed.

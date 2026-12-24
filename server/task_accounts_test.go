@@ -42,7 +42,7 @@ func TestTaskAccountsAPI(t *testing.T) {
 		call("POST", path, bad, 400)
 	}
 	a := call("POST", path, fmt.Sprintf(`{"label":"일반 사용자","username":"alice","login_url":"http://shop.test/login","note":"두 줄\n메모","password":%q,"totp":%q}`, password, totp), 201)
-	if !a.HasPassword || !a.HasTOTP || a.Unreadable || a.Note != "두 줄 메모" {
+	if !a.HasPassword || !a.HasTOTP || a.Unreadable || a.PasswordUnhidden || a.Note != "두 줄 메모" {
 		t.Fatalf("added %+v", a.TaskAccount)
 	}
 	got := s.taskTestAccounts(task)
@@ -62,6 +62,13 @@ func TestTaskAccountsAPI(t *testing.T) {
 	if got = s.taskTestAccounts(task); got[0].Password != password || got[0].TOTP != nil || got[0].Username != "bob" {
 		t.Fatalf("agents get %+v", got)
 	}
+	if b := call("PATCH", one, `{"label":"일반 사용자 B","username":"bob","password":"onlyletters"}`, 200); !b.PasswordUnhidden {
+		t.Error("가리지 못하는 비밀번호라고 알리지 않았습니다")
+	}
+	if b := call("PATCH", one, `{"label":"일반 사용자 B","username":"bob","password":""}`, 200); b.HasPassword || b.PasswordUnhidden {
+		t.Errorf("비밀번호가 없는 계정 %+v", b)
+	}
+	call("PATCH", one, fmt.Sprintf(`{"label":"일반 사용자 B","username":"bob","password":%q}`, password), 200)
 	call("PATCH", path+"/999999", `{"label":"a","username":"a"}`, 404)
 	call("DELETE", path+"/999999", "", 404)
 	call("GET", "/api/tasks/999999/accounts", "", 404)

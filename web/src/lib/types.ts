@@ -478,6 +478,7 @@ export interface TaskAccount {
   has_password: boolean;
   has_totp: boolean;
   unreadable: boolean; // the secret has to be given again
+  password_unhidden: boolean; // too short or plain to be masked in what the tools answer
   created_at: string;
   updated_at: string;
 }

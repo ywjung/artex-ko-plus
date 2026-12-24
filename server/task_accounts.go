@@ -131,12 +131,13 @@ func taskAccountError(w http.ResponseWriter, err error) {
 
 type taskAccountDTO struct {
 	*db.TaskAccount
-	Unreadable bool `json:"unreadable"` // its secret has to be given again
+	Unreadable       bool `json:"unreadable"`        // its secret has to be given again
+	PasswordUnhidden bool `json:"password_unhidden"` // agent.HidesPassword
 }
 
 func (s *Server) taskAccountDTO(a *db.TaskAccount) taskAccountDTO {
-	_, err := s.taskAccountSecret(a)
-	return taskAccountDTO{a, err != nil}
+	secret, err := s.taskAccountSecret(a)
+	return taskAccountDTO{a, err != nil, secret.Password != "" && !agent.HidesPassword(secret.Password)}
 }
 
 func (s *Server) listTaskAccounts(w http.ResponseWriter, r *http.Request) {

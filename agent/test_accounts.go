@@ -57,9 +57,15 @@ func testAccountEnv(accounts []TestAccount) []string {
 	return env
 }
 
+// HidesPassword tells whether a password can be kept out of the tools' answers. A short or
+// plain word cannot: it would be replaced wherever a page happens to use it. The account
+// form says so with the same rule (web/src/lib/test-account.ts).
+func HidesPassword(password string) bool {
+	return len(password) >= 8 && strings.ContainsFunc(password, func(r rune) bool { return !unicode.IsLetter(r) })
+}
+
 // testAccountSecrets finds what the accounts keep secret, as it is and as JSON, forms and
-// addresses write it, and puts a name in its place. A short or plain word is left alone:
-// it would be replaced wherever a page happens to use it.
+// addresses write it, and puts a name in its place.
 func testAccountSecrets(accounts []TestAccount) *strings.Replacer {
 	var pairs []string
 	for _, a := range accounts {
@@ -68,7 +74,7 @@ func testAccountSecrets(accounts []TestAccount) *strings.Replacer {
 			name := fmt.Sprintf("[시험 계정 %d의 2단계 키]", a.ID)
 			pairs = append(pairs, key, name, strings.ToLower(key), name)
 		}
-		if len(a.Password) < 8 || !strings.ContainsFunc(a.Password, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if !HidesPassword(a.Password) {
 			continue
 		}
 		var asJSON strings.Builder

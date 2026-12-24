@@ -96,8 +96,8 @@ type siemAnomalyWatch struct {
 	// unreachable is logged once and not every few minutes.
 	lastErr map[int64]string
 	// lastWatch keeps what each connection's detectors were doing a round
-	// ago: missing requests, or off (all or one), is told once two rounds
-	// agree.
+	// ago: missing requests, or off (all or one) or deleted, is told once two
+	// rounds agree.
 	lastWatch map[int64]securitysource.OverviewWatch
 }
 
@@ -245,7 +245,7 @@ func (w *siemAnomalyWatch) queueIngest(ctx context.Context, source *db.SecurityS
 // queueDetector queues a notice when a connection's detectors miss requests
 // their rules match, or none is enabled, and reports how many: one a cooldown,
 // and one more once ten times as many are missed. While others stay enabled,
-// each detector turned off is told of once. A detector that is being
+// each detector turned off or deleted is told of once. A detector that is being
 // replaced, or catches up after the machine slept, is given one round.
 func (w *siemAnomalyWatch) queueDetector(ctx context.Context, source *db.SecuritySource, found *securitysource.OverviewDetections) int {
 	if found == nil || found.Watch == nil {
@@ -276,6 +276,12 @@ func (w *siemAnomalyWatch) queueDetector(ctx context.Context, source *db.Securit
 		for _, d := range now.Stopped {
 			if slices.ContainsFunc(last.Stopped, func(o securitysource.StoppedDetector) bool { return o.ID == d.ID && o.At.Equal(d.At) }) {
 				key, snap := siemStoppedDetectorNotice(source.ID, source.Name, d)
+				queue(key, snap, 0)
+			}
+		}
+		for _, d := range now.Deleted {
+			if slices.ContainsFunc(last.Deleted, func(o securitysource.DeletedDetector) bool { return o.ID == d.ID && o.At.Equal(d.At) }) {
+				key, snap := siemDeletedDetectorNotice(source.ID, source.Name, d)
 				queue(key, snap, 0)
 			}
 		}
@@ -332,8 +338,12 @@ func (w *siemAnomalyWatch) sourceOverview(ctx context.Context, source *db.Securi
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	return securitysource.OpenSearchOverview(ctx, source.Config, auth,
+	out, err := securitysource.OpenSearchOverview(ctx, source.Config, auth,
 		securitysource.OverviewRequest{Range: siemWatchRange, Runs: w.s.siemRuns(ctx), Ingest: ingest, Missed: ingest, Rules: siemRules})
+	if err == nil {
+		w.s.joinSIEMDetectors(ctx, source.ID, source.Config.BaseURL, out)
+	}
+	return out, err
 }
 
 // siemWatchWanted reports whether an enabled channel takes SIEM anomalies,
@@ -608,6 +618,18 @@ func siemStoppedDetectorNotice(sourceID int64, sourceName string, d securitysour
 		Kind: notify.EventSIEMAnomaly, VulnClass: "SIEM 탐지기", Name: "탐지기 꺼짐 · " + name, Severity: "high",
 		Summary: fmt.Sprintf("%s: 탐지기가 %s부터 꺼져 있습니다 · 이 탐지기의 규칙 %s개로는 지금 들어오는 로그를 검사하지 않습니다"+
 			" · 일부러 끈 것이 아니면 Security Analytics에서 다시 켜세요", sourceName, d.At.In(time.Local).Format("01/02 15:04 MST"), siemCount(d.Rules)),
+		Link: siemWatchLink(sourceID, nil),
+	}
+}
+
+// siemDeletedDetectorNotice is the notice of one detector deleted while others
+// run. When exactly is not known, only that it was still there at SeenAt.
+func siemDeletedDetectorNotice(sourceID int64, sourceName string, d securitysource.DeletedDetector) (string, notify.Snapshot) {
+	name := clipRunes(cmp.Or(d.Name, d.ID), siemAnomalyTitleSubject)
+	return fmt.Sprintf("%sdeleted:%s:%d", siemDetectorKeyPrefix, d.ID, d.At.Unix()), notify.Snapshot{
+		Kind: notify.EventSIEMAnomaly, VulnClass: "SIEM 탐지기", Name: "탐지기 지워짐 · " + name, Severity: "high",
+		Summary: fmt.Sprintf("%s: 탐지기가 목록에서 없어졌습니다(마지막 확인 %s) · 이 탐지기의 규칙 %s개로는 지금 들어오는 로그를 검사하지 않습니다"+
+			" · 일부러 지운 것이 아니면 Security Analytics에서 다시 만드세요", sourceName, d.SeenAt.In(time.Local).Format("01/02 15:04 MST"), siemCount(d.Rules)),
 		Link: siemWatchLink(sourceID, nil),
 	}
 }

@@ -158,6 +158,7 @@ func (s *Server) readSIEMReport(ctx context.Context, source *db.SecuritySource, 
 	if err != nil {
 		return nil, err
 	}
+	s.joinSIEMDetectors(ctx, source.ID, source.Config.BaseURL, overview)
 	s.joinSIEMTriage(ctx, source.ID, overview)
 	s.joinSIEMIncidents(ctx, source.ID, overview)
 	out := &siemReport{source: source.Name, generatedAt: time.Now(), zone: siemZone(req.OffsetMinutes), overview: overview}
@@ -373,6 +374,9 @@ func (r *siemReport) points() []string {
 			}
 			if n := len(w.Stopped); n > 0 && w.Detectors > 0 {
 				out = append(out, fmt.Sprintf("이 기간에 꺼져 지금도 꺼져 있는 탐지기 %s개", siemCount(n)))
+			}
+			if n := len(w.Deleted); n > 0 && w.Detectors > 0 {
+				out = append(out, fmt.Sprintf("이 기간에 지워진 탐지기 %s개", siemCount(n)))
 			}
 			if from, to := r.unchecked(); from.Before(to) {
 				out = append(out, fmt.Sprintf("탐지 규칙으로 검사하지 못한 로그: %s ~ %s", r.at(from), r.at(to)))
@@ -595,6 +599,14 @@ func (r *siemReport) scope(doc *report.Document) {
 		items := make([]string, len(w.Stopped))
 		for i, d := range w.Stopped {
 			items[i] = fmt.Sprintf("%s: %s부터, 규칙 %s개", cmp.Or(d.Name, d.ID), r.at(d.At), siemCount(d.Rules))
+		}
+		doc.List(items...)
+	}
+	if w != nil && len(w.Deleted) > 0 && w.Detectors > 0 {
+		doc.Para("다음 탐지기는 이 기간에 지워졌습니다. 그 뒤의 로그는 그 탐지기의 규칙으로 검사하지 않았습니다.")
+		items := make([]string, len(w.Deleted))
+		for i, d := range w.Deleted {
+			items[i] = fmt.Sprintf("%s: 마지막 확인 %s, 없어진 것을 확인 %s, 규칙 %s개", cmp.Or(d.Name, d.ID), r.at(d.SeenAt), r.at(d.At), siemCount(d.Rules))
 		}
 		doc.List(items...)
 	}

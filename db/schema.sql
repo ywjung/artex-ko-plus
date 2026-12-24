@@ -1539,6 +1539,23 @@ CREATE TABLE IF NOT EXISTS siem_anomaly_notices (
 -- 마지막으로 알릴 때의 건수. 탐지 규칙은 쿨다운 안이라도 이 수의 몇 배로 늘면 한 번 더 알린다(0은 모름).
 ALTER TABLE siem_anomaly_notices ADD COLUMN IF NOT EXISTS notified_count BIGINT NOT NULL DEFAULT 0;
 
+-- 연결마다 본 적이 있는 탐지기. OpenSearch 는 지운 탐지기를 목록에서 빼기만 하므로, 앱이 본 것을 적어 두고
+-- 목록에서 사라지면 gone_at 을 채운다(처음 알아챈 시각). cluster 는 물어본 주소로, 연결이 다른 곳을 가리키게
+-- 바뀌면 이전 행을 지운다. 같은 이름의 켜진 탐지기가 생기면 바꾼 것으로 보고 지운다(db/siem_detectors.go).
+CREATE TABLE IF NOT EXISTS siem_detectors (
+    source_id   BIGINT NOT NULL REFERENCES security_sources(id) ON DELETE CASCADE,
+    detector_id TEXT NOT NULL,
+    cluster     TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    log_type    TEXT NOT NULL,
+    rules       INTEGER NOT NULL DEFAULT 0,
+    enabled     BOOLEAN NOT NULL,
+    stopped_at  TIMESTAMPTZ,
+    seen_at     TIMESTAMPTZ NOT NULL,
+    gone_at     TIMESTAMPTZ,
+    PRIMARY KEY (source_id, detector_id)
+);
+
 -- SIEM 이상 징후 무시 규칙. 연결마다 종류와 대상(출발지 IP 또는 User-Agent)이 같은 이상 징후를 until 까지
 -- 알리지 않고, 화면에서는 따로 모아 보여 준다. 알고 있는 스캐너처럼 되풀이되는 신호를 위한 것이다.
 CREATE TABLE IF NOT EXISTS siem_anomaly_mutes (

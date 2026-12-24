@@ -135,6 +135,37 @@ func TestRuleBookStopped(t *testing.T) {
 	if watch == nil || watch.Detectors != 1 || !reflect.DeepEqual(watch.Stopped, want) {
 		t.Fatalf("watch = %+v, want stopped %+v", watch, want)
 	}
+	// All of them are passed on as listed, for whoever remembers them.
+	l := watch.Listing
+	if l == nil || !l.Complete || len(l.Detectors) != 5 || !slices.Equal(l.Types, []string{"a"}) || time.Since(l.At) > time.Minute {
+		t.Fatalf("listing = %+v", l)
+	}
+	if first, retired := l.Detectors[0], l.Detectors[4]; first != (ListedDetector{ID: "on", Name: "web", LogType: "a", Rules: 10, Enabled: true}) ||
+		retired.ID != "old" || retired.Enabled || retired.StoppedAt != nil {
+		t.Fatalf("listed %+v and %+v", first, retired)
+	}
+}
+
+// TestDetectorListingComplete: a detector missing from a listing that timed
+// out, lost a shard or was full is not one that was deleted.
+func TestDetectorListingComplete(t *testing.T) {
+	hit := `{"_id":"d","_source":{"name":"web","detector_type":"a","enabled":true}}`
+	for name, c := range map[string]struct {
+		body string
+		want bool
+	}{
+		"whole":     {`{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[` + hit + `]}}`, true},
+		"none":      {`{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[]}}`, true},
+		"timed out": {`{"timed_out":true,"_shards":{"failed":0},"hits":{"hits":[` + hit + `]}}`, false},
+		"shard":     {`{"timed_out":false,"_shards":{"failed":1},"hits":{"hits":[` + hit + `]}}`, false},
+		"full":      {`{"hits":{"hits":[` + strings.TrimSuffix(strings.Repeat(hit+",", coverageDetectors), ",") + `]}}`, false},
+	} {
+		c1, auth := openSearchFixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, c.body) })
+		_, listing, err := searchDetectors(t.Context(), c1, auth, []string{"a"})
+		if err != nil || listing.Complete != c.want {
+			t.Errorf("%s: complete = %+v, %v, want %v", name, listing, err, c.want)
+		}
+	}
 }
 
 // The setup script names the detectors it retires; the two must agree, or each

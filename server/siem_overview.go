@@ -150,6 +150,7 @@ func (s *Server) securitySourceOverview(w http.ResponseWriter, r *http.Request) 
 		Retro: true, Rules: siemRules})
 	if err == nil {
 		id, _ := pathInt(r, "sourceID")
+		s.joinSIEMDetectors(ctx, id, config.BaseURL, out)
 		s.joinSIEMTriage(ctx, id, out)
 		s.joinSIEMIncidents(ctx, id, out)
 	}

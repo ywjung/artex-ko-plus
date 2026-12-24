@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -50,9 +51,62 @@ func TestSIEMStoppedDetectorNotice(t *testing.T) {
 	}
 }
 
+func TestSIEMDeletedDetectorNotice(t *testing.T) {
+	zone := time.Local
+	time.Local = time.FixedZone("KST", 9*3600)
+	t.Cleanup(func() { time.Local = zone })
+	seen := time.Date(2026, 12, 24, 11, 10, 0, 0, time.UTC)
+	d := securitysource.DeletedDetector{ID: "d2", Name: "artex-practice-juice-shop-2", SeenAt: seen, At: seen.Add(5 * time.Minute), Rules: 1}
+	key, snap := siemDeletedDetectorNotice(7, "실습 OpenSearch", d)
+	want := "실습 OpenSearch: 탐지기가 목록에서 없어졌습니다(마지막 확인 12/24 20:10 KST) · 이 탐지기의 규칙 1개로는 지금 들어오는 로그를 검사하지 않습니다" +
+		" · 일부러 지운 것이 아니면 Security Analytics에서 다시 만드세요"
+	if key != "detector:deleted:d2:1798110900" || snap.Kind != notify.EventSIEMAnomaly || snap.VulnClass != "SIEM 탐지기" ||
+		snap.Name != "탐지기 지워짐 · artex-practice-juice-shop-2" || snap.Severity != "high" || snap.Summary != want || snap.Link != "/defensive/siem/?range=24h&source=7" {
+		t.Fatalf("deleted = %q %+v", key, snap)
+	}
+}
+
+// TestJoinSIEMDetectors: a detector the app saw and OpenSearch lists no more is
+// set on the overview at once, though the view ended just before it looked,
+// and stays out of a view of an earlier time.
+func TestJoinSIEMDetectors(t *testing.T) {
+	f := newNotifyFixture(t)
+	source, err := f.pg.SaveSecuritySource(t.Context(), 0, 0, "실습 OpenSearch", securitysource.Config{
+		Type: securitysource.TypeOpenSearch, BaseURL: "https://search.example.test:9200",
+		Streams: []securitysource.LogStream{{Index: "practice-juice-shop-*", Kind: "alert", Findings: "artex_web"}}}, true, []byte("cipher-placeholder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.pg.DeleteSecuritySource(context.Background(), source.ID, source.Revision) })
+	now := time.Now().UTC().Truncate(time.Second)
+	view := func(at, end time.Time, ids ...string) *securitysource.OverviewWatch {
+		l := &securitysource.DetectorListing{At: at, Types: []string{"artex_web"}, Complete: true}
+		for _, id := range ids {
+			l.Detectors = append(l.Detectors, securitysource.ListedDetector{ID: id, Name: "web-" + id, LogType: "artex_web", Rules: 4, Enabled: true})
+		}
+		out := &securitysource.Overview{Start: end.Add(-24 * time.Hour), End: end,
+			Detections: &securitysource.OverviewDetections{Watch: &securitysource.OverviewWatch{Detectors: len(ids), Listing: l}}}
+		f.s.joinSIEMDetectors(t.Context(), source.ID, source.Config.BaseURL, out)
+		if len(out.Warnings) != 0 {
+			t.Fatalf("warnings = %v", out.Warnings)
+		}
+		return out.Detections.Watch
+	}
+	if w := view(now.Add(-time.Minute), now.Add(-time.Minute), "1", "2"); len(w.Deleted) != 0 {
+		t.Fatalf("first look: deleted %+v", w.Deleted)
+	}
+	want := []securitysource.DeletedDetector{{ID: "2", Name: "web-2", SeenAt: now.Add(-time.Minute), At: now, Rules: 4}}
+	if w := view(now, now.Add(-2*time.Second), "1"); !reflect.DeepEqual(w.Deleted, want) {
+		t.Fatalf("deleted = %+v, want %+v", w.Deleted, want)
+	}
+	if w := view(now.Add(time.Second), now.Add(-7*24*time.Hour), "1"); len(w.Deleted) != 0 {
+		t.Fatalf("a week ago: deleted %+v", w.Deleted)
+	}
+}
+
 // TestSIEMDetectorWatchQueuesOnce: missed requests, no enabled detector, and
-// each one turned off while others run, are told once two rounds agree, and
-// once a cooldown.
+// each one turned off or deleted while others run, are told once two rounds
+// agree, and once a cooldown.
 func TestSIEMDetectorWatchQueuesOnce(t *testing.T) {
 	f := newNotifyFixture(t)
 	source, err := f.pg.SaveSecuritySource(t.Context(), 0, 0, "실습 OpenSearch", securitysource.Config{
@@ -86,6 +140,7 @@ func TestSIEMDetectorWatchQueuesOnce(t *testing.T) {
 	stopped := func(detectors int, list ...securitysource.StoppedDetector) *securitysource.OverviewWatch {
 		return &securitysource.OverviewWatch{Detectors: detectors, Stopped: list}
 	}
+	lost := &securitysource.OverviewWatch{Detectors: 1, Deleted: []securitysource.DeletedDetector{{ID: "d4", Name: "web-4", SeenAt: at, At: later.At, Rules: 2}}}
 	one, two, again, offBoth := stopped(2, first), stopped(1, first, second), stopped(1, later, second), stopped(0, later, second)
 	for i, step := range []struct {
 		watch *securitysource.OverviewWatch
@@ -102,6 +157,7 @@ func TestSIEMDetectorWatchQueuesOnce(t *testing.T) {
 		{two, 0}, {two, 1}, // the other one too
 		{again, 0}, {again, 1}, // on, and off once more
 		{offBoth, 0}, {offBoth, 0}, // all of them: told of as such, a moment ago
+		{lost, 0}, {fine, 0}, {lost, 0}, {lost, 1}, {lost, 0}, // seen again, then deleted
 	} {
 		watch = step.watch
 		if n := w.step(t.Context()); n != step.want {
@@ -109,14 +165,14 @@ func TestSIEMDetectorWatchQueuesOnce(t *testing.T) {
 		}
 	}
 	f.deliver(t, ch, "https://artex.example.com")
-	if hook.count() != 6 {
-		t.Fatalf("channel got %d messages, want 6", hook.count())
+	if hook.count() != 7 {
+		t.Fatalf("channel got %d messages, want 7", hook.count())
 	}
 	all := ""
 	for i := range hook.count() {
 		all += markdownText(t, hook.body(t, i))
 	}
-	for _, want := range []string{"탐지기가 요청을 놓침", "켜진 탐지기 없음", "SIEM 탐지기", "탐지기 꺼짐 · web-2", "탐지기 꺼짐 · web-3"} {
+	for _, want := range []string{"탐지기가 요청을 놓침", "켜진 탐지기 없음", "SIEM 탐지기", "탐지기 꺼짐 · web-2", "탐지기 꺼짐 · web-3", "탐지기 지워짐 · web-4"} {
 		if !strings.Contains(all, want) {
 			t.Fatalf("messages lack %q:\n%s", want, all)
 		}

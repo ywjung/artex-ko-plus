@@ -267,6 +267,9 @@ func TestSIEMReportScope(t *testing.T) {
 		"one of them turned off": {&securitysource.OverviewWatch{Detectors: 1, Since: at(-1), Stopped: []securitysource.StoppedDetector{
 			{ID: "d2", Name: "web-2", At: *at(30), Rules: 4}}}, again, quiet, []string{
 			"- 이 기간에 꺼져 지금도 꺼져 있는 탐지기 1개\n", "꺼진 뒤의 로그는 그 탐지기의 규칙으로 검사하지 않았습니다.", "- web-2: 2026-12-15 06:00부터, 규칙 4개\n"}},
+		"one of them deleted": {&securitysource.OverviewWatch{Detectors: 1, Since: at(-1), Deleted: []securitysource.DeletedDetector{
+			{ID: "d2", Name: "web-2", SeenAt: *at(29), At: *at(30), Rules: 4}}}, again, quiet, []string{
+			"- 이 기간에 지워진 탐지기 1개\n", "그 뒤의 로그는 그 탐지기의 규칙으로 검사하지 않았습니다.", "- web-2: 마지막 확인 2026-12-15 05:00, 없어진 것을 확인 2026-12-15 06:00, 규칙 4개\n"}},
 		"detectors not listed":       {nil, failed, quiet, []string{"| 0 | 0 | 알 수 없음 |", "탐지기 목록을 읽지 못해", "| 탐지 결과 | 0 |"}},
 		"enabled at an unknown time": {watch(nil), failed, quiet, []string{"| 0 | 0 | 알 수 없음 |", "켜진 시각을 읽지 못해"}},
 	} {

@@ -1619,7 +1619,9 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
-  test("탐지기가 켜져 있는데도 놓친 요청이나, 일부 또는 모든 탐지기가 꺼진 것을 맨 위에 알린다", async ({ page }) => {
+  test("탐지기가 켜져 있는데도 놓친 요청이나, 일부 또는 모든 탐지기가 꺼지거나 지워진 것을 맨 위에 알린다", async ({
+    page,
+  }) => {
     const found = overview.detections as NonNullable<SiemOverview["detections"]>;
     const watch = { detectors: 1, since: iso(START) };
     const show = (over: object) =>
@@ -1652,9 +1654,24 @@ test.describe("SIEM 개요", () => {
     await expect(stopped).toContainText("꺼진 탐지기가 1개 있습니다");
     await expect(stopped).toContainText(/artex-practice-juice-shop-2: .+부터 꺼짐, 규칙 1개/);
     await expect(alert).toHaveCount(0);
-    await show({ detectors: 0, since: undefined, stopped: off });
+    const deleted = page.getByTestId("siem-detector-deleted");
+    const gone = Array.from({ length: 7 }, (_, n) => ({
+      id: `g${n}`,
+      name: `web-${n}`,
+      seen_at: iso(SPIKE),
+      at: iso(SPIKE + MIN),
+      rules: 4,
+    }));
+    await show({ stopped: off, deleted: gone });
+    await expect(stopped).toBeVisible();
+    await expect(deleted).toContainText("지워진 탐지기가 7개 있습니다");
+    await expect(deleted).toContainText(/web-0: 마지막 확인 .+, 규칙 4개/);
+    await expect(deleted.locator("li")).toHaveCount(6);
+    await expect(deleted.locator("li").last()).toHaveText("외 2개");
+    await show({ detectors: 0, since: undefined, stopped: off, deleted: gone });
     await expect(alert).toContainText("켜진 탐지기가 없습니다");
     await expect(stopped).toHaveCount(0);
+    await expect(deleted).toHaveCount(0);
   });
 
   test("지난 로그를 다시 검사하지 못했으면 까닭을 적는다", async ({ page }) => {

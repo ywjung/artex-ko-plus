@@ -5823,10 +5823,17 @@
       "detections": "检测结果"
     },
     "detector": {
-      "stopped": "有 {n} 个检测器已停用",
-      "stoppedItem": "{name}：{time} 起停用，规则 {rules} 条",
-      "stoppedMore": "另有 {n} 个",
-      "stoppedHint": "当前写入的日志没有经过这些检测器的规则检查。如果不是有意停用，请在 Security Analytics 中重新启用。",
+      "stopped": {
+        "title": "有 {n} 个检测器已停用",
+        "item": "{name}：{time} 起停用，规则 {rules} 条",
+        "hint": "当前写入的日志没有经过这些检测器的规则检查。如果不是有意停用，请在 Security Analytics 中重新启用。"
+      },
+      "deleted": {
+        "title": "有 {n} 个检测器已被删除",
+        "item": "{name}：最后确认于 {time}，规则 {rules} 条",
+        "hint": "当前写入的日志没有经过这些检测器的规则检查。如果不是有意删除，请在 Security Analytics 中重新创建。"
+      },
+      "lostMore": "另有 {n} 个",
       "off": "没有启用的检测器",
       "offHint": "当前写入的日志没有经过检测规则检查，即使有攻击也不会产生检测结果和通知。请在 Security Analytics 中启用检测器。",
       "missed": "检测器已启用，但仍漏掉 {n} 个请求",

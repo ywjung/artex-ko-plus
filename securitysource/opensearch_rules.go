@@ -60,7 +60,7 @@ type ruleDetector struct {
 // detectors at least were.
 type ruleBook struct {
 	detectors []ruleDetector
-	stopped   []StoppedDetector
+	listing   *DetectorListing
 	defs      map[string]RuleDefinition
 	note      string
 	listed    bool
@@ -90,15 +90,59 @@ type OverviewWatch struct {
 	// Stopped are the detectors turned off in the range and off still, the
 	// latest first: their rules check nothing while the others run on.
 	Stopped []StoppedDetector `json:"stopped,omitempty"`
+	// Deleted are the detectors found gone in the range, the latest first.
+	// OpenSearch keeps no trace of them: whoever remembers earlier listings
+	// compares this one's with them (server/siem_detectors.go).
+	Deleted []DeletedDetector `json:"deleted,omitempty"`
+	Listing *DetectorListing  `json:"-"`
 }
 
 // StoppedDetector is a detector that was turned off, not one another took the
-// place of. A deleted one is no longer listed, so it is not told of.
+// place of.
 type StoppedDetector struct {
 	ID    string    `json:"id"`
 	Name  string    `json:"name"`
 	At    time.Time `json:"at"`    // turned off, or last changed since
 	Rules int       `json:"rules"` // how many it ran
+}
+
+// DeletedDetector is a detector that is no longer listed.
+type DeletedDetector struct {
+	ID     string    `json:"id"`
+	Name   string    `json:"name"`
+	SeenAt time.Time `json:"seen_at"` // listed last
+	At     time.Time `json:"at"`      // first found gone
+	Rules  int       `json:"rules"`   // how many it ran
+}
+
+// DetectorListing is the log types' detectors as one search listed them.
+type DetectorListing struct {
+	At       time.Time // just before it was asked
+	Types    []string
+	Complete bool // none was left out
+	// Detectors are the disabled ones too.
+	Detectors []ListedDetector
+}
+
+type ListedDetector struct {
+	ID, Name, LogType string
+	Rules             int
+	Enabled           bool
+	// StoppedAt is when it was turned off; nil when that is not told, or the
+	// practice lab's setup replaced it.
+	StoppedAt *time.Time
+}
+
+// stopped are the detectors someone turned off, the latest first.
+func (l *DetectorListing) stopped() []StoppedDetector {
+	var out []StoppedDetector
+	for _, d := range l.Detectors {
+		if d.StoppedAt != nil {
+			out = append(out, StoppedDetector{ID: d.ID, Name: d.Name, At: *d.StoppedAt, Rules: d.Rules})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b StoppedDetector) int { return b.At.Compare(a.At) })
+	return out
 }
 
 // miss fills in what the detectors missed of the matches found by checking
@@ -137,10 +181,12 @@ func (b *ruleBook) watch(start, end time.Time) *OverviewWatch {
 	if !b.listed {
 		return nil
 	}
-	w := &OverviewWatch{Detectors: len(b.detectors)}
-	for _, d := range b.stopped {
-		if !d.At.Before(start) && d.At.Before(end) {
-			w.Stopped = append(w.Stopped, d)
+	w := &OverviewWatch{Detectors: len(b.detectors), Listing: b.listing}
+	if b.listing != nil {
+		for _, d := range b.listing.stopped() {
+			if !d.At.Before(start) && d.At.Before(end) {
+				w.Stopped = append(w.Stopped, d)
+			}
 		}
 	}
 	var since time.Time
@@ -201,7 +247,7 @@ func (b *ruleBook) about(incidents []OverviewIncident) map[string]RuleAbout {
 func readRuleBook(ctx context.Context, c Config, auth Credentials, types []string, kept RuleDefinitions) *ruleBook {
 	b := &ruleBook{defs: map[string]RuleDefinition{}}
 	var err error
-	if b.detectors, b.stopped, err = searchDetectors(ctx, c, auth, types); err != nil {
+	if b.detectors, b.listing, err = searchDetectors(ctx, c, auth, types); err != nil {
 		b.note = "탐지기 목록을 읽지 못했습니다: " + err.Error()
 		return b
 	}
@@ -262,9 +308,10 @@ func keptRules(kept RuleDefinitions, ids []string) []RuleDefinition {
 	return out
 }
 
-// searchDetectors lists the enabled detectors of the log types, and those that
-// were turned off, the latest first.
-func searchDetectors(ctx context.Context, c Config, auth Credentials, types []string) ([]ruleDetector, []StoppedDetector, error) {
+// searchDetectors lists the enabled detectors of the log types, and all of
+// them, disabled ones too, as listed.
+func searchDetectors(ctx context.Context, c Config, auth Credentials, types []string) ([]ruleDetector, *DetectorListing, error) {
+	listing := &DetectorListing{At: time.Now().UTC(), Types: types}
 	body, err := json.Marshal(map[string]any{"size": coverageDetectors, "query": map[string]any{"nested": map[string]any{
 		"path": "detector", "query": map[string]any{"terms": map[string]any{"detector.detector_type": types}}}}})
 	if err != nil {
@@ -278,6 +325,10 @@ func searchDetectors(ctx context.Context, c Config, auth Credentials, types []st
 		ID string `json:"id"`
 	}
 	var payload struct {
+		TimedOut bool `json:"timed_out"`
+		Shards   struct {
+			Failed int `json:"failed"`
+		} `json:"_shards"`
 		Hits *struct {
 			Hits []struct {
 				ID     string `json:"_id"`
@@ -308,20 +359,22 @@ func searchDetectors(ctx context.Context, c Config, auth Credentials, types []st
 		}
 		return list
 	}
+	listing.Complete = !payload.TimedOut && payload.Shards.Failed == 0 && len(payload.Hits.Hits) < coverageDetectors
 	var out []ruleDetector
-	var stopped []StoppedDetector
 	for _, hit := range payload.Hits.Hits {
 		d := ruleDetector{logType: hit.Source.Type}
 		for _, in := range hit.Source.Inputs {
 			d.custom = append(d.custom, ids(in.Input.Custom)...)
 			d.packaged = append(d.packaged, ids(in.Input.Packaged)...)
 		}
-		if !hit.Source.Enabled {
-			// Turning one off clears its enabled_time and counts as a change.
-			if at := hit.Source.Changed; at != nil && *at > 0 && !strings.HasPrefix(hit.Source.Name, retiredDetectorPrefix) {
-				stopped = append(stopped, StoppedDetector{ID: hit.ID, Name: hit.Source.Name, At: time.UnixMilli(*at).UTC(),
-					Rules: len(d.custom) + len(d.packaged)})
-			}
+		item := ListedDetector{ID: hit.ID, Name: hit.Source.Name, LogType: hit.Source.Type, Rules: len(d.custom) + len(d.packaged), Enabled: hit.Source.Enabled}
+		// Turning one off clears its enabled_time and counts as a change.
+		if at := hit.Source.Changed; !item.Enabled && at != nil && *at > 0 && !strings.HasPrefix(item.Name, retiredDetectorPrefix) {
+			t := time.UnixMilli(*at).UTC()
+			item.StoppedAt = &t
+		}
+		listing.Detectors = append(listing.Detectors, item)
+		if !item.Enabled {
 			continue
 		}
 		if at := hit.Source.Since; at != nil && *at > 0 {
@@ -333,8 +386,7 @@ func searchDetectors(ctx context.Context, c Config, auth Credentials, types []st
 		}
 		out = append(out, d)
 	}
-	slices.SortStableFunc(stopped, func(a, b StoppedDetector) int { return b.At.Compare(a.At) })
-	return out, stopped, nil
+	return out, listing, nil
 }
 
 // ruleSource is a rule's definition as the rule search returns it.

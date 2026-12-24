@@ -324,6 +324,7 @@ export interface SiemWatch {
   missed_rules?: SiemTerm[]; // the first few
   missed_level?: string;
   stopped?: { id: string; name: string; at: string; rules: number }[]; // turned off in the range and off still, the latest first
+  deleted?: { id: string; name: string; seen_at: string; at: string; rules: number }[]; // found gone in the range (at), listed last at seen_at
 }
 
 // Checking the stored logs again (securitysource/opensearch_retro.go): the

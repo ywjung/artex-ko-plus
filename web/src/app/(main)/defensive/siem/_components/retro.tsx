@@ -1,6 +1,6 @@
 "use client";
 
-import { PowerOffIcon, RadarIcon } from "lucide-react";
+import { PowerOffIcon, RadarIcon, Trash2Icon } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { HelpLink } from "@/components/help-link";
@@ -36,35 +36,49 @@ export function DetectorAlert({ watch }: { watch?: SiemWatch }) {
   );
 }
 
-// Detectors turned off in this range while others run on. Someone may have
-// meant it, so it is told of more quietly than none being enabled.
-const STOPPED_SHOWN = 5;
+// Detectors turned off or deleted in this range while others run on. Someone
+// may have meant it, so it is told of more quietly than none being enabled.
+const LOST_SHOWN = 5;
 
-export function StoppedDetectorsAlert({ watch }: { watch?: SiemWatch }) {
+export function LostDetectorsAlerts({ watch }: { watch?: SiemWatch }) {
   const t = useTranslations("siem.detector");
-  const stopped = watch?.stopped ?? [];
-  if (!watch?.detectors || stopped.length === 0) return null;
-  return (
-    <Alert data-testid="siem-detector-stopped">
-      <PowerOffIcon />
-      <AlertTitle>{t("stopped", { n: stopped.length.toLocaleString() })}</AlertTitle>
-      <AlertDescription className="text-xs">
-        <ul className="list-disc space-y-0.5 pl-4">
-          {stopped.slice(0, STOPPED_SHOWN).map((d) => (
-            <li key={d.id} className="break-all">
-              {t("stoppedItem", { name: d.name || d.id, time: stampLabel(d.at), rules: d.rules.toLocaleString() })}
-            </li>
-          ))}
-          {stopped.length > STOPPED_SHOWN ? (
-            <li>{t("stoppedMore", { n: (stopped.length - STOPPED_SHOWN).toLocaleString() })}</li>
-          ) : null}
-        </ul>
-        <p>
-          {t("stoppedHint")} <HelpLink doc="opensearch-siem" section="일부만-꺼진-탐지기" className="mt-1" />
-        </p>
-      </AlertDescription>
-    </Alert>
-  );
+  if (!watch?.detectors) return null;
+  const lists = [
+    {
+      kind: "stopped" as const,
+      icon: <PowerOffIcon />,
+      items: (watch.stopped ?? []).map((d) => ({ ...d, time: stampLabel(d.at) })),
+    },
+    {
+      kind: "deleted" as const,
+      icon: <Trash2Icon />,
+      items: (watch.deleted ?? []).map((d) => ({ ...d, time: stampLabel(d.seen_at) })),
+    },
+  ];
+  return lists
+    .filter((list) => list.items.length > 0)
+    .map(({ kind, icon, items }) => (
+      <Alert key={kind} data-testid={`siem-detector-${kind}`}>
+        {icon}
+        <AlertTitle>{t(`${kind}.title`, { n: items.length.toLocaleString() })}</AlertTitle>
+        <AlertDescription className="text-xs">
+          <ul className="list-disc space-y-0.5 pl-4">
+            {items.slice(0, LOST_SHOWN).map((d) => (
+              <li key={d.id} className="break-all">
+                {t(`${kind}.item`, { name: d.name || d.id, time: d.time, rules: d.rules.toLocaleString() })}
+              </li>
+            ))}
+            {items.length > LOST_SHOWN ? (
+              <li>{t("lostMore", { n: (items.length - LOST_SHOWN).toLocaleString() })}</li>
+            ) : null}
+          </ul>
+          <p>
+            {t(`${kind}.hint`)}{" "}
+            <HelpLink doc="opensearch-siem" section="일부만-꺼지거나-지워진-탐지기" className="mt-1" />
+          </p>
+        </AlertDescription>
+      </Alert>
+    ));
 }
 
 // Matches no detector reported at the time: found by checking the stored

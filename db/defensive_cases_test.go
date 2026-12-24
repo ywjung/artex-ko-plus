@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/investigation"
+	"github.com/google/uuid"
 )
 
 func defensiveDB(t *testing.T) *DB {
@@ -298,5 +299,58 @@ func TestSIEMVerificationRuns(t *testing.T) {
 	}
 	if runs, err := d.SIEMVerificationRuns(t.Context(), now.Add(-time.Hour), time.Now().UTC(), 1); err != nil || len(runs) > 1 {
 		t.Fatal("limit not applied", len(runs), err)
+	}
+}
+
+// TestSIEMVerificationRunsIncludesDiagnosisWindow pins that an ordinary task's
+// run window is a verification run too: once the task has had its first run (so a
+// verification_id is minted) its window appears in SIEMVerificationRuns with that
+// id, and a task that never ran does not appear.
+func TestSIEMVerificationRunsIncludesDiagnosisWindow(t *testing.T) {
+	d := defensiveDB(t)
+	ran, err := d.CreateTask("siem diagnosis window", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.DeleteTask(ran.ID) })
+	notRun, err := d.CreateTask("siem never ran", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.DeleteTask(notRun.ID) })
+
+	if _, err := d.StampFirstRun(ran.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	verID, err := d.TaskVerificationID(ran.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := uuid.Parse(verID); err != nil {
+		t.Fatalf("first run must mint a UUID verification id, got %q (%v)", verID, err)
+	}
+	if other, _ := d.TaskVerificationID(notRun.ID); other != "" {
+		t.Fatalf("a task that never ran must have no verification id, got %q", other)
+	}
+
+	now := time.Now().UTC()
+	runs, err := d.SIEMVerificationRuns(t.Context(), now.Add(-time.Hour), now.Add(time.Hour), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *InvestigationVerification
+	for i := range runs {
+		if runs[i].ID == verID {
+			found = &runs[i]
+		}
+		if runs[i].ID == "" {
+			t.Fatalf("run with empty id: %+v", runs[i])
+		}
+	}
+	if found == nil {
+		t.Fatalf("diagnosis window for the ran task (%s) must be listed, got %d runs", verID, len(runs))
+	}
+	if !found.Start.Before(now) || !found.End.After(now) {
+		t.Fatalf("diagnosis window must cover now: start=%s end=%s now=%s", found.Start, found.End, now)
 	}
 }

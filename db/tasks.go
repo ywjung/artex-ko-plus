@@ -507,11 +507,18 @@ UPDATE tasks
 // deadline (= now + timeoutSeconds). Idempotent: only stamps when first_run_at is
 // still NULL, so restarts / re-entries keep the original clock. timeoutSeconds<=0
 // leaves deadline_at NULL (不限时). Returns the resulting deadline (nil = 不限/未变).
+//
+// The same stamp mints the task's verification_id (a random UUID) once. The agent
+// attaches it as X-ARTEX-Verification-ID on in-scope requests and the SIEM, which
+// knows the id only for the task's own run window (SIEMVerificationRuns), uses it
+// to tell ARTEX's diagnosis traffic apart from real attacks. It is minted here —
+// not derived from the task id — so it cannot be guessed and spoofed.
 func (d *DB) StampFirstRun(id int64, timeoutSeconds int) (*time.Time, error) {
 	var deadline *time.Time
 	err := d.QueryRow(`
 UPDATE tasks
    SET first_run_at = COALESCE(first_run_at, now()),
+       verification_id = COALESCE(verification_id, gen_random_uuid()),
        deadline_at  = CASE
            WHEN first_run_at IS NOT NULL THEN deadline_at            -- 已盖过章：不动
            WHEN $2 > 0 THEN now() + make_interval(secs => $2)
@@ -519,6 +526,16 @@ UPDATE tasks
  WHERE id = $1
  RETURNING deadline_at`, id, timeoutSeconds).Scan(&deadline)
 	return deadline, err
+}
+
+// TaskVerificationID returns the task's minted verification id (empty until the
+// task has had its first run). See StampFirstRun.
+func (d *DB) TaskVerificationID(id int64) (string, error) {
+	var v sql.NullString
+	if err := d.QueryRow(`SELECT verification_id::text FROM tasks WHERE id = $1`, id).Scan(&v); err != nil {
+		return "", err
+	}
+	return v.String, nil
 }
 
 // DeleteTask preserves the historical behavior: remove the task and its

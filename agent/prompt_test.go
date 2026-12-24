@@ -34,7 +34,7 @@ func TestRenderSystemOverrideAndFallback(t *testing.T) {
 	// full plannerSystem path: DB body [A] is honored, then the code-owned tail
 	// [C] (中间产物输出规约) is ALWAYS appended — editing the body can't drop it.
 	PromptOverride = func(k string) (string, bool) { return "PLANNER {{.Goal}}", true }
-	got := plannerSystem("拿下X", "/data", "/data")
+	got := plannerSystem("拿下X", "/data", "/data", "")
 	if !strings.HasPrefix(got, "PLANNER 拿下X") {
 		t.Fatalf("plannerSystem body not honored: %q", got)
 	}
@@ -50,7 +50,7 @@ func TestRenderSystemOverrideAndFallback(t *testing.T) {
 	PromptOverride = func(k string) (string, bool) {
 		return "{{if .ProxyAddr}}走代理 {{.ProxyAddr}}{{else}}手动{{end}}", true
 	}
-	recording := workerSystem("127.0.0.1:8080", "/ca.pem", "/data", "/data")
+	recording := workerSystem("127.0.0.1:8080", "/ca.pem", "/data", "/data", "")
 	if !strings.HasPrefix(recording, "走代理 127.0.0.1:8080") {
 		t.Fatalf("worker proxy branch body: %q", recording)
 	}
@@ -65,14 +65,14 @@ func TestRenderSystemOverrideAndFallback(t *testing.T) {
 	}
 	// Egress proxy set but capture OFF (no CA): the ProxyAddr template branch still
 	// renders, but the trafficTool block must NOT — those tools are not registered.
-	egressOnly := workerSystem("127.0.0.1:8080", "", "/data", "/data")
+	egressOnly := workerSystem("127.0.0.1:8080", "", "/data", "/data", "")
 	if !strings.HasPrefix(egressOnly, "走代理 127.0.0.1:8080") {
 		t.Fatalf("worker egress-only branch body: %q", egressOnly)
 	}
 	if strings.Contains(egressOnly, "traffic_search") {
 		t.Fatalf("worker without recording must NOT inject trafficTool: %q", egressOnly)
 	}
-	noProxy := workerSystem("", "", "/data", "/data")
+	noProxy := workerSystem("", "", "/data", "/data", "")
 	if !strings.HasPrefix(noProxy, "手动") {
 		t.Fatalf("worker no-proxy branch body: %q", noProxy)
 	}
@@ -116,8 +116,8 @@ func TestLangDirectiveAppendedToUserFacingRoles(t *testing.T) {
 	// artifact tail. A custom body can never translate away the Korean mandate.
 	PromptOverride = func(string) (string, bool) { return "BODY-ONLY", true }
 	cases := map[string]string{
-		"worker":    workerSystem("", "", "/data", "/data"),
-		"planner":   plannerSystem("g", "/data", "/data"),
+		"worker":    workerSystem("", "", "/data", "/data", ""),
+		"planner":   plannerSystem("g", "/data", "/data", ""),
 		"mainagent": mainAgentSystem("g", "/data", "/data"),
 		"chat":      chatSystem("chat", "/data", "/data"),
 		// goals is user-facing too: set_goals/set_constraints persist goal and
@@ -136,6 +136,44 @@ func TestLangDirectiveAppendedToUserFacingRoles(t *testing.T) {
 		// The directive is the tail — it must come AFTER the body (recency).
 		if strings.Index(sys, "한국어") <= strings.Index(sys, "BODY-ONLY") {
 			t.Fatalf("%s: langDirective must be appended after the body: %q", role, sys)
+		}
+	}
+}
+
+// TestVerificationDirective pins the diagnosis-traffic marker tail: when a task
+// verification id is present it is injected (worker and planner, the two
+// target-driving roles) with its exact id and the X-ARTEX-Verification-ID header
+// name; when absent, no tail is added. A DB-edited body can never drop it.
+func TestVerificationDirective(t *testing.T) {
+	t.Cleanup(func() { PromptOverride = nil })
+	PromptOverride = func(string) (string, bool) { return "BODY", true }
+
+	const id = "11111111-2222-3333-4444-555555555555"
+	if d := verificationDirective(""); d != "" {
+		t.Fatalf("empty id must add no tail, got %q", d)
+	}
+	d := verificationDirective(id)
+	if !strings.Contains(d, "X-ARTEX-Verification-ID") || !strings.Contains(d, id) {
+		t.Fatalf("directive must name the header and the exact id, got %q", d)
+	}
+
+	// Worker and planner carry the tail when the id is set, with the id verbatim.
+	for role, sys := range map[string]string{
+		"worker":  workerSystem("", "", "/data", "/data", id),
+		"planner": plannerSystem("g", "/data", "/data", id),
+	} {
+		if !strings.Contains(sys, "X-ARTEX-Verification-ID") || !strings.Contains(sys, id) {
+			t.Fatalf("%s must carry the verification directive with the id, got %q", role, sys)
+		}
+	}
+
+	// No id → neither role mentions the header.
+	for role, sys := range map[string]string{
+		"worker":  workerSystem("", "", "/data", "/data", ""),
+		"planner": plannerSystem("g", "/data", "/data", ""),
+	} {
+		if strings.Contains(sys, "X-ARTEX-Verification-ID") {
+			t.Fatalf("%s must not carry the directive without an id, got %q", role, sys)
 		}
 	}
 }

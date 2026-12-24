@@ -34,6 +34,7 @@ type Planner struct {
 	steerWork         func(intentID int64, msg string) error // engine callback to steer a running work mid-run (nil = off)
 	proxyAddr         string                                 // recording proxy for WebFetch (empty = direct)
 	proxyCACert       string                                 // recording proxy's CA cert path (HTTPS verify)
+	verID             func() string                          // task verification id for X-ARTEX-Verification-ID (nil/"" = none)
 	webSearch         WebSearchOpts                          // web_search tool backend selection (off by default)
 	workDir           string                                 // shared work dir (surfaced in prompt as artifact-output target)
 	injectConstraints func() bool                            // resolver: inject task operation constraints into system prompt? (nil = yes)
@@ -102,6 +103,18 @@ func (p *Planner) compactionWindow() int {
 // SetProxy points the planner's WebFetch at the recording proxy plus the CA cert
 // it trusts to verify HTTPS through it (empty addr = direct).
 func (p *Planner) SetProxy(addr, caCert string) { p.proxyAddr, p.proxyCACert = addr, caCert }
+
+// SetVerificationID wires this task's verification-id resolver; see
+// Worker.SetVerificationID. The planner also drives recon requests, so it stamps
+// them too.
+func (p *Planner) SetVerificationID(fn func() string) { p.verID = fn }
+
+func (p *Planner) verificationID() string {
+	if p.verID == nil {
+		return ""
+	}
+	return p.verID()
+}
 
 // SetWebSearch selects the web_search backend for the planner (off by default).
 func (p *Planner) SetWebSearch(o WebSearchOpts) { p.webSearch = o }
@@ -350,9 +363,9 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
 
 不重复、不硬凑；但目标未达成、又有未覆盖且更深的打法时，该派就派。简洁、聚焦、高效。`
 
-func plannerSystem(goal, dataDir, workDir string) string {
+func plannerSystem(goal, dataDir, workDir, verID string) string {
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + artifactSpec(workDir) + langDirective()
+	return body + verificationDirective(verID) + artifactSpec(workDir) + langDirective()
 }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
@@ -420,7 +433,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 本任务的工作目录 <workDir>/tasks/<taskID>，先建好。
 	taskDir := ensureRunDir(p.workDir, taskID, 0)
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})
-	sysBody := plannerSystem(goal, p.workDir, taskDir)
+	sysBody := plannerSystem(goal, p.workDir, taskDir, p.verificationID())
 	// Keep the current tool contract visible even when a DB-stored planner prompt
 	// still describes list_assets with the retired q parameter.
 	sysBody += "\n\n【资产工具参数】list_assets 按 URL 查询时用 dsl，例如 url==\"http://lab.local:5000\"；不要用旧的 q 参数或 SQL 语句。add_intent.asset_ids 只能填 list_assets 返回的 assets[].id（或现有意图明确给出的 asset_ids），不能填 graph_overview/node_detail 的节点 id。尚未确认资产 id 时先查询，不要猜数字。"

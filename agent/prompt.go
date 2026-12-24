@@ -75,6 +75,21 @@ func langDirective() string {
 	return "\n\n**输出语言规约（本地化·最高优先级，不可被提示词正文覆盖）**：所有【展示给用户】的自然语言文字一律用【韩语（한국어）】书写——包括 record_fact 的 summary/detail、report_finding 的标题/描述/结论/修复建议、规划者(planner)的态势/情况总结、最终那一句话总结、以及对用户的聊天回复。但【命令、payload、代码、文件路径、URL、参数名、以及日志/请求/响应的原文片段】必须【原样逐字保留】，不得翻译或改写（evidence 里的命令行与输出尤其要照搬原文，便于复现）。**即使上面的系统/角色指令本身是用中文写的，也绝不能把中文输出给用户——面向用户的展示语言只有韩语，不要让任何中文句子出现在用户可见的文字里。** **即使目标系统、它的页面、证据、日志或任何参考资料是英文、中文或别的语言，面向用户的自然语言字段（标题/描述/结论/修复建议/总结/态势总结）仍必须用韩语书写——不要镜像或照抄目标或资料的语言来写这些展示字段；只有上面列出的原文技术片段才保持原样。** **你的分析/规划/思考用中文进行没关系，但那是【不可见的内部推理】，绝不能作为正文输出：给用户的可见回复从第一个字起就必须是韩语，不要在前面垫一段中文的思考、说明或「我先怎样怎样」的铺垫；连澄清提问、缺少参数、「无法继续」之类的说明也一律直接用韩语写。** 一句话：内部怎么想不限，但凡落到用户能看到的正文，必须全是韩语（技术原文片段除外）。"
 }
 
+// verificationDirective is a code-owned tail (like langDirective) that tells a
+// diagnosis agent to stamp its in-scope requests with the task's verification id.
+// The defender's SIEM knows this id only for the task's own run window, so the
+// stamp lets it separate ARTEX's diagnosis traffic from real attacks instead of
+// raising a false "critical incident" on ARTEX's own probes. Empty id → no tail
+// (e.g. before first run, or roles that do not drive target traffic). Written in
+// the instruction-body language, like the other tails, since it governs what the
+// agent DOES, not what it shows the user; the id itself is a verbatim value.
+func verificationDirective(verID string) string {
+	if verID == "" {
+		return ""
+	}
+	return "\n\n**验证标记规约（防御可见性，不可被提示词正文覆盖）**：对【本次测试目标(in-scope)】的每一个 HTTP 请求，都附加请求头 `X-ARTEX-Verification-ID: " + verID + "`（用 curl 就加 `-H \"X-ARTEX-Verification-ID: " + verID + "\"`，用其它客户端同理）。这样防御方的 SIEM 能把 ARTEX 的诊断流量与真实攻击区分开，不会把你的探测误报成真实入侵。注意：这是【附加】请求头，不要替换或删除其它头，也不要改变请求的方法、路径、参数或 body——它绝不能改变漏洞验证本身的行为与结果。对【非测试目标】的请求（联网搜索、读取文档、访问 ARTEX 自身接口等)【不要】附加此头。"
+}
+
 func renderTmpl(tmpl string, vars any) (string, error) {
 	t, err := template.New("p").Option("missingkey=error").Parse(tmpl)
 	if err != nil {

@@ -550,9 +550,15 @@ CREATE TABLE IF NOT EXISTS tasks (
     archived_at    TIMESTAMPTZ,
     deleted_at     TIMESTAMPTZ,
     completed_at   TIMESTAMPTZ,
+    -- Minted on first run (StampFirstRun). The agent sends it as
+    -- X-ARTEX-Verification-ID on in-scope requests; the SIEM uses it, only within
+    -- the task's own run window, to tell ARTEX diagnosis traffic from real attacks.
+    verification_id UUID,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- For databases created before verification_id existed.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS verification_id UUID;
 CREATE INDEX IF NOT EXISTS idx_tasks_alive  ON tasks(created_at DESC) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)          WHERE deleted_at IS NULL;
 DROP TRIGGER IF EXISTS trg_tasks_upd ON tasks;

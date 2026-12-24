@@ -83,6 +83,8 @@ func purpleErrorStatus(err error) (int, string) {
 		return http.StatusConflict, "보관 중인 작업의 방어 검증 정보는 변경할 수 없습니다"
 	case errors.Is(err, db.ErrDefenseConflict):
 		return http.StatusConflict, err.Error()
+	case errors.Is(err, db.ErrDefenseVerdictKept):
+		return http.StatusUnprocessableEntity, err.Error()
 	case errors.Is(err, db.ErrDefenseInvalid):
 		return http.StatusBadRequest, err.Error()
 	default:

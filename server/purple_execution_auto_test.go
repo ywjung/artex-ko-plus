@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,16 +25,22 @@ import (
 func TestFinishedDefenseRunIsCollectedByItself(t *testing.T) {
 	s, fid, _ := purpleAPIFixture(t)
 	var calls atomic.Int32
-	var fail atomic.Bool
-	var correlation string
+	var fail, warn atomic.Bool
 	var at time.Time
+	var ran, unreadable sync.Map // by verification ID: when it ran, and whose logs cannot be read
 	remote := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if fail.Load() {
+		correlation := regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`).FindString(r.FormValue("search"))
+		if _, broken := unreadable.Load(correlation); broken || fail.Load() {
 			http.Error(w, "down", http.StatusInternalServerError)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"preview": false, "lastrow": true, "result": map[string]any{"_time": at.Format(time.RFC3339Nano), "verification_id": correlation, "action": "allowed", "_cd": "evidence-1"}})
+		when, _ := ran.Load(correlation)
+		row := map[string]any{"preview": false, "lastrow": true, "result": map[string]any{"_time": when.(time.Time).Format(time.RFC3339Nano), "verification_id": correlation, "action": "allowed", "_cd": "evidence-1"}}
+		if warn.Load() {
+			row["messages"] = []map[string]any{{"type": "WARN", "text": "a peer did not answer"}}
+		}
+		_ = json.NewEncoder(w).Encode(row)
 	}))
 	defer remote.Close()
 	sum := sha256.Sum256(remote.Certificate().Raw)
@@ -44,7 +52,7 @@ func TestFinishedDefenseRunIsCollectedByItself(t *testing.T) {
 			t.Fatal(err)
 		}
 		at = time.Now().UTC().Add(-ended - 5*time.Second)
-		correlation = execution.CorrelationID
+		ran.Store(execution.CorrelationID, at)
 		if _, err := s.m.pg.Exec(`UPDATE finding_retests SET status=$4,started_at=$2,finished_at=$3 WHERE id=$1`, retest.ID, at.Add(-5*time.Second), at.Add(5*time.Second), status); err != nil {
 			t.Fatal(err)
 		}
@@ -99,33 +107,69 @@ func TestFinishedDefenseRunIsCollectedByItself(t *testing.T) {
 		t.Errorf("a judged run was asked again, or is said to be: %+v", c)
 	}
 
-	// Read by hand too early, it is judged again once everything had time to arrive.
+	// Read by hand too early, it is judged again once everything had time to arrive. What
+	// counts is when the logs were read: storing the verdict can take past that time.
 	hasty := run("completed", 5*time.Minute)
 	if _, err := s.collectDefenseEvidence(t.Context(), s.m.pg, fid, hasty.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.m.pg.Exec(`UPDATE finding_defense_assessments SET created_at=$2 WHERE execution_id=$1`, hasty.ID, at.Add(2*time.Minute)); err != nil {
+	if _, err := s.m.pg.Exec(`UPDATE finding_defense_assessments SET evidence=jsonb_set(evidence,'{collected_at}',to_jsonb($2::text)) WHERE execution_id=$1`, hasty.ID, at.Add(2*time.Minute).Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
 	}
 	if _, c := state(hasty); c == nil || c.State != "waiting" || !c.Provisional {
 		t.Errorf("an early verdict passes for final: %+v", c)
 	}
+	// A reading that supports no verdict does not take away one that was found.
+	warn.Store(true)
+	s.collectDueDefenseRuns(t.Context())
+	if e, c := state(hasty); len(e.Assessments) != 1 || e.Assessments[0].Detection != "detected" || c == nil || c.State != "retrying" || !c.Provisional || !strings.Contains(c.Error, "앞선 판정을 유지합니다 (Splunk가 검색 경고를") {
+		t.Errorf("a cut search over a verdict: %+v %+v", e.Assessments, c)
+	}
+	warn.Store(false)
+	waited(hasty)
 	s.collectDueDefenseRuns(t.Context())
 	s.collectDueDefenseRuns(t.Context())
 	if _, c := state(hasty); len(assessments(hasty)) != 2 || c != nil {
 		t.Errorf("%d verdicts, %+v", len(assessments(hasty)), c)
 	}
+	// Where there is none to lose, it is stored: the user reads in it what is missing.
+	warn.Store(true)
+	cut := run("completed", 5*time.Minute)
+	s.collectDueDefenseRuns(t.Context())
+	if e, c := state(cut); len(e.Assessments) != 1 || e.Assessments[0].Detection != "inconclusive" || c != nil {
+		t.Errorf("a cut search alone: %+v %+v", e.Assessments, c)
+	}
+	warn.Store(false)
 
-	// A source that is down is asked again, later each time, and one run of it per
-	// pass tells of the others.
+	// The logs of one run cannot be read, such as for their size. Its connection is asked
+	// no more in that pass, and in the next one the other runs get their verdicts.
+	broken, fine := run("completed", 5*time.Minute), run("completed", 5*time.Minute)
+	unreadable.Store(broken.CorrelationID, true)
+	s.collectDueDefenseRuns(t.Context())
+	if e, c := state(fine); len(e.Assessments) != 0 || c == nil || c.State != "waiting" || c.Tries != 0 {
+		t.Errorf("charged with the failure of another run: %+v", c)
+	}
+	s.collectDueDefenseRuns(t.Context())
+	if _, c := state(broken); len(assessments(fine)) != 1 || c == nil || c.State != "retrying" || c.Tries != 1 {
+		t.Errorf("one run keeps the others from their verdicts: %+v", c)
+	}
+	unreadable.Clear()
+	waited(broken)
+	s.collectDueDefenseRuns(t.Context())
+	if len(assessments(broken)) != 1 {
+		t.Error("no verdict once its logs can be read")
+	}
+
+	// A source that is down is asked once per pass, and for each run later each time.
 	fail.Store(true)
 	down, other := run("completed", 5*time.Minute), run("completed", 5*time.Minute)
 	before = calls.Load()
 	for want, wait := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute} {
-		s.collectDueDefenseRuns(t.Context())
-		s.collectDueDefenseRuns(t.Context())
-		if n := int(calls.Load() - before); n != want+1 {
-			t.Fatalf("asked %d times in %d passes", n, want+1)
+		for pass := 1; pass <= 3; pass++ { // the last one finds none due
+			s.collectDueDefenseRuns(t.Context())
+			if n := int(calls.Load() - before); n != 2*want+min(pass, 2) {
+				t.Fatalf("failure %d, pass %d: asked %d times", want+1, pass, n)
+			}
 		}
 		for _, e := range []*db.DefenseExecution{down, other} {
 			_, c := state(e)
@@ -140,7 +184,6 @@ func TestFinishedDefenseRunIsCollectedByItself(t *testing.T) {
 	}
 	// Nothing of that is kept in memory: whoever looks next goes on where it stopped.
 	fail.Store(false)
-	correlation = down.CorrelationID
 	if _, err := s.m.pg.Exec(`UPDATE finding_defense_executions SET collect_next=now()+interval '1 hour' WHERE id=$1`, other.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -177,6 +220,36 @@ func TestFinishedDefenseRunIsCollectedByItself(t *testing.T) {
 		t.Error("two reads of one run at once")
 	}
 	unlock()
+
+	// Credentials that cannot be read now may be readable once the key is put right.
+	key := s.jwtKey
+	s.jwtKey = []byte("another-test-only-signing-key-32-bytes")
+	locked := run("completed", 5*time.Minute)
+	s.collectDueDefenseRuns(t.Context())
+	if _, c := state(locked); c == nil || c.State != "retrying" || !strings.Contains(c.Error, "인증 정보") {
+		t.Errorf("credentials that cannot be read: %+v", c)
+	}
+	s.jwtKey = key
+	waited(locked)
+	s.collectDueDefenseRuns(t.Context())
+	if len(assessments(locked)) != 1 {
+		t.Error("no verdict once the credentials can be read")
+	}
+
+	// Two connections take turns, however long the runs of one of them have waited.
+	busy = run("completed", 20*time.Minute)
+	next := run("completed", 15*time.Minute)
+	another, err := s.m.pg.SaveSecuritySource(t.Context(), 0, 0, "another SIEM connector", source.Config, true, []byte("placeholder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = s.m.pg.Exec(`DELETE FROM security_sources WHERE id=$1`, another.ID) })
+	in.SourceID = another.ID
+	late := run("completed", 5*time.Minute)
+	turns, err := s.m.pg.DueDefenseExecutions(t.Context(), defenseCollectMaxAge, 0)
+	if err != nil || len(turns) != 3 || turns[0].ID != busy.ID || turns[1].ID != late.ID || turns[2].ID != next.ID {
+		t.Errorf("order %+v (runs %d, %d and %d): %v", turns, busy.ID, next.ID, late.ID, err)
+	}
 
 	// A changed connection cannot start to fit again, and does not stay in the way.
 	if _, err := s.m.pg.SaveSecuritySource(t.Context(), source.ID, source.Revision, "changed", source.Config, true, nil); err != nil {

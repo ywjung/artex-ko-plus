@@ -294,6 +294,12 @@ func (s *Server) collectClosedLoopLive(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 409, "저장된 보안 로그 인증 정보를 확인하세요")
 			return
 		}
+		unlock, lockErr := lockDefenseRun(execution.ID)
+		if lockErr != nil {
+			writePurpleError(w, lockErr)
+			return
+		}
+		defer unlock()
 		select {
 		case defenseCollectSlots <- struct{}{}:
 			defer func() { <-defenseCollectSlots }()

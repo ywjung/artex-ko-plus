@@ -55,6 +55,11 @@ func (s *Server) collectFinishedDefenseRuns(ctx context.Context) {
 	}
 }
 
+// errDefenseCredentials: the credentials cannot be read now, such as with a wrong key in
+// the configuration. New ones make a new revision of the connection, so while the run
+// still fits it, asking again can help.
+var errDefenseCredentials error = &purpleHTTPError{http.StatusConflict, "저장된 보안 로그 인증 정보를 확인해 주세요"}
+
 // collectDueDefenseRuns collects once for every run that is due. What failed is tried
 // again later and later; how often and when is kept with the run, so it goes on after a
 // restart, and the user reads there why it waits.
@@ -66,12 +71,12 @@ func (s *Server) collectDueDefenseRuns(ctx context.Context) {
 		}
 		return
 	}
-	down := map[int64]error{} // connections that did not answer: their other runs wait too
+	silent := map[int64]bool{} // connections that did not answer in this pass
 	for _, run := range due {
-		err := down[run.SourceID]
-		if err == nil {
-			err = s.collectDueDefenseRun(ctx, run)
+		if silent[run.SourceID] {
+			continue
 		}
+		err := s.collectDueDefenseRun(ctx, run)
 		if err == nil {
 			continue
 		}
@@ -83,10 +88,13 @@ func (s *Server) collectDueDefenseRuns(ctx context.Context) {
 		case http.StatusTooManyRequests:
 			return // someone else is collecting; the next tick tries again
 		case http.StatusBadGateway:
-			down[run.SourceID] = err
+			// The connection may be down, or the logs of this one run may be too many or
+			// too slow to read. Nobody can tell from here, so its other runs are not
+			// charged with it: the next pass starts with one of them.
+			silent[run.SourceID] = true
 		}
 		// A changed connection cannot start to fit the run again.
-		stop := code == http.StatusConflict && !errors.Is(err, db.ErrTaskArchiveState)
+		stop := code == http.StatusConflict && !errors.Is(err, db.ErrTaskArchiveState) && !errors.Is(err, errDefenseCredentials)
 		tries, saveErr := s.m.pg.DeferDefenseCollect(ctx, run.ID, reason, stop)
 		if saveErr != nil && ctx.Err() == nil {
 			log.Printf("[purple] 실행 #%d 자동 로그 조회 상태 저장 실패: %v", run.ID, saveErr)
@@ -106,7 +114,7 @@ func (s *Server) collectDueDefenseRun(ctx context.Context, run db.DueDefenseExec
 	if err != nil || len(due) == 0 {
 		return err
 	}
-	_, err = s.readDefenseEvidence(ctx, s.m.pg, run.FindingID, run.ID)
+	_, err = s.readDefenseEvidence(ctx, s.m.pg, run.FindingID, run.ID, s.m.pg.SaveDefenseRereading)
 	return err
 }
 
@@ -116,7 +124,7 @@ func defenseCollection(e *db.DefenseExecution, now time.Time) *db.DefenseCollect
 		return nil
 	}
 	settled := e.Retest.FinishedAt.Add(db.DefenseSettleTime)
-	if len(e.Assessments) > 0 && !e.Assessments[0].CreatedAt.Before(settled) {
+	if len(e.Assessments) > 0 && !e.Assessments[0].Evidence.CollectedAt.Before(settled) {
 		return nil // newest first: the verdict is final
 	}
 	out := &db.DefenseCollection{State: "waiting", Next: settled, Tries: e.CollectTries, Error: e.CollectError, Provisional: len(e.Assessments) > 0}
@@ -125,6 +133,9 @@ func defenseCollection(e *db.DefenseExecution, now time.Time) *db.DefenseCollect
 	}
 	if e.CollectNext != nil && e.CollectNext.After(settled) {
 		out.Next = *e.CollectNext
+	}
+	if out.Next.Before(now) {
+		out.Next = now // another run of a connection that does not answer went first
 	}
 	if end := e.Retest.FinishedAt.Add(defenseCollectMaxAge); now.After(end) || out.Next.After(end) {
 		out.State = "expired"

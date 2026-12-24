@@ -16,7 +16,11 @@ import (
 	"github.com/google/uuid"
 )
 
-var ErrDefenseExecutionNotFound = errors.New("방어 검증 실행을 찾을 수 없습니다")
+var (
+	ErrDefenseExecutionNotFound = errors.New("방어 검증 실행을 찾을 수 없습니다")
+	// ErrDefenseVerdictKept refuses what SaveDefenseRereading was given.
+	ErrDefenseVerdictKept = errors.New("이번 조회로는 판정할 수 없어 앞선 판정을 유지합니다")
+)
 
 type DefenseExecutionInput struct {
 	SourceKind                string                     `json:"source_kind"`
@@ -356,18 +360,20 @@ func (d *DB) GetDefenseExecutionForCollection(ctx context.Context, findingID, id
 type DueDefenseExecution struct{ FindingID, ID, SourceID int64 }
 
 // DueDefenseExecutions lists the completed runs against a log connection that ended at
-// least DefenseSettleTime and at most maxAge ago and have no final verdict, those that
-// waited longest first. A run that failed waits its turn (DeferDefenseCollect), and one
-// that cannot succeed is left out, so neither keeps others off the list. only narrows it
-// to one run; 0 means all.
+// least DefenseSettleTime and at most maxAge ago and have no final verdict: one from logs
+// that were read when everything was there, however late it was stored. The connections
+// take turns, each with the run that waited longest first, so one with many runs does not
+// keep others off the list. Neither does a run that failed, which waits its turn
+// (DeferDefenseCollect), nor one that cannot succeed. only narrows it to one run; 0 means
+// all.
 func (d *DB) DueDefenseExecutions(ctx context.Context, maxAge time.Duration, only int64) ([]DueDefenseExecution, error) {
 	rows, err := d.QueryContext(ctx, `SELECT e.finding_id,e.id,e.source_id FROM finding_defense_executions e
  CROSS JOIN LATERAL (SELECT (e.retest_snapshot->>'finished_at')::timestamptz AS at) finished
  WHERE e.source_kind='splunk' AND e.retest_snapshot->>'status'='completed' AND ($3=0 OR e.id=$3)
  AND NOT e.collect_stopped AND (e.collect_next IS NULL OR e.collect_next<=now())
  AND finished.at BETWEEN now()-$2*interval '1 second' AND now()-$1*interval '1 second'
- AND NOT EXISTS(SELECT 1 FROM finding_defense_assessments a WHERE a.execution_id=e.id AND a.created_at>=finished.at+$1*interval '1 second')
- ORDER BY COALESCE(e.collect_next,finished.at),e.id LIMIT 50`, DefenseSettleTime.Seconds(), maxAge.Seconds(), only)
+ AND NOT EXISTS(SELECT 1 FROM finding_defense_assessments a WHERE a.execution_id=e.id AND (a.evidence->>'collected_at')::timestamptz>=finished.at+$1*interval '1 second')
+ ORDER BY row_number() OVER (PARTITION BY e.source_id ORDER BY COALESCE(e.collect_next,finished.at),e.id),e.id LIMIT 50`, DefenseSettleTime.Seconds(), maxAge.Seconds(), only)
 	if err != nil {
 		return nil, err
 	}
@@ -725,7 +731,19 @@ func defenseExecutionFileConfig(e *DefenseExecution) (securitysource.FileConfig,
 	return config, nil
 }
 
+// SaveDefenseAssessment stores the verdict that evidence supports. The newest one counts.
 func (d *DB) SaveDefenseAssessment(ctx context.Context, findingID, executionID int64, evidence *securitysource.Evidence) (*DefenseAssessment, error) {
+	return d.saveDefenseAssessment(ctx, findingID, executionID, evidence, false)
+}
+
+// SaveDefenseRereading is SaveDefenseAssessment for logs that nobody asked to read again.
+// When they support no verdict, such as after a search that was cut short, it stores
+// nothing over an earlier reading that did, and says so with ErrDefenseVerdictKept.
+func (d *DB) SaveDefenseRereading(ctx context.Context, findingID, executionID int64, evidence *securitysource.Evidence) (*DefenseAssessment, error) {
+	return d.saveDefenseAssessment(ctx, findingID, executionID, evidence, true)
+}
+
+func (d *DB) saveDefenseAssessment(ctx context.Context, findingID, executionID int64, evidence *securitysource.Evidence, keepVerdict bool) (*DefenseAssessment, error) {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -752,6 +770,17 @@ func (d *DB) SaveDefenseAssessment(ctx context.Context, findingID, executionID i
 	a, err := assessDefenseEvidence(e, evidence)
 	if err != nil {
 		return nil, err
+	}
+	if keepVerdict && a.Detection == "inconclusive" {
+		var decided bool
+		err = tx.QueryRowContext(ctx, `SELECT detection<>'inconclusive' OR prevention<>'inconclusive' FROM finding_defense_assessments WHERE execution_id=$1 ORDER BY id DESC LIMIT 1`, executionID).Scan(&decided)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if decided {
+			why := append(append([]string{}, evidence.Warnings...), a.Reasons...)
+			return nil, fmt.Errorf("%w (%s)", ErrDefenseVerdictKept, strings.TrimSuffix(why[0], "."))
+		}
 	}
 	reasons, _ := json.Marshal(a.Reasons)
 	recommendations, _ := json.Marshal(a.Recommendations)

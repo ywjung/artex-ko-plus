@@ -1,12 +1,15 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/closedloop"
 	"github.com/Autumn-27/artex/db"
@@ -97,4 +100,58 @@ func TestClosedLoopLiveAPIStagesAndDTO(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "API live loop") {
 		t.Fatal("list", w.Code)
 	}
+}
+
+// The logs of one run are read by one at a time: this screen and the automatic reading
+// would otherwise store the same verdict twice.
+func TestClosedLoopLiveCollectWaitsForAnotherReader(t *testing.T) {
+	s, fid, request := purpleAPIFixture(t)
+	d := s.m.pg
+	var aid int64
+	if err := d.QueryRow(`INSERT INTO assets(type,url) VALUES('endpoint','http://live-lock.test:3000/private') RETURNING id`).Scan(&aid); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Exec(`DELETE FROM assets WHERE id=$1`, aid) })
+	if _, err := d.Exec(`UPDATE findings SET asset_ids=$2::jsonb WHERE id=$1`, fid, fmt.Sprintf("[%d]", aid)); err != nil {
+		t.Fatal(err)
+	}
+	remote := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	defer remote.Close()
+	sum := sha256.Sum256(remote.Certificate().Raw)
+	in, _ := executionAPISource(t, s, fid, securitysource.Config{BaseURL: remote.URL, Index: "main", AuditSourcetype: "audit", AlertSourcetype: "alert", CorrelationField: "verification_id", ActionField: "action", TLSFingerprint: hex.EncodeToString(sum[:])})
+	rule := closedloop.Rule{Name: "baseline", Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "path", Op: "equals", Value: "/private", CaseSensitive: true}}}}}
+	c, retest, _, _, _, err := d.CreateClosedLoopLiveCycle(t.Context(), db.ClosedLoopLiveInput{RequestID: uuid.NewString(), FindingID: fid, Scenario: "lock", Defense: in, BaselineRule: rule})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Exec(`DELETE FROM closed_loop_live_cycles WHERE id=$1`, c.ID) })
+	finished := time.Now().Add(-5 * time.Minute)
+	if _, err := d.Exec(`UPDATE finding_retests SET status='completed',started_at=$2,finished_at=$3 WHERE id=$1`, retest.ID, finished.Add(-10*time.Second), finished); err != nil {
+		t.Fatal(err)
+	}
+	verdicts := func() (n int) {
+		t.Helper()
+		if err := d.QueryRow(`SELECT count(*) FROM finding_defense_assessments WHERE execution_id=$1`, c.Baseline.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	path := fmt.Sprintf("/api/closed-loop/live-cycles/%d/collect", c.ID)
+	unlock, err := lockDefenseRun(c.Baseline.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := request("POST", path, `{}`); w.Code != http.StatusTooManyRequests || verdicts() != 0 {
+		t.Fatalf("read at the same time: %d %s, %d verdicts", w.Code, w.Body, verdicts())
+	}
+	unlock()
+	if w := request("POST", path, `{}`); w.Code == http.StatusTooManyRequests || verdicts() != 1 {
+		t.Fatalf("once it is free: %d %s, %d verdicts", w.Code, w.Body, verdicts())
+	}
+	if unlock, err = lockDefenseRun(c.Baseline.ID); err != nil {
+		t.Fatal("still locked after it was read")
+	}
+	unlock()
 }

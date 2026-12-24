@@ -175,11 +175,13 @@ func (s *Server) collectDefenseEvidence(ctx context.Context, pg *db.DB, id, exec
 		return nil, err
 	}
 	defer unlock()
-	return s.readDefenseEvidence(ctx, pg, id, executionID)
+	return s.readDefenseEvidence(ctx, pg, id, executionID, pg.SaveDefenseAssessment)
 }
 
+type saveDefenseEvidence func(ctx context.Context, findingID, executionID int64, evidence *securitysource.Evidence) (*db.DefenseAssessment, error)
+
 // readDefenseEvidence is collectDefenseEvidence for a run that is locked (lockDefenseRun).
-func (s *Server) readDefenseEvidence(ctx context.Context, pg *db.DB, id, executionID int64) (*db.DefenseAssessment, error) {
+func (s *Server) readDefenseEvidence(ctx context.Context, pg *db.DB, id, executionID int64, save saveDefenseEvidence) (*db.DefenseAssessment, error) {
 	execution, err := pg.GetDefenseExecutionForCollection(ctx, id, executionID)
 	if err != nil {
 		return nil, err
@@ -204,7 +206,7 @@ func (s *Server) readDefenseEvidence(ctx context.Context, pg *db.DB, id, executi
 	}
 	credentials, err := s.securitySourceCredentials(source)
 	if err != nil {
-		return nil, &purpleHTTPError{http.StatusConflict, "저장된 보안 로그 인증 정보를 확인해 주세요"}
+		return nil, errDefenseCredentials
 	}
 	select {
 	case defenseCollectSlots <- struct{}{}:
@@ -222,7 +224,7 @@ func (s *Server) readDefenseEvidence(ctx context.Context, pg *db.DB, id, executi
 		evidence.Complete = false
 		evidence.Warnings = append(evidence.Warnings, "진단 종료 후 60초의 관측 기간이 아직 끝나지 않았습니다. 이후 다시 수집해 주세요")
 	}
-	return pg.SaveDefenseAssessment(ctx, id, executionID, evidence)
+	return save(ctx, id, executionID, evidence)
 }
 
 func (s *Server) compareDefenseExecutions(w http.ResponseWriter, r *http.Request) {

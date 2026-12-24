@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"strconv"
@@ -321,6 +322,10 @@ ON CONFLICT (name) DO NOTHING`,
 	// 이전 버전이 한 번만 시드한 중국어 기본값(내장 차단 규칙 이름·메시지 등)을 한국어로 갱신.
 	if err := d.localizeLegacyDefaultsKo(); err != nil {
 		return fmt.Errorf("localize legacy defaults: %w", err)
+	}
+	// 자산 없이 남은 예전 취약점을 한 번 연결한다. 못 해도 앱은 떠야 하므로 다음 시작에 다시 한다.
+	if err := d.linkFindingAssetsOnce(); err != nil {
+		log.Printf("[pg] 예전 취약점의 자산 연결 실패, 다음 시작에 다시 시도합니다: %v", err)
 	}
 	return nil
 }

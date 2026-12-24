@@ -362,6 +362,15 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 			return nil, errors.New("intent_id 는 이 작업의 의도여야 합니다(연결된 작업의 의도는 읽기 전용)")
 		}
 	}
+	if len(in.AssetIDs) == 0 {
+		id, err := inferFindingAssetTx(tx, in.TaskID, in.IntentID, in.Name, in.Summary, in.Evidence)
+		if err != nil {
+			return nil, err
+		}
+		if id > 0 {
+			in.AssetIDs = []int64{id}
+		}
+	}
 	payload, _ := json.Marshal(map[string]any{"vulnclass": in.VulnClass, "name": in.Name, "severity": in.Severity, "summary": in.Summary, "evidence": map[string]any{"by": in.Worker, "poc": in.Evidence}, "confidence": in.Confidence, "cwe": in.CWE})
 	out := &RecordedFinding{}
 	if err := tx.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,payload,priority,state,origin)

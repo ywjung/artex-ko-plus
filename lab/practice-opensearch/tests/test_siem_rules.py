@@ -271,9 +271,13 @@ class RuleEvents(unittest.TestCase):
                     self.assertTrue(matches(rule, event), "걸려야 할 이벤트가 걸리지 않았습니다")
 
     def test_body_fields_are_read_from_the_proxy(self):
-        fields = live_rules.body_fields()
+        fields = live_rules.recorded_fields()
         self.assertEqual(fields.get("POST /rest/user/login"), ["email"])
         self.assertNotIn("password", [name for names in fields.values() for name in names])
+        # 프록시 시험(scripts/practice-audit-proxy.test.mjs)과 같은 기준: 공격처럼 보이는 값만, 비밀값은 빼고.
+        self.assertEqual(live_rules.body_fields("POST", "/rest/user/login/", {"password": "' or 1=1--", "email": "a@b.c"}), "email=a@b.c")
+        self.assertEqual(live_rules.body_fields("PUT", "/rest/products/1/reviews", {"message": "<script>", "author": "Kim"}), "message=<script>")
+        self.assertIsNone(live_rules.body_fields("POST", "/api/Users", {"email": "a@b.c", "securityAnswer": "<x>", "new": "'"}))
 
     def test_every_rule_has_a_live_request(self):
         rules = {path.stem for path in rule_files()}

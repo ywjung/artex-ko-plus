@@ -110,7 +110,7 @@ test('an attack in any other JSON field is recorded; what people type and any se
   const f = await fixture(t);
   const headers = { 'content-type': 'application/json' };
   const post = (path, body) => request(f.port, path, { method: 'POST', headers, chunks: [JSON.stringify(body)] });
-  await post('/api/Users', { email: '<script>alert(1)</script>', username: 'plain name', password: '<do-not-log>' });
+  await post('/api/Users', { email: '<script>alert(1)</script>', username: 'plain name', password: '<do-not-log>', securityAnswer: "do-not-log's" });
   // A password reset carries the new password as new/repeat and the answer to a security question.
   await post('/rest/user/reset-password', { email: 'jim@juice-sh.op', answer: "do-not-log'", new: 'do-not-log=1', repeat: 'do-not-log=1' });
   await post('/api/Cards', { fullName: "O'Neil", cardNum: "do-not-log'", nested: { note: '<do-not-log>' } });

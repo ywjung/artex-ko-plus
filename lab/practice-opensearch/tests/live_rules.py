@@ -16,8 +16,8 @@ live 의 모양(요청 하나, 또는 그 목록):
   method      GET(기본) 또는 POST
   path        요청 경로
   params      쿼리 매개변수 {이름: 값}. 값은 디코딩된 그대로 적는다(프록시가 그렇게 기록한다).
-  json        POST 본문(JSON). 프록시는 BODY_FIELDS 에 있는 요청의 이름 붙은 필드만
-              body_fields 로 남긴다(이름=값 을 & 로 잇는다).
+  json        POST 본문(JSON). 프록시는 RECORDED_FIELDS 의 필드와, 값이 공격처럼 보이는(SUSPICIOUS)
+              다른 문자열 필드를 body_fields 로 남긴다(이름=값 을 & 로 잇는다). 비밀값 필드는 남기지 않는다.
   user_agent  User-Agent(기본 USER_AGENT)
   status      시험 대상이 돌려줄 상태 코드. 적으면 실제 응답과 비교하고, 이벤트에도 쓴다(기본 200).
 quiet 은 거꾸로 그 규칙에 걸리면 안 되는 요청의 목록이다(모양은 live 와 같다). 규칙에 "아닌 경우"(not)가
@@ -50,14 +50,33 @@ USER_AGENT = "artex-rule-check/1.0 (practice)"
 PROXY = ROOT / "scripts" / "practice-audit-proxy.mjs"
 
 
-def body_fields():
-    """{"메서드 경로": [필드 이름, ...]}. 감사 프록시가 본문에서 남기는 필드로, 프록시 소스의 BODY_FIELDS 를 읽는다."""
+def recorded_fields():
+    """{"메서드 경로": [필드 이름, ...]}. 감사 프록시가 본문에서 항상 남기는 필드로, 프록시 소스의 RECORDED_FIELDS 를 읽는다."""
     source = PROXY.read_text(encoding="utf-8")
-    block = re.search(r"export const BODY_FIELDS = new Map\(\[(.*?)\]\);", source, re.S)
+    block = re.search(r"const RECORDED_FIELDS = new Map\(\[(.*?)\]\);", source, re.S)
     entries = re.findall(r"\[\s*'([A-Z]+ /[^']*)'\s*,\s*\[([^\]]*)\]\s*\]", block.group(1) if block else "")
     if not entries:
-        raise RuntimeError(f"{PROXY} 에서 BODY_FIELDS 를 읽지 못했습니다")
+        raise RuntimeError(f"{PROXY} 에서 RECORDED_FIELDS 를 읽지 못했습니다")
     return {route: re.findall(r"'([^']+)'", names) for route, names in entries}
+
+
+def proxy_pattern(name):
+    """프록시 소스의 정규식 상수. 여기서 쓰는 문법은 자바스크립트와 파이썬에서 뜻이 같다."""
+    found = re.search(rf"^(?:export )?const {name} = /(.+)/i;$", PROXY.read_text(encoding="utf-8"), re.M)
+    if not found:
+        raise RuntimeError(f"{PROXY} 에서 {name} 을 읽지 못했습니다")
+    return re.compile(found.group(1), re.I | re.ASCII)
+
+
+def body_fields(method, path, body):
+    """감사 프록시가 이 JSON 본문에서 남기는 값(프록시의 bodyFields). 남길 것이 없으면 None."""
+    always = recorded_fields().get(f"{method} {path.rstrip('/')}", [])
+    sensitive, secret, suspicious = map(proxy_pattern, ("SENSITIVE_PARAM", "SECRET_FIELD", "SUSPICIOUS"))
+    names = [name for name in always if isinstance(body.get(name), (str, int, float))]
+    names += [name for name, value in body.items()
+              if name not in always and isinstance(value, str)
+              and not sensitive.search(name) and not secret.search(name) and suspicious.search(value)]
+    return "&".join(f"{name}={body[name]}" for name in names) or None
 
 
 def rule_files():
@@ -89,11 +108,9 @@ def audit_event(live):
              "status": live.get("status", 200), "user_agent": live.get("user_agent", USER_AGENT)}
     if live.get("params"):
         event["query"] = "&".join(f"{name}={value}" for name, value in live["params"].items())
-    names = body_fields().get(f"{event['method']} {live['path'].rstrip('/')}", [])
-    fields = [f"{name}={live['json'][name]}" for name in names
-              if isinstance(live.get("json", {}).get(name), (str, int, float))]
+    fields = body_fields(event["method"], live["path"], live.get("json", {}))
     if fields:
-        event["body_fields"] = "&".join(fields)
+        event["body_fields"] = fields
     return event
 
 

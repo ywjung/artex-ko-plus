@@ -24,6 +24,7 @@ import (
 	"github.com/Autumn-27/artex/targetgate"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Task is one engagement: a description + goal + its own exploration store,
@@ -226,6 +227,7 @@ type Manager struct {
 	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
 	interceptor *intercept.Interceptor // user-configured tool-call interception rules
 	targets     *targetgate.Gate       // keeps commands and requests away from blocked assets
+	pgEndpoint  targetgate.Endpoint    // where the database listens, see ownServices
 
 	companyMu sync.Mutex // serializes task/company-scope commits with live handle registration
 	// taskStateMu preserves commit order between PostgreSQL lifecycle writes and
@@ -387,6 +389,9 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg)}
 	m.targets = targetgate.New(m.assets, func() bool { return m.GlobalProxy() != "" })
 	m.interceptor.SetTargets(m.targets)
+	if c, err := pgconn.ParseConfig(dsn); err == nil && !strings.HasPrefix(c.Host, "/") { // "/…" is a unix socket
+		m.pgEndpoint = targetgate.Endpoint{Name: "데이터베이스", Host: c.Host, Port: int(c.Port)}
+	}
 	if proxyAddr != "" {
 		tr, err := traffic.Open(filepath.Join(dir, "traffic"), proxyAddr)
 		if err != nil {

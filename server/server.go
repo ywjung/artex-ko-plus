@@ -114,6 +114,8 @@ type Server struct {
 	offensiveReviewRuntime *offensiveReviewRuntime
 	offensiveDiagnosticMu  sync.Mutex
 
+	listenAddr string // where the app listens (cfgMu), see SetListenAddr
+
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
 
@@ -263,6 +265,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
+	if m.targets != nil {
+		m.targets.ProtectOwn(s.ownServices)
+	}
 	s.siemReports = newSIEMReportMaker(s)
 	s.initSideQuestions()
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
@@ -1997,35 +2002,21 @@ func schemeForPort(p int) string {
 	return "http"
 }
 
-// llmHost returns the host of the configured LLM endpoint (to keep it out of scope).
-func (s *Server) llmHost() string {
-	s.cfgMu.Lock()
-	base := s.llmCfg.BaseURL
-	s.cfgMu.Unlock()
-	if base == "" {
-		return ""
-	}
-	if u, err := url.Parse(base); err == nil {
-		return strings.ToLower(u.Hostname())
-	}
-	return ""
-}
-
 func (s *Server) seed(t *Task, text string) {
 	scheme, host, port, ok := parseTarget(text)
 	if !ok {
 		log.Printf("[seed] task %s: %q 에서 대상 host/IP 를 해석하지 못해 사이트를 만들지 않음(scope 를 직접 설정하세요)", t.ID, text)
 		return
 	}
-	// P0-1 guard: never treat the configured LLM gateway as a target.
-	if gw := s.llmHost(); gw != "" && host == gw {
-		log.Printf("[seed] task %s: 대상 %q 은(는) LLM 게이트웨이라 침투 대상에서 거부", t.ID, host)
-		return
-	}
-
 	u := scheme + "://" + host
 	if !(scheme == "https" && port == 443) && !(scheme == "http" && port == 80) {
 		u += ":" + strconv.Itoa(port)
+	}
+	// P0-1 guard: never treat a service ARTEX itself runs on as a target. The port
+	// counts: a test target often shares the host of the model server.
+	if name, own := s.targets().OwnService(context.Background(), u); own {
+		log.Printf("[seed] task %s: 대상 %s 은(는) ARTEX가 쓰는 %s라 침투 대상에서 거부", t.ID, u, name)
+		return
 	}
 	var rootID int64
 	if as := s.m.Assets(); as != nil {

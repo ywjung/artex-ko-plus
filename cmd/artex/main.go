@@ -131,6 +131,7 @@ func run() int {
 	}
 	log.Printf("[config] skill 디렉터리: %s", skillDir)
 	srv := server.New(ctx, mgr, skillDir, *dataDir, config.KeyDir())
+	srv.SetListenAddr(*addr)
 	// Drain the server's background goroutines and per-task runtimes before the DB
 	// is closed. Deferred AFTER mgr.Close() above, so (LIFO) it runs first — and
 	// after the explicit httpSrv.Shutdown below — so nothing writes to a closed DB.

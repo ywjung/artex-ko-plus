@@ -55,6 +55,8 @@ services:
       ARTEX_LLM_PROXY: ${ARTEX_LLM_PROXY:-}
       # 다른 기기의 접속을 받는 리스너. 허용 목록(시스템 → 접속 허용 IP)에 있는 주소만 통과한다.
       ARTEX_REMOTE_ADDR: ":8789"
+      # 호스트에 게시한 포트. 에이전트가 host.docker.internal 로 돌아와 이 앱을 건드리지 못하게 막는 데 쓴다.
+      ARTEX_PUBLISHED_PORTS: "${ARTEX_LOCAL_PORT:-8787},${ARTEX_LOCAL_REMOTE_PORT:-8789}"
       # SIEM 개요에서 승인한 출발지 차단을 감사 프록시(test-observer)가 읽을 파일로 쓰고, 프록시의 상태로
       # 적용됐는지 확인한다(server/practice_block.go). 폴더는 practice_prepare 가 만든다.
       ARTEX_PRACTICE_BLOCKLIST: /app/data/practice-blocklist/blocklist.json

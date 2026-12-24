@@ -3,6 +3,9 @@
 // refuses to register them; this package looks at what is about to be sent: the
 // commands and URLs of a tool call, and the requests that pass the recording proxy.
 //
+// It also keeps them away from the services ARTEX itself runs on (own.go), with or
+// without a rule.
+//
 // It reads destinations out of text, so it is a safety net for an agent that
 // strays, not a network boundary. A destination that is computed while a program
 // runs is only seen by the proxy, and only when it is HTTP.
@@ -66,6 +69,10 @@ type Gate struct {
 	rules  []db.AssetInterceptRule
 	readAt time.Time
 	names  map[string]lookup
+
+	ownList func() []Endpoint // see ProtectOwn
+	own     []Endpoint
+	ownAt   time.Time
 }
 
 type lookup struct {
@@ -150,13 +157,14 @@ func (g *Gate) CheckTool(ctx context.Context, taskID int64, tool string, input [
 		return g.check(ctx, taskID, func() []target { return looseURL(in.URL) })
 	}
 	if strings.HasPrefix(tool, "mcp__") {
-		return g.check(ctx, taskID, func() []target {
-			var value any
-			if json.Unmarshal(input, &value) != nil {
-				return nil
-			}
-			return jsonTargets("", value)
-		})
+		var value any
+		if g == nil || json.Unmarshal(input, &value) != nil {
+			return Verdict{}
+		}
+		if v := g.checkOwn(ctx, jsonTargets("", withoutTyped(value))); v.Blocked {
+			return v
+		}
+		return g.checkRules(ctx, taskID, func() []target { return jsonTargets("", value) })
 	}
 	return Verdict{}
 }
@@ -164,24 +172,36 @@ func (g *Gate) CheckTool(ctx context.Context, taskID int64, tool string, input [
 // CheckCommand checks a shell command, together with the scripts and target lists
 // it reads.
 func (g *Gate) CheckCommand(ctx context.Context, taskID int64, command, workDir string) Verdict {
-	return g.check(ctx, taskID, func() []target {
-		if localOnly(command) {
-			return nil
-		}
-		out := commandTargets(command)
-		networked := false
-		for _, file := range referencedFiles(command, workDir) {
-			text := readText(file.name)
-			switch file.role {
-			case scriptFile:
-				networked = reNetwork.MatchString(text)
-			case scriptArg:
-				if !networked || len(text) > maxArgBytes {
-					continue
-				}
+	if g == nil || localOnly(command) {
+		return Verdict{}
+	}
+	type source struct{ name, text string }
+	var files []source
+	networked := false
+	for _, file := range referencedFiles(command, workDir) {
+		text := readText(file.name)
+		switch file.role {
+		case scriptFile:
+			networked = reNetwork.MatchString(text)
+		case scriptArg:
+			if !networked || len(text) > maxArgBytes {
+				continue
 			}
-			for _, t := range textTargets(text, true) {
-				t.text = filepath.Base(file.name) + msgInFile + t.text
+		}
+		files = append(files, source{filepath.Base(file.name), text})
+	}
+	own := g.ownTargets(withoutPayloads(command))
+	for _, f := range files {
+		own = append(own, g.ownTargets(f.text)...)
+	}
+	if v := g.checkOwn(ctx, own); v.Blocked {
+		return v
+	}
+	return g.checkRules(ctx, taskID, func() []target {
+		out := commandTargets(command)
+		for _, f := range files {
+			for _, t := range textTargets(f.text, true) {
+				t.text = f.name + msgInFile + t.text
 				t.lookup = t.lookup && len(t.urls) > 0
 				out = append(out, t)
 			}
@@ -192,7 +212,13 @@ func (g *Gate) CheckCommand(ctx context.Context, taskID int64, command, workDir 
 
 // CheckScript checks the source of a script and the arguments it is given.
 func (g *Gate) CheckScript(ctx context.Context, taskID int64, code string, args []string) Verdict {
-	return g.check(ctx, taskID, func() []target {
+	if g == nil {
+		return Verdict{}
+	}
+	if v := g.checkOwn(ctx, g.ownTargets(code+"\n"+strings.Join(args, " "))); v.Blocked {
+		return v
+	}
+	return g.checkRules(ctx, taskID, func() []target {
 		out := textTargets(code, true)
 		for _, a := range args {
 			out = append(out, textTargets(a, true)...)
@@ -201,16 +227,17 @@ func (g *Gate) CheckScript(ctx context.Context, taskID int64, code string, args 
 	})
 }
 
-// CheckRequest checks one HTTP request. For CONNECT, address is host:port and only
-// the host can be judged; anything else passes the absolute URL.
+// CheckRequest checks one HTTP request. For CONNECT, address is host:port and there
+// is no path to judge; anything else passes the absolute URL.
 func (g *Gate) CheckRequest(ctx context.Context, taskID int64, method, address string) Verdict {
 	return g.check(ctx, taskID, func() []target {
 		if method == "CONNECT" {
-			host, _ := splitPort(address)
+			host, port := splitPort(address)
 			t, ok := hostTarget(host)
 			if !ok {
 				return nil
 			}
+			t.port = urlPort("", port)
 			t.web, t.lookup = true, t.host != ""
 			return []target{t}
 		}
@@ -270,6 +297,15 @@ func (g *Gate) check(ctx context.Context, taskID int64, find func() []target) Ve
 	if g == nil {
 		return Verdict{}
 	}
+	targets := find()
+	if v := g.checkOwn(ctx, targets); v.Blocked {
+		return v
+	}
+	return g.checkRules(ctx, taskID, func() []target { return targets })
+}
+
+// checkRules applies the block rules. find is only called when there are any.
+func (g *Gate) checkRules(ctx context.Context, taskID int64, find func() []target) Verdict {
 	rules, err := g.blockRules(taskID)
 	if err == nil && len(rules) == 0 {
 		return Verdict{}

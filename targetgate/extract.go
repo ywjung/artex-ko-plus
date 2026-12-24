@@ -18,6 +18,7 @@ type target struct {
 	host   string   // lower-case name without the trailing dot, "" for an address
 	urls   []string // the forms a URL rule may have been written in
 	span   span     // the addresses it covers, when it is written as an address
+	port   int      // written or implied by the scheme, 0 when unknown
 	web    bool     // a read over http(s), see referenceHosts
 	lookup bool     // certainly a host name, so it may be resolved
 	weak   bool     // looks like a file name: only an exact rule counts
@@ -115,6 +116,7 @@ func parseURL(raw string) (target, bool) {
 		return target{}, false
 	}
 	t.web = scheme == "http" || scheme == "https"
+	t.port = urlPort(scheme, port)
 	t.lookup = t.host != ""
 
 	name := strings.ToLower(host)
@@ -141,6 +143,22 @@ func parseURL(raw string) (target, bool) {
 	shown, _, _ := strings.Cut(tail, "?")
 	t.text = clip(base + shown)
 	return t, true
+}
+
+func urlPort(scheme, port string) int {
+	if port != "" {
+		n, _ := strconv.Atoi(port) // 0 for a variable or a range
+		return n
+	}
+	switch scheme {
+	case "http", "ws":
+		return 80
+	case "https", "wss":
+		return 443
+	case "postgres", "postgresql":
+		return pgPort
+	}
+	return 0
 }
 
 // splitPort separates host and port, taking the brackets off an IPv6 host.

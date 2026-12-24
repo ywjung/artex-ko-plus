@@ -2,7 +2,15 @@
 
 import * as React from "react";
 
-import { CpuIcon, FlaskConicalIcon, KeyboardIcon, RadioTowerIcon, SearchIcon, ShieldAlertIcon } from "lucide-react";
+import {
+  CpuIcon,
+  FlaskConicalIcon,
+  KeyboardIcon,
+  RadioTowerIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  ShieldAlertIcon,
+} from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
@@ -26,6 +34,7 @@ export default function SystemSettingsPage() {
     code: (chunks: React.ReactNode) => <span className="font-mono">{chunks}</span>,
   };
   const [trafficCapture, setTrafficCapture] = React.useState(false);
+  const [autoRetest, setAutoRetest] = React.useState(false);
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(false);
   const [webSearch, setWebSearch] = React.useState(false);
   const [backend, setBackend] = React.useState("ddgs");
@@ -56,6 +65,7 @@ export default function SystemSettingsPage() {
 
   const apply = React.useCallback((s: Settings) => {
     setTrafficCapture(!!s.traffic_capture);
+    setAutoRetest(!!s.auto_retest_on_done);
     setAgentTrafficBinding(!!s.agent_traffic_binding);
     setWebSearch(!!s.web_search_enabled);
     setBackend(s.web_search_backend || "ddgs");
@@ -123,6 +133,14 @@ export default function SystemSettingsPage() {
       .then(apply)
       .catch(() => setTrafficCapture(!v)) // revert on failure
       .finally(() => setSaving(false));
+  };
+
+  const toggleAutoRetest = (v: boolean) => {
+    setAutoRetest(v); // optimistic
+    api
+      .setSettings({ auto_retest_on_done: v })
+      .then(apply)
+      .catch(() => setAutoRetest(!v)); // revert on failure
   };
 
   const toggleInjectPlanner = (v: boolean) => {
@@ -294,6 +312,22 @@ export default function SystemSettingsPage() {
               disabled={!loaded || saving}
               onCheckedChange={toggleTraffic}
             />
+          </CardContent>
+        </Card>
+
+        <Card className="mb-4 break-inside-avoid md:mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <RefreshCwIcon className="size-4" />
+              {t("autoRetest.title")}
+            </CardTitle>
+            <CardDescription>{t.rich("autoRetest.desc", richTags)}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex items-center justify-between gap-4">
+            <Label htmlFor="auto-retest" className="text-sm font-normal text-muted-foreground">
+              {autoRetest ? t("autoRetest.on") : t("autoRetest.off")}
+            </Label>
+            <Switch id="auto-retest" checked={autoRetest} disabled={!loaded} onCheckedChange={toggleAutoRetest} />
           </CardContent>
         </Card>
 

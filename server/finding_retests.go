@@ -132,35 +132,42 @@ func (s *Server) findingRetestReady(w http.ResponseWriter, r *http.Request, pg *
 
 // retesterReady is the part of findingRetestReady that no single finding decides.
 func (s *Server) retesterReady(w http.ResponseWriter, pg *db.DB) bool {
-	a, err := pg.GetAgentByKey(db.FindingRetestAgentKey)
+	code, err := s.retesterReadyErr(pg)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeErr(w, code, err.Error())
 		return false
 	}
+	return true
+}
+
+// retesterReadyErr is the HTTP-free form of retesterReady: it returns (0, nil)
+// when the retest agent, its required tools, a resolvable chat agent and a live
+// server context are all present, else the HTTP code and reason to report. The
+// auto-retest path (onTaskTerminal) uses it without a ResponseWriter.
+func (s *Server) retesterReadyErr(pg *db.DB) (int, error) {
+	a, err := pg.GetAgentByKey(db.FindingRetestAgentKey)
+	if err != nil {
+		return 500, err
+	}
 	if a == nil || !a.Enabled {
-		writeErr(w, 409, errFindingRetestAgentMissing)
-		return false
+		return 409, errors.New(errFindingRetestAgentMissing)
 	}
 	for _, key := range []string{"get_finding_retest_context", "record_finding_retest_result"} {
 		t, err := pg.GetTool(key)
 		if err != nil {
-			writeErr(w, 500, err.Error())
-			return false
+			return 500, err
 		}
 		if t == nil || !t.Enabled || !slices.Contains(t.Agents, a.Key) {
-			writeErr(w, 409, errFindingRetestToolRequired+key)
-			return false
+			return 409, errors.New(errFindingRetestToolRequired + key)
 		}
 	}
 	if s.resolveChatAgent(&db.Conversation{AgentKey: a.Key}) == nil {
-		writeErr(w, 503, s.chatUnavailableReason())
-		return false
+		return 503, errors.New(s.chatUnavailableReason())
 	}
 	if s.ctx.Err() != nil {
-		writeErr(w, 503, errFindingRetestServiceStopping)
-		return false
+		return 503, errors.New(errFindingRetestServiceStopping)
 	}
-	return true
+	return 0, nil
 }
 
 func (s *Server) dispatchFindingRetest(retest *db.FindingRetest, conv *db.Conversation) {

@@ -562,3 +562,35 @@ func TestListFindingsPageConfidenceFilter(t *testing.T) {
 		}
 	}
 }
+
+// TestPendingFindingIDsForTask pins that auto-retest sees only a task's findings
+// still in triage: resolved, duplicate or dismissed ones are excluded.
+func TestPendingFindingIDsForTask(t *testing.T) {
+	d := defensiveDB(t)
+	task, err := d.CreateTask("pending findings", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.DeleteTask(task.ID) })
+	var pendingID int64
+	for i, st := range []string{"pending", "fixed", "duplicate"} {
+		id, err := d.AddFinding(task.ID, 0, "sqli", fmt.Sprintf("f%d", i), "high", "s", "e", "w", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st == "pending" {
+			pendingID = id
+			continue
+		}
+		if _, err := d.SetFindingStatus(id, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids, err := d.PendingFindingIDsForTask(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != pendingID {
+		t.Fatalf("want only the pending finding %d, got %v", pendingID, ids)
+	}
+}

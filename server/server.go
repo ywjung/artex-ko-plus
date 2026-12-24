@@ -268,6 +268,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if m.targets != nil {
 		m.targets.ProtectOwn(s.ownServices)
 	}
+	// Auto-retest: when a task finishes, optionally recheck its pending findings.
+	m.SetTerminalHook(func(id int64) { go s.onTaskTerminal(id) })
 	s.siemReports = newSIEMReportMaker(s)
 	s.initSideQuestions()
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
@@ -3653,6 +3655,7 @@ func (s *Server) settingsPayload() map[string]any {
 	}
 	return map[string]any{
 		"traffic_capture":          s.m.TrafficEnabled(),
+		"auto_retest_on_done":      s.m.AutoRetestOnDone(),
 		"agent_traffic_binding":    s.m.pg.GetBool(settingAgentTrafficBinding, false),
 		"llm_record":               s.m.LLMRecordEnabled(),
 		"web_search_enabled":       on,
@@ -3723,6 +3726,7 @@ func (s *Server) pgDetectPython(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TrafficCapture      *bool `json:"traffic_capture"`
+		AutoRetestOnDone    *bool `json:"auto_retest_on_done"`
 		AgentTrafficBinding *bool `json:"agent_traffic_binding"`
 		LLMRecord           *bool `json:"llm_record"` // LLM 录制开关（默认关）；即时生效，无需重建 agent
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey
@@ -3878,6 +3882,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		changed = true
+	}
+	if req.AutoRetestOnDone != nil {
+		// Takes effect on the next task completion; no agent rebuild needed.
+		if err := s.m.SetAutoRetestOnDone(*req.AutoRetestOnDone); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 	}
 	if req.GlobalProxy != nil {
 		// Validation failure (bad scheme/host) is a client error, not a 500.

@@ -239,6 +239,10 @@ type Manager struct {
 	active      string
 	trafficOn   bool // 流量捕获开关（默认关；settings.traffic_capture）
 	llmRecOn    bool // LLM 录制开关（默认关；settings.llm_record）
+	// 작업이 터미널 상태로 바뀔 때 호출되는 훅(없으면 nil). 서버가 진단 후 자동
+	// 재검증을 걸 때 쓴다. 실제 전이에서만, 잠금 밖에서 비동기로 호출한다.
+	onTaskTerminal func(id int64)
+	autoRetestOn   bool // 진단 후 자동 재검증 스위치（기본 꺼짐；settings.auto_retest_on_done）
 	// 联网搜索开关与来源（默认关；settings.web_search_*）。brave-free 需要 braveKey；tavily 需要 tavilyKey。
 	// webSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关。
 	webSearchOn      bool
@@ -281,6 +285,9 @@ const (
 	// agent(planner/worker/主 agent/对话)由 noa 接管上下文压缩,取代内置 compaction。
 	// 每 run 读一次,切换只影响之后启动的 run。
 	settingNoaCompaction = "noa_compaction"
+	// 진단 작업이 끝나면(터미널 상태) 그 작업의 처리 대기 취약점을 자동으로 재검증한다.
+	// 기본 꺼짐 — 켜면 작업 종료마다 취약점 수만큼 재검증 에이전트가 순차로 돌아 비용이 든다.
+	settingAutoRetestOnDone = "auto_retest_on_done"
 	// defaultWebSearchBackend is used when web search is on but no backend was picked.
 	defaultWebSearchBackend = "ddgs"
 	// deepSeekWebSearchBackend borrows the active LLM profile instead of its own
@@ -437,6 +444,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
 	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
+	m.autoRetestOn = pg.GetBool(settingAutoRetestOnDone, false)
 	// LLM 录制开关（默认关）。录制器每次调用时读取此标志。
 	m.llmRecOn = pg.GetBool(settingLLMRecord, false)
 	// Load persisted web-search config (default: off, ddgs).
@@ -1447,18 +1455,48 @@ func (m *Manager) StampTaskFirstRun(id string) (int64, error) {
 	return dlUnix, nil
 }
 
+// AutoRetestOnDone reports whether a finished task auto-retests its pending
+// findings (default off). SetAutoRetestOnDone persists and applies the toggle.
+func (m *Manager) AutoRetestOnDone() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.autoRetestOn
+}
+
+func (m *Manager) SetAutoRetestOnDone(on bool) error {
+	if err := m.pg.SetBool(settingAutoRetestOnDone, on); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.autoRetestOn = on
+	m.mu.Unlock()
+	return nil
+}
+
+// SetTerminalHook registers a callback fired once per real transition of a task
+// into a terminal status (done/failed/timeout). It runs outside the manager's
+// locks; the callback must not block (it should start its own goroutine).
+func (m *Manager) SetTerminalHook(fn func(id int64)) { m.onTaskTerminal = fn }
+
+func (m *Manager) fireTerminal(id int64) {
+	if m.onTaskTerminal != nil {
+		m.onTaskTerminal(id)
+	}
+}
+
 // SetTaskStatusGuarded sets a TERMINAL status only if the task isn't already terminal
 // (resolves the completed↔timeout race — first terminal writer wins). Reflects the
 // won status on the live handle. won=false means another terminal already stuck.
 func (m *Manager) SetTaskStatusGuarded(id, status string) (won bool, err error) {
 	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
+		m.taskStateMu.Unlock()
 		return false, err
 	}
 	won, err = m.pg.SetTerminalStatusGuarded(n, status)
 	if err != nil || !won {
+		m.taskStateMu.Unlock()
 		return won, err
 	}
 	m.mu.Lock()
@@ -1471,6 +1509,9 @@ func (m *Manager) SetTaskStatusGuarded(id, status string) (won bool, err error) 
 		})
 	}
 	m.mu.Unlock()
+	m.taskStateMu.Unlock()
+	// Guarded writer won the terminal race → fire once, after the lock.
+	m.fireTerminal(n)
 	return true, nil
 }
 
@@ -1486,9 +1527,11 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 	if err := m.pg.SetStatus(n, status); err != nil {
 		return err
 	}
+	wasTerminal := false
 	m.mu.Lock()
 	if t := m.tasks[id]; t != nil {
 		t.updateLifecycle(func(state *taskLifecycleState) {
+			wasTerminal = pgdb.IsTerminal(state.Status)
 			state.Status = status
 			// Mirror the DB's completed_at stamp on the live handle so the DTO shows
 			// the finish time without a reload (terminal -> stamp once; else clear).
@@ -1502,6 +1545,10 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 		})
 	}
 	m.mu.Unlock()
+	// Fire the terminal hook once, only on a real non-terminal → terminal move.
+	if pgdb.IsTerminal(status) && !wasTerminal {
+		m.fireTerminal(n)
+	}
 	return nil
 }
 

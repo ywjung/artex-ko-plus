@@ -835,3 +835,24 @@ func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
 	}
 	return out, rows.Err()
 }
+
+// PendingFindingIDsForTask returns the ids of a task's findings still in the
+// 'pending' triage state, oldest first. Auto-retest (server) uses it to recheck
+// a finished task's findings; findings already resolved, duplicate or dismissed
+// are left out.
+func (d *DB) PendingFindingIDsForTask(taskID int64) ([]int64, error) {
+	rows, err := d.Query(`SELECT id FROM findings WHERE task_id=$1 AND status='pending' ORDER BY id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

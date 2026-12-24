@@ -15,6 +15,8 @@
 # 백업 폴더에는 비밀값이 들어 있다. 다른 곳으로 옮기는 일(외장 디스크, 다른 서버)은 이 스크립트가 하지 않는다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+. scripts/local-env.sh
+local_env_load
 root=$(pwd)
 project=${ARTEX_PROJECT_NAME:-artex-local}
 

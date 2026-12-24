@@ -1071,6 +1071,30 @@ def retention(node, days):
     ism_attach(node, RETENTION_POLICY, [name for name in names if not LIVE_ROLLOVER.match(name)])
 
 
+def log_source(pin, reader_password):
+    """What opensearch-start.sh hands to `artex logs connect`: the live request logs, read with
+    the read-only account. The samples are left out, so what shows up is what really happened."""
+    return {
+        "name": "실습 OpenSearch",
+        "enabled": True,
+        "username": READER_USER,
+        "password": reader_password,
+        "config": {
+            "type": "opensearch",
+            "base_url": "https://practice-opensearch:9200",
+            "tls_fingerprint": pin,
+            "timestamp_field": "@timestamp",
+            "sourcetype_field": "event.dataset",
+            "correlation_field": "artex_verification_id",
+            "action_field": "action",
+            "streams": [
+                {"index": "practice-juice-shop-*", "kind": "audit", "sourcetype": "juice_shop.audit"},
+                {"index": "practice-juice-shop-*", "kind": "alert", "findings": LOG_TYPE},
+            ],
+        },
+    }
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--secrets", type=Path)
@@ -1080,7 +1104,7 @@ def main():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", default=9201, type=int)
     p.add_argument("--dashboards-port", default=5602, type=int)
-    p.add_argument("--step", choices=("cluster", "dashboards", "health", "ready", "shipping"), default="cluster")
+    p.add_argument("--step", choices=("cluster", "dashboards", "health", "ready", "shipping", "source"), default="cluster")
     p.add_argument("--logs", type=Path, help="감사 프록시의 로그 폴더 (--step shipping)")
     p.add_argument("--rules-file", type=Path, help="앱이 읽을 탐지 규칙 파일 (--step cluster)")
     a = p.parse_args()
@@ -1092,6 +1116,9 @@ def main():
     env = env_file(a.secrets / "compose.env")
     admin = Node(a.host, a.port, a.secrets / "tls", "admin", env["PRACTICE_OS_ADMIN_PASSWORD"])
     pin = admin.pin
+    if a.step == "source":
+        print(json.dumps(log_source(pin, (a.secrets / "reader.password").read_text().strip()), ensure_ascii=False))
+        return
     if a.step in ("health", "ready", "shipping"):
         # For local-status.sh: one line, and a failing exit when there is something to fix.
         admin.timeout = 10

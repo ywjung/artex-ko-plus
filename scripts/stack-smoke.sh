@@ -118,7 +118,7 @@ PY
 # (lab/purple/control.py 와 같은 방식). 비밀번호 파일도 프로세스 안에서만 읽는다.
 app_api() {
   python3 -I - "$app_port" "$secrets" "$@" <<'PY'
-import base64, hashlib, hmac, json, ssl, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 port, sec, what = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
@@ -139,29 +139,19 @@ def call(method, path, body=None):
     except urllib.error.HTTPError as err:
         return err.code, {"error": err.read().decode(errors="replace")[:300]}
 def practice_source():
-    # notify 단계가 연결한 실습 OpenSearch.
+    # opensearch-start.sh 가 등록한 실습 OpenSearch.
     status, out = call("GET", "/api/purple/sources")
     source = next((s["id"] for s in out.get("sources", []) if s.get("name") == "실습 OpenSearch"), None)
     if source is None:
-        sys.exit(f"실습 OpenSearch 연결이 없습니다(notify 단계) {status}")
+        sys.exit(f"실습 OpenSearch 연결이 없습니다(opensearch 단계) {status}")
     return source
 if what == "source":
-    # 실습 OpenSearch 를 조회 전용 계정으로 연결한다. connection.txt 가 알려 주는 값과 같다.
-    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert((sec / "tls" / "node.pem").read_text())).hexdigest()
-    status, out = call("POST", "/api/purple/sources", {
-        "name": "실습 OpenSearch", "enabled": True,
-        "username": "artex_reader", "password": (sec / "reader.password").read_text().strip(),
-        "config": {"type": "opensearch", "base_url": "https://practice-opensearch:9200", "tls_fingerprint": pin,
-                   "timestamp_field": "@timestamp", "sourcetype_field": "event.dataset",
-                   "correlation_field": "artex_verification_id", "action_field": "action",
-                   "streams": [{"index": "practice-juice-shop-*", "kind": "audit", "sourcetype": "juice_shop.audit"},
-                               {"index": "practice-juice-shop-*", "kind": "alert", "findings": "artex_web"}]}})
-    if status not in (200, 201) or not out.get("id"):
-        sys.exit(f"연결 등록 실패 {status}: {out}")
-    status, test = call("POST", f"/api/purple/sources/{out['id']}/test", {})
+    # opensearch-start.sh 가 등록해 둔 연결이 실제로 되는지 본다.
+    source = practice_source()
+    status, test = call("POST", f"/api/purple/sources/{source}/test", {})
     if status != 200 or test.get("ok") is not True:
         sys.exit(f"연결 확인 실패 {status}: {test}")
-    print(out["id"])
+    print(source)
 elif what == "channel":
     status, out = call("POST", "/api/notify/channels", {"name": "통합 시험 수신기", "kind": "webhook", "enabled": True,
         "config": {"url": sys.argv[4]}, "filter": {"on_siem_detection": True, "on_siem_incident": True}})
@@ -180,7 +170,7 @@ elif what == "block":
         sys.exit(f"감사 프록시가 차단을 적용했다고 알리지 않았습니다: {out.get('proxy')}")
     print(block["id"])
 elif what == "block-effect":
-    # notify 단계가 연결한 실습 OpenSearch 로그로, 차단이 적용된 뒤 그 주소의 요청이 막혔는지 본다.
+    # 등록된 실습 OpenSearch 로그로, 차단이 적용된 뒤 그 주소의 요청이 막혔는지 본다.
     status, out = call("GET", f"/api/purple/practice-blocks?source={practice_source()}")
     block = next((b for b in out.get("blocks", []) if b.get("id") == int(sys.argv[4])), None)
     if status != 200 or block is None:
@@ -384,7 +374,8 @@ print(len(rules), len(risks), len(chains), "; ".join(sorted(set(bad))) or "-")
 
 phase_start() {
   say '스택 시작'
-  ./scripts/local-start.sh
+  # 처음 설치하는 길(install.sh)을 그대로 밟는다: 설치 전 확인 → 빌드 → 띄우기.
+  ./install.sh --local --yes
   case "$(curl --noproxy '*' -s --max-time 10 "http://127.0.0.1:$app_port/api/health")" in
     *'"ok":true'*) pass '앱 상태 응답' ;;
     *) fail '앱이 정상 상태를 알리지 않습니다' ;;
@@ -491,7 +482,7 @@ phase_opensearch() {
 # 이미지가 없다.
 phase_notify() {
   say 'SIEM 탐지 알림'
-  source_id=$(app_api source) || fail "앱에 실습 OpenSearch 를 연결하지 못했습니다: $source_id"
+  source_id=$(app_api source) || fail "앱에 등록된 실습 OpenSearch 연결을 쓰지 못합니다: $source_id"
   pass "앱에 실습 OpenSearch 연결 (연결 $source_id)"
   app=$(compose ps -q artex)
   network=$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$app" | tr ' ' '\n' | grep '_default$' | head -n 1)
@@ -542,7 +533,7 @@ phase_notify() {
 
 # SIEM 화면이 부르는 앱 API(개요·추적·사건 분류·오탐 예시·보고서)가 실제 OpenSearch 에서 맞는 답을 하는지. Go 시험은
 # 가짜 응답으로 돌므로, OpenSearch 가 질의를 다르게 읽거나 필드 매핑이 달라 생기는 어긋남은 여기서 잡는다.
-# notify 단계가 연결한 실습 OpenSearch 와, opensearch 단계가 규칙마다 남긴 탐지 결과를 쓴다. 이 단계가 사건을
+# 등록된 실습 OpenSearch 와, opensearch 단계가 규칙마다 남긴 탐지 결과를 쓴다. 이 단계가 사건을
 # 오탐으로 종료하므로 공격 연쇄 알림을 보는 notify 뒤에 둔다.
 phase_siem() {
   say 'SIEM 화면의 조회와 분류'
@@ -556,7 +547,7 @@ phase_siem() {
 # 승인한 출발지 차단이 감사 프록시에서 실제로 걸리는지. 호스트에서 게시 포트로 보낸 요청은 프록시가 보기에 도커
 # 게이트웨이에서 오므로 그 주소를 막도록 승인하고, 프록시가 적용했다고 알리는지, 그 뒤 요청이 403 으로 막히는지,
 # 막힌 요청이 OpenSearch 에 blocked 로 쌓여 앱이 그 주소의 요청이 모두 막혔다고 보는지 확인한 뒤 해제해 다시
-# 통하는지 본다. 프록시의 상태 응답은 막힌 출발지에도 답한다. notify 단계가 연결한 실습 OpenSearch 를 쓴다.
+# 통하는지 본다. 프록시의 상태 응답은 막힌 출발지에도 답한다. 등록된 실습 OpenSearch 를 쓴다.
 phase_block() {
   say '승인한 출발지 차단'
   gateway=$(curl --noproxy '*' -s --max-time 5 "http://127.0.0.1:$audit_port/__artex_health" |

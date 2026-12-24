@@ -5,6 +5,8 @@
 # 끈 뒤로는 local-start.sh 가 함께 띄우지 않는다. 다시 켜려면 ./scripts/opensearch-start.sh.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+. scripts/local-env.sh
+local_env_load
 . scripts/practice-env.sh
 project=${ARTEX_PROJECT_NAME:-artex-local}
 delete=false

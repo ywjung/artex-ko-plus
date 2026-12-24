@@ -4,6 +4,8 @@
 # 보여 주는 것: 버전과 DB 상태, 컨테이너, 원격 접속(포워더·인증서 만료·허용 목록), 마지막 백업, 디스크.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+. scripts/local-env.sh
+local_env_load
 
 if [ ! -s .env.local ]; then
   printf '설치된 적이 없습니다(.env.local 없음). ./scripts/local-start.sh 로 시작하세요.\n' >&2

@@ -14,6 +14,8 @@
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 umask 077
+. scripts/local-env.sh
+local_env_load
 . scripts/practice-env.sh
 project=${ARTEX_PROJECT_NAME:-artex-local}
 secrets=$practice_secrets
@@ -31,6 +33,10 @@ volume_exists() { docker volume inspect "$1" >/dev/null 2>&1; }
 
 if [ ! -s .env.local ]; then
   printf '설치된 적이 없습니다(.env.local 없음). ./scripts/local-start.sh 로 먼저 시작하세요.\n' >&2
+  exit 1
+fi
+if [ -f offline/images.txt ] && ! grep -q 'opensearchproject/opensearch:' offline/images.txt; then
+  printf '이 설치 묶음에는 OpenSearch 이미지가 없습니다. make-offline-bundle.sh --with-opensearch 로 만든 묶음을 쓰세요.\n' >&2
   exit 1
 fi
 practice_prepare
@@ -63,6 +69,12 @@ had_data=false
 if [ "$migrate" = true ] || volume_exists "${project}_practice-os-data"; then
   had_data=true
 fi
+# 처음 켤 때 포트가 겹치면 빈 포트로 바꾼다. 쓰던 설치라면 알리고 멈춘다.
+ports=fix
+[ "$had_data" = false ] || ports=check
+local_env_check_ports "$ports" opensearch || exit 1
+os_port=${ARTEX_PRACTICE_OS_PORT:-9201}
+dash_port=${ARTEX_PRACTICE_DASHBOARDS_PORT:-5602}
 if [ "${ARTEX_PRACTICE_OS_RENEW_CERT:-0}" = 1 ]; then
   rm -rf "$practice_tls"
 fi
@@ -142,6 +154,15 @@ fi
 printf '\nARTEX 앱 → https://practice-opensearch:9200 연결 확인 완료\n'
 printf '호스트에서 직접 확인: https://127.0.0.1:%s (연결 정보: %s/connection.txt)\n' "$os_port" "$secrets"
 printf 'Dashboards: http://127.0.0.1:%s  계정 admin, 비밀번호: sed -n %s %s\n' "$dash_port" "'s/^PRACTICE_OS_ADMIN_PASSWORD=//p'" "$env_file"
+# 앱의 로그 연결도 등록한다. 한 번만 한다: 그 뒤에 화면에서 지우거나 고쳤다면 그대로 둔다.
+if [ ! -f "$secrets/connected" ]; then
+  if python3 -I scripts/opensearch-setup.py --secrets "$secrets" --port "$os_port" --step source |
+    compose exec -T artex /app/artex logs connect; then
+    : > "$secrets/connected"
+  else
+    printf '로그 연결은 등록하지 못했습니다. 화면의 Defensive → 로그 연결에서 %s/connection.txt 의 값으로 추가하세요.\n' "$secrets" >&2
+  fi
+fi
 printf '실습 대상(http://juice-shop:3000)으로 간 요청은 감사 프록시가 기록하고 로그 수집기가 OpenSearch 로 보냅니다.\n'
 if [ "$cert_changed" = true ]; then
   printf '\n! OpenSearch 인증서가 바뀌었습니다. ARTEX 에 저장해 둔 로그 연결은 예전 인증서의 지문을 기억하고 있어,\n'

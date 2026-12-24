@@ -41,12 +41,14 @@
 #   python3 -I scripts/practice-traffic.py --dry-run     # 보내지 않고 계획만 표로
 #
 # 종료 코드
-#   대상에 닿지 못하면 2, 프록시가 X-Forwarded-For 를 믿지 않으면 3, 그 밖에는 0.
+#   대상에 닿지 못하면 2, 프록시가 X-Forwarded-For 를 믿지 않거나 대상이 이 폴더의 설치가 아니면 3, 그 밖에는 0.
 
 import argparse
 import ipaddress
 import json
+import os
 import random
+import re
 import socket
 import sys
 import time
@@ -248,6 +250,17 @@ def send(target, r, timeout):
         return e.code
 
 
+def practice_port(env=None, file=ROOT / ".env.local"):
+    """The port of this installation's practice target, read as compose reads it:
+    the shell first, then .env.local. Two installations on one machine use
+    different ports, and the other one's logs are not ours to fill."""
+    value = (os.environ if env is None else env).get("ARTEX_PRACTICE_PORT", "")
+    if not value and file.exists():
+        found = re.findall(r"^\s*ARTEX_PRACTICE_PORT\s*=\s*[\"']?(\d+)", file.read_text(), re.M)
+        value = found[-1] if found else ""
+    return value or "3000"
+
+
 def trusted(target, run_id, timeout, log=AUDIT_LOG, wait=5.0):
     """Whether the audit proxy took the probe's X-Forwarded-For as its source:
     True or False from its record in the local audit log, None when the log
@@ -323,8 +336,8 @@ def check_signals(rows):
 
 def main():
     ap = argparse.ArgumentParser(description="여러 출발지에서 온 것 같은 실습 트래픽 보내기")
-    ap.add_argument("--target", default="http://127.0.0.1:3000",
-                    help="대상 주소 (기본: http://127.0.0.1:3000, 감사 프록시 경유)")
+    default = f"http://127.0.0.1:{practice_port()}"
+    ap.add_argument("--target", default=default, help=f"대상 주소 (기본: {default}, 감사 프록시 경유)")
     ap.add_argument("--visitors", type=int, default=10, help="방문자 출발지 수 (기본 10, 1–500)")
     ap.add_argument("--minutes", type=float, default=3, help="보내는 데 걸릴 시간(분, 기본 3). 0 이면 한꺼번에")
     ap.add_argument("--seed", type=int, help="같은 출발지·순서를 다시 만들 때")
@@ -349,7 +362,7 @@ def main():
         return
 
     try:
-        ok = trusted(target, run_id, args.timeout)
+        ok = trusted(target, run_id, args.timeout, log=AUDIT_LOG)
     except (urllib.error.URLError, OSError) as e:
         print(f"대상에 닿지 못했습니다: {target}\n  ({e})", file=sys.stderr)
         sys.exit(2)
@@ -357,6 +370,10 @@ def main():
         print("감사 프록시가 X-Forwarded-For 를 믿지 않아, 보내도 모두 게이트웨이 주소 하나로 기록됩니다.\n"
               "  ARTEX_PRACTICE_TRUSTED_PROXIES=gateway ./scripts/local-start.sh 로 다시 시작한 뒤 실행하세요.",
               file=sys.stderr)
+        sys.exit(3)
+    if ok is None and AUDIT_LOG.exists():
+        print(f"확인용 요청이 이 폴더의 감사 로그({AUDIT_LOG})에 남지 않았습니다. {target} 은 다른 설치의 실습 대상일 수 있어 "
+              "나머지를 보내지 않습니다.\n  --target 으로 이 설치의 주소를 주세요.", file=sys.stderr)
         sys.exit(3)
     if ok is None:
         print(f"  감사 로그({AUDIT_LOG})에서 프록시 설정을 확인하지 못했습니다. 그대로 보냅니다.")

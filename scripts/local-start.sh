@@ -3,6 +3,8 @@
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 umask 077
+. scripts/local-env.sh
+local_env_load
 
 # 사전 점검: 새 기기에서도 무엇이 빠졌는지 바로 알도록, docker 와 docker compose(v2)와
 # 데몬을 확인한 뒤 분명한 안내를 남기고 멈춘다(없으면 아래 docker compose 가 날 오류만 낸다).
@@ -19,9 +21,12 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
+first_install=false
 if [ ! -e .env.local ]; then
+  first_install=true
   password=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
   printf 'POSTGRES_PASSWORD=%s\n' "$password" > .env.local
+  local_env_remember
 fi
 mkdir -p .local-runtime data
 if [ ! -e .local-runtime/jwt.key ]; then
@@ -32,6 +37,18 @@ if [ ! -s .env.local ] || [ ! -s .local-runtime/jwt.key ]; then
   exit 1
 fi
 chmod 600 .env.local .local-runtime/jwt.key
+
+# 인터넷이 없는 서버용 묶음(scripts/make-offline-bundle.sh)이면 함께 온 이미지를 먼저 불러온다. 이미 있으면 넘어간다.
+if [ -f offline/images.txt ]; then
+  missing=false
+  while IFS= read -r image; do
+    docker image inspect "$image" >/dev/null 2>&1 || missing=true
+  done <offline/images.txt
+  if [ "$missing" = true ]; then
+    printf '함께 온 이미지를 불러오는 중... (몇 분 걸립니다)\n'
+    gzip -dc offline/images.tar.gz | docker load
+  fi
+fi
 
 set -- --env-file .env.local -f docker-compose.local.yml
 if [ -f .local-runtime/attack-range/bridge/compose.env ]; then
@@ -60,6 +77,14 @@ elif practice_opensearch_outdated; then
   # 데모 인증서로 쓰던 설치. 인증서를 바꾸면 저장해 둔 로그 연결의 지문도 고쳐야 하므로 여기서 바꾸지 않는다.
   # 떠 있는 OpenSearch 컨테이너는 건드리지 않고 그대로 둔다.
   opensearch_outdated=true
+fi
+# 다른 프로그램이 쓰고 있는 포트가 있으면 여기서 알린다. 처음 설치할 때는 빈 포트로 바꿔 띄운다.
+ports=check
+[ "$first_install" = false ] || ports=fix
+if practice_opensearch_enabled; then
+  local_env_check_ports "$ports" opensearch || exit 1
+else
+  local_env_check_ports "$ports" || exit 1
 fi
 # 화면 상단에 보이는 버전: 커밋 날짜와 커밋 ID. 커밋하지 않은 변경이 있으면 -dirty 가 붙는다.
 # git 저장소가 아니면(압축 파일로 받은 소스) local-dev 로 둔다.
@@ -105,3 +130,17 @@ if [ -f .local-runtime/remote-access.conf ] && ! remote_access_container_enabled
   ./scripts/remote-access-start.sh --resume ||
     printf '원격 접속 포워더를 다시 띄우지 못했습니다. ./scripts/remote-access-start.sh 를 직접 실행해 보세요.\n' >&2
 fi
+
+# 무엇이 떴고 다음에 무엇을 하면 되는지. 다른 스크립트가 이어서 할 일이 있을 때는 ARTEX_START_SUMMARY=0 으로 끈다.
+[ "${ARTEX_START_SUMMARY:-1}" = 1 ] || exit 0
+ask_app() { curl --noproxy '*' --silent --max-time 5 "http://127.0.0.1:$port/api/$1" 2>/dev/null || true; }
+printf '\nAegisLoop 가 떴습니다 (버전 %s).\n' "$(ask_app health | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
+printf '  주소      http://127.0.0.1:%s/\n' "$port"
+case "$(ask_app auth/status)" in
+  *'"initialized":false'*)
+    printf '  처음이면  http://127.0.0.1:%s/setup/ 에서 관리자(ARTEX) 비밀번호를 정하세요.\n' "$port"
+    printf '            화면이 없는 서버라면 ./scripts/local-reset-password.sh 로 정합니다.\n'
+    printf '  그다음    시스템 → LLM 에서 모델을 연결합니다. 순서는 앱의 도움말 → 「처음 시작하기」에 있습니다.\n'
+    ;;
+esac
+printf '  상태 확인 ./scripts/local-status.sh\n'

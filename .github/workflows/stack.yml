@@ -15,7 +15,9 @@ on:
       - agentuser/**
       - scripts/agent-user-test.sh
       - lab/practice-opensearch/**
+      - install.sh
       - scripts/local-*.sh
+      - scripts/preflight.sh
       - scripts/opensearch-*
       - scripts/practice-*
       - scripts/remote-access-*
@@ -40,7 +42,9 @@ on:
       - agentuser/**
       - scripts/agent-user-test.sh
       - lab/practice-opensearch/**
+      - install.sh
       - scripts/local-*.sh
+      - scripts/preflight.sh
       - scripts/opensearch-*
       - scripts/practice-*
       - scripts/remote-access-*

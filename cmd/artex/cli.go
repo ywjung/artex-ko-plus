@@ -26,15 +26,16 @@ import (
 //	artex auth reset-password        새 비밀번호를 표준 입력으로 받는다
 //	artex cve add -task <작업 번호> -target <대상> [-version 버전] [-note 고친 내용] [-db-updated 시각]
 //	                                 취약점 점검 결과(Trivy JSON)를 표준 입력으로 받는다
+//	artex logs connect               로그 연결 하나를 JSON 으로 표준 입력에서 받아 등록한다
 //
 // 같은 기기에서 떠 있는 서버에 요청을 보낸다. 화면을 열 수 없을 때 쓰는 것이라 로그인하지 않고, 서명 키
 // 파일로 만든 1분짜리 token 을 쓴다(server/auth_cli.go). 컨테이너로 띄웠다면 컨테이너 안에서 실행한다.
-// scripts/remote-access-allow.sh, scripts/local-reset-password.sh, scripts/cve-check.sh 가 그렇게 부른다.
+// scripts/remote-access-allow.sh, scripts/local-reset-password.sh, scripts/cve-check.sh, scripts/opensearch-start.sh 가 그렇게 부른다.
 
 const cliDefaultURL = "http://127.0.0.1:8787"
 
 func isCLICommand(name string) bool {
-	return name == "remote-access" || name == "auth" || name == "cve"
+	return name == "remote-access" || name == "auth" || name == "cve" || name == "logs"
 }
 
 type cliEntry struct {
@@ -154,6 +155,36 @@ func (c *cliClient) do(method, path string, in, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
+// connectLogs 는 로그 연결을 등록한다. 같은 주소나 이름의 연결이 이미 있으면 사용자가 손본 것일 수 있으므로
+// 건드리지 않는다.
+func (c *cliClient) connectLogs(raw []byte) (string, error) {
+	type source struct {
+		Name   string `json:"name"`
+		Config struct {
+			BaseURL string `json:"base_url"`
+		} `json:"config"`
+	}
+	var want source
+	if json.Unmarshal(raw, &want) != nil || want.Name == "" || want.Config.BaseURL == "" {
+		return "", errors.New("표준 입력이 로그 연결 JSON 이 아닙니다")
+	}
+	var have struct {
+		Sources []source `json:"sources"`
+	}
+	if err := c.do(http.MethodGet, "/api/purple/sources", nil, &have); err != nil {
+		return "", err
+	}
+	for _, s := range have.Sources {
+		if s.Name == want.Name || strings.TrimRight(s.Config.BaseURL, "/") == strings.TrimRight(want.Config.BaseURL, "/") {
+			return fmt.Sprintf("로그 연결 「%s」 이(가) 이미 있어 그대로 두었습니다.", s.Name), nil
+		}
+	}
+	if err := c.do(http.MethodPost, "/api/purple/sources", json.RawMessage(raw), nil); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("로그 연결 「%s」 을(를) 등록했습니다.", want.Name), nil
+}
+
 func (c *cliClient) entries() ([]cliEntry, error) {
 	var state struct {
 		Entries []cliEntry `json:"entries"`
@@ -194,7 +225,8 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
   artex remote-access remove <주소 또는 대역>
   artex auth reset-password        새 비밀번호를 표준 입력으로 받습니다
   artex cve add -task <작업 번호> -target <대상> [-version 버전] [-note 고친 내용] [-db-updated 시각]
-                                   취약점 점검 결과(Trivy JSON)를 표준 입력으로 받습니다`)
+                                   취약점 점검 결과(Trivy JSON)를 표준 입력으로 받습니다
+  artex logs connect               로그 연결(JSON)을 표준 입력으로 받습니다. 같은 주소의 연결이 있으면 그대로 둡니다`)
 		return 2
 	}
 	if len(args) < 2 {
@@ -338,6 +370,20 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		fmt.Fprint(stdout, out.summary())
+		return 0
+	case "logs connect":
+		if len(args) != 2 {
+			return usage()
+		}
+		raw, err := io.ReadAll(io.LimitReader(stdin, 64<<10))
+		if err != nil {
+			return fail(err)
+		}
+		message, err := client.connectLogs(raw)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(stdout, message)
 		return 0
 	}
 	return usage()

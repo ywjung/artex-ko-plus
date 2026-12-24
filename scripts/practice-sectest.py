@@ -3,7 +3,7 @@
 #
 # 무엇을 하나
 #   잘 알려진 웹 취약점 몇 가지를 실제로 찔러 보고, 됐는지/안 됐는지를 표로 정리한다.
-#   기본 대상은 http://127.0.0.1:3000 — 이 주소는 감사 프록시를 거치므로, 여기로 보낸
+#   기본 대상은 이 폴더에 설치한 실습 대상(보통 http://127.0.0.1:3000) — 이 주소는 감사 프록시를 거치므로, 여기로 보낸
 #   요청은 evidence-local/juice-shop-defense/logs 에 기록되고 OpenSearch 를 켜 두었다면
 #   practice-juice-shop-* 인덱스로도 들어간다. 즉 "공격"과 "탐지"를 한 번에 볼 수 있다.
 #   모든 요청의 User-Agent 에 점검 이름과 실행 ID 를 넣는다(artex-sectest/1.0 (practice; run=<ID>)).
@@ -16,7 +16,7 @@
 #   일부러 취약하게 만든 연습용 대상에만 쓸 것. 허가받지 않은 시스템에 쓰지 말 것.
 #
 # 사용법
-#   python3 -I scripts/practice-sectest.py                 # 기본 대상(127.0.0.1:3000)
+#   python3 -I scripts/practice-sectest.py                 # 기본 대상
 #   python3 -I scripts/practice-sectest.py --target http://127.0.0.1:8791
 #   python3 -I scripts/practice-sectest.py --json 결과.json # 표와 함께 JSON 으로도 저장
 #   python3 -I scripts/practice-sectest.py --no-auth-noise  # 인증 실패 흔적 만들기 생략
@@ -34,12 +34,17 @@ import argparse
 import base64
 import ipaddress
 import json
+import os
+import re
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 # ── 터미널 색 (색을 못 쓰면 자동으로 끈다) ──────────────────────────────
 class C:
@@ -340,10 +345,21 @@ def user_agent(run_id):
     return f"artex-sectest/1.0 (practice; run={run_id})"
 
 
+def practice_port(env=None, file=ROOT / ".env.local"):
+    """The port of this installation's practice target, read as compose reads it:
+    the shell first, then .env.local. Two installations on one machine use
+    different ports, and the other one's logs are not ours to fill."""
+    value = (os.environ if env is None else env).get("ARTEX_PRACTICE_PORT", "")
+    if not value and file.exists():
+        found = re.findall(r"^\s*ARTEX_PRACTICE_PORT\s*=\s*[\"']?(\d+)", file.read_text(), re.M)
+        value = found[-1] if found else ""
+    return value or "3000"
+
+
 def main():
     ap = argparse.ArgumentParser(description="Juice Shop 연습 대상 보안 점검")
-    ap.add_argument("--target", default="http://127.0.0.1:3000",
-                    help="대상 주소 (기본: http://127.0.0.1:3000, 감사 프록시 경유)")
+    default = f"http://127.0.0.1:{practice_port()}"
+    ap.add_argument("--target", default=default, help=f"대상 주소 (기본: {default}, 감사 프록시 경유)")
     ap.add_argument("--timeout", type=float, default=15.0, help="요청 제한 시간(초)")
     ap.add_argument("--json", metavar="경로", help="결과를 JSON 파일로도 저장")
     ap.add_argument("--no-auth-noise", action="store_true",

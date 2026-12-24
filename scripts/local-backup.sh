@@ -31,6 +31,8 @@
 # 복원은 ./scripts/local-restore.sh 로 한다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+. scripts/local-env.sh
+local_env_load
 umask 077
 . scripts/practice-env.sh
 project=${ARTEX_PROJECT_NAME:-artex-local}

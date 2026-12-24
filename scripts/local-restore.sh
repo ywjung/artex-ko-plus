@@ -19,6 +19,8 @@
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 umask 077
+. scripts/local-env.sh
+local_env_load
 . scripts/practice-env.sh
 project=${ARTEX_PROJECT_NAME:-artex-local}
 
@@ -190,6 +192,21 @@ restore_opensearch() {
 
 if [ "$fresh" = true ]; then
   tar -xzf "$src/secrets.tar.gz"
+  # 이제 .env.local 이 생겼다. 쓰던 곳에서 프로젝트 이름이나 포트를 바꿔 썼으면 그 값을 따른다. 셸에서 준 값은
+  # 그보다 앞서므로 적어 둔다. 적지 않으면 다음에 실행하는 스크립트가 백업의 이름과 포트를 본다.
+  local_env_remember
+  local_env_load
+  project=${ARTEX_PROJECT_NAME:-artex-local}
+  # 이 기기에서 이미 쓰는 포트와 겹치면 빈 포트로 바꾼다. 백업에 적힌 포트가 겹치면 멈추고, 고친 뒤 처음부터
+  # 다시 실행할 수 있게 방금 푼 것을 치운다.
+  ports=
+  [ "$has_opensearch" = false ] || ports=opensearch
+  # shellcheck disable=SC2086 # 빈 값은 인자로 넘기지 않는다.
+  if ! local_env_check_ports fix $ports; then
+    rm -f .env.local .local-runtime/jwt.key
+    printf '겹치는 포트를 정리한 뒤 다시 실행하세요. 셸에서 포트를 줘도 됩니다(예: ARTEX_LOCAL_PORT=8887 %s ...).\n' "$0" >&2
+    exit 1
+  fi
   # 스택을 처음 띄우기 전에 감사 로그와 OpenSearch 데이터를 먼저 넣는다. 그래야 OpenSearch 가 빈 상태로
   # 뜨지 않고 백업의 계정과 데이터로 뜬다.
   restore_evidence
@@ -200,10 +217,10 @@ if [ "$fresh" = true ]; then
     rm -f "$practice_secrets/enabled"
     opensearch_off=true
   fi
-  ./scripts/local-start.sh
+  ARTEX_START_SUMMARY=0 ./scripts/local-start.sh
 else
   if [ -z "$(compose ps -q postgres 2>/dev/null || true)" ]; then
-    ./scripts/local-start.sh
+    ARTEX_START_SUMMARY=0 ./scripts/local-start.sh
   fi
   if [ "$has_opensearch" = true ]; then
     ./scripts/local-backup.sh backups/before-restore --with-opensearch
@@ -245,7 +262,7 @@ if [ "$fresh" != true ]; then
   restore_opensearch
 fi
 
-./scripts/local-start.sh
+ARTEX_START_SUMMARY=0 ./scripts/local-start.sh
 # OpenSearch 컨테이너는 응답하기 시작하면 정상으로 표시되지만, 그때는 아직 데이터를 읽어 들이는 중일 수 있다.
 # 검색할 수 있게 될 때까지 기다린 뒤에 끝났다고 알린다.
 if [ "$has_opensearch" = true ] && command -v python3 >/dev/null 2>&1; then
@@ -267,7 +284,7 @@ if [ "$opensearch_new_cert" = true ]; then
   printf 'OpenSearch 의 기본 계정을 정리하는 중...\n'
   ./scripts/opensearch-start.sh >/dev/null 2>&1 || opensearch_cleaned=false
 fi
-printf '되돌렸습니다.\n'
+printf '되돌렸습니다. 주소: http://127.0.0.1:%s/ (비밀번호는 쓰던 것 그대로입니다)\n' "${ARTEX_LOCAL_PORT:-8787}"
 if [ "$opensearch_off" = true ]; then
   printf '이 백업에는 OpenSearch 데이터가 없어 OpenSearch 는 꺼 두었습니다. 다시 쓰려면 ./scripts/opensearch-start.sh 를 실행하세요.\n'
 fi

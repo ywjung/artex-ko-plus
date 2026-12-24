@@ -14,11 +14,20 @@ import re
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("practice_traffic", ROOT / "scripts" / "practice-traffic.py")
-traffic = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(traffic)
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+traffic = load("practice-traffic")
+sectest = load("practice-sectest")
 
 GO_ANOMALY = (ROOT / "securitysource" / "opensearch_anomaly.go").read_text()
 GO_LOGINS = (ROOT / "securitysource" / "opensearch_logins.go").read_text()
@@ -172,6 +181,32 @@ class TrustTests(unittest.TestCase):
             self.assertIsNone(traffic.trusted(self.serve(True, None), "run-c", 5, log=missing, wait=0.5))
             missing.write_text("")
             self.assertIsNone(traffic.trusted(self.serve(True, None), "run-d", 5, log=missing, wait=0.5))
+
+
+    def test_does_not_fill_the_logs_of_another_installation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "audit.jsonl"
+            log.write_text("")
+            sent = []
+            # The target answers but writes its records somewhere else.
+            with mock.patch.object(traffic, "AUDIT_LOG", log), \
+                    mock.patch.object(traffic, "trusted", return_value=None), \
+                    mock.patch.object(traffic, "send", side_effect=lambda *a: sent.append(a) or 200), \
+                    mock.patch("sys.argv", ["practice-traffic.py", "--minutes", "0"]), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as stop:
+                    traffic.main()
+            self.assertEqual((stop.exception.code, sent), (3, []))
+            self.assertIn("다른 설치", err.getvalue())
+
+    def test_the_default_target_follows_this_installation(self):
+        for script in (traffic, sectest):
+            with self.subTest(script=script.__name__), tempfile.TemporaryDirectory() as tmp:
+                env = Path(tmp) / ".env.local"
+                self.assertEqual(script.practice_port({}, env), "3000")
+                env.write_text("ARTEX_PRACTICE_PORT=3000\nARTEX_PRACTICE_PORT='3001'  # 옮김\n")
+                self.assertEqual(script.practice_port({}, env), "3001")
+                self.assertEqual(script.practice_port({"ARTEX_PRACTICE_PORT": "3002"}, env), "3002")
 
 
 class SignalTests(unittest.TestCase):

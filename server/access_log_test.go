@@ -194,6 +194,9 @@ func TestCLITokenWorksOnlyFromLoopbackForRemoteAccess(t *testing.T) {
 	// 작업에서는 CVE 점검 결과를 넣는 것만 된다. 보거나 지우거나 다른 작업 요청을 보내지는 못한다.
 	for request, want := range map[string]int{
 		"POST /api/tasks/1/cve-checks": 204, "GET /api/tasks/1/cve-checks": 401, "DELETE /api/tasks/1/cve-checks/2": 401,
+		// 로그 연결은 목록을 보고 새로 만드는 것만 된다. 있는 것을 고치거나 지우거나 로그를 읽지는 못한다.
+		"GET /api/purple/sources": 204, "POST /api/purple/sources": 204, "PUT /api/purple/sources/1": 401,
+		"DELETE /api/purple/sources/1": 401, "GET /api/purple/sources/1/overview": 401,
 		"POST /api/tasks/1/cve-checks/": 401, "POST /api/tasks/1/control": 401, "POST /api/tasks/1/../2/cve-checks": 401,
 	} {
 		method, path, _ := strings.Cut(request, " ")

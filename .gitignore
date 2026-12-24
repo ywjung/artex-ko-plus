@@ -13,6 +13,8 @@
 /backups/
 /data.before-restore-*/
 /evidence-local.before-restore-*/
+# 배포용으로 만든 파일(scripts/package-release.py, scripts/make-offline-bundle.sh)
+/release-artifacts/
 # 릴리스 패키징 스크립트(scripts/package-release.py)가 패키지 안에 새로 만드는 체크섬 목록
 /SOURCE_MANIFEST.sha256
 

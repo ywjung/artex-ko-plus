@@ -13,6 +13,8 @@
 # 되돌려야 하면 올리기 전에 받은 백업으로 ./scripts/local-restore.sh 를 쓴다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+. scripts/local-env.sh
+local_env_load
 
 backup=1
 rebuild=0
@@ -72,7 +74,7 @@ if [ "$before" != "$upstream" ]; then
 fi
 
 printf '\n다시 빌드해 띄우는 중... (몇 분 걸립니다)\n'
-if ! ./scripts/local-start.sh; then
+if ! ARTEX_START_SUMMARY=0 ./scripts/local-start.sh; then
   printf '\n빌드하거나 띄우지 못했습니다. 예전 버전으로 돌아가려면:\n  git reset --hard %s && ./scripts/local-start.sh\n' "$before" >&2
   exit 1
 fi

@@ -18,7 +18,7 @@
 #     없고, 그 주소를 허용하면 이 포트에 닿는 모든 기기가 통과한다. 이때는 ARTEX_REMOTE_MODE=host 로
 #     포워더를 호스트에서 실행한다.
 #
-# 바꿀 수 있는 값(환경 변수):
+# 바꿀 수 있는 값(환경 변수). 주지 않으면 켜 둔 설정을, 켜 둔 것이 없으면 기본값을 쓴다:
 #   ARTEX_REMOTE_MODE        container 면 컨테이너, host 면 호스트 프로세스 (기본 container)
 #   ARTEX_REMOTE_PORT        다른 기기가 접속할 포트 (기본 8790)
 #   ARTEX_REMOTE_BIND        받을 주소 (기본 0.0.0.0 = 모든 네트워크 인터페이스)
@@ -32,6 +32,8 @@
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 umask 077
+. scripts/local-env.sh
+local_env_load
 . scripts/remote-access-env.sh
 pid_file=.local-runtime/remote-access.pid
 log_file=.local-runtime/remote-access.log
@@ -52,10 +54,19 @@ if [ "$resume" = true ]; then
   upstream_port=$(remote_access_saved upstream_port)
   mode=host
 fi
-mode=${mode:-${ARTEX_REMOTE_MODE:-container}}
-port=${port:-${ARTEX_REMOTE_PORT:-8790}}
-bind=${bind:-${ARTEX_REMOTE_BIND:-0.0.0.0}}
-tls=${tls:-${ARTEX_REMOTE_TLS:-1}}
+# 주지 않은 값은 켜 둔 설정을 따른다. 켜 둔 것이 없으면 기본값이다.
+saved_mode=
+case "$(remote_access_saved container)" in
+  1) saved_mode=container ;;
+  0) saved_mode=host ;;
+esac
+saved_port=$(remote_access_saved port)
+saved_bind=$(remote_access_saved bind)
+saved_tls=$(remote_access_saved tls)
+mode=${mode:-${ARTEX_REMOTE_MODE:-${saved_mode:-container}}}
+port=${port:-${ARTEX_REMOTE_PORT:-${saved_port:-8790}}}
+bind=${bind:-${ARTEX_REMOTE_BIND:-${saved_bind:-0.0.0.0}}}
+tls=${tls:-${ARTEX_REMOTE_TLS:-${saved_tls:-1}}}
 upstream_port=${upstream_port:-${ARTEX_LOCAL_REMOTE_PORT:-8789}}
 case "$tls" in
   1) scheme=https ;;
@@ -76,10 +87,8 @@ esac
 addresses() {
   if [ "$bind" != 0.0.0.0 ]; then
     printf '%s\n' "$bind"
-  elif command -v ifconfig >/dev/null 2>&1; then
-    ifconfig | awk '$1 == "inet" && $2 != "127.0.0.1" { sub(/^addr:/, "", $2); print $2 }'
   else
-    hostname -I 2>/dev/null | tr ' ' '\n' | grep . || true
+    local_env_addresses
   fi
 }
 host_alive() {
@@ -225,6 +234,12 @@ if [ "$mode" = container ]; then
     exit 0
   fi
   stop_host
+  if port_busy "$port" && ! port_ours "$port"; then
+    who=$(port_user "$port")
+    printf '포트 %s 를 이미 쓰고 있는 곳이 있습니다%s. ARTEX_REMOTE_PORT=%s 처럼 다른 포트를 주고 다시 실행하세요.\n' \
+      "$port" "${who:+($who)}" "$(port_next_free "$port" '')" >&2
+    exit 1
+  fi
   remote_access_export "$port" "$bind" "$tls"
   # --no-deps: 앱 컨테이너는 건드리지 않고 포워더만 만든다. 인증서를 새로 만들었으면 다시 읽도록 새로 띄운다.
   if [ "$renewed" = true ]; then

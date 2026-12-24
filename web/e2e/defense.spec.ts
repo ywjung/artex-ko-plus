@@ -76,19 +76,20 @@ const noGaps: DetectionGaps = {
   warnings: [],
 };
 
+const gap = (id: string, name: string, path: string, hard: boolean): DetectionGap => ({
+  finding_id: id,
+  task_id: "7",
+  name,
+  vulnclass: "실습",
+  severity: "high",
+  hard,
+  requests: 4,
+  succeeded: 3,
+  log_paths: [path],
+  last: new Date(Date.now() - 86_400_000).toISOString(),
+});
+
 test("로그에 있지만 규칙에 걸리지 않는 취약점을 보여 주고 규칙 초안으로 잇는다", async ({ page }) => {
-  const gap = (id: string, name: string, path: string, hard: boolean): DetectionGap => ({
-    finding_id: id,
-    task_id: "7",
-    name,
-    vulnclass: "실습",
-    severity: "high",
-    hard,
-    requests: 4,
-    succeeded: 3,
-    log_paths: [path],
-    last: new Date(Date.now() - 86_400_000).toISOString(),
-  });
   const gaps = [
     gap("21", "리뷰 저장형 XSS", "/rest/products/1/reviews", false),
     gap("22", "장바구니 BOLA", "/rest/basket/2", true),
@@ -134,6 +135,7 @@ test("로그에 있지만 규칙에 걸리지 않는 취약점을 보여 주고 
 test("주소의 조건으로 목록을 열고, 판단이 실행 결과인지 수동 기록인지 보여 준다", async ({ page }) => {
   const run = item("31", { basis: "run", result: "missed" });
   const manual = item("32", { basis: "manual", result: "missed" });
+  const gaps = Array.from({ length: 12 }, (_, index) => gap(String(index + 50), `빈틈 ${index}`, "/a", false));
   const { calls } = await fakeApi(page, (call): ApiReply | undefined => {
     if (call.path === "/purple/overview") {
       const filter = call.query.get("filter");
@@ -141,13 +143,15 @@ test("주소의 조건으로 목록을 열고, 판단이 실행 결과인지 수
       const data = overview(items);
       return { json: { ...data, stats: { ...data.stats, total_findings: 9 } } };
     }
-    if (call.path === "/purple/sources") return { json: { sources: [] } };
+    if (call.path === "/purple/sources") return { json: { sources: [source] } };
+    if (call.path === "/purple/sources/3/detection-gaps") return { json: { ...noGaps, gaps } };
     return undefined;
   });
   await page.goto("/function/purple/?filter=missed");
 
   const filter = page.getByLabel("목록에서 볼 취약점");
   await expect(filter).toHaveValue("missed");
+  await expect(page.getByText("빈틈 11")).toBeAttached(); // a long table that comes later
   await expect(filter).toBeInViewport();
   await expect(page.getByText("실행 결과 · 미탐지")).toHaveCount(1);
   await expect(page.getByText("수동 기록 · 미탐지")).toHaveCount(1);

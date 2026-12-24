@@ -22,6 +22,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PURPLE_FILTERS, type PurpleFilter, type PurpleOverview, purpleApi } from "@/lib/purple-api";
+import { cn } from "@/lib/utils";
 
 const METRICS = [
   "total_findings",
@@ -53,20 +54,15 @@ export default function PurplePage() {
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set());
   const [verifying, setVerifying] = React.useState(false);
 
-  // Who comes from a count wants its list, which is at the end of the page.
-  const list = React.useRef<HTMLDivElement>(null);
-  const showList = React.useRef(false);
+  // Who comes from a count wants its list, so that comes before all else. Scrolling to
+  // it would not do: what is above it is loaded later and pushes it away.
+  const [listFirst, setListFirst] = React.useState(false);
   React.useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("filter");
     const known = PURPLE_FILTERS.find((name) => name === requested) ?? "all";
-    showList.current = known !== "all";
+    setListFirst(known !== "all");
     setFilter(known);
   }, []);
-  React.useEffect(() => {
-    if (!data || !showList.current) return;
-    showList.current = false;
-    list.current?.scrollIntoView();
-  }, [data]);
   const changeFilter = (value: PurpleFilter) => {
     setFilter(value);
     setPage(1);
@@ -142,7 +138,7 @@ export default function PurplePage() {
           <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">{t("boardDescription")}</p>
         </div>
         {error ? (
-          <Alert variant="destructive">
+          <Alert variant="destructive" className={cn(listFirst && "-order-1")}>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
@@ -197,7 +193,7 @@ export default function PurplePage() {
                 </Badge>
               </CardContent>
             </Card>
-            <Card ref={list} className="scroll-mt-16 gap-0 overflow-hidden py-0">
+            <Card className={cn("gap-0 overflow-hidden py-0", listFirst && "-order-1")}>
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 py-5">
                 <div className="flex flex-col gap-1.5">
                   <CardTitle>{t("findingsTitle")}</CardTitle>

@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const docs = JSON.parse(readFileSync(join(here, "..", "data", "help-docs.json"), "utf8"));
+const tasks = JSON.parse(readFileSync(join(here, "..", "data", "help-tasks.json"), "utf8"));
 const docsDir = join(here, "..", "..", "..", "docs");
 
 test("heading anchors follow GitHub for Korean headings", () => {
@@ -108,6 +109,18 @@ test("every listed guide exists and its links to other guides and anchors resolv
         assert.ok(anchors.get(target.id).has(target.hash), `${doc.file}: ${match[2]}`);
       }
     }
+  }
+});
+
+test("the first help screen links to sections and pictures that exist", { skip: !existsSync(docsDir) }, () => {
+  const guides = new Map(docs.map((doc) => [doc.id, readFileSync(join(docsDir, doc.file), "utf8")]));
+  for (const task of tasks) {
+    const anchors = helpHeadings(guides.get(task.doc) ?? "").map((heading) => heading.slug);
+    assert.ok(anchors.includes(task.hash), `${task.title}: ${task.doc}#${task.hash}`);
+  }
+  // sync-help copies only the pictures a guide shows, so a card has to use one of them.
+  for (const doc of docs.filter((item) => item.image)) {
+    assert.ok(guides.get(doc.id).includes(`](guide-images/${doc.image})`), `${doc.id}: ${doc.image}`);
   }
 });
 

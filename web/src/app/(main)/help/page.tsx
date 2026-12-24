@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { BookOpenIcon, LifeBuoyIcon, SearchIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, BookOpenIcon, LifeBuoyIcon, SearchIcon, XIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { HelpMarkdown } from "@/components/help-markdown";
@@ -13,9 +13,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import helpDocs from "@/data/help-docs.json";
+import helpTasks from "@/data/help-tasks.json";
 import {
   HELP_ASSET_BASE,
   type HelpDoc,
+  type HelpTask,
   helpDocUrl,
   helpHeadings,
   prepareHelpMarkdown,
@@ -24,6 +26,7 @@ import {
 import { cn } from "@/lib/utils";
 
 const DOCS: readonly HelpDoc[] = helpDocs;
+const TASKS: readonly HelpTask[] = helpTasks;
 const GROUPS = [...new Set(DOCS.map((doc) => doc.group))];
 
 type Loaded = { id: string; text: string } | { id: string; error: true };
@@ -95,31 +98,64 @@ function DocList({ activeId }: { activeId: string }) {
   );
 }
 
+function DocCard({ doc }: { doc: HelpDoc }) {
+  return (
+    <Link
+      href={helpDocUrl(doc.id)}
+      className="flex flex-col overflow-hidden rounded-lg border bg-card hover:border-primary/60 hover:bg-muted/40"
+    >
+      {doc.image ? (
+        // biome-ignore lint/performance/noImgElement: the static export has no image optimizer
+        <img
+          src={`${HELP_ASSET_BASE}/guide-images/${doc.image}`}
+          alt=""
+          className="aspect-video w-full border-b object-cover object-top"
+        />
+      ) : null}
+      <span className="flex gap-3 p-4">
+        <BookOpenIcon className="mt-0.5 size-5 shrink-0 text-violet-500" />
+        <span className="space-y-1">
+          <span className="block font-medium text-sm">{doc.title}</span>
+          <span className="block text-muted-foreground text-xs leading-5">{doc.summary}</span>
+        </span>
+      </span>
+    </Link>
+  );
+}
+
 function DocIndex() {
   const t = useTranslations("help");
+  const [first, ...rest] = GROUPS.map((group) => (
+    <section key={group} className="space-y-3">
+      <h2 className="font-semibold text-sm">{t(`group.${group}`)}</h2>
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {DOCS.filter((doc) => doc.group === group).map((doc) => (
+          <DocCard key={doc.id} doc={doc} />
+        ))}
+      </div>
+    </section>
+  ));
   return (
     <div className="flex flex-col gap-6 p-4 lg:p-6">
       <p className="max-w-3xl text-muted-foreground text-sm">{t("description")}</p>
-      {GROUPS.map((group) => (
-        <section key={group} className="space-y-3">
-          <h2 className="font-semibold text-sm">{t(`group.${group}`)}</h2>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {DOCS.filter((doc) => doc.group === group).map((doc) => (
+      {first}
+      <section className="space-y-3">
+        <h2 className="font-semibold text-sm">{t("tasks")}</h2>
+        <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+          {TASKS.map((task) => (
+            <li key={task.title}>
               <Link
-                key={doc.id}
-                href={helpDocUrl(doc.id)}
-                className="flex gap-3 rounded-lg border bg-card p-4 hover:border-primary/60 hover:bg-muted/40"
+                href={helpDocUrl(task.doc, task.hash)}
+                className="flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm hover:border-primary/60 hover:bg-muted/40"
               >
-                <BookOpenIcon className="mt-0.5 size-5 shrink-0 text-violet-500" />
-                <span className="space-y-1">
-                  <span className="block font-medium text-sm">{doc.title}</span>
-                  <span className="block text-muted-foreground text-xs leading-5">{doc.summary}</span>
-                </span>
+                {task.title}
+                <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" />
               </Link>
-            ))}
-          </div>
-        </section>
-      ))}
+            </li>
+          ))}
+        </ul>
+      </section>
+      {rest}
     </div>
   );
 }
@@ -185,14 +221,15 @@ function DocView({ doc }: { doc: HelpDoc }) {
     <div
       ref={columns}
       style={{ height }}
-      className="grid gap-6 p-4 lg:grid-cols-[14rem_minmax(0,1fr)] lg:px-6 lg:pt-6 lg:pb-0 xl:grid-cols-[14rem_minmax(0,1fr)_14rem]"
+      className="grid gap-6 p-4 lg:grid-cols-[14rem_minmax(0,1fr)] lg:px-6 lg:pt-6 lg:pb-0 2xl:grid-cols-[14rem_minmax(0,1fr)_14rem]"
     >
       <aside className="hidden lg:block lg:min-h-0 lg:overflow-y-auto">
         <DocList activeId={doc.id} />
       </aside>
       <article ref={article} className="min-w-0 lg:min-h-0 lg:overflow-y-auto lg:pr-3 [&>div]:max-w-4xl">
-        {/* Narrow screens have no side columns: the guide list and the contents move here. */}
-        <div className="mb-4 space-y-2 xl:hidden">
+        {/* Without room for the side columns the guide list and the contents move here:
+            the pictures need the width more than the contents do. */}
+        <div className="mb-4 space-y-2 2xl:hidden">
           <select
             aria-label={t("docs")}
             value={doc.id}
@@ -238,7 +275,7 @@ function DocView({ doc }: { doc: HelpDoc }) {
         ) : null}
       </article>
       {sections.length ? (
-        <aside className="hidden min-h-0 overflow-y-auto xl:block">
+        <aside className="hidden min-h-0 overflow-y-auto 2xl:block">
           <p className="mb-2 font-medium text-muted-foreground text-xs">{t("toc")}</p>
           <ul className="space-y-1 border-l">
             {sections.map((section) => (

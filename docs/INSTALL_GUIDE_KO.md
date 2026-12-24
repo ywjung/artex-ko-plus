@@ -1,0 +1,245 @@
+# 설치와 서버 운영
+
+내 PC에서 혼자 쓰거나, 서버에 설치해 팀이 함께 쓰거나, 쓰던 설치를 다른 기기로 옮기는 방법입니다. 어느 경우든 **`install.sh` 하나**로 시작합니다.
+
+```mermaid
+flowchart TD
+    A{"어떻게 쓰나?"} -- "내 PC에서 혼자" --> L["./install.sh --local"]
+    A -- "서버에 두고 팀이 함께" --> N{"서버에서<br/>인터넷이 되나?"}
+    N -- "예" --> S["./install.sh --server"]
+    N -- "아니요" --> O["다른 기기에서<br/>오프라인 묶음 만들기"] --> S
+    A -- "쓰던 설치를 옮김" --> R["백업을 가져와<br/>./install.sh --restore"]
+```
+
+| 하려는 일 | 볼 곳 |
+| --- | --- |
+| 내 PC에 설치 | [내 PC에 설치하기](#내-pc에-설치하기) |
+| 서버에 설치 | [서버에 설치하기](#서버에-설치하기) |
+| 다른 PC에서 열기 | [다른 PC에서 접속하기](#다른-pc에서-접속하기) |
+| 인터넷이 없는 서버에 설치 | [인터넷이 없는 서버에 설치하기](#인터넷이-없는-서버에-설치하기) |
+| 기기를 바꿈 | [쓰던 설치를 그대로 옮기기](#쓰던-설치를-그대로-옮기기) |
+| 새 버전으로 올리기, 백업 | [업데이트와 백업](#업데이트와-백업) |
+| 안 될 때 | [문제가 생겼을 때](#문제가-생겼을-때) |
+
+## 준비물
+
+| 항목 | 기본 구성 | OpenSearch까지 |
+| --- | --- | --- |
+| Docker가 쓸 수 있는 메모리 | 6 GB 이상 | 8 GB 이상 |
+| 디스크 남은 공간 | 15 GB | 22 GB |
+| CPU | x86_64 또는 arm64 | 같음 |
+
+- **Docker와 Compose v2**: Linux 서버에 Docker가 없으면 `install.sh`가 물어본 뒤 공식 스크립트로 설치합니다. macOS와 Windows는 Docker Desktop을 먼저 설치합니다. Windows에서는 WSL2의 Linux 터미널에서 실행합니다.
+- **git**: 소스를 받습니다. 오프라인 묶음으로 설치하면 필요 없습니다.
+- **openssl, python3**: 원격 접속 인증서와 OpenSearch 준비에 씁니다. 서버로 쓸 때 필요합니다.
+
+설치하기 전에 이 기기가 준비됐는지만 볼 수도 있습니다. 아무것도 바꾸지 않습니다.
+
+```sh
+./scripts/preflight.sh --remote
+```
+
+`!!`는 고쳐야 설치되는 것이고, `!`는 설치는 되지만 알아 두면 좋은 것입니다. `install.sh`도 시작할 때 같은 확인을 합니다.
+
+## 내 PC에 설치하기
+
+```sh
+git clone https://github.com/ywjung/artex-ko-plus.git
+cd artex-ko-plus
+./install.sh --local
+```
+
+처음에는 이미지를 받아 빌드하느라 몇 분 걸립니다. 끝나면 열 주소가 나옵니다. `./install.sh`만 실행하면 설치 방식을 물어봅니다.
+
+**포트가 겹쳐도 됩니다.** 처음 설치할 때 `8787` 같은 포트를 다른 프로그램이 쓰고 있으면 빈 포트로 바꿔 띄우고, 바꾼 값을 `.env.local`에 적어 둡니다. 이후의 모든 스크립트가 그 값을 따릅니다.
+
+이어서 [처음 시작하기](GETTING_STARTED_KO.md)를 따라 하면 첫 진단까지 할 수 있습니다.
+
+## 서버에 설치하기
+
+서버의 터미널에서 한 줄로 설치합니다. 접속할 PC의 주소는 물어볼 때 넣거나 `--allow`로 미리 줍니다.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ywjung/artex-ko-plus/main/install.sh | bash -s -- --server --allow 10.20.30.15
+```
+
+받은 스크립트를 바로 실행하는 것이 꺼려지면 내용을 본 뒤 실행하세요. 하는 일은 같습니다.
+
+```sh
+git clone https://github.com/ywjung/artex-ko-plus.git
+cd artex-ko-plus
+./install.sh --server --allow 10.20.30.15
+```
+
+이 명령이 차례로 하는 일입니다.
+
+```mermaid
+flowchart LR
+    A["Docker 확인<br/>(없으면 설치)"] --> B["메모리·디스크·<br/>포트 확인"]
+    B --> C["빌드해서 띄움"]
+    C --> D["관리자<br/>비밀번호"]
+    D --> E["HTTPS 접속 열기<br/>허용할 PC 등록"]
+    E --> F["날마다 03:30<br/>자동 백업"]
+```
+
+| 옵션 | 하는 일 |
+| --- | --- |
+| `--allow <주소>` | 접속을 허용할 PC의 주소나 대역. 여러 번 줄 수 있습니다. `ssh`라고 적으면 지금 SSH로 들어온 PC의 주소를 씁니다 |
+| `--name <이름,주소>` | 인증서에 넣을 서버 이름이나 고정 주소 |
+| `--port <번호>` | 다른 PC가 접속할 포트(기본 8790) |
+| `--opensearch` | OpenSearch, 로그 수집기, Dashboards도 켭니다. 이미지 4.6 GB를 더 받습니다 |
+| `--backup`, `--no-backup` | 자동 백업을 걸지 말지 묻지 않고 정합니다 |
+| `--dir <폴더>` | 한 줄로 설치할 때 소스를 받을 폴더 |
+| `--yes` | 묻지 않고 기본값으로 진행합니다. 자동화 도구에서 실행할 때 씁니다. Docker가 없으면 설치하는 것까지 포함합니다 |
+
+같은 폴더에서 다시 실행해도 데이터와 비밀번호는 그대로입니다. 설치가 중간에 멈췄으면 원인을 고친 뒤 다시 실행하면 됩니다.
+
+### OpenSearch를 켜면
+
+`--opensearch`를 주었거나 나중에 `./scripts/opensearch-start.sh`를 실행하면, 로그 연결 「실습 OpenSearch」가 **자동으로 등록됩니다.** 주소, 비밀번호, 인증서 지문을 옮겨 적을 필요가 없습니다. **Defensive → SIEM 개요**를 열면 바로 보입니다. 자동 등록은 처음 한 번만 하므로, 화면에서 고치거나 지운 연결을 되돌려 놓지 않습니다.
+
+## 다른 PC에서 접속하기
+
+앱은 설치된 기기 안에서만 열립니다(`127.0.0.1`). 다른 PC는 **허용한 주소만 통과하는 HTTPS 입구**로 들어옵니다. `--server`로 설치했으면 이미 켜져 있습니다.
+
+```mermaid
+flowchart LR
+    P["허용한 PC"] -- "HTTPS 8790" --> F["포워더<br/>허용 목록 확인"]
+    X["목록에 없는 PC"] -- "거부" --> F
+    F --> A["AegisLoop 앱<br/>127.0.0.1:8787"]
+```
+
+1. 서버에서 접속할 PC의 주소를 허용합니다. 화면의 **시스템 → 접속 허용 IP**에서 해도 됩니다.
+
+   ```sh
+   ./scripts/remote-access-allow.sh 10.20.30.15 --note '보안팀 PC'
+   ```
+
+2. 그 PC의 브라우저에서 `https://<서버 주소>:8790/`을 엽니다.
+3. 처음 한 번 인증서 경고가 나옵니다. 서버에서 직접 만든 인증서라 그렇습니다. 설치할 때 출력된 **지문**과 같은지 확인하고 계속합니다.
+
+![접속 허용 IP 화면: 포워더 상태, 주소 입력란, 추가 버튼](guide-images/screen-access.jpg)
+
+*1은 포워더가 켜져 있는지, 2와 3은 허용할 주소를 등록하는 곳입니다.*
+
+| 하려는 일 | 방법 |
+| --- | --- |
+| 나중에 원격 접속 켜기 | `./scripts/remote-access-start.sh` |
+| 끄기 | `./scripts/remote-access-stop.sh`. 허용 목록과 인증서는 남습니다 |
+| 사내 인증 기관의 인증서 쓰기 | `.local-runtime/remote-access-tls/`에 `cert.pem`과 `key.pem`으로 둡니다 |
+| 서버 이름을 인증서에 넣기 | `ARTEX_REMOTE_HOSTNAMES=aegis.corp.example ARTEX_REMOTE_RENEW_CERT=1 ./scripts/remote-access-start.sh` |
+| 잠깐만 허용하기 | `./scripts/remote-access-allow.sh 10.20.30.15 --hours 8` |
+| 허용을 거두기 | `./scripts/remote-access-allow.sh --remove 10.20.30.15` |
+
+- **화면이 없는 서버에서 허용 목록 없이 먼저 열어 보려면** 내 PC에서 아래 명령을 실행해 둔 채 `http://127.0.0.1:8787/`을 엽니다.
+
+  ```sh
+  ssh -L 8787:127.0.0.1:8787 <계정>@<서버 주소>
+  ```
+
+- 서버 방화벽에서는 접속 포트(기본 `8790`)만 엽니다.
+- **PC별 허용은 Linux의 Docker Engine에서 동작합니다.** Docker Desktop과 rootless Docker에서는 접속한 PC의 주소가 내부 주소 하나로 바뀌어 PC별로 막을 수 없습니다. 이때는 `ARTEX_REMOTE_MODE=host ./scripts/remote-access-start.sh`로 포워더를 호스트에서 실행합니다.
+
+## 인터넷이 없는 서버에 설치하기
+
+인터넷이 되는 기기에서 **소스와 이미지가 모두 든 파일 하나**를 만들어 옮깁니다. 서버에서는 내려받기도 빌드도 하지 않으므로, 메모리가 작아 빌드하기 어려운 서버에도 씁니다.
+
+1. 인터넷이 되는 기기에서 만듭니다. 기본 구성은 약 1 GB입니다.
+
+   ```sh
+   ./scripts/make-offline-bundle.sh --platform linux/amd64
+   ```
+
+   `--platform`은 **서버의 CPU**에 맞춥니다. Intel·AMD는 `linux/amd64`, ARM은 `linux/arm64`입니다. 만드는 기기와 같으면 생략합니다. OpenSearch까지 쓰려면 `--with-opensearch`를 붙입니다.
+
+2. `release-artifacts/`에 생긴 파일을 서버로 옮깁니다. 출력된 SHA-256이 옮긴 뒤에도 같은지 확인합니다.
+3. 서버에서 풀고 설치합니다. 서버에는 Docker와 Compose 플러그인이 이미 있어야 합니다.
+
+   ```sh
+   tar xzf aegisloop-offline-*.tar.gz && cd aegisloop-offline-*/ && ./install.sh --server
+   ```
+
+**새 버전으로 올릴 때**는 새 묶음을 쓰던 폴더에 덮어 풀고 다시 띄웁니다. 데이터와 비밀값은 그대로입니다.
+
+```sh
+tar xzf 새묶음.tar.gz --strip-components=1 -C <쓰던 폴더> && cd <쓰던 폴더> && ./scripts/local-start.sh
+```
+
+AI 기능은 모델 서버에 닿아야 합니다. 인터넷이 없는 곳이면 내부망의 Ollama 같은 모델 서버를 **시스템 → LLM**에 등록하세요. 위협 동향 자동 수집과 CVE 점검처럼 외부 자료를 받는 기능은 동작하지 않습니다.
+
+## 쓰던 설치를 그대로 옮기기
+
+작업, 취약점, 설정, 계정, 모델 연결, 허용 목록, 로그 연결까지 그대로 옮깁니다.
+
+```mermaid
+flowchart LR
+    A["쓰던 기기<br/>local-backup.sh"] --> B["백업 폴더를<br/>안전하게 옮김"] --> C["새 기기<br/>install.sh --restore"] --> D["허용할 PC와<br/>상태 확인"]
+```
+
+1. 쓰던 기기에서 백업을 만듭니다. OpenSearch를 쓰지 않으면 옵션을 뺍니다.
+
+   ```sh
+   ./scripts/local-backup.sh --with-opensearch
+   ```
+
+2. `backups/aegisloop-<날짜-시각>/` 폴더를 새 기기로 옮깁니다. **비밀번호와 키가 들어 있으니** `scp`처럼 암호화된 방법으로 옮기고, 끝나면 옮기는 데 쓴 사본을 지웁니다.
+3. 새 기기에서 소스를 받아 되돌립니다.
+
+   ```sh
+   git clone https://github.com/ywjung/artex-ko-plus.git
+   cd artex-ko-plus
+   ./install.sh --restore ~/aegisloop-20261225-103000
+   ```
+
+직접 만든 접속 인증서는 새 기기의 주소로 다시 만들어지므로 브라우저 경고가 한 번 더 나옵니다. 새 기기에서 백업의 포트를 이미 쓰고 있으면 어느 포트인지 알려 주고, 아무것도 바꾸지 않은 채 멈춥니다. 그때는 명령 앞에 새 포트를 적어 다시 실행합니다(예: `ARTEX_LOCAL_PORT=8887 ./install.sh --restore …`). 이렇게 준 값은 `.env.local`에 남아 다음부터도 쓰입니다.
+
+두 기기를 동시에 켜 두면 알림과 예약 작업이 양쪽에서 돌 수 있으니, 확인이 끝나면 쓰던 기기에서 `./scripts/local-stop.sh`를 실행하세요.
+
+## 업데이트와 백업
+
+| 하려는 일 | 명령 |
+| --- | --- |
+| 새 버전으로 올리기(백업부터 함) | `./scripts/local-update.sh` |
+| 상태 한 번에 보기 | `./scripts/local-status.sh` |
+| 지금 백업 | `./scripts/local-backup.sh` |
+| 날마다 자동 백업 걸기 | `./scripts/local-backup-schedule.sh` |
+| 자동 백업이 도는지 보기 | `./scripts/local-backup-schedule.sh --status` |
+| 백업으로 되돌리기 | `./scripts/local-restore.sh backups/<백업 폴더> --yes` |
+| 멈추기(데이터는 남음) | `./scripts/local-stop.sh` |
+| 다시 띄우기 | `./scripts/local-start.sh` |
+| 비밀번호를 잊었을 때 | `./scripts/local-reset-password.sh` |
+| 에이전트의 도구가 갖춰졌는지 보기 | `./scripts/verify-agent.sh` |
+
+백업은 기본으로 설치 폴더 안의 `backups/`에 쌓입니다. 기기가 고장 나면 함께 잃으므로 가끔 다른 곳에 복사해 두세요. 백업에는 비밀값이 들어 있습니다.
+
+### 설정을 바꾸려면
+
+포트, 메모리 상한 같은 값은 설치 폴더의 `.env.local`에 한 줄씩 적고 `./scripts/local-start.sh`를 다시 실행합니다. 쓸 수 있는 값은 [`.env.example`](../.env.example)에 있습니다. `.env.local`에는 비밀번호가 들어 있으니 다른 사람에게 보내거나 Git에 넣지 마세요.
+
+```sh
+# 예: 앱의 메모리 상한을 8 GB로
+echo 'ARTEX_MEM_LIMIT=8g' >> .env.local
+./scripts/local-start.sh
+```
+
+## 문제가 생겼을 때
+
+먼저 `./scripts/local-status.sh`를 실행합니다. `!`가 붙은 줄이 확인할 것입니다.
+
+| 증상 | 원인과 해결 |
+| --- | --- |
+| `Docker가 돌고 있지 않거나 권한이 없습니다` | Docker Desktop을 켭니다. Linux에서는 `install.sh`가 사용자를 `docker` 그룹에 넣습니다. 새로 여는 터미널에서는 다시 로그인해야 적용됩니다 |
+| `포트 …: 이미 쓰고 있는 곳이 있습니다` | 처음 설치는 저절로 피합니다. 이미 설치한 뒤라면 `.env.local`의 포트를 바꾸거나 그 프로그램을 끕니다 |
+| 빌드가 중간에 끊김 | 메모리가 모자란 경우가 많습니다. Docker에 6 GB 이상을 주거나 다른 기기에서 [오프라인 묶음](#인터넷이-없는-서버에-설치하기)을 만듭니다 |
+| 이미지를 받지 못함 | 회사 프록시 뒤라면 Docker에도 프록시를 설정합니다. 막혀 있으면 오프라인 묶음을 씁니다 |
+| 다른 PC에서 `연결할 수 없음` | 서버 방화벽에서 접속 포트를 열었는지, 포워더가 켜져 있는지(`local-status.sh`) 봅니다 |
+| 다른 PC에서 바로 끊기거나 거부됨 | 그 PC의 주소가 허용 목록에 없습니다. VPN이나 공유기를 거치면 서버가 보는 주소가 다를 수 있습니다. **시스템 → 접속 허용 IP**의 거부된 접속에서 실제 주소를 확인합니다 |
+| 인증서 경고가 계속 나옴 | 주소가 바뀌었으면 `ARTEX_REMOTE_RENEW_CERT=1 ./scripts/remote-access-start.sh`로 새로 만듭니다. 경고를 없애려면 사내 인증서를 씁니다 |
+| OpenSearch가 뜨지 않음(Linux) | `sudo sysctl -w vm.max_map_count=262144`를 실행한 뒤 다시 켭니다. `install.sh --opensearch`는 이 값을 넣을지 물어봅니다 |
+| 작업이 메모리 부족으로 끊김 | `.env.local`에 `ARTEX_MEM_LIMIT=8g`처럼 적고 다시 띄웁니다 |
+
+## 관련 문서
+
+- 첫 진단까지 따라 하기: [처음 시작하기](GETTING_STARTED_KO.md)
+- OpenSearch의 구성과 값: [OpenSearch 로그 연결 실습](OPENSEARCH_PRACTICE_KO.md)
+- 접속 제한의 자세한 동작: [접속 허용 IP](SCREEN_GUIDE_KO.md#접속-허용-ip)

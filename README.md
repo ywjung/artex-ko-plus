@@ -136,7 +136,7 @@ Offensive의 ARTEX 작업이 기록한 취약점에서 대상 자산, 경로, �
 
 **이 리포트로 헌팅 설정**을 누르면 조사 주제와 공개 참고 URL이 채워집니다. 자산 단서가 있으면 해당 자산을 대상 입력에 사용할 수 있습니다. 담당자가 **헌팅 작업**에서 로그 연결·로그 유형·대상·기간을 검토하고 읽기 전용 조회 범위를 확인한 뒤 실행합니다. 동향 수집만으로 로그 조회나 헌팅이 자동 시작되지는 않습니다.
 
-![자동 수집된 위협 동향을 목록과 상세에서 검토하는 자율헌팅 화면](docs/guide-images/autonomous-hunting-trends-20261219.jpg)
+![자동 수집된 위협 동향을 목록과 상세에서 검토하는 자율헌팅 화면](docs/guide-images/screen-hunting.jpg)
 
 ### 자율헌팅 엔진
 
@@ -191,25 +191,35 @@ flowchart LR
 
 ## 빠른 시작
 
-준비물:
+**Docker**(Docker Desktop 또는 Docker Engine과 Compose v2)와 **git**이 있으면 됩니다. Docker에 메모리 6 GB 이상(OpenSearch까지 켜면 8 GB 이상)을 주는 것을 권합니다.
 
-- **Docker Desktop 또는 Docker Engine과 Docker Compose v2.** Docker에 메모리를 6 GB 이상 주는 것을 권합니다(OpenSearch까지 켜면 8 GB 이상).
-- **git.** 소스를 받고, 화면에 표시할 버전을 정하는 데 씁니다.
-- **python3와 openssl.** 원격 접속과 OpenSearch를 켜는 스크립트가 씁니다. macOS에서는 `xcode-select --install`로 git과 함께 설치됩니다.
-- **인터넷 연결.** 처음 실행할 때 이미지와 의존성을 받습니다. 기본 구성은 약 3 GB이고 빌드에 몇 분이 걸립니다. OpenSearch를 켜면 약 4.6 GB를 더 받습니다.
+내 PC에서 혼자 쓸 때:
 
 ```sh
 git clone https://github.com/ywjung/artex-ko-plus.git
 cd artex-ko-plus
-./scripts/local-start.sh
+./install.sh --local
 ```
 
-1. [http://localhost:8787/setup/](http://localhost:8787/setup/)에서 관리자 계정(`ARTEX`)의 비밀번호를 정합니다. 8자 이상이어야 합니다.
-2. AI 기능을 사용할 경우 **시스템 → LLM**에 본인의 모델 연결을 설정합니다.
-3. 본인이 소유하거나 점검을 허가받은 자산을 등록합니다. 로그를 Splunk나 OpenSearch에서 읽으려면 **Defensive → 로그 연결**을 별도로 설정합니다.
-4. 자율헌팅을 사용할 경우 [실행 가이드](docs/AUTONOMOUS_HUNTING_KO.md)에 따라 로그 연결과 조사 범위를 확인한 뒤 **Defensive → 자율헌팅**에서 시작합니다.
+서버에 두고 팀이 함께 쓸 때(Linux 서버의 터미널에서 한 줄. `--allow`에는 접속할 PC의 주소):
 
-깨끗한 설치의 기본 구성은 **AegisLoop 앱, PostgreSQL, 그리고 바로 시험해 볼 실습 대상(Juice Shop과 감사 프록시)**입니다. 원격 접속과 OpenSearch는 필요할 때 켭니다([다른 기기에 같은 구성 만들기](#다른-기기에-같은-구성-만들기)). 로컬 DB 비밀번호와 로그인 서명 키는 실행 스크립트가 만들어 `.env.local`과 `.local-runtime/`에 두며 배포 소스에 포함되지 않습니다.
+```sh
+curl -fsSL https://raw.githubusercontent.com/ywjung/artex-ko-plus/main/install.sh | bash -s -- --server --allow 10.20.30.15
+```
+
+`install.sh`는 메모리·디스크·포트를 먼저 확인하고, 소스에서 이미지를 빌드해 띄웁니다. 처음에는 이미지와 의존성을 약 3 GB 받으며 몇 분 걸립니다. 옵션 없이 실행하면 설치 방식을 물어봅니다.
+
+| 하려는 일 | 볼 문서 |
+|---|---|
+| 첫 진단까지 그림을 보며 따라 하기 | [처음 시작하기](docs/GETTING_STARTED_KO.md) |
+| 나온 결과를 읽고 무엇부터 할지 정하기 | [결과 읽고 분석하기](docs/READING_RESULTS_KO.md) |
+| 서버 설치, 오프라인 설치, 옮기기, 문제 해결 | [설치와 서버 운영](docs/INSTALL_GUIDE_KO.md) |
+
+설치한 뒤에는 [http://localhost:8787/](http://localhost:8787/)에서 관리자 계정(`ARTEX`)의 비밀번호를 정하고, **시스템 → LLM**에 모델 연결을 등록해 활성으로 설정합니다.
+
+![통합 현황 화면: 왼쪽 메뉴의 세 영역과 단계별 다음 할 일](docs/guide-images/start-dashboard.jpg)
+
+기본 구성은 **AegisLoop 앱, PostgreSQL, 그리고 바로 시험해 볼 실습 대상(Juice Shop과 감사 프록시)**입니다. 원격 접속과 OpenSearch는 필요할 때 켭니다. 로컬 DB 비밀번호와 로그인 서명 키는 실행 스크립트가 만들어 `.env.local`과 `.local-runtime/`에 두며 배포 소스에 포함되지 않습니다.
 
 | 포트 | 열리는 범위 | 용도 |
 |---|---|---|
@@ -220,9 +230,12 @@ cd artex-ko-plus
 | `3000`, `8791` | 앱이 실행되는 기기(`127.0.0.1`) | 실습 대상 Juice Shop(감사 프록시를 거쳐 열림) |
 | `9201`, `5602` | 앱이 실행되는 기기(OpenSearch를 켰을 때만) | OpenSearch API, OpenSearch Dashboards |
 
-이 포트를 이미 다른 프로그램이 쓰고 있으면 시작이 실패합니다. 그때는 환경 변수로 바꿉니다(예: `ARTEX_PRACTICE_PORT=3001 ./scripts/local-start.sh`). 바꿀 수 있는 변수의 전체 목록과 기본값은 [`.env.example`](.env.example)에 정리돼 있습니다(참고용 — 비밀값은 스크립트가 만들므로 그대로 `.env.local`로 복사하지 마세요). 명령 앞에 적은 값은 그 실행에만 쓰이므로, 계속 쓰려면 스크립트가 만든 `.env.local`에 적습니다. 앱(`ARTEX_LOCAL_PORT`)이나 OpenSearch(`ARTEX_PRACTICE_OS_PORT`, `ARTEX_PRACTICE_DASHBOARDS_PORT`)의 포트를 바꿨다면, 상태 확인·업데이트·OpenSearch 시작 스크립트를 실행할 때도 같은 변수를 셸에 지정합니다.
+처음 설치할 때 이 포트를 다른 프로그램이 쓰고 있으면 빈 포트로 바꿔 띄우고, 바꾼 값을 `.env.local`에 적습니다. 직접 바꾸려면 `.env.local`에 한 줄로 적고(예: `ARTEX_PRACTICE_PORT=3001`) `./scripts/local-start.sh`를 다시 실행합니다. 상태 확인, 업데이트, 백업, OpenSearch 스크립트도 모두 이 파일의 값을 따릅니다. 바꿀 수 있는 값과 기본값은 [`.env.example`](.env.example)에 있습니다(읽어 보는 목록이므로 그대로 `.env.local`로 복사하지 마세요).
 
 ```sh
+# 이 기기가 설치할 준비가 됐는지만 확인(바꾸는 것 없음)
+./scripts/preflight.sh
+
 # 변경된 소스를 빌드해 다시 실행
 ./scripts/local-start.sh
 
@@ -267,7 +280,7 @@ cd artex-ko-plus
 | CI 워크플로 | 도는 때 | 하는 일 |
 |---|---|---|
 | `ci.yml` | `main`에 푸시할 때와 모든 PR | Go 시험, 화면 검사와 화면 시험, 문서 링크·스크립트·compose·실습 규칙 검사, Go·npm의 알려진 취약점 조회 |
-| `stack.yml` | 스택과 SIEM에 관련된 파일이 바뀔 때 | 스택을 처음부터 띄워 로그 수집, 탐지, 알림, 차단, 백업·복원까지 확인 |
+| `stack.yml` | 스택, 설치 스크립트, SIEM에 관련된 파일이 바뀔 때 | 스택을 처음부터 띄워 로그 수집, 탐지, 알림, 차단, 백업·복원까지 확인 |
 | `detections.yml` | `detections/`가 바뀔 때 | 탐지 규칙과 로그 분류 스크립트 검사 |
 | `image-scan.yml` | 매주 월요일 06:30, 컨테이너 구성이 바뀔 때 | 앱이 쓰는 컨테이너 이미지의 알려진 취약점 점검 |
 
@@ -286,41 +299,23 @@ PLAYWRIGHT_CHANNEL=chrome npm run test:e2e
 
 화면 상단의 **버전**은 빌드한 소스의 커밋 날짜와 커밋 ID입니다(예: `20261220-381644b`). 커밋하지 않은 변경이 있으면 끝에 `-dirty`가 붙습니다. 서버에 어느 소스가 올라가 있는지 확인할 때 씁니다.
 
-이 확장의 기본 실행 명령은 `./scripts/local-start.sh`입니다. 처음이라면 `./install.sh`를 실행해 **①Docker 로 빌드·기동(권장)**을 고르면 됩니다. Docker 가 없으면 설치를 돕고(리눅스), 이어서 같은 `local-start.sh`로 소스에서 이미지를 빌드해 기동합니다. 루트의 `docker-compose.yml`은 내려간 상류 이미지(autumn27/artex)를 받는 기반 프로젝트 경로라 이 확장에서는 쓰지 않습니다.
+루트의 `docker-compose.yml`은 내려간 상류 이미지(autumn27/artex)를 받는 기반 프로젝트 경로라 이 확장에서는 쓰지 않습니다. `install.sh`와 `./scripts/local-start.sh`는 `docker-compose.local.yml`로 소스에서 빌드합니다.
 
 ### 다른 기기에 같은 구성 만들기
 
-저장소에는 소스와 스크립트만 있습니다. 비밀값, 설정, 쌓인 데이터는 기기마다 따로 만들어지며 저장소에 올라가지 않습니다. 그래서 두 가지 경우로 나뉩니다.
+저장소에는 소스와 스크립트만 있습니다. 비밀값, 설정, 쌓인 데이터는 기기마다 따로 만들어지며 저장소에 올라가지 않습니다. 그래서 어떻게 옮길지에 따라 방법이 다릅니다. 순서와 그림은 [설치와 서버 운영](docs/INSTALL_GUIDE_KO.md)에 있습니다.
 
-**구성만 같게(데이터는 새로)** — 컨테이너 8개가 같은 구성으로 뜹니다.
+| 경우 | 방법 |
+|---|---|
+| 구성만 같게, 데이터는 새로 | 새 기기에서 `./install.sh --server --opensearch`. 관리자 비밀번호, **시스템 → LLM**, 접속할 PC만 새로 정합니다. OpenSearch의 로그 연결은 자동으로 등록됩니다 |
+| 설정과 데이터까지 그대로 | 쓰던 기기에서 `./scripts/local-backup.sh --with-opensearch`, 백업 폴더를 옮긴 뒤 새 기기에서 `./install.sh --restore <백업 폴더>` |
+| 새 기기에 인터넷이 없음 | 인터넷이 되는 기기에서 `./scripts/make-offline-bundle.sh`로 소스와 이미지를 파일 하나로 묶어 옮깁니다. 서버에서는 내려받기도 빌드도 하지 않습니다 |
 
-```sh
-git clone https://github.com/ywjung/artex-ko-plus.git
-cd artex-ko-plus
-./scripts/local-start.sh                  # 앱, DB, 실습 대상
-./scripts/remote-access-start.sh          # 다른 PC에서 접속하게 하려면
-./scripts/opensearch-start.sh    # OpenSearch, 로그 수집기, Dashboards를 쓰려면
-```
-
-그다음 화면에서 다시 정해야 하는 것: 관리자 비밀번호(`/setup/`), **시스템 → LLM**, **시스템 → 접속 허용 IP**, 그리고 OpenSearch를 켰다면 **Defensive → 로그 연결**([등록 방법](docs/OPENSEARCH_PRACTICE_KO.md)).
-
-**지금 쓰던 설정과 데이터까지 그대로** — 백업을 옮겨 되돌립니다. 새 기기에서는 `local-start.sh`를 실행하기 전에 되돌립니다.
-
-```sh
-# 쓰던 기기에서
-./scripts/local-backup.sh --with-opensearch     # backups/aegisloop-<날짜-시각>/ 이 생깁니다
-
-# 그 폴더를 새 기기로 옮긴 뒤(비밀값이 들어 있으니 안전한 경로로), 새 기기에서
-git clone https://github.com/ywjung/artex-ko-plus.git
-cd artex-ko-plus
-./scripts/local-restore.sh <옮겨 온 백업 폴더> --yes
-```
-
-관리자 계정, LLM 설정, 허용 목록, 로그 연결, 작업 기록, 원격 접속 인증서, OpenSearch 데이터가 그대로 옵니다. 원격 접속 포워더도 켜 두었던 설정대로 함께 뜹니다. 기기의 이름이나 주소가 바뀌었으면 `ARTEX_REMOTE_RENEW_CERT=1 ./scripts/remote-access-start.sh`로 인증서를 새로 만듭니다. 구성이 맞는지는 `./scripts/local-status.sh`로 확인하고, 에이전트의 브라우저 도구·자주 쓰는 프로그램이 새 기기에서도 제대로 뜨는지는 `./scripts/verify-agent.sh`로 확인합니다.
+백업에는 비밀값이 들어 있으니 안전한 경로로 옮기세요. 옮긴 뒤 구성이 맞는지는 `./scripts/local-status.sh`로, 에이전트의 브라우저 도구와 자주 쓰는 프로그램이 제대로 뜨는지는 `./scripts/verify-agent.sh`로 확인합니다.
 
 ### 서버에 설치해 팀이 함께 쓰기
 
-기본 주소(`http://127.0.0.1:8787/`)는 앱이 실행되는 기기에서만 열립니다. 서버에 설치해 두고 다른 PC에서 접속하려면 원격 접속 포워더를 켜고, 접속할 PC의 주소를 허용 목록에 등록합니다. 서버에는 Docker 외에 `openssl`이 있어야 합니다(인증서를 만드는 데 씁니다).
+기본 주소(`http://127.0.0.1:8787/`)는 앱이 실행되는 기기에서만 열립니다. 다른 PC는 원격 접속 포워더의 HTTPS 주소로 들어오고, 허용 목록에 등록한 주소만 통과합니다. `./install.sh --server --allow <PC 주소>`로 설치했으면 아래 1·2번은 끝나 있습니다. 서버에는 Docker 외에 `openssl`과 `python3`가 있어야 합니다.
 
 1. 서버에서 포워더를 켭니다. 앱과 같은 `artex-local` 스택의 컨테이너로 뜨고, 한 번 켜 두면 서버를 다시 켜거나 `local-start.sh`로 스택을 다시 띄울 때 함께 올라옵니다.
 
@@ -402,7 +397,7 @@ cd artex-ko-plus
 
 | 스크립트 | 하는 일 |
 |---|---|
-| `./scripts/opensearch-start.sh` | OpenSearch, 로그 수집기, OpenSearch Dashboards(`http://127.0.0.1:5602`)를 같은 스택에 띄우고 샘플 로그와 탐지 규칙, 보존 정책(90일 뒤 삭제)을 준비합니다. 처음 한 번 받는 이미지가 합쳐 약 4.6 GB입니다 |
+| `./scripts/opensearch-start.sh` | OpenSearch, 로그 수집기, OpenSearch Dashboards(`http://127.0.0.1:5602`)를 같은 스택에 띄우고 샘플 로그와 탐지 규칙, 보존 정책(90일 뒤 삭제), 앱의 로그 연결까지 준비합니다. 처음 한 번 받는 이미지가 합쳐 약 4.6 GB입니다 |
 | `./scripts/opensearch-stop.sh` | 위 세 가지를 끕니다. 데이터는 남습니다. `--delete-data`를 주면 데이터와 비밀번호, 인증서까지 지웁니다 |
 
 OpenSearch의 인증서와 계정 비밀번호는 처음 켤 때 이 기기에서 만듭니다. 이미지에 든 데모 인증서와 데모 계정은 쓰지 않습니다. 예전 버전에서 데모 인증서로 쓰던 설치는 `./scripts/opensearch-start.sh`를 한 번 실행하면 바뀌며, 그 뒤 로그 연결의 인증서 지문을 새 값으로 고쳐야 합니다([자세히](docs/OPENSEARCH_PRACTICE_KO.md#주의)).
@@ -473,6 +468,9 @@ flowchart LR
 
 진단과 재검증은 본인이 소유하거나 명시적으로 허가받은 대상에만 실행하세요. 대상, 기간, 경로와 실행 자원 한도를 점검한 후 시작하고, 로그에 포함된 개인정보와 자격 증명을 신중히 취급하세요. 운영 환경의 탐지 규칙이나 차단 정책은 이 앱이 자동 배포하지 않습니다.
 
+- [처음 시작하기](docs/GETTING_STARTED_KO.md): 비밀번호 정하기부터 첫 진단과 보고서까지 번호가 붙은 그림으로 따라 하기.
+- [결과 읽고 분석하기](docs/READING_RESULTS_KO.md): 무엇부터 보고 어떻게 판단할지. 취약점, 방어 판정, 로그의 사건을 읽는 방법.
+- [설치와 서버 운영](docs/INSTALL_GUIDE_KO.md): 내 PC·서버·인터넷이 없는 서버에 설치, 다른 PC에서 접속, 옮기기, 업데이트와 백업, 문제 해결.
 - [화면별 사용 안내](docs/SCREEN_GUIDE_KO.md): 모든 화면의 구성과 사용 순서를 사이드바 순서대로 설명.
 - [Offensive 진단 가이드](docs/OFFENSIVE_DIAGNOSIS_KO.md): 작업 입력 예시, 실행 중 확인할 항목, 결과 판독 기준.
 - [CVE 점검과 개선 과정 보기](docs/CVE_CHECK_KO.md): 알려진 취약점을 찾고, 고칠 때마다 0건까지 줄어드는 과정을 작업에 남기는 방법.
@@ -486,7 +484,7 @@ flowchart LR
 - [compose 파일 안내](docs/COMPOSE_FILES_KO.md): 저장소 루트의 `docker-compose*.yml` 파일마다 용도와 띄우는 방법.
 - [배포 검증 증적](docs/RELEASE_EVIDENCE_KO.md): 공개 소스의 빌드·테스트·비밀값 제외 확인 범위.
 
-배포 검증 증적과 compose 파일 안내를 뺀 한국어 가이드는 앱에서도 읽을 수 있습니다. 사이드바 **공통 도구 → 도움말**에서 문서를 고르거나, SIEM 개요·로그 연결·방어 검증·침해 조사·자율헌팅 화면과 작업 상세의 CVE 개선·보고서 탭에 있는 **도움말** 버튼으로 해당 단계를 바로 엽니다. 상단 막대의 도움말 아이콘은 지금 보고 있는 화면의 설명을 엽니다. 앱에 싣는 문서 목록은 `web/src/data/help-docs.json`이며, 빌드할 때 `docs/`의 원문과 그림을 복사합니다.
+배포 검증 증적과 compose 파일 안내를 뺀 한국어 가이드는 앱에서도 읽을 수 있습니다. 사이드바 **공통 도구 → 도움말**에서 문서나 하려는 일을 고르거나, SIEM 개요·로그 연결·방어 검증·침해 조사·자율헌팅 화면과 작업 상세의 CVE 개선·보고서 탭에 있는 **도움말** 버튼으로 해당 단계를 바로 엽니다. 상단 막대의 도움말 아이콘은 지금 보고 있는 화면의 설명을 엽니다. 앱에 싣는 문서 목록은 `web/src/data/help-docs.json`이며, 빌드할 때 `docs/`의 원문과 그림을 복사합니다.
 
 ## 라이선스와 면책
 

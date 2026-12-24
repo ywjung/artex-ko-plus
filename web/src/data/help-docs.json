@@ -1,5 +1,29 @@
 [
   {
+    "id": "getting-started",
+    "file": "GETTING_STARTED_KO.md",
+    "group": "start",
+    "title": "처음 시작하기",
+    "summary": "비밀번호를 정하고 모델을 연결해 첫 진단과 보고서까지 그림을 보며 따라 하기",
+    "image": "start-dashboard.jpg"
+  },
+  {
+    "id": "reading-results",
+    "file": "READING_RESULTS_KO.md",
+    "group": "start",
+    "title": "결과 읽고 분석하기",
+    "summary": "무엇부터 보고 어떻게 판단할지. 취약점, 방어 판정, 로그의 사건을 읽는 방법",
+    "image": "read-finding.jpg"
+  },
+  {
+    "id": "install",
+    "file": "INSTALL_GUIDE_KO.md",
+    "group": "start",
+    "title": "설치와 서버 운영",
+    "summary": "내 PC와 서버에 설치, 다른 PC에서 접속, 오프라인 설치, 옮기기, 업데이트와 백업",
+    "image": "screen-access.jpg"
+  },
+  {
     "id": "screens",
     "file": "SCREEN_GUIDE_KO.md",
     "group": "screens",

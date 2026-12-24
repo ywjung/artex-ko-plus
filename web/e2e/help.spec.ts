@@ -1,0 +1,31 @@
+import { expect } from "@playwright/test";
+
+import { fakeApi, test } from "./fake-api";
+
+// The help screen reads the guides copied into the build, so these run on the real ones.
+
+test("a goal on the first help screen opens the section that explains it, with its picture", async ({ page }) => {
+  await fakeApi(page, () => undefined);
+  await page.goto("/help/");
+  // Cards show a picture of their guide.
+  const start = page.getByRole("link", { name: /^처음 시작하기/ });
+  await expect(start.locator("img")).toHaveJSProperty("complete", true);
+  expect(await start.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+
+  await page.getByRole("link", { name: "첫 진단을 해 보고 싶어요" }).click();
+  await expect(page).toHaveURL(/\/help\/\?doc=getting-started#/);
+  await expect(page.getByRole("heading", { name: "4. 첫 작업 만들기" })).toBeInViewport();
+
+  // A picture opens larger.
+  await page.getByRole("img", { name: /^새 작업 입력창/ }).click();
+  await expect(page.getByRole("dialog").getByRole("img", { name: /^새 작업 입력창/ })).toBeVisible();
+});
+
+test("a guide's link to another guide stays in the help screen", async ({ page }) => {
+  await fakeApi(page, () => undefined);
+  await page.goto("/help/?doc=getting-started");
+  await page.getByRole("article").getByRole("link", { name: "결과 읽고 분석하기" }).click();
+  await expect(page).toHaveURL(/doc=reading-results/);
+  await expect(page.getByRole("heading", { level: 1, name: "결과 읽고 분석하기" })).toBeVisible();
+  await expect(page.getByRole("article").locator("svg[id^='help-diagram-']").first()).toBeVisible();
+});

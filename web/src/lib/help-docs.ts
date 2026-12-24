@@ -7,6 +7,15 @@ export interface HelpDoc {
   group: string;
   title: string;
   summary: string;
+  // A picture the guide itself uses, shown on its card.
+  image?: string;
+}
+
+// Something a reader wants to do, and the section that explains it.
+export interface HelpTask {
+  title: string;
+  doc: string;
+  hash: string;
 }
 
 export interface HelpHeading {

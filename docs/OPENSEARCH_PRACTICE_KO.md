@@ -38,13 +38,16 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - 앱 안에서 `https://practice-opensearch:9200`에 접속되는지 확인합니다. OpenSearch는 앱과 같은 compose 스택(`artex-local`)의 서비스로 뜨므로 네트워크를 따로 연결하지 않습니다.
 - 켜 둔 것으로 표시해, 그 뒤로는 `./scripts/local-start.sh`가 스택과 함께 띄우게 합니다.
 - 예전 방식(스택과 따로 된 `artex-practice-opensearch` 프로젝트)으로 쓰던 데이터가 있으면 처음 한 번 이 스택의 볼륨으로 복사해 그대로 이어 씁니다. 예전 볼륨은 지우지 않고, 지우는 명령을 마지막에 알려 줍니다.
-- 마지막에 ARTEX에 입력할 연결 정보를 출력하고 `.local-runtime/practice-opensearch/connection.txt`에도 저장합니다.
+- ARTEX에 로그 연결 **실습 OpenSearch**를 등록합니다. 처음 한 번만 하며, 같은 이름이나 주소의 연결이 이미 있으면 그대로 둡니다. 화면에서 고치거나 지운 연결을 되돌려 놓지 않습니다.
+- 마지막에 연결 정보를 출력하고 `.local-runtime/practice-opensearch/connection.txt`에도 저장합니다.
 
 이미지가 없으면 처음 한 번 `opensearchproject/opensearch:2.19.9`(약 2 GB), `opensearchproject/opensearch-dashboards:2.19.9`(약 2.4 GB), `fluent/fluent-bit:5.2.2`(약 170 MB)을 받습니다.
 
 ## ARTEX에 연결 등록
 
-**Defensive → 로그 연결**의 **연결 추가** 양식에 다음과 같이 입력합니다.
+`./scripts/opensearch-start.sh`가 아래 값으로 **실습 OpenSearch** 연결을 자동으로 등록하므로 보통은 할 일이 없습니다. **Defensive → 로그 연결**의 **저장된 연결**에 있는지 확인하고 **연결 테스트**를 누르세요.
+
+연결을 지웠거나 다른 이름으로 하나 더 만들려면 **연결 추가** 양식에 다음과 같이 입력합니다.
 
 | 항목 | 값 |
 | --- | --- |
@@ -111,7 +114,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - 프록시는 헤더를 바꾸지 않고 Juice Shop에 그대로 넘깁니다. 실습 대상이 보는 요청은 클라이언트가 보낸 그대로입니다.
 - **승인한 출발지 차단**: ARTEX의 SIEM 개요에서 막도록 승인한 출발지는 프록시가 Juice Shop에 넘기지 않고 `403`으로 돌려보내며, 로그에 `action: blocked`, `observed_from: proxy_block`, `block_id`(ARTEX의 차단 번호)로 남깁니다. 프록시는 앱이 쓰는 `data/practice-blocklist/blocklist.json`을 읽기 전용으로 붙여 2초마다 바뀌었는지 보고, 끝나는 시각이 지난 항목은 스스로 건너뜁니다. 파일이 깨지면 그 전 목록으로 계속 막고 상태 응답(`/__artex_health`)에 오류를 적습니다. 상태 응답에는 차단 번호와 적용 시각, 게이트웨이만 나오고 막은 주소는 나오지 않습니다. 막는 기준은 위 `source_ip`라서, 믿는 앞단을 켠 동안에는 헤더가 정한 출발지를 막고 헤더를 바꾸면 피할 수 있습니다. 사용법은 [실습 프록시 차단](OPENSEARCH_SIEM_GUIDE_KO.md#실습-프록시-차단)에 있습니다.
 
-잘 알려진 Juice Shop 취약점을 한 번에 찔러 보고 결과를 표로 보려면 점검 스크립트를 씁니다. 기본 대상은 감사 프록시를 거치는 `http://127.0.0.1:3000`이라, 점검 요청이 그대로 로그와 탐지 규칙으로 이어집니다.
+잘 알려진 Juice Shop 취약점을 한 번에 찔러 보고 결과를 표로 보려면 점검 스크립트를 씁니다. 기본 대상은 감사 프록시를 거치는 이 설치의 실습 대상(보통 `http://127.0.0.1:3000`)이라, 점검 요청이 그대로 로그와 탐지 규칙으로 이어집니다.
 
 ```bash
 python3 -I scripts/practice-sectest.py                 # 표로 결과 보기
@@ -124,7 +127,7 @@ python3 -I scripts/practice-sectest.py --forwarded-for 198.51.100.7  # X-Forward
 - 모든 요청의 User-Agent는 `artex-sectest/1.0 (practice; run=<실행 ID>)`입니다. 실행할 때 출력되는 `user_agent:"…"` 검색식을 Discover에 넣으면 그 실행의 요청만 보이고, `user_agent:artex-sectest*`로는 모든 점검 요청이 보입니다.
 - 버전 노출과 관리 설정 노출 점검은 브라우저가 아닌 프로그램의 요청이라 규칙 *Application settings read outside a browser*에 걸립니다.
 - SQL 인젝션 로그인 우회는 프록시가 남기는 로그인 `email`(`body_fields`)로 규칙 *SQL injection attempt*에 걸립니다. SQL 오류 노출 점검의 따옴표 하나(`'`)는 걸리지 않습니다.
-- 대상에 닿지 못하면 종료 코드 2로 끝납니다. 그 밖에는 취약점이 있어도 0입니다(점검은 보고서이며 통과·실패 기준이 아닙니다).
+- 기본 대상의 포트는 이 폴더의 설치를 따릅니다(`.env.local`의 `ARTEX_PRACTICE_PORT`, 없으면 3000). 대상에 닿지 못하면 종료 코드 2로 끝납니다. 그 밖에는 취약점이 있어도 0입니다(점검은 보고서이며 통과·실패 기준이 아닙니다).
 
 ### 여러 출발지 트래픽 만들기
 
@@ -151,7 +154,7 @@ python3 -I scripts/practice-traffic.py --dry-run      # 보내지 않고 출발�
 
 - 출발지는 실행마다 문서용 예약 대역(`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`)에서 새로 고릅니다. 실제 호스트를 가리키지 않으며, 대시보드 샘플 데이터가 쓰는 주소는 피합니다. `--seed 숫자`를 주면 같은 출발지와 순서를 다시 만듭니다.
 - 이 대역에는 위치 정보가 없어 Dashboards의 **지역·출처** 구역은 계속 샘플 데이터로만 채워집니다.
-- 보내기 전에 요청 하나를 먼저 보내고 감사 로그(`evidence-local/juice-shop-defense/logs/audit.jsonl`)에서 프록시가 그 출발지를 `source_ip`로 적었는지 확인합니다. 믿지 않으면 나머지를 보내지 않고 종료 코드 3으로 끝납니다. 대상에 닿지 못하면 2입니다.
+- 보내기 전에 요청 하나를 먼저 보내고 감사 로그(`evidence-local/juice-shop-defense/logs/audit.jsonl`)에서 프록시가 그 출발지를 `source_ip`로 적었는지 확인합니다. 믿지 않거나, 그 요청이 이 폴더의 감사 로그에 남지 않으면(같은 기기의 다른 설치로 보낸 것) 나머지를 보내지 않고 종료 코드 3으로 끝납니다. 기본 대상의 포트는 이 폴더의 `.env.local`을 따릅니다. 대상에 닿지 못하면 2입니다.
 - 이 기기나 사설망의 대상에만 보냅니다(`--target`이 공인 주소면 거부). 계정을 만들거나 바꾸지 않으며, 상태를 바꾸는 요청은 로그인 시도뿐입니다.
 - 끝나면 출발지별로 보낸 요청 수와 응답 상태를 표로 보여 줍니다. 대상이 예상과 다르게 응답해 이상 징후 기준(인증 실패 20회, 한 계정에 출발지 5곳, 한 출발지에 계정 10개, 경로 25곳·4xx 20건)에 못 미치면 그렇다고 알려 줍니다.
 - Discover에서는 `peer_ip:*`로 믿는 앞단을 거쳐 들어온 요청만 볼 수 있습니다.

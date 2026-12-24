@@ -5555,7 +5555,8 @@
   },
   "help": {
     "title": "帮助",
-    "description": "说明界面用法与业务流程的指南（韩文）。请选择要阅读的文档。",
+    "description": "初次使用请依次阅读上方文档（韩文）；如已明确目标，可在下方直接查找。",
+    "tasks": "您想做什么？",
     "allDocs": "全部文档",
     "docs": "文档列表",
     "toc": "本文目录",
@@ -5565,6 +5566,7 @@
     "open": "帮助",
     "openTitle": "在新标签页中打开此页面的使用指南",
     "group": {
+      "start": "快速入门",
       "screens": "界面说明",
       "workflow": "业务指南",
       "siem": "OpenSearch SIEM",

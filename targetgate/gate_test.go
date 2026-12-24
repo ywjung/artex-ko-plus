@@ -371,7 +371,7 @@ func TestScriptArguments(t *testing.T) {
 // A long command or a large list must not hold up the agent.
 func TestLargeInputIsFast(t *testing.T) {
 	hosts, lines := 60000, 20000
-	if raceDetector { // 경쟁 검사는 같은 일을 20배쯤 느리게 한다
+	if raceDetector { // 20배쯤 느려 시간을 잴 수 없다. CI 는 이 시험을 -race 없이 한 번 더 돌린다
 		hosts, lines = hosts/10, lines/10
 	}
 	dir := t.TempDir()
@@ -386,7 +386,7 @@ func TestLargeInputIsFast(t *testing.T) {
 	start := time.Now()
 	g.CheckCommand(context.Background(), 0, "httpx -l hosts.txt", dir)
 	g.CheckCommand(context.Background(), 0, "python3 - <<EOF\n"+strings.Repeat("x = a.b.c(1.2, '10.0.6.1')\n", lines)+"EOF", dir)
-	if d := time.Since(start); d > 5*time.Second {
+	if d := time.Since(start); d > 5*time.Second && !raceDetector {
 		t.Errorf("took %s", d)
 	} else {
 		t.Logf("took %s", d)

@@ -57,7 +57,9 @@ jobs:
         run: go vet ./...
       # -race: 고루틴끼리 같은 값을 잠그지 않고 읽고 쓰면 실패한다.
       - name: go test
-        run: go test -race ./...
+        run: |
+          go test -race ./...
+          go test -run '^TestLargeInputIsFast$' ./targetgate # 속도는 -race 없이 잰다
       # 연결 문자열이 틀려도 DB 시험은 건너뛰기만 해 위 단계가 통과한다. 하나를 골라 실제로 돌았는지 본다.
       - name: DB 시험이 돌았는지 확인
         run: |

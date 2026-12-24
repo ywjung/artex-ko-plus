@@ -67,6 +67,7 @@ go_test() {
   port=$(docker port "$pg" 5432/tcp | head -n 1) || return 1
   export ARTEX_PG_DSN="postgres://postgres:ci-only@127.0.0.1:${port##*:}/artex_test?sslmode=disable"
   go test -race ./... || return 1 # 고루틴끼리 잠그지 않고 같은 값을 쓰면 실패한다
+  go test -run '^TestLargeInputIsFast$' ./targetgate || return 1 # 속도는 -race 없이 잰다
   # 연결 문자열이 틀려도 DB 시험은 건너뛰기만 해 통과한다. 하나를 골라 실제로 돌았는지 본다.
   go test -count=1 -run '^TestSaveSecuritySourceDashboardsURL$' -v ./db | tee "$work/db-check"
   grep -q -- '--- PASS: TestSaveSecuritySourceDashboardsURL' "$work/db-check"

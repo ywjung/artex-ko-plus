@@ -72,7 +72,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 	return s, fid
 }
 
-func setRetestProvider(s *Server, p retestProvider) {
+func setRetestProvider(s *Server, p llm.Provider) {
 	s.chatAgent = agent.NewChatAgent(p, "test", s.m.dir, nil, 10000)
 	s.chatAgent.SetNonStreaming(func() bool { return true })
 }

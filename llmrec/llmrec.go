@@ -16,7 +16,10 @@ import (
 	"github.com/Autumn-27/norma/transcript"
 )
 
-type taskIDContextKey struct{}
+type (
+	taskIDContextKey struct{}
+	workerContextKey struct{}
+)
 
 // WithTaskID attaches the owning task registry id to an LLM call. Session ids
 // are based on exploration ids, which are not interchangeable with task ids.
@@ -35,6 +38,28 @@ func TaskIDFrom(ctx context.Context) string {
 	}
 	taskID, _ := ctx.Value(taskIDContextKey{}).(string)
 	return strings.TrimSpace(taskID)
+}
+
+// WithWorker names the agent behind an LLM call whose session id does not say it:
+// conversations run under "conv-<id>", which names neither a role nor a task.
+func WithWorker(ctx context.Context, worker string) context.Context {
+	return context.WithValue(ctx, workerContextKey{}, strings.TrimSpace(worker))
+}
+
+// owner tells which task and agent a call belongs to. What the caller put on ctx
+// wins for the task; the session id wins for the role.
+func owner(ctx context.Context, session string) (taskID string, expID int64, worker string) {
+	parsedID, worker := parseSession(session)
+	taskID = TaskIDFrom(ctx)
+	if taskID == "" {
+		// Backward compatibility for non-task callers. For task calls, the task
+		// runtime always supplies the registry id explicitly.
+		taskID = parsedID
+	}
+	if worker == "" {
+		worker, _ = ctx.Value(workerContextKey{}).(string)
+	}
+	return taskID, db.ParseExpID(parsedID), worker
 }
 
 // Recorder wraps an llm.Provider and records every completion call.
@@ -100,14 +125,7 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 	recordBodies := r.enabled == nil || r.enabled()
 	start := time.Now()
 	session := transcript.SessionIDFrom(ctx)
-	parsedID, worker := parseSession(session)
-	expID := db.ParseExpID(parsedID)
-	taskID := TaskIDFrom(ctx)
-	if taskID == "" {
-		// Backward compatibility for non-task callers. For task calls, the task
-		// runtime always supplies the registry id explicitly.
-		taskID = parsedID
-	}
+	taskID, expID, worker := owner(ctx, session)
 
 	// Serialize the request only when storing bodies (this is the expensive part).
 	// Alongside it, attach a Capture so the HTTP transport can hand back the
@@ -197,12 +215,7 @@ func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 	recordBodies := r.enabled == nil || r.enabled()
 	start := time.Now()
 	session := transcript.SessionIDFrom(ctx)
-	parsedID, worker := parseSession(session)
-	expID := db.ParseExpID(parsedID)
-	taskID := TaskIDFrom(ctx)
-	if taskID == "" {
-		taskID = parsedID
-	}
+	taskID, expID, worker := owner(ctx, session)
 
 	reqBody := ""
 	var capt *Capture

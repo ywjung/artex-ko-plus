@@ -16,6 +16,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/sidequestion"
 )
 
@@ -526,9 +527,24 @@ func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMe
 // run ends (clearing busyKey). runConversation wraps it in a goroutine for the
 // fire-and-forget chat path; the P3 trigger queue calls it directly so it can wait
 // for completion before starting the next queued fire for the same agent.
-func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string) {
+// taskID is the task whose event started the run, 0 for none or for several; its
+// tokens count toward that task.
+func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string, taskID int64) {
 	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
+	if taskID > 0 {
+		ctx = llmrec.WithTaskID(ctx, strconv.FormatInt(taskID, 10))
+	}
 	s.runConversationTurn(ctx, cancel, c, msg, busyKey)
+}
+
+// withFindingTask counts the LLM calls made with ctx toward the task that found the
+// finding, if it has one.
+func (s *Server) withFindingTask(ctx context.Context, findingID int64) context.Context {
+	finding, err := s.m.pg.GetFinding(findingID)
+	if err != nil || finding == nil || finding.TaskID == nil {
+		return ctx
+	}
+	return llmrec.WithTaskID(ctx, strconv.FormatInt(*finding.TaskID, 10))
 }
 
 // Register cancellation before returning 202, so an immediate stop/delete cannot
@@ -562,6 +578,7 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 		delete(s.chatCancel, busyKey)
 		s.chatMu.Unlock()
 	}()
+	ctx = llmrec.WithWorker(ctx, c.AgentKey)
 	// Only the first turn executes a historical retest. Follow-up conversation
 	// turns may explain the sealed result; the result tool refuses to overwrite it.
 	finishStatus, finishReason := "failed", convRetestFailedToStart
@@ -576,6 +593,9 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 				log.Printf("[conv %d] seal retest: %v", c.ID, err)
 			}
 			return
+		}
+		if r != nil {
+			ctx = s.withFindingTask(ctx, r.FindingID)
 		}
 		if r != nil && r.Status == "pending" {
 			defer func() {
@@ -851,11 +871,15 @@ func mergeAllRuns(items []triggeredRun) triggeredRun {
 			fmt.Fprintf(&b, "\n── 트리거 %d (task#%d) ──\n%s\n", seq, tid, it.message)
 		}
 	}
+	taskID := first.taskID
+	if len(order) > 1 {
+		taskID = 0 // the run belongs to no single task
+	}
 	return triggeredRun{
 		agentKey:  first.agentKey,
 		title:     fmt.Sprintf("병합 트리거 · 전체 · %d 건", len(items)),
 		message:   b.String(),
-		taskID:    first.taskID,
+		taskID:    taskID,
 		mergeable: true,
 		// taskDesc/taskGoal left empty: per-task headers already embedded above.
 	}
@@ -884,7 +908,7 @@ func (s *Server) runTriggeredRun(item triggeredRun) {
 	s.chatMu.Lock()
 	s.chatBusy[busyKey] = true
 	s.chatMu.Unlock()
-	s.runConversationSync(c, msg, busyKey)
+	s.runConversationSync(c, msg, busyKey, item.taskID)
 }
 
 // firstLine returns a single-line, length-capped preview (shared with summaries).

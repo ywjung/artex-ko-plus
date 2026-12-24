@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/investigation"
-	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/securitysource"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -216,9 +214,7 @@ func (s *Server) startInvestigationRun(w http.ResponseWriter, r *http.Request) {
 			transcripts = transcript.NewStore(filepath.Join(s.m.dir, "transcripts"))
 		}
 		opts := agent.InvestigatorOptions{Provider: provider, NonStreaming: !cfg.Stream, MaxTokens: cfg.MaxTokens, Transcript: transcripts, SessionID: fmt.Sprintf("cert-investigation-%d", run.ID), Title: base.Title, Finding: base.FindingSnapshot, Question: in.Question, Collection: base.Collection}
-		if finding, e := s.m.pg.GetFinding(base.FindingID); e == nil && finding != nil && finding.TaskID != nil {
-			ctx = llmrec.WithTaskID(ctx, strconv.FormatInt(*finding.TaskID, 10))
-		}
+		ctx = s.withFindingTask(ctx, base.FindingID)
 		go s.executeInvestigationRun(ctx, cancel, run, base, source, sourcetypes, opts)
 	}
 	s.investigationMu.Unlock()

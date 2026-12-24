@@ -59,6 +59,13 @@ func TestMergeAllRunsGroupsInterleavedTasks(t *testing.T) {
 	if got := strings.Count(out.message, "── 트리거 "); got != 4 {
 		t.Fatalf("all 4 event bodies should be present, got %d", got)
 	}
+	// The tokens of a run count toward its task, so a run for two tasks names neither.
+	if out.taskID != 0 {
+		t.Fatalf("a run for two tasks was filed under task #%d", out.taskID)
+	}
+	if one := mergeAllRuns([]triggeredRun{mk(2, "g"), mk(2, "g")}); one.taskID != 2 {
+		t.Fatalf("a run for one task was filed under #%d", one.taskID)
+	}
 }
 
 func TestMergeTriggeredRunsWritesTaskGoalOnce(t *testing.T) {

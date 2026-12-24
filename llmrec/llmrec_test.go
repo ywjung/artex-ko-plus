@@ -51,6 +51,28 @@ func TestParseSessionFallbackIsExplorationScoped(t *testing.T) {
 	}
 }
 
+// A conversation's session id names nobody, so the caller says which task and agent it
+// is for; the sessions of a task keep the role they are named after.
+func TestOwnerOfCall(t *testing.T) {
+	ctx := WithWorker(WithTaskID(context.Background(), "7"), "finding_retester")
+	for _, tc := range []struct {
+		ctx          context.Context
+		session      string
+		task, worker string
+		exp          int64
+	}{
+		{ctx, "conv-31", "7", "finding_retester", 0},
+		{context.Background(), "conv-31", "", "", 0},
+		{ctx, "exp12-worker-i3", "7", "worker", 12},
+		{context.Background(), "exp12-planner", "12", "planner", 12},
+	} {
+		task, exp, worker := owner(tc.ctx, tc.session)
+		if task != tc.task || exp != tc.exp || worker != tc.worker {
+			t.Errorf("%s: owner=(%q,%d,%q), want %+v", tc.session, task, exp, worker, tc)
+		}
+	}
+}
+
 func TestCompleteForwardsAtomicResponse(t *testing.T) {
 	recorder := Wrap(completeProvider{}, nil, "model", "profile", "", "", func() bool { return false })
 	msg, stopReason, usage, err := recorder.Complete(context.Background(), llm.CompletionRequest{})

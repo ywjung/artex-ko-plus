@@ -9,6 +9,7 @@ export interface ApiCall {
   path: string; // without /api
   query: URLSearchParams;
   body: unknown;
+  token?: string; // the bearer token it carried
 }
 
 export interface ApiReply {
@@ -22,7 +23,7 @@ export interface ApiReply {
 export type ApiHandler = (call: ApiCall) => ApiReply | undefined;
 
 // A token shaped like the server's JWT; the app only reads its subject.
-const TOKEN = `e2e.${Buffer.from(JSON.stringify({ sub: "e2e" })).toString("base64url")}.e2e`;
+export const TOKEN = `e2e.${Buffer.from(JSON.stringify({ sub: "e2e" })).toString("base64url")}.e2e`;
 
 function shell(call: ApiCall): ApiReply | undefined {
   if (call.method !== "GET") return undefined;
@@ -37,10 +38,11 @@ function shell(call: ApiCall): ApiReply | undefined {
   return undefined;
 }
 
-export async function fakeApi(page: Page, handle: ApiHandler) {
+// signedIn: false leaves the browser without a token, for the sign-in tests.
+export async function fakeApi(page: Page, handle: ApiHandler, { signedIn = true } = {}) {
   const calls: ApiCall[] = [];
   const unexpected: string[] = [];
-  await page.addInitScript((token) => window.localStorage.setItem("artex_token", token), TOKEN);
+  if (signedIn) await page.addInitScript((token) => window.localStorage.setItem("artex_token", token), TOKEN);
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -56,6 +58,7 @@ export async function fakeApi(page: Page, handle: ApiHandler) {
       path: url.pathname.replace(/^\/api/, ""),
       query: url.searchParams,
       body,
+      token: request.headers().authorization?.replace(/^Bearer /, ""),
     };
     calls.push(call);
     const reply = handle(call) ?? shell(call);

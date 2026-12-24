@@ -310,9 +310,12 @@ func (d *DB) SIEMVerificationRuns(ctx context.Context, start, end time.Time, lim
 	// Diagnosis task windows: an ordinary task tags its in-scope requests with
 	// its own verification_id (minted at first run), so its diagnosis traffic is
 	// ARTEX's just as a defense retest's is. A running task's window stays open
-	// until now, bounded by siemRunOpen like a retest.
-	trows, err := d.QueryContext(ctx, `SELECT verification_id::text, first_run_at, completed_at FROM tasks
- WHERE deleted_at IS NULL AND verification_id IS NOT NULL AND first_run_at IS NOT NULL
+	// until now, bounded by siemRunOpen after the last thing it did: it may run for
+	// longer than that, or be taken up again days after its first run. An archived
+	// task sent its requests all the same.
+	trows, err := d.QueryContext(ctx, `SELECT verification_id::text, first_run_at, completed_at,
+   GREATEST(first_run_at, (SELECT max(a.created_at) FROM activity a WHERE a.exploration_id=tasks.exploration_id)) FROM tasks
+ WHERE (deleted_at IS NULL OR archived_at IS NOT NULL) AND verification_id IS NOT NULL AND first_run_at IS NOT NULL
    AND first_run_at - interval '30 seconds' <= $2
    AND COALESCE(completed_at, now()) + interval '1 minute' >= $1
  ORDER BY first_run_at DESC LIMIT $3`, start, end, limit)
@@ -322,15 +325,15 @@ func (d *DB) SIEMVerificationRuns(ctx context.Context, start, end time.Time, lim
 	defer trows.Close()
 	for trows.Next() {
 		var item InvestigationVerification
-		var firstRun time.Time
+		var firstRun, lastActive time.Time
 		var completed sql.NullTime
-		if err = trows.Scan(&item.ID, &firstRun, &completed); err != nil {
+		if err = trows.Scan(&item.ID, &firstRun, &completed, &lastActive); err != nil {
 			return nil, err
 		}
 		finished := now
 		if completed.Valid {
 			finished = completed.Time
-		} else if open := firstRun.Add(siemRunOpen); open.Before(finished) {
+		} else if open := lastActive.Add(siemRunOpen); open.Before(finished) {
 			finished = open
 		}
 		item.Start = firstRun.Add(-30 * time.Second)

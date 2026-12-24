@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -353,4 +354,107 @@ func TestSIEMVerificationRunsIncludesDiagnosisWindow(t *testing.T) {
 	if !found.Start.Before(now) || !found.End.After(now) {
 		t.Fatalf("diagnosis window must cover now: start=%s end=%s now=%s", found.Start, found.End, now)
 	}
+}
+
+// A task that is taken up again days after its first run is still ARTEX's, and so are the
+// requests of its first run. One that has done nothing for hours vouches for nothing new.
+func TestSIEMVerificationRunsOfALongTask(t *testing.T) {
+	d := defensiveDB(t)
+	now := time.Now().UTC()
+	task := func(lastActive time.Duration) string {
+		created, err := d.CreateTask("siem long task", "goal", nil, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { d.DeleteTask(created.ID) })
+		if _, err := d.StampFirstRun(created.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Exec(`UPDATE tasks SET first_run_at=$2 WHERE id=$1`, created.ID, now.Add(-48*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Exec(`INSERT INTO activity(exploration_id,worker,kind,created_at) VALUES($1,'work#1','text',$2)`, created.ExplorationID, now.Add(-lastActive)); err != nil {
+			t.Fatal(err)
+		}
+		id, err := d.TaskVerificationID(created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	active, stuck := task(time.Minute), task(24*time.Hour)
+	covers := func(at time.Time) map[string]bool {
+		runs, err := d.SIEMVerificationRuns(t.Context(), at, at, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, run := range runs {
+			out[run.ID] = true
+		}
+		return out
+	}
+	if got := covers(now); !got[active] || got[stuck] {
+		t.Errorf("now: active %v, stuck %v", got[active], got[stuck])
+	}
+	if got := covers(now.Add(-47 * time.Hour)); !got[active] || !got[stuck] {
+		t.Errorf("first run: active %v, stuck %v", got[active], got[stuck])
+	}
+}
+
+// Archiving a finished diagnosis must not turn its requests into attacks.
+func TestSIEMVerificationRunsOfAnArchivedTask(t *testing.T) {
+	d, _ := purpleDB(t)
+	if err := errors.Join(d.EnsureLLMRecordsTable(), d.EnsureLLMUsageTable()); err != nil {
+		t.Fatal(err)
+	}
+	task, err := d.CreateTask("siem archived task", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM task_archives WHERE task_id = $1`, task.ID)
+		_ = d.DeleteTask(task.ID)
+	})
+	if _, err := d.StampFirstRun(task.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetStatus(task.ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := d.TaskVerificationID(task.ID)
+	if err != nil || id == "" {
+		t.Fatal(id, err)
+	}
+	listed := func(when string) {
+		t.Helper()
+		now := time.Now()
+		runs, err := d.SIEMVerificationRuns(t.Context(), now, now, 1000)
+		if err != nil || !slices.ContainsFunc(runs, func(run InvestigationVerification) bool { return run.ID == id }) {
+			t.Fatalf("%s: the run is not listed (%v)", when, err)
+		}
+	}
+	listed("done")
+	archive, err := d.QueueTaskArchive(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE task_archives SET state = $2 WHERE id = $1`, archive.ID, Archiving); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := d.SnapshotTaskArchive(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CompleteTaskArchive(archive.ID, snapshot, "/tmp/not-used.tar.zst", "sum", 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	listed("archived")
+	if _, err := d.Exec(`UPDATE task_archives SET state = $2 WHERE id = $1`, archive.ID, Restoring); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.RestoreTaskArchive(archive.ID, snapshot, 0); err != nil {
+		t.Fatal(err)
+	}
+	listed("restored")
 }

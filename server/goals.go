@@ -218,11 +218,11 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 		}
 		return false, err
 	}
-	if lifecycle.Status == "timeout" && status == "running" {
-		// ApplyTaskAdmission reset this timed-out run's persisted clock. Clear the
-		// matching Engine gates before either parking it in FIFO or starting work;
-		// otherwise the old settling flag would make every worker skip forever.
-		s.engine.resetTimeoutRevival(t.ID)
+	if wasTerminal {
+		// ApplyTaskAdmission cleared the finished run's deadline. Clear the matching
+		// Engine gates before either parking it in FIFO or starting work; otherwise
+		// the old settling flag would make every worker skip forever.
+		s.engine.resetDeadline(t.ID)
 	}
 	if shouldQueue {
 		if !wasQueued {
@@ -272,8 +272,8 @@ func (s *Server) startAdmittedTask(t *Task, mode string) {
 	s.engine.Run(s.ctx, t)
 	s.engine.Resume(t)
 	// Run returns early for an already-started task. Explicitly ensure a timeout
-	// coordinator exists after resume; resetTimeoutRevival cleared the completed
-	// coordinator's marker and the next real call will stamp a fresh deadline.
+	// coordinator exists after resume; resetDeadline cleared the finished run's
+	// marker and the next real call will stamp a fresh deadline.
 	s.engine.startDeadlineCoordinator(s.ctx, t)
 }
 

@@ -80,24 +80,21 @@ func (e *Engine) taskDeadline(t *Task) int64 {
 	return 0
 }
 
-// resetTimeoutRevival clears only the per-run timeout state after PostgreSQL has
-// atomically committed timeout -> running and reset first_run_at/deadline_at. The
+// resetDeadline clears only the per-run timeout state after PostgreSQL has
+// atomically committed done/failed/timeout -> running and cleared deadline_at. The
 // configured TimeoutSeconds remains on Task, so the next real Planner/Worker run
-// stamps a fresh full budget. coordStarted is reset because the coordinator that
-// produced the timeout has already completed (or is in its final return path).
-func (e *Engine) resetTimeoutRevival(taskID string) {
+// stamps a fresh full budget. The coordinator of the finished run may still be
+// asleep or settling: with coordStarted gone it is no longer on duty and leaves.
+func (e *Engine) resetDeadline(taskID string) {
 	e.settling.Delete(taskID)
 	e.deadline.Delete(taskID)
 	e.stamped.Delete(taskID)
 	e.coordStarted.Delete(taskID)
 }
 
-// stampFirstRun records first_run_at + deadline_at on the FIRST real run (LLM ready)
-// of a timeout task, once per process. No-op when the task has no timeout.
+// stampFirstRun records first_run_at, the verification id and, for a task with a
+// timeout, deadline_at on the FIRST real run (LLM ready), once per process.
 func (e *Engine) stampFirstRun(t *Task) {
-	if t.TimeoutSeconds <= 0 {
-		return
-	}
 	if _, loaded := e.stamped.LoadOrStore(t.ID, true); loaded {
 		return
 	}
@@ -126,6 +123,15 @@ func (e *Engine) clockCtx(base context.Context, t *Task, final bool) context.Con
 
 // ---------- 协调器 ----------
 
+// deadlineRun marks one coordinator's time on duty for a task. (Not empty: two empty
+// ones could share an address.)
+type deadlineRun struct{ _ byte }
+
+func (e *Engine) onDeadlineDuty(taskID string, run *deadlineRun) bool {
+	current, _ := e.coordStarted.Load(taskID)
+	return current == run
+}
+
 // startDeadlineCoordinator launches the per-task deadline timer once (idempotent).
 // Called from Run() and from the restart reload path, so non-active timeout tasks
 // still get settled after their deadline even without live planner/worker loops.
@@ -138,26 +144,27 @@ func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
 		e.deleteMu.RUnlock()
 		return
 	}
-	if _, loaded := e.coordStarted.LoadOrStore(t.ID, true); loaded {
+	run := new(deadlineRun)
+	if _, loaded := e.coordStarted.LoadOrStore(t.ID, run); loaded {
 		e.deleteMu.RUnlock()
 		return
 	}
 	rt := e.registerTaskRoutines(ctx, t.ID, 1)
 	e.deleteMu.RUnlock()
-	runTaskRoutine(rt, func(loopCtx context.Context) { e.deadlineCoordinator(loopCtx, t) })
+	runTaskRoutine(rt, func(loopCtx context.Context) { e.deadlineCoordinator(loopCtx, t, run) })
 }
 
 // deadlineCoordinator waits until the task's absolute deadline, then runs the settle
 // sequence. Absolute wall-clock: it keeps counting through pauses.
-func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
+func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task, run *deadlineRun) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		default:
 		}
-		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
-			return // already finished (goals met / failed) — nothing to time out
+		if isTerminalStatus(e.m.TaskStatus(t.ID)) || !e.onDeadlineDuty(t.ID, run) {
+			return // already finished (goals met / failed) or taken up again since
 		}
 		dl := e.taskDeadline(t)
 		if dl <= 0 {
@@ -176,14 +183,14 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 			}
 			continue
 		}
-		e.settleTask(ctx, t)
+		e.settleTask(ctx, t, run)
 		return
 	}
 }
 
 // settleTask runs the ordered settle sequence once (§4 steps ①–⑥).
-func (e *Engine) settleTask(ctx context.Context, t *Task) {
-	if !e.markSettling(t.ID) {
+func (e *Engine) settleTask(ctx context.Context, t *Task, run *deadlineRun) {
+	if !e.onDeadlineDuty(t.ID, run) || !e.markSettling(t.ID) {
 		return
 	}
 	log.Printf("[deadline] task %s 시간 초과 상한 도달, 마무리 단계 진입", t.ID)
@@ -191,7 +198,13 @@ func (e *Engine) settleTask(ctx context.Context, t *Task) {
 	// ④ 等在跑 worker/planner drain(在跑 run 因夹逼的 MaxDuration 自行进收尾);
 	// 超过 grace 仍未清空 → 硬 cancel 该任务 exec ctx(settling-aware 分支正确归类)。
 	hardStop := time.Now().Add(settleDrainGrace)
-	for e.inflightCount(t.ID) > 0 {
+	for {
+		if !e.onDeadlineDuty(t.ID, run) {
+			return // finished on its own and taken up again: not ours to end any more
+		}
+		if e.inflightCount(t.ID) <= 0 {
+			break
+		}
 		if time.Now().After(hardStop) {
 			log.Printf("[deadline] task %s drain 시간 초과(%s), 실행 중인 run 강제 취소", t.ID, settleDrainGrace)
 			e.cancelExec(t.ID, agent.AbortSettleDrainTimeout)
@@ -205,7 +218,7 @@ func (e *Engine) settleTask(ctx context.Context, t *Task) {
 
 	// ⑤ 终局一轮 planner(任务超时词,最后目标判定,不产新意图)。
 	met := e.runFinalPlannerRound(ctx, t)
-	if !e.beginTaskOperation(t.ID) {
+	if !e.onDeadlineDuty(t.ID, run) || !e.beginTaskOperation(t.ID) {
 		return
 	}
 	defer e.decInflight(t.ID)

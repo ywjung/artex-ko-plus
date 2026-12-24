@@ -212,7 +212,13 @@ func TestTerminalTaskQueuedByAdmissionKeepsExecutionBarrier(t *testing.T) {
 	}
 }
 
-func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
+func TestFinishedTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
+	for _, ended := range []string{"timeout", "done", "failed"} {
+		t.Run(ended, func(t *testing.T) { testFinishedTaskRevival(t, ended) })
+	}
+}
+
+func testFinishedTaskRevival(t *testing.T, ended string) {
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) - skipping", err)
@@ -242,7 +248,7 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	if oldClock.FirstRunAt == 0 || oldClock.DeadlineAt == 0 {
 		t.Fatalf("test setup did not stamp the original clock: %+v", oldClock)
 	}
-	if err := m.SetTaskStatus(task.ID, "timeout"); err != nil {
+	if err := m.SetTaskStatus(task.ID, ended); err != nil {
 		t.Fatal(err)
 	}
 
@@ -250,7 +256,8 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	s.engine.settling.Store(task.ID, true)
 	s.engine.deadline.Store(task.ID, oldClock.DeadlineAt)
 	s.engine.stamped.Store(task.ID, true)
-	s.engine.coordStarted.Store(task.ID, true)
+	oldRun := new(deadlineRun)
+	s.engine.coordStarted.Store(task.ID, oldRun)
 
 	queued, err := s.admitTask(task, "resume")
 	if err != nil {
@@ -258,7 +265,7 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	}
 	queuedState := task.lifecycleSnapshot()
 	if !queued || !queuedState.Queued || queuedState.Status != "running" ||
-		queuedState.FirstRunAt != 0 || queuedState.DeadlineAt != 0 {
+		queuedState.FirstRunAt != oldClock.FirstRunAt || queuedState.DeadlineAt != 0 {
 		t.Fatalf("timed-out task was not reset before FIFO wait: queued=%v state=%+v", queued, queuedState)
 	}
 	if s.engine.isSettling(task.ID) {
@@ -274,7 +281,7 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored == nil || stored.TimeoutSeconds != 120 || stored.FirstRunAt != nil || stored.DeadlineAt != nil {
+	if stored == nil || stored.TimeoutSeconds != 120 || stored.FirstRunAt == nil || stored.DeadlineAt != nil {
 		t.Fatalf("persisted timeout revival clock/config mismatch: %+v", stored)
 	}
 
@@ -294,7 +301,49 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 		t.Fatalf("revived task did not receive a live execution context: %v", context.Cause(execCtx))
 	}
 	if _, ok := s.engine.coordStarted.Load(task.ID); !ok {
-		t.Fatal("revived timeout task did not start a fresh deadline coordinator")
+		t.Fatal("revived task did not start a fresh deadline coordinator")
+	}
+	// The coordinator of the finished run may still be asleep. It must not end this one.
+	if s.engine.onDeadlineDuty(task.ID, oldRun) {
+		t.Fatal("the finished run's coordinator is still on duty")
+	}
+	s.engine.settleTask(context.Background(), task, oldRun)
+	if got := m.TaskStatus(task.ID); got != "running" || s.engine.isSettling(task.ID) {
+		t.Fatalf("the finished run's coordinator ended the revived task: %s", got)
+	}
+
+	// The first run of the revived task stamps a whole new limit.
+	s.engine.stampFirstRun(task)
+	clock := task.lifecycleSnapshot()
+	if left := time.Until(time.Unix(clock.DeadlineAt, 0)); left < 100*time.Second || left > 121*time.Second {
+		t.Fatalf("revived task has %s left of its 120 seconds", left)
+	}
+}
+
+// A task without a time limit has a first run too: the report, the comparison and the SIEM
+// go by it.
+func TestTaskWithoutLimitStampsItsFirstRun(t *testing.T) {
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) - skipping", err)
+	}
+	defer m.Close()
+	task, err := m.CreateTask("no limit", "first run", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = m.DeleteTask(task.ID, DeleteTaskOptions{}) }()
+	s := newAdmissionTestServer(m, nil)
+	s.engine.stampFirstRun(task)
+	stored, err := m.pg.GetTask(mustTaskID(t, task.ID))
+	if err != nil || stored == nil || stored.FirstRunAt == nil || stored.DeadlineAt != nil {
+		t.Fatalf("%+v %v", stored, err)
+	}
+	if id, err := m.pg.TaskVerificationID(stored.ID); err != nil || id == "" {
+		t.Fatalf("no verification id: %q %v", id, err)
+	}
+	if s.engine.taskDeadline(task) != 0 {
+		t.Fatal("a task without a limit has a deadline")
 	}
 }
 

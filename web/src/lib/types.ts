@@ -748,7 +748,14 @@ export type ComparedFinding = DuplicateGroup["findings"][number];
 export interface TaskComparison {
   base: { id: number; name: string; status: string; first_run_at: string } | null;
   candidates: { id: number; name: string; status: string; first_run_at: string }[];
-  remaining: { current: ComparedFinding; previous: ComparedFinding; path?: string; returned: boolean }[];
+  remaining: {
+    current: ComparedFinding;
+    previous: ComparedFinding;
+    path?: string;
+    others: ComparedFinding[]; // the other earlier findings it looks like
+    returned: boolean;
+    unsure: boolean; // only some of them had been closed as fixed
+  }[];
   added: ComparedFinding[];
   missing: ComparedFinding[];
 }

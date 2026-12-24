@@ -42,32 +42,51 @@ export function TaskComparison({ taskId, refreshKey }: { taskId: string; refresh
 
   if (!data?.base) return null;
 
-  const row = (finding: ComparedFinding, note?: React.ReactNode) => (
-    <li key={finding.id} className="flex min-w-0 items-center gap-2 text-sm">
-      <StatusBadge domain="severity" value={finding.severity} dot />
-      <span className="shrink-0 text-muted-foreground tabular-nums">#{finding.id}</span>
-      <Link href={`/function/findings/detail?id=${finding.id}`} className="min-w-0 truncate hover:text-primary">
-        {finding.name}
-      </Link>
-      <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-        {note}
-        {tStatus(`finding.${finding.status}`)}
-      </span>
+  const detailHref = (id: number) => `/function/findings/detail?id=${id}`;
+  const row = (finding: ComparedFinding, note?: React.ReactNode, below?: React.ReactNode) => (
+    <li key={finding.id} className="text-sm">
+      <div className="flex min-w-0 items-center gap-2">
+        <StatusBadge domain="severity" value={finding.severity} dot />
+        <span className="shrink-0 text-muted-foreground tabular-nums">#{finding.id}</span>
+        <Link href={detailHref(finding.id)} className="min-w-0 truncate hover:text-primary">
+          {finding.name}
+        </Link>
+        <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+          {note}
+          {tStatus(`finding.${finding.status}`)}
+        </span>
+      </div>
+      {below}
     </li>
   );
   const sections = [
     { key: "added", rows: data.added.map((finding) => row(finding)) },
     {
       key: "remaining",
-      rows: data.remaining.map(({ current, previous, returned }) =>
+      rows: data.remaining.map(({ current, previous, others, returned, unsure }) =>
         row(
           current,
           <>
             {returned ? <Badge variant="destructive">{t("returned")}</Badge> : null}
-            <Link href={`/function/findings/detail?id=${previous.id}`} className="hover:text-primary">
-              {t("previous", { id: previous.id })}
-            </Link>
+            {unsure ? <Badge variant="outline">{t("unsure")}</Badge> : null}
+            {others.length ? null : (
+              <Link href={detailHref(previous.id)} className="hover:text-primary">
+                {t("previous", { id: previous.id })}
+              </Link>
+            )}
           </>,
+          others.length ? (
+            <ul aria-label={t("candidates", { id: current.id })} className="mt-1 ml-6 text-xs text-muted-foreground">
+              {[previous, ...others].map((candidate) => (
+                <li key={candidate.id} className="flex min-w-0 gap-2">
+                  <Link href={detailHref(candidate.id)} className="min-w-0 truncate hover:text-primary">
+                    {t("previous", { id: candidate.id })} {candidate.name}
+                  </Link>
+                  <span className="shrink-0">{tStatus(`finding.${candidate.status}`)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null,
         ),
       ),
     },

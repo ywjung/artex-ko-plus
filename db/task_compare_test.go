@@ -119,3 +119,43 @@ ON CONFLICT DO NOTHING`, host, task.ID); err != nil {
 		t.Errorf("the first diagnosis has nothing to compare with: %+v (%v)", got, err)
 	}
 }
+
+// Which earlier finding a finding is taken for must not depend on the order they were
+// registered in, and when they do not agree on whether it had been fixed, none is chosen.
+func TestCompareFindingsWithSeveralCandidates(t *testing.T) {
+	at := func(id int64, name, status string) SimilarFinding {
+		return SimilarFinding{ID: id, VulnClass: "idor", Name: name, Status: status}
+	}
+	current := []SimilarFinding{at(100, "IDOR /rest/basket/7", FindingPending)}
+	for _, c := range []struct {
+		what     string
+		previous []SimilarFinding
+		first    int64
+		others   []int64
+		returned bool
+		unsure   bool
+	}{
+		{"one, fixed", []SimilarFinding{at(1, "IDOR /rest/basket/1", FindingFixed)}, 1, nil, true, false},
+		{"all fixed", []SimilarFinding{at(1, "IDOR /rest/basket/1", FindingFixed), at(2, "IDOR /rest/basket/2", FindingResolved)}, 1, []int64{2}, true, false},
+		{"one open, one fixed", []SimilarFinding{at(1, "IDOR /rest/basket/1", FindingFixed), at(2, "IDOR /rest/basket/2", FindingPending)}, 2, []int64{1}, false, true},
+		{"both open", []SimilarFinding{at(1, "IDOR /rest/basket/1", FindingConfirmed), at(2, "IDOR /rest/basket/2", FindingPending)}, 1, []int64{2}, false, false},
+		{"the closer path first, though fixed", []SimilarFinding{at(1, "IDOR /rest/basket", FindingPending), at(2, "IDOR /rest/basket/2", FindingFixed), at(3, "IDOR /rest/basket/3", FindingFixed)}, 2, []int64{3, 1}, false, true},
+		{"a false positive had not been fixed", []SimilarFinding{at(1, "IDOR /rest/basket/1", FindingFalsePositive), at(2, "IDOR /rest/basket/2", FindingFixed)}, 2, []int64{1}, false, true},
+	} {
+		for range 2 {
+			remaining, added, missing := compareFindings(current, c.previous, nil)
+			if len(remaining) != 1 || len(added)+len(missing) != 0 {
+				t.Fatalf("%s: %+v %+v %+v", c.what, remaining, added, missing)
+			}
+			r := remaining[0]
+			var others []int64
+			for _, o := range r.Others {
+				others = append(others, o.ID)
+			}
+			if r.Previous.ID != c.first || !slices.Equal(others, c.others) || r.Returned != c.returned || r.Unsure != c.unsure {
+				t.Errorf("%s: previous %d, others %v, returned %v, unsure %v", c.what, r.Previous.ID, others, r.Returned, r.Unsure)
+			}
+			slices.Reverse(c.previous)
+		}
+	}
+}

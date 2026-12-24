@@ -90,7 +90,15 @@ test("재진단은 이전 진단과 비교해 새로 발견, 남음, 안 보임�
       base: earlier(older ? 2 : 5),
       candidates: [earlier(5), earlier(2)],
       added: older ? [] : [found(31, "새 CORS 설정")],
-      remaining: [{ current: found(32, "장바구니 IDOR"), previous: found(12, "IDOR", "fixed"), returned: true }],
+      remaining: [
+        {
+          current: found(32, "장바구니 IDOR"),
+          previous: found(12, "IDOR", "fixed"),
+          others: [],
+          returned: true,
+          unsure: false,
+        },
+      ],
       missing: [found(13, "디렉터리 목록 노출")],
     };
   });
@@ -106,6 +114,30 @@ test("재진단은 이전 진단과 비교해 새로 발견, 남음, 안 보임�
   await page.getByRole("combobox", { name: "비교할 이전 진단" }).click();
   await page.getByRole("option", { name: "#2 진단 2" }).click();
   await expect(page.getByRole("region", { name: "새로 발견 0건" })).toBeVisible();
+});
+
+test("비슷한 이전 취약점이 여럿이고 상태가 다르면 모두 보여 주고 확인을 청한다", async ({ page }) => {
+  await findingsTab(page, () => ({
+    base: earlier(5),
+    candidates: [earlier(5)],
+    added: [],
+    remaining: [
+      {
+        current: found(32, "장바구니 IDOR"),
+        previous: found(14, "IDOR 조회"),
+        others: [found(12, "IDOR 수정", "fixed")],
+        returned: false,
+        unsure: true,
+      },
+    ],
+    missing: [],
+  }));
+  await page.getByRole("button", { name: /이전 진단\(#5\) 대비/ }).click();
+  const remaining = page.getByRole("region", { name: "남음 1건" });
+  await expect(remaining.getByText("연결 확인 필요", { exact: true })).toBeVisible();
+  await expect(remaining.getByText("다시 나타남", { exact: true })).toHaveCount(0);
+  const candidates = remaining.getByRole("list", { name: "#32과(와) 비슷한 이전 취약점" }).getByRole("listitem");
+  await expect(candidates).toHaveText(["이전 #14 IDOR 조회처리 대기", "이전 #12 IDOR 수정수정됨"]);
 });
 
 test("같은 대상의 이전 진단이 없으면 비교를 보여 주지 않는다", async ({ page }) => {

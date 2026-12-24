@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -24,8 +25,12 @@ type RemainingFinding struct {
 	Current  SimilarFinding `json:"current"`
 	Previous SimilarFinding `json:"previous"`
 	Path     string         `json:"path,omitempty"`
-	// Returned: the earlier one had been closed as fixed.
+	// Others are the other earlier findings it looks like, best match first.
+	Others []SimilarFinding `json:"others"`
+	// Returned: the earlier one had been closed as fixed. Unsure: several look like it,
+	// and only some of them had been, so which one it was is for a person to say.
 	Returned bool `json:"returned"`
+	Unsure   bool `json:"unsure"`
 }
 
 type TaskComparison struct {
@@ -98,8 +103,14 @@ func compareFindings(current, previous []SimilarFinding, distinct map[[2]int64]b
 		shapes[i] = p.shape()
 	}
 	seen := make([]bool, len(previous))
+	closed := func(f SimilarFinding) bool { return f.Status == "fixed" || f.Status == "resolved" }
+	type match struct {
+		SimilarFinding
+		path string
+	}
 	for _, c := range current {
-		shape, best, bestPath := c.shape(), -1, ""
+		shape := c.shape()
+		var matches []match
 		for i, p := range previous {
 			if distinct[[2]int64{min(p.ID, c.ID), max(p.ID, c.ID)}] {
 				continue
@@ -109,17 +120,34 @@ func compareFindings(current, previous []SimilarFinding, distinct map[[2]int64]b
 				continue
 			}
 			seen[i] = true
-			// The most specific common path says best which one it was.
-			if best < 0 || len(path) > len(bestPath) {
-				best, bestPath = i, path
-			}
+			matches = append(matches, match{p, path})
 		}
-		if best < 0 {
+		if len(matches) == 0 {
 			added = append(added, c)
 			continue
 		}
-		p := previous[best]
-		remaining = append(remaining, RemainingFinding{Current: c, Previous: p, Path: bestPath, Returned: p.Status == "fixed" || p.Status == "resolved"})
+		// The most specific common path says best which one it was. Between equals the
+		// one still open comes first, then the older, whatever order they came in.
+		slices.SortFunc(matches, func(a, b match) int {
+			rank := func(m match) int {
+				switch {
+				case openFindingStatus(m.Status):
+					return 0
+				case closed(m.SimilarFinding):
+					return 1
+				}
+				return 2
+			}
+			return cmp.Or(cmp.Compare(len(b.path), len(a.path)), cmp.Compare(rank(a), rank(b)), cmp.Compare(a.ID, b.ID))
+		})
+		r := RemainingFinding{Current: c, Previous: matches[0].SimilarFinding, Path: matches[0].path, Others: []SimilarFinding{}}
+		r.Returned = closed(r.Previous)
+		for _, m := range matches[1:] {
+			r.Others = append(r.Others, m.SimilarFinding)
+			r.Unsure = r.Unsure || closed(m.SimilarFinding) != closed(r.Previous)
+		}
+		r.Returned = r.Returned && !r.Unsure
+		remaining = append(remaining, r)
 	}
 	for i, p := range previous {
 		if !seen[i] && p.Status != "false_positive" {

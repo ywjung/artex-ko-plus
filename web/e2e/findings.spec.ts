@@ -1,7 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import type { ActiveFindingRetest, DuplicateGroup, Finding, FindingChange } from "../src/lib/types";
-import { type ApiCall, type ApiReply, fakeApi } from "./fake-api";
+import { type ApiCall, type ApiReply, fakeApi, test } from "./fake-api";
 
 // The findings list against a fake API that keeps the state of each finding.
 

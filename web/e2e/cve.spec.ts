@@ -1,7 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import type { CveChecks, CveRound, CveTracked } from "../src/lib/cve-api";
-import { type ApiCall, fakeApi } from "./fake-api";
+import { type ApiCall, fakeApi, test } from "./fake-api";
 
 // A task's CVE tab against a fake API: the way down to none, round by round.
 

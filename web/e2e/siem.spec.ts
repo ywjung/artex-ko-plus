@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import type { SecuritySource } from "../src/lib/security-api";
 import type {
@@ -18,7 +18,7 @@ import type {
   SiemTriageSaved,
   SiemVerdict,
 } from "../src/lib/siem-api";
-import { type ApiCall, fakeApi } from "./fake-api";
+import { type ApiCall, fakeApi, test } from "./fake-api";
 import { readFile } from "node:fs/promises";
 
 // The SIEM overview (Defensive → SIEM 개요) against a fake API: what the

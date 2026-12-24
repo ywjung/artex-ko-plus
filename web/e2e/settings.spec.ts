@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
 import type { NotificationChannel, Settings } from "../src/lib/types";
-import { type ApiCall, fakeApi } from "./fake-api";
+import { type ApiCall, fakeApi, test } from "./fake-api";
 
 // Settings of what is done about findings: how long they may stay open, and who is told.
 

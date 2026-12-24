@@ -1,10 +1,10 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import type { FindingDefense, PurpleOverview } from "../src/lib/purple-api";
 import type { DefenseExecution, SecuritySource } from "../src/lib/security-api";
 import type { DetectionGap, DetectionGaps } from "../src/lib/siem-api";
 import type { Finding } from "../src/lib/types";
-import { type ApiCall, type ApiReply, fakeApi } from "./fake-api";
+import { type ApiCall, type ApiReply, fakeApi, test } from "./fake-api";
 
 // Defense validation: several findings at once from the list, and one finding with the
 // connected SIEM as the default.

@@ -1766,6 +1766,7 @@
     },
     "due": {
       "field": "处理期限",
+      "overdueStat": "已逾期",
       "none": "无期限",
       "overdue": "{n, plural, =0 {已逾期} other {逾期 {n} 天}}",
       "soon": "{n, plural, =0 {今天到期} other {剩 {n} 天}}",

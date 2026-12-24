@@ -1,7 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import type { Task } from "../src/lib/types";
-import { type ApiHandler, fakeApi } from "./fake-api";
+import { type ApiHandler, fakeApi, test } from "./fake-api";
 
 // The task list: finding a task, pausing and resuming, creating and deleting.
 

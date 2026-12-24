@@ -1,7 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile } from "../src/lib/types";
-import { type ApiHandler, fakeApi } from "./fake-api";
+import { type ApiHandler, fakeApi, test } from "./fake-api";
 
 // LLM settings: which profile is in use, editing one, and the failover pool.
 

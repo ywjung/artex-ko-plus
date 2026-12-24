@@ -1,7 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import type { ReportFinding, TaskReport } from "../src/lib/task-report";
-import { fakeApi } from "./fake-api";
+import { fakeApi, test } from "./fake-api";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 

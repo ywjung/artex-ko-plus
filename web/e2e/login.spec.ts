@@ -1,6 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
-import { type ApiHandler, fakeApi, TOKEN } from "./fake-api";
+import { type ApiHandler, fakeApi, TOKEN, test } from "./fake-api";
 
 // Signing in, being refused, and being sent to the right screen without a login.
 
@@ -104,6 +104,8 @@ test("without a login, or with an expired one, a screen goes to the login page",
   // Nothing behind the login was asked for.
   expect(calls.map((call) => call.path).filter((path) => !path.startsWith("/auth/"))).toEqual([]);
 
+  // Until it is ready, the login page itself goes to the dashboard when it finds a login.
+  await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeVisible();
   await page.evaluate((token) => window.localStorage.setItem("artex_token", token), TOKEN);
   // The page leaves for the login screen while it is still loading.
   await page.goto("/function/tasks/", { waitUntil: "commit" });

@@ -1766,6 +1766,7 @@
     },
     "due": {
       "field": "조치 기한",
+      "overdueStat": "기한 지남",
       "none": "기한 없음",
       "overdue": "{n, plural, =0 {기한 지남} other {기한 {n}일 지남}}",
       "soon": "{n, plural, =0 {오늘까지} other {기한 {n}일 남음}}",

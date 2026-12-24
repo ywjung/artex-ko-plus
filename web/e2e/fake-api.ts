@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 
 // A fake ARTEX API for browser tests: the test answers the calls its screen
 // makes, the app shell's own polling is answered here, and any other call is
@@ -21,6 +21,22 @@ export interface ApiReply {
 }
 
 export type ApiHandler = (call: ApiCall) => ApiReply | undefined;
+
+// The tests' own `test`: one in which a screen asks for a label that is in no message
+// file fails. The app only logs that, and shows the label's key.
+export const test = base.extend<{ labels: undefined }>({
+  labels: [
+    async ({ page }, use) => {
+      const missing: string[] = [];
+      page.on("console", (message) => {
+        if (message.type() === "error" && message.text().includes("MISSING_MESSAGE")) missing.push(message.text());
+      });
+      await use(undefined);
+      expect(missing).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
 
 // A token shaped like the server's JWT; the app only reads its subject.
 export const TOKEN = `e2e.${Buffer.from(JSON.stringify({ sub: "e2e" })).toString("base64url")}.e2e`;

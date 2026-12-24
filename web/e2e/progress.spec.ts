@@ -1,8 +1,8 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import type { AegisOverview } from "../src/lib/defensive-api";
 import type { ComparedFinding, TaskComparison } from "../src/lib/types";
-import { type ApiCall, fakeApi } from "./fake-api";
+import { type ApiCall, fakeApi, test } from "./fake-api";
 
 // Where the work stands: the next step on the overview, and a diagnosis next to an
 // earlier one of the same target.

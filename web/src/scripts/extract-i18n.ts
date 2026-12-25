@@ -30,15 +30,16 @@
  * 실행:  npm run extract:i18n
  */
 
-import * as ts from "typescript";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const SRC_DIR = path.resolve(__dirname, "..");
-const MESSAGES_DIR = path.resolve(__dirname, "../../messages");
-const REPO_WEB_DIR = path.resolve(__dirname, "../..");
+const SRC_DIR = path.resolve(import.meta.dirname, "..");
+const MESSAGES_DIR = path.resolve(import.meta.dirname, "../../messages");
+const REPO_WEB_DIR = path.resolve(import.meta.dirname, "../..");
 
 /** 한자(Han) 1자 이상 포함 여부. UI 번역 대상 판별의 유일한 기준. */
 const HAN = /\p{Script=Han}/u;
@@ -105,6 +106,11 @@ function reconstructTemplate(node: ts.TemplateExpression): { text: string; place
   return { text, placeholders };
 }
 
+/** 문자열 리터럴이나 치환 없는 템플릿인지. 둘 다 text 에 글자가 그대로 들어 있다. */
+function isPlainString(node: ts.Node): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
+  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+}
+
 /** JSX 텍스트 정규화: 양끝 공백 제거 + 내부 연속 공백/줄바꿈을 한 칸으로(브라우저 렌더 규칙과 동일). */
 function normalizeJsxText(raw: string): string {
   return raw.replace(/\s+/g, " ").trim();
@@ -127,6 +133,7 @@ function record(ns: string, text: string, kind: Kind, placeholders: string[], re
   if (!msg.occurrences.includes(occ)) msg.occurrences.push(occ);
 }
 
+const parser = new API();
 for (const absFile of scannedFiles) {
   const source = fs.readFileSync(absFile, "utf8");
   if (!HAN.test(source)) continue;
@@ -135,7 +142,7 @@ for (const absFile of scannedFiles) {
   const relFile = path.relative(REPO_WEB_DIR, absFile);
   const ns = toNamespace(absFile);
   const scriptKind = absFile.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(absFile, source, ts.ScriptTarget.Latest, true, scriptKind);
+  const { sourceFile: sf } = parser.createSourceFile(absFile, source, { scriptKind });
   const lineOf = (pos: number) => sf.getLineAndCharacterOfPosition(pos).line + 1;
   const markLine = (pos: number) => {
     const set = capturedLines.get(relFile) ?? new Set<number>();
@@ -144,7 +151,7 @@ for (const absFile of scannedFiles) {
   };
 
   const visit = (node: ts.Node): void => {
-    if (ts.isStringLiteralLike(node) && !ts.isTemplateExpression(node.parent)) {
+    if (isPlainString(node) && !ts.isTemplateExpression(node.parent)) {
       // 문자열 리터럴 + 치환 없는 템플릿. (치환 있는 템플릿의 head/middle 은 여기 안 걸림)
       if (HAN.test(node.text)) {
         record(ns, node.text, "string", [], relFile, lineOf(node.getStart(sf)));
@@ -163,10 +170,11 @@ for (const absFile of scannedFiles) {
         markLine(node.getStart(sf));
       }
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(sf);
 }
+parser.close();
 
 // --- 중첩 JSON 조립 ---------------------------------------------------------
 type Tree = { [k: string]: Tree | string };

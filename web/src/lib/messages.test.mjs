@@ -1,4 +1,5 @@
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -25,6 +26,9 @@ function keysOf(tree, prefix = "") {
   );
 }
 
+// "text" or `text`: a string whose characters are all in the code.
+const isPlainString = (node) => ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+
 // The namespace the translator called `name` was made with where `node` stands, and
 // undefined when that cannot be read from this file, such as for one passed in.
 function namespaceOf(name, node) {
@@ -38,7 +42,7 @@ function namespaceOf(name, node) {
         if (initializer.expression.getText() !== "useTranslations") return;
         const [namespace] = initializer.arguments;
         if (!namespace) return "";
-        return ts.isStringLiteralLike(namespace) ? namespace.text : undefined;
+        return isPlainString(namespace) ? namespace.text : undefined;
       }
     }
   }
@@ -46,20 +50,21 @@ function namespaceOf(name, node) {
 
 // The keys an argument names: both sides of a condition, and none of a computed one.
 function literals(node) {
-  if (ts.isStringLiteralLike(node)) return [node.text];
+  if (isPlainString(node)) return [node.text];
   if (ts.isParenthesizedExpression(node)) return literals(node.expression);
   if (ts.isConditionalExpression(node)) return [...literals(node.whenTrue), ...literals(node.whenFalse)];
   return [];
 }
 
 function labelsUsed() {
+  const parser = new API();
   const used = [];
   for (const entry of readdirSync(src, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
     const path = join(entry.parentPath, entry.name);
-    const file = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
+    const { sourceFile: file } = parser.createSourceFile(path, readFileSync(path, "utf8"));
     const visit = (node) => {
-      ts.forEachChild(node, visit);
+      node.forEachChild(visit);
       if (!ts.isCallExpression(node) || node.arguments.length === 0) return;
       const called = node.expression;
       const method = ts.isPropertyAccessExpression(called) && ["rich", "markup", "raw"].includes(called.name.text);
@@ -76,6 +81,7 @@ function labelsUsed() {
     };
     visit(file);
   }
+  parser.close();
   return used;
 }
 

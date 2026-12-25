@@ -46,7 +46,7 @@ func TestRemoteOllamaProfileSQLRoundTrip(t *testing.T) {
 	if _, err = conn.Exec(ddl); err != nil {
 		t.Fatal(err)
 	}
-	d := &DB{conn}
+	d := &DB{DB: conn}
 	p := &LLMProfile{Name: "remote", Format: ollamaendpoint.Remote, Model: "fixture", BaseURL: "https://model.example/v1", APIKey: "gateway-fixture", OllamaRemote: ollamaendpoint.Options{AuthMode: "bearer", MaxConcurrent: 2, QueueTimeoutSeconds: 15, RequestTimeoutSeconds: 60}}
 	id, err := d.SaveProfile(p)
 	if err != nil {

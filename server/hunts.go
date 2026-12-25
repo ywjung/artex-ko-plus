@@ -76,8 +76,12 @@ func (s *Server) readHunt(w http.ResponseWriter, r *http.Request) (*db.Hunt, boo
 		return nil, false
 	}
 	h, err := pg.GetHunt(r.Context(), id)
-	if err != nil {
+	if errors.Is(err, db.ErrHuntNotFound) {
 		huntError(w, err)
+		return nil, false
+	}
+	if err != nil {
+		writeErr(w, 500, "헌팅을 읽지 못했습니다: "+err.Error())
 		return nil, false
 	}
 	w.Header().Set("Cache-Control", "no-store")

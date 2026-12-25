@@ -2,6 +2,7 @@ package server
 
 import (
 	"log"
+	"net/http"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
@@ -175,21 +176,25 @@ type LLMPoolMemberStatus struct {
 // llmPoolStatus reports the whole picture for the LLM page: whether failover is
 // on, the resolved chain order, and each profile's breaker state. Excluded
 // profiles are listed too (flagged), so the user can see why one isn't in line.
-func (s *Server) llmPoolStatus() map[string]any {
+func (s *Server) llmPoolStatus() (map[string]any, error) {
 	out := map[string]any{
 		"enabled":       false,
 		"bind_fallback": false,
 		"chain":         []LLMPoolMemberStatus{},
 	}
 	if s.m == nil || s.m.pg == nil {
-		return out
+		return out, nil
 	}
-	out["enabled"] = s.m.LLMPoolEnabled()
-	out["bind_fallback"] = s.m.LLMPoolBindFallback()
+	if err := s.m.pg.SettingsRead(func() {
+		out["enabled"] = s.m.LLMPoolEnabled()
+		out["bind_fallback"] = s.m.LLMPoolBindFallback()
+	}); err != nil {
+		return nil, err
+	}
 
 	all, err := s.m.pg.ListProfiles()
 	if err != nil {
-		return out
+		return nil, err
 	}
 	health := s.llmHealth.Snapshot()
 	now := time.Now()
@@ -217,7 +222,16 @@ func (s *Server) llmPoolStatus() map[string]any {
 	}
 	sortPoolStatus(chain)
 	out["chain"] = chain
-	return out
+	return out, nil
+}
+
+func (s *Server) writeLLMPoolStatus(w http.ResponseWriter) {
+	out, err := s.llmPoolStatus()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, out)
 }
 
 // sortPoolStatus orders the status rows exactly like the live chain: active first,

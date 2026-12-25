@@ -90,7 +90,7 @@ const accessAlertPath = "/system/access/"
 
 // alertAccess 는 접속 보안 알림을 보낸다. 요청을 처리하는 흐름을 붙잡지 않도록 따로 보낸다.
 func (s *Server) alertAccess(kind, addr, detail string) {
-	s.loadRemoteAccess() // 켜 둔 설정을 아직 읽지 않았을 수 있다(기본 리스너의 로그인 잠금)
+	_ = s.loadRemoteAccess() // 켜 둔 설정을 아직 읽지 않았을 수 있다(기본 리스너의 로그인 잠금)
 	if !s.remote.alerts.allow(kind+" "+addr, s.remoteNow()) {
 		return
 	}
@@ -197,13 +197,17 @@ func (s *Server) remoteAccessTestAlert(w http.ResponseWriter, r *http.Request) {
 }
 
 // accessAlertChannels 는 알림을 받을 수 있는 채널 수다. 화면이 「채널이 없다」를 알려 주는 데 쓴다.
-func (s *Server) accessAlertChannels(ctx context.Context) int {
-	if s.m == nil || s.m.pg == nil || !s.m.pg.GetBool(settingNotifyEnabled, true) {
-		return 0
+func (s *Server) accessAlertChannels(ctx context.Context) (int, error) {
+	if s.m == nil || s.m.pg == nil {
+		return 0, nil
+	}
+	on := false
+	if err := s.m.pg.SettingsRead(func() { on = s.m.pg.GetBool(settingNotifyEnabled, true) }); err != nil || !on {
+		return 0, err
 	}
 	channels, err := s.m.pg.ListNotificationChannels(ctx)
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	n := 0
 	for _, ch := range channels {
@@ -211,7 +215,7 @@ func (s *Server) accessAlertChannels(ctx context.Context) int {
 			n++
 		}
 	}
-	return n
+	return n, nil
 }
 
 // PUT /api/remote-access/alerts — 접속 보안 알림을 켜거나 끈다.
@@ -223,7 +227,9 @@ func (s *Server) remoteAccessSetAlerts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, remoteErrBadRequest)
 		return
 	}
-	s.loadRemoteAccess()
+	if !s.remoteAccessLoaded(w) {
+		return
+	}
 	store := s.remoteStore()
 	if store == nil {
 		writeErr(w, 503, remoteErrSave+"저장소를 쓸 수 없습니다")

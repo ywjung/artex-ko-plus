@@ -601,23 +601,25 @@ func (s *Server) saveLLMConfig(cfg agent.Config) error {
 	var sessionHeaderKey string
 	invokeSchema, promptStyle := cfg.InvokeSchema, cfg.PromptStyle
 	var retry db.RetryOverride
-	if profs, _ := s.m.pg.ListProfiles(); profs != nil {
-		for _, p := range profs {
-			if p.Name == "default" {
-				id, priority, poolExclude, streaming = p.ID, p.Priority, p.PoolExclude, p.Streaming
-				maxTokens, maxTokensField = p.MaxTokens, p.MaxTokensField
-				sessionHeaderKey = p.SessionHeaderKey
-				if p.Format == format && format == "bedrock-marketplace" {
-					if invokeSchema == "" {
-						invokeSchema = p.InvokeSchema
-					}
-					if promptStyle == "" {
-						promptStyle = p.PromptStyle
-					}
+	profs, err := s.m.pg.ListProfiles()
+	if err != nil {
+		return err
+	}
+	for _, p := range profs {
+		if p.Name == "default" {
+			id, priority, poolExclude, streaming = p.ID, p.Priority, p.PoolExclude, p.Streaming
+			maxTokens, maxTokensField = p.MaxTokens, p.MaxTokensField
+			sessionHeaderKey = p.SessionHeaderKey
+			if p.Format == format && format == "bedrock-marketplace" {
+				if invokeSchema == "" {
+					invokeSchema = p.InvokeSchema
 				}
-				retry = p.Retry
-				break
+				if promptStyle == "" {
+					promptStyle = p.PromptStyle
+				}
 			}
+			retry = p.Retry
+			break
 		}
 	}
 	newID, err := s.m.pg.SaveProfile(&db.LLMProfile{
@@ -1262,18 +1264,25 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	out["engine_mode"] = "idle"              // spec enum; overridden below when a task is active
 	out["llm_configured"] = s.engine.Ready() // is an LLM provider installed at all
 	if tr := s.m.Traffic(); tr != nil {
-		c, _ := tr.Count()
+		c, err := tr.Count()
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 		out["traffic"] = c
 		out["traffic_enabled"] = true
 	}
-	if counts, err := s.m.Assets().CountsByType(); err == nil {
-		total := 0
-		for _, n := range counts {
-			total += n
-		}
-		out["assets"] = total
-		out["asset_counts"] = counts
+	counts, err := s.m.Assets().CountsByType()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
 	}
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	out["assets"] = total
+	out["asset_counts"] = counts
 
 	// resolve the task: explicit ?task=<id> binds to that task (so a detail view
 	// never silently follows a globally-changed active task); empty = active.
@@ -1289,18 +1298,30 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	out["llm_configured"] = s.engine.ReadyFor(t)
 
-	st, _ := t.Store.Stats()
+	st, err := t.Store.Stats()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	out["exploration"] = st
 
 	// per-task running state + heartbeat (distinct from "LLM configured").
-	intents, _ := t.Store.ListByKind(db.KindIntent, 100000)
+	intents, err := t.Store.ListByKind(db.KindIntent, 100000)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	inFlight := 0
 	for _, in := range intents {
 		if in.State == "running" {
 			inFlight++
 		}
 	}
-	goals, _ := t.Store.ListByKind(db.KindGoal, 10000)
+	goals, err := t.Store.ListByKind(db.KindGoal, 10000)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	goalsMet := 0
 	for _, g := range goals {
 		if g.State == "met" {
@@ -1348,8 +1369,16 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		active = t.ID
 	}
 	list := s.m.List()
-	metrics, _ := s.m.PG().TaskListMetricsAll()
-	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
+	metrics, err := s.m.PG().TaskListMetricsAll()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	archiveBlockers, err := s.m.PG().TaskArchiveBlockers()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	dtos := make([]TaskDTO, 0, len(list))
 	for _, t := range list {
 		dto := taskDTO(t, s.resolvedTaskStatus(t))
@@ -2092,7 +2121,11 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dto := taskDTO(t, s.resolvedTaskStatus(t))
-	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
+	archiveBlockers, err := s.m.PG().TaskArchiveBlockers()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	applyTaskArchiveBlocker(&dto, archiveBlockers)
 	writeJSON(w, 200, dto)
 }
@@ -2266,7 +2299,11 @@ func (s *Server) frontier(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, []any{})
 		return
 	}
-	fr, _ := t.Store.Frontier(atoiDefault(r.URL.Query().Get("limit"), 100))
+	fr, err := t.Store.Frontier(atoiDefault(r.URL.Query().Get("limit"), 100))
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	writeJSON(w, 200, taskNodeDTOs(fr))
 }
 
@@ -2279,7 +2316,11 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		// 带 page/limit → 服务端分页 {items,total,...}；不带 → 裸数组（dashboard 汇总用，
 		// 与 intents 端点的兼容策略一致）。筛选/排序统一下推到 SQL。
 		if q.Get("page") == "" && q.Get("limit") == "" {
-			fs, _ := s.m.pg.ListFindings(500)
+			fs, err := s.m.pg.ListFindings(500)
+			if err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
 			assets := s.resolveFindingAssets(fs)
 			out := make([]FindingDTO, 0, len(fs))
 			for _, f := range fs {
@@ -2320,7 +2361,8 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	tid, _ := strconv.ParseInt(t.ID, 10, 64)
 	meta, err := s.m.pg.FindingMetaByNodeID(tid)
 	if err != nil {
-		log.Printf("[findings] task=%s meta: %v", t.ID, err)
+		writeErr(w, 500, err.Error())
+		return
 	}
 	var aidSet []int64
 	for _, m := range meta {
@@ -2348,7 +2390,8 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		}
 		sourceMeta, metaErr := s.m.pg.FindingMetaByNodeID(source.Task.TaskID)
 		if metaErr != nil {
-			log.Printf("[findings] source_task=%d meta: %v", source.Task.TaskID, metaErr)
+			writeErr(w, 500, metaErr.Error())
+			return
 		}
 		var sourceAssetIDs []int64
 		for _, item := range sourceMeta {
@@ -3546,7 +3589,7 @@ func (s *Server) getTraffic(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	page := atoiDefault(q.Get("page"), 0)
 	size := atoiDefault(q.Get("size"), 100)
-	ex, matched, _ := tr.Page(traffic.PageQuery{
+	ex, matched, err := tr.Page(traffic.PageQuery{
 		Host:    q.Get("host"),
 		Method:  q.Get("method"),
 		Query:   q.Get("q"),
@@ -3558,7 +3601,15 @@ func (s *Server) getTraffic(w http.ResponseWriter, r *http.Request) {
 		Sort:    q.Get("sort"),
 		Order:   q.Get("order"),
 	}, page, size)
-	count, _ := tr.Count() // global total, for the stat card
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	count, err := tr.Count() // global total, for the stat card
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	writeJSON(w, 200, map[string]any{
 		"enabled":   s.m.TrafficEnabled(), // reflect the capture toggle
 		"proxy":     s.m.ProxyAddr(),
@@ -3718,7 +3769,18 @@ func (s *Server) getTrafficBlob(w http.ResponseWriter, r *http.Request) {
 // is returned as a boolean presence flag (brave_key_set), never the value itself,
 // so the UI can show "configured" without echoing the secret back.
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, s.settingsPayload())
+	s.writeSettings(w, func() any { return s.settingsPayload() })
+}
+
+// writeSettings answers with stored settings, or with an error when one could not be read:
+// the form that shows them would otherwise hold the defaults, and saving it store them.
+func (s *Server) writeSettings(w http.ResponseWriter, read func() any) {
+	var out any
+	if err := s.m.pg.SettingsRead(func() { out = read() }); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) settingsPayload() map[string]any {
@@ -4009,7 +4071,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, 200, s.settingsPayload())
+	s.getSettings(w, r)
 }
 
 // testWebSearch runs a real "test" search with the given (or currently saved)

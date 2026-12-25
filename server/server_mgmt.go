@@ -301,13 +301,16 @@ func (s *Server) pgListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dtos := agentDTOs(ags)
-	// overlay per-agent binding counts (mcp/skill by id, tools by key) — best-effort.
-	if mcp, skill, tools, err := pg.AgentBindingCounts(); err == nil {
-		for i := range dtos {
-			dtos[i].McpCount = mcp[ags[i].ID]
-			dtos[i].SkillCount = skill[ags[i].ID]
-			dtos[i].ToolCount = tools[ags[i].Key]
-		}
+	// overlay per-agent binding counts (mcp/skill by id, tools by key).
+	mcp, skill, tools, err := pg.AgentBindingCounts()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	for i := range dtos {
+		dtos[i].McpCount = mcp[ags[i].ID]
+		dtos[i].SkillCount = skill[ags[i].ID]
+		dtos[i].ToolCount = tools[ags[i].Key]
 	}
 	writeJSON(w, 200, map[string]any{"agents": dtos})
 }
@@ -542,20 +545,35 @@ func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cur, _ := pg.CurrentPrompt(a.ID)
-	vars, _ := pg.PromptVars(a.ID)
+	// The editor saves what it was given, so a part that could not be read must not
+	// look like an empty one.
+	cur, err := pg.CurrentPrompt(a.ID)
+	var vars []db.PromptVar
+	if err == nil {
+		vars, err = pg.PromptVars(a.ID)
+	}
+	var vers []db.PromptVersion
+	if err == nil {
+		vers, err = pg.ListPromptVersions(a.ID)
+	}
+	var mcp []int64
+	var sk []string
+	if err == nil {
+		mcp, sk, err = agentVisibility(pg, a.ID)
+	}
+	// 可选 LLM 配置列表(id/name/model/是否默认),供前端渲染 "默认模型" 下拉;当前绑定见 agent.llm_profile_id。
+	var profs []*db.LLMProfile
+	if err == nil {
+		profs, err = pg.ListProfiles()
+	}
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	vars = withGlobalVars(vars)
-	vers, _ := pg.ListPromptVersions(a.ID)
 	if vers == nil {
 		vers = []db.PromptVersion{}
 	}
-	mcp, _ := pg.AgentVisible(a.ID, "mcp")
-	sk, _ := pg.AgentSkillNames(a.ID)
-	if sk == nil {
-		sk = []string{}
-	}
-	// 可选 LLM 配置列表(id/name/model/是否默认),供前端渲染 "默认模型" 下拉;当前绑定见 agent.llm_profile_id。
-	profs, _ := pg.ListProfiles()
 	llmProfiles := make([]map[string]any, 0, len(profs))
 	for _, p := range profs {
 		llmProfiles = append(llmProfiles, map[string]any{
@@ -590,7 +608,11 @@ func (s *Server) pgSavePrompt(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	vars, _ := pg.PromptVars(a.ID)
+	vars, err := pg.PromptVars(a.ID)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	if bad := validateTemplate(body.Template, withGlobalVars(vars)); bad != "" {
 		writeErr(w, 400, bad)
 		return
@@ -760,9 +782,13 @@ func (s *Server) pgPreviewPrompt(w http.ResponseWriter, r *http.Request) {
 		Sample   map[string]string `json:"sample"`
 	}
 	_ = decode(r, &body)
-	vars, _ := pg.PromptVars(a.ID)
-	if body.Template == "" {
-		body.Template, _ = pg.CurrentPrompt(a.ID)
+	vars, err := pg.PromptVars(a.ID)
+	if err == nil && body.Template == "" {
+		body.Template, err = pg.CurrentPrompt(a.ID)
+	}
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
 	}
 	rendered, err := renderPrompt(body.Template, withGlobalVars(vars), body.Sample)
 	if err != nil {
@@ -777,12 +803,25 @@ func (s *Server) pgGetAgentVisibility(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	mcp, _ := pg.AgentVisible(a.ID, "mcp")
-	sk, _ := pg.AgentSkillNames(a.ID)
-	if sk == nil {
-		sk = []string{}
+	mcp, sk, err := agentVisibility(pg, a.ID)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
 	}
 	writeJSON(w, 200, map[string]any{"mcp": mcp, "skill": sk})
+}
+
+// agentVisibility reads which MCP servers and skills an agent may use.
+func agentVisibility(pg *db.DB, agentID int64) ([]int64, []string, error) {
+	mcp, err := pg.AgentVisible(agentID, "mcp")
+	if err != nil {
+		return nil, nil, err
+	}
+	skills, err := pg.AgentSkillNames(agentID)
+	if skills == nil {
+		skills = []string{}
+	}
+	return mcp, skills, err
 }
 
 func (s *Server) pgSetAgentVisibility(w http.ResponseWriter, r *http.Request) {
@@ -1004,7 +1043,11 @@ func (s *Server) pgRefreshMCP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 502, errMgmtToolDiscoverFail+err.Error())
 		return
 	}
-	tools, _ := pg.MCPToolsDetailed(id)
+	tools, err := pg.MCPToolsDetailed(id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	writeJSON(w, 200, map[string]any{"tools": tools})
 }
 
@@ -1944,7 +1987,7 @@ func (s *Server) pgGetLLMRetryPolicy(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	writeJSON(w, 200, pg.LLMRetryPolicy())
+	s.writeSettings(w, func() any { return pg.LLMRetryPolicy() })
 }
 
 // pgSaveLLMRetryPolicy 保存全局重试策略。三个「跟着端点走」的层(建连/空响应/同
@@ -1967,7 +2010,7 @@ func (s *Server) pgSaveLLMRetryPolicy(w http.ResponseWriter, r *http.Request) {
 	s.applyRetryPolicy()
 	s.invalidateProfileAgents()
 	s.reapplyActiveProfile()
-	writeJSON(w, 200, pg.LLMRetryPolicy())
+	s.writeSettings(w, func() any { return pg.LLMRetryPolicy() })
 }
 
 func (s *Server) pgDeleteProfile(w http.ResponseWriter, r *http.Request) {
@@ -2048,7 +2091,7 @@ func (s *Server) pgLLMPoolStatus(w http.ResponseWriter, r *http.Request) {
 	if s.pg(w) == nil {
 		return
 	}
-	writeJSON(w, 200, s.llmPoolStatus())
+	s.writeLLMPoolStatus(w)
 }
 
 // pgLLMPoolReset clears a tripped profile's circuit breaker so the next call
@@ -2072,7 +2115,7 @@ func (s *Server) pgLLMPoolReset(w http.ResponseWriter, r *http.Request) {
 			s.llmHealth.Reset(id)
 		}
 	}
-	writeJSON(w, 200, s.llmPoolStatus())
+	s.writeLLMPoolStatus(w)
 }
 
 // pgListModels fetches available models from the provider's API endpoint.

@@ -119,10 +119,10 @@ function JudgeCard() {
       const [j, ps] = await Promise.all([api.interceptGetJudgeConfig(), api.llmProfiles()]);
       setCfg(j);
       setProfiles(ps);
-    } catch (e) {
-      toast.error(t("judge.loadConfigFailed", { error: (e as Error).message }));
-    } finally {
       setLoading(false);
+    } catch (e) {
+      // The form stays shut: to save it would replace the real settings with the defaults.
+      toast.error(t("judge.loadConfigFailed", { error: (e as Error).message }));
     }
   }, [t]);
 

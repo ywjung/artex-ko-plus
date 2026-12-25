@@ -46,6 +46,7 @@ const (
 const (
 	remoteErrBadRequest = "요청 형식이 올바르지 않습니다"
 	remoteErrSave       = "허용 목록을 저장하지 못했습니다: "
+	remoteErrRead       = "저장된 허용 목록을 읽지 못했습니다. 데이터베이스가 켜져 있는지 확인한 뒤 다시 시도해 주세요"
 )
 
 // RemoteAccessEntry 는 접속을 허용할 주소 하나다. CIDR 은 단일 주소도 접두사 길이를 붙여 저장한다.
@@ -206,13 +207,15 @@ func (s *Server) SetRemoteAccessListen(addr string) {
 	s.remote.mu.Unlock()
 }
 
-// loadRemoteAccess 는 저장된 목록을 처음 한 번 읽는다. 읽지 못하면 빈 목록(모두 거부)으로 둔다.
-func (s *Server) loadRemoteAccess() {
+// loadRemoteAccess 는 저장된 것을 처음 한 번 읽는다. 하나라도 읽지 못하면 오류를 돌려주고 다음에 다시
+// 읽는다. 그동안 목록은 비어 있어 아무도 통과하지 못한다. 그 빈 목록을 보여 주면 거기에 하나를 더해
+// 저장하는 것만으로 저장된 목록이 사라지므로, 보여 주거나 고치는 쪽은 오류로 답해야 한다.
+func (s *Server) loadRemoteAccess() error {
 	s.remote.mu.RLock()
 	loaded := s.remote.loaded
 	s.remote.mu.RUnlock()
 	if loaded {
-		return
+		return nil
 	}
 	var entries []RemoteAccessEntry
 	var prefixes []netip.Prefix
@@ -221,14 +224,20 @@ func (s *Server) loadRemoteAccess() {
 	alertsOn := false
 	if store := s.remoteStore(); store != nil {
 		raw, ok, err := store.GetSetting(remoteAccessSettingKey)
+		if err == nil {
+			denied, err = loadRemoteDenied(store)
+		}
+		if err == nil {
+			internal, err = loadRemoteInternal(store)
+		}
+		if err == nil {
+			var v string
+			v, _, err = store.GetSetting(remoteAlertSettingKey)
+			alertsOn = v == "true"
+		}
 		if err != nil {
 			log.Printf("[remote-access] 허용 목록을 읽지 못했습니다: %v", err)
-			return // 다음 요청에서 다시 읽는다
-		}
-		denied = loadRemoteDenied(store)
-		internal = loadRemoteInternal(store)
-		if v, ok, err := store.GetSetting(remoteAlertSettingKey); err == nil && ok {
-			alertsOn = v == "true"
+			return err
 		}
 		if ok && raw != "" {
 			var stored []RemoteAccessEntry
@@ -257,19 +266,20 @@ func (s *Server) loadRemoteAccess() {
 		s.remote.alerts.mu.Unlock()
 	}
 	s.remote.mu.Unlock()
+	return nil
 }
 
 // loadRemoteInternal 은 저장해 둔 Docker 내부 주소들을 읽는다.
-func loadRemoteInternal(store settingStore) []string {
+func loadRemoteInternal(store settingStore) ([]string, error) {
 	raw, ok, err := store.GetSetting(remoteInternalSettingKey)
 	if err != nil || !ok || raw == "" {
-		return nil
+		return nil, err
 	}
 	var stored []string
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-		return nil
+		return nil, nil
 	}
-	return cleanRemoteInternal(stored)
+	return cleanRemoteInternal(stored), nil
 }
 
 // cleanRemoteInternal 은 주소 표기를 맞추고 겹치는 것을 뺀다. 최근 것부터 remoteInternalKeep 개만 남긴다.
@@ -329,15 +339,15 @@ func coversInternal(p netip.Prefix, internal []string) bool {
 	return false
 }
 
-// loadRemoteDenied 는 저장해 둔 거부 기록을 읽는다. 읽지 못하면 빈 기록으로 시작한다.
-func loadRemoteDenied(store settingStore) []remoteDenied {
+// loadRemoteDenied 는 저장해 둔 거부 기록을 읽는다. 형식이 맞지 않으면 빈 기록으로 시작한다.
+func loadRemoteDenied(store settingStore) ([]remoteDenied, error) {
 	raw, ok, err := store.GetSetting(remoteDeniedSettingKey)
 	if err != nil || !ok || raw == "" {
-		return nil
+		return nil, err
 	}
 	var stored []remoteDenied
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-		return nil
+		return nil, nil
 	}
 	out := make([]remoteDenied, 0, min(len(stored), remoteDeniedKeep))
 	for _, d := range stored {
@@ -348,7 +358,7 @@ func loadRemoteDenied(store settingStore) []remoteDenied {
 		d.IP = a.String()
 		out = append(out, d)
 	}
-	return out
+	return out, nil
 }
 
 func dropAllowedDenied(denied []remoteDenied, prefixes []netip.Prefix) []remoteDenied {
@@ -470,7 +480,7 @@ func (s *Server) remoteAllowed(a netip.Addr) bool {
 	if a.IsLoopback() {
 		return true
 	}
-	s.loadRemoteAccess()
+	_ = s.loadRemoteAccess() // 읽지 못했으면 목록이 비어 있어 거부된다
 	s.pruneRemoteExpired()
 	s.remote.mu.RLock()
 	defer s.remote.mu.RUnlock()
@@ -545,7 +555,7 @@ func (s *Server) forwarderHeartbeat(w http.ResponseWriter, r *http.Request, a ne
 	if req.CertExpires > 0 {
 		fwd.certExpires = time.Unix(req.CertExpires, 0).UTC()
 	}
-	s.loadRemoteAccess()
+	_ = s.loadRemoteAccess()
 	s.remote.mu.Lock()
 	s.remote.forwarder = fwd
 	s.remote.mu.Unlock()
@@ -582,9 +592,25 @@ func (s *Server) RemoteAccessHandler(next http.Handler) http.Handler {
 	})
 }
 
+// remoteAccessLoaded 는 저장된 목록을 읽었는지 본다. 읽지 못했으면 오류로 답한다.
+func (s *Server) remoteAccessLoaded(w http.ResponseWriter) bool {
+	if err := s.loadRemoteAccess(); err != nil {
+		writeErr(w, 500, remoteErrRead)
+		return false
+	}
+	return true
+}
+
 // GET /api/remote-access
 func (s *Server) remoteAccessGet(w http.ResponseWriter, r *http.Request) {
-	s.loadRemoteAccess()
+	if !s.remoteAccessLoaded(w) {
+		return
+	}
+	channels, err := s.accessAlertChannels(r.Context())
+	if err != nil {
+		writeErr(w, 500, remoteErrRead)
+		return
+	}
 	s.pruneRemoteExpired()
 	s.remote.mu.RLock()
 	internal := append([]string{}, s.remote.internal...)
@@ -638,7 +664,7 @@ func (s *Server) remoteAccessGet(w http.ResponseWriter, r *http.Request) {
 		"forwarder":   forwarder,
 		"last_remote": lastRemote,
 		"internal":    internal,
-		"alerts":      map[string]any{"enabled": alertsOn, "channels": s.accessAlertChannels(r.Context())},
+		"alerts":      map[string]any{"enabled": alertsOn, "channels": channels},
 	}
 	if a, ok := remoteClient(r); ok {
 		out["client_ip"] = a.String()
@@ -666,7 +692,7 @@ func (s *Server) remoteAccessPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pg := s.pg(w)
-	if pg == nil {
+	if pg == nil || !s.remoteAccessLoaded(w) {
 		return
 	}
 	raw, err := json.Marshal(entries)
@@ -691,7 +717,9 @@ func (s *Server) remoteAccessPut(w http.ResponseWriter, r *http.Request) {
 
 // DELETE /api/remote-access/denied — 거부 기록을 비운다.
 func (s *Server) remoteAccessClearDenied(w http.ResponseWriter, r *http.Request) {
-	s.loadRemoteAccess()
+	if !s.remoteAccessLoaded(w) {
+		return
+	}
 	s.remote.mu.Lock()
 	s.remote.denied = nil
 	s.remote.mu.Unlock()

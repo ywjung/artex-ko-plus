@@ -942,9 +942,11 @@ func (d *DB) ListMCP() ([]*MCPServer, error) {
 		return nil, err
 	}
 	rows.Close() // free the connection before the per-server tool-cache queries below
-	// Attach each server's cached tool names (best-effort; empty until discovered).
+	// Attach each server's cached tool names (empty until discovered).
 	for _, m := range out {
-		m.Tools, _ = d.MCPToolNames(m.ID)
+		if m.Tools, err = d.MCPToolNames(m.ID); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

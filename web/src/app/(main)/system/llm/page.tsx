@@ -206,7 +206,7 @@ function PoolSheet({
             </div>
             <Switch
               checked={enabled}
-              disabled={busy}
+              disabled={busy || !pool}
               onCheckedChange={(v) => void toggle({ llm_pool_enabled: v })}
               aria-label={t("pool.enable.aria")}
             />

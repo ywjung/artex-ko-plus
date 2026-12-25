@@ -200,28 +200,19 @@ export function ProfileRetryFields({
 /** 「重试与退避」tab：五层的全局默认值。 */
 export function RetryPolicyPanel() {
   const t = useTranslations("llmPage");
-  const [policy, setPolicy] = React.useState<LLMRetryPolicy>(ZERO_POLICY);
-  const [loading, setLoading] = React.useState(true);
+  const [policy, setPolicy] = React.useState<LLMRetryPolicy | null>(null);
+  const [failure, setFailure] = React.useState("");
   const [saving, setSaving] = React.useState(false);
 
-  const load = React.useCallback(async () => {
-    setLoading(true);
-    try {
-      const p = await api.llmRetryPolicy();
-      setPolicy({ ...ZERO_POLICY, ...p });
-    } catch (e) {
-      toast.error(t("retry.toast.loadFailed", { msg: (e as Error).message }));
-    } finally {
-      setLoading(false);
-    }
-  }, [t]);
-
   React.useEffect(() => {
-    void load();
-  }, [load]);
+    api
+      .llmRetryPolicy()
+      .then((p) => setPolicy({ ...ZERO_POLICY, ...p }))
+      .catch((e) => setFailure((e as Error).message));
+  }, []);
 
   async function save() {
-    if (saving) return;
+    if (saving || !policy) return;
     setSaving(true);
     try {
       // 后端会把越界值夹回区间并回传，直接用回传值刷新，所见即所存。
@@ -235,12 +226,14 @@ export function RetryPolicyPanel() {
     }
   }
 
-  const set = (k: LayerKey) => (r: LLMRetryRule) => setPolicy((p) => ({ ...p, [k]: r }));
+  const set = (k: LayerKey) => (r: LLMRetryRule) => setPolicy((p) => p && { ...p, [k]: r });
 
-  if (loading) {
+  if (!policy) {
+    // Without the values there is no form: to save it would replace the real ones with zeros.
     return (
       <div className="flex items-center gap-2 rounded-lg border border-dashed p-10 text-muted-foreground text-sm">
-        <Loader2Icon className="size-4 animate-spin" /> {t("retry.loading")}
+        {!failure && <Loader2Icon className="size-4 animate-spin" />}
+        {failure ? t("retry.loadFailed", { msg: failure }) : t("retry.loading")}
       </div>
     );
   }

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -153,8 +155,12 @@ func (s *Server) pgGetLLMRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := s.m.PG().GetLLMRecord(id)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, 404, "not found")
+		return
+	}
+	if err != nil {
+		writeErr(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, 200, rec)

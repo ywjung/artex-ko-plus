@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import type { Settings, SkillItem, Task } from "../src/lib/types";
+import type { JudgeConfig, NotificationMeta, Settings, SkillItem, Task } from "../src/lib/types";
 import { type ApiCall, type ApiReply, fakeApi, test } from "./fake-api";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -112,6 +112,55 @@ test("설정을 불러오지 못하면 빈 값을 저장할 수 없고, 저장�
   await expect(page.getByText("database is down")).toBeVisible();
   await expect(page.locator("#traffic-capture")).not.toBeChecked();
   expect(calls.filter((call) => call.method !== "GET").map((call) => call.body)).toEqual([{ traffic_capture: true }]);
+});
+
+test("지금 값을 불러오지 못한 양식은 열리지 않아 기본값으로 덮어쓸 수 없다", async ({ page }) => {
+  const judge: JudgeConfig = {
+    enabled: false,
+    profile_id: 0,
+    prompt: "",
+    timeout_seconds: 15,
+    fail_action: "deny",
+    ask_timeout_seconds: 300,
+    ask_timeout_action: "deny",
+  };
+  const answers: Record<string, unknown> = {
+    "/notify/meta": {
+      kinds: [],
+      enabled: true,
+      public_base_url: "",
+      digest_interval_min: "30",
+      defaults: { digest_interval_min: 30 },
+      stats: { channels: 0, channels_on: 0, pending: 0, failed: 0, sent_today: 0, backlog_age_ms: 0 },
+    } satisfies NotificationMeta,
+    "/intercept/judge": judge,
+    "/llm/retry-policy": {},
+  };
+  let answering = false;
+  const { calls } = await fakeApi(page, (call) =>
+    ofTheShell(call) ? undefined : answering && answers[call.path] ? { json: answers[call.path] } : down,
+  );
+  const open = async (screen: string, tab?: string) => {
+    await page.goto(screen);
+    if (tab) await page.getByRole("tab", { name: tab }).click();
+  };
+  const save = (name: string) => page.getByRole("button", { name, exact: true });
+
+  await open("/system/notify/");
+  await expect(save("전역 설정 저장")).toBeDisabled();
+  await expect(page.locator("#n-base")).toBeDisabled();
+  await open("/system/intercept/", "모델 설정");
+  await expect(save("설정 저장")).toBeDisabled();
+  await open("/system/llm/", "재시도와 백오프");
+  await expect(page.getByText("재시도 정책 읽기 실패: database is down")).toBeVisible();
+  await expect(save("저장")).toBeHidden();
+
+  answering = true;
+  await open("/system/notify/");
+  await expect(save("전역 설정 저장")).toBeEnabled();
+  await open("/system/llm/", "재시도와 백오프");
+  await expect(save("저장")).toBeEnabled();
+  expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
 });
 
 test("읽지 못한 스킬 파일 자리에 앞서 연 파일을 보여 주지 않는다", async ({ page }) => {

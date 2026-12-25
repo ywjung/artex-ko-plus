@@ -2,11 +2,13 @@ package server
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +155,60 @@ func TestRemoteAccessGetReportsClientOnlyOnRemoteListener(t *testing.T) {
 	s.remoteAccessGet(w, httptest.NewRequest("GET", "/api/remote-access", nil))
 	if body := w.Body.String(); !strings.Contains(body, `"client_ip":""`) {
 		t.Errorf("기본 리스너 응답: %s", body)
+	}
+}
+
+// unreadSetting 은 key 만 읽지 못하는 저장소다.
+type unreadSetting struct {
+	*fakeSettings
+	key string
+}
+
+func (u *unreadSetting) GetSetting(key string) (string, bool, error) {
+	if key == u.key {
+		return "", false, errors.New("db down")
+	}
+	return u.fakeSettings.GetSetting(key)
+}
+
+// 읽지 못한 동안 빈 목록을 보여 주면, 거기에 하나를 더해 저장하는 것만으로 저장된 목록이 사라진다.
+func TestRemoteAccessSaysWhenTheListCannotBeRead(t *testing.T) {
+	const denied = `[{"ip":"192.168.50.9","count":3}]`
+	for _, key := range []string{remoteAccessSettingKey, remoteDeniedSettingKey, remoteInternalSettingKey, remoteAlertSettingKey} {
+		store := &unreadSetting{&fakeSettings{values: map[string]string{
+			remoteAccessSettingKey: `[{"cidr":"192.168.50.7/32"}]`,
+			remoteDeniedSettingKey: denied,
+		}}, key}
+		s := &Server{}
+		s.remote.store = store
+		ask := func(handle http.HandlerFunc, body string) *httptest.ResponseRecorder {
+			w := httptest.NewRecorder()
+			handle(w, httptest.NewRequest("GET", "/api/remote-access", strings.NewReader(body)))
+			return w
+		}
+		for name, w := range map[string]*httptest.ResponseRecorder{
+			"보기":        ask(s.remoteAccessGet, ""),
+			"거부 기록 비우기": ask(s.remoteAccessClearDenied, ""),
+			"알림 켜기":     ask(s.remoteAccessSetAlerts, `{"enabled":true}`),
+		} {
+			if w.Code != 500 || !strings.Contains(w.Body.String(), remoteErrRead) {
+				t.Errorf("%s 를 읽지 못함, %s: code = %d, body = %s", key, name, w.Code, w.Body)
+			}
+		}
+		if s.remoteAllowed(netip.MustParseAddr("192.168.50.7")) {
+			t.Errorf("%s 를 읽지 못한 동안 접속을 허용했습니다", key)
+		}
+		if got := store.saved(remoteDeniedSettingKey); got != denied {
+			t.Errorf("%s 를 읽지 못한 동안 저장된 거부 기록이 바뀌었습니다: %s", key, got)
+		}
+
+		store.key = "" // 다시 읽힌다
+		if w := ask(s.remoteAccessGet, ""); w.Code != 200 || !strings.Contains(w.Body.String(), "192.168.50.7/32") || !strings.Contains(w.Body.String(), "192.168.50.9") {
+			t.Errorf("%s 가 다시 읽힌 뒤: code = %d, body = %s", key, w.Code, w.Body)
+		}
+		if !s.remoteAllowed(netip.MustParseAddr("192.168.50.7")) {
+			t.Errorf("%s 가 다시 읽힌 뒤에도 접속을 막았습니다", key)
+		}
 	}
 }
 

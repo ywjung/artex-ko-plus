@@ -1,6 +1,9 @@
 package db
 
-import "database/sql"
+import (
+	"database/sql"
+	"errors"
+)
 
 // Settings is a tiny key-value store for global app config the UI toggles at
 // runtime (e.g. traffic_capture). Missing keys fall back to caller defaults.
@@ -12,9 +15,25 @@ func (d *DB) GetSetting(key string) (value string, ok bool, err error) {
 		return "", false, nil
 	}
 	if err != nil {
+		d.unreadSettings.Add(1)
 		return "", false, err
 	}
 	return value, true, nil
+}
+
+// ErrSettingsUnread is what SettingsRead answers when a setting could not be read.
+var ErrSettingsUnread = errors.New("저장된 설정을 읽지 못했습니다")
+
+// SettingsRead runs read and fails when a setting could not be read meanwhile. GetBool and
+// the like then answer with their default, which suits a running agent but not a form: it
+// would show the defaults as what is stored, and saving it would store them.
+func (d *DB) SettingsRead(read func()) error {
+	before := d.unreadSettings.Load()
+	read()
+	if d.unreadSettings.Load() != before {
+		return ErrSettingsUnread
+	}
+	return nil
 }
 
 // SetSetting upserts a setting value.

@@ -336,6 +336,7 @@ export default function NotifyPage() {
               id="n-base"
               placeholder="https://artex.example.com"
               value={baseURL}
+              disabled={!meta}
               onChange={(e) => setBaseURL(e.target.value)}
             />
             <p className="text-muted-foreground text-xs">{t("global.baseUrlHint")}</p>
@@ -349,12 +350,13 @@ export default function NotifyPage() {
               max={1440}
               placeholder="30"
               value={digestMin}
+              disabled={!meta}
               onChange={(e) => setDigestMin(e.target.value)}
             />
             <p className="text-muted-foreground text-xs">{t("global.digestHint")}</p>
           </div>
           <div className="sm:col-span-2">
-            <Button onClick={saveGlobal} disabled={globalSaving}>
+            <Button onClick={saveGlobal} disabled={globalSaving || !meta}>
               {t("global.save")}
             </Button>
           </div>

@@ -152,14 +152,18 @@ func (s *Server) notifyMeta(w http.ResponseWriter, r *http.Request) {
 			"secret_keys":          ch.SecretKeys(),
 		})
 	}
-	baseURL, _, _ := pg.GetSetting(settingNotifyPublicBaseURL)
-	digest, _, _ := pg.GetSetting(settingNotifyDigestMinutes)
 	stats, err := pg.NotificationStatsSnapshot(r.Context())
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{
+	s.writeSettings(w, func() any { return notifyMetaPayload(pg, kinds, stats) })
+}
+
+func notifyMetaPayload(pg *db.DB, kinds []map[string]any, stats *db.NotificationStats) map[string]any {
+	baseURL, _, _ := pg.GetSetting(settingNotifyPublicBaseURL)
+	digest, _, _ := pg.GetSetting(settingNotifyDigestMinutes)
+	return map[string]any{
 		"kinds":               kinds,
 		"enabled":             pg.GetBool(settingNotifyEnabled, true),
 		"public_base_url":     baseURL,
@@ -168,7 +172,7 @@ func (s *Server) notifyMeta(w http.ResponseWriter, r *http.Request) {
 			"digest_interval_min": notifyDefaultDigestMinutes,
 		},
 		"stats": stats,
-	})
+	}
 }
 
 func (s *Server) notifyListChannels(w http.ResponseWriter, r *http.Request) {

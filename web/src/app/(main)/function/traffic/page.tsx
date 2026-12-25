@@ -487,7 +487,7 @@ export default function TrafficPage() {
         <Button
           variant="outline"
           size="sm"
-          className="h-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+          className="h-8 text-destructive hover:bg-destructive/10 hover:text-destructive-strong"
           disabled={!traffic?.count || deleting}
           title={traffic?.count ? t("toolbar.purgeTitle") : t("toolbar.purgeEmptyTitle")}
           onClick={() => setDeleteMode("all")}
@@ -834,7 +834,7 @@ export default function TrafficPage() {
                 confirmDelete();
               }}
               disabled={deleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
             >
               {deleting
                 ? t(deleteMode === "all" ? "dialog.purging" : "dialog.deleting")

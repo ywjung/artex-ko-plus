@@ -126,11 +126,17 @@ const screens = (dir) =>
     return /\.tsx?$/.test(entry.name) ? [path] : [];
   });
 // Class names as they are written together in one class string: `text-xs text-amber-700 dark:text-amber-500`.
-const classStrings = (source) => source.match(/[\w!./:[\]#%-]+(?: [\w!./:[\]#%-]+)*/g) ?? [];
+// A name may carry a condition written with other signs: `data-[state=open]:…`, `[&>svg]:…`.
+const classStrings = (source) => source.match(/[\w!./:[\]#%=*&>()~+,'@^|-]+(?: [\w!./:[\]#%=*&>()~+,'@^|-]+)*/g) ?? [];
 const inPalette = (name) => palette.includes(`--color-${name}:`);
 const sized = (names, lead) => names.some((name) => new RegExp(`^${lead}-[\\d.]+$`).test(name));
 // WCAG asks 3:1 of an icon and of large text (24px and up), 4.5:1 of other text.
 const AA_LARGE = 3;
+
+const needOf = (names) => {
+  const graphic = sized(names, "size") || (sized(names, "h") && sized(names, "w"));
+  return graphic || names.some((name) => /^text-[2-9]xl$/.test(name)) ? AA_LARGE : AA;
+};
 
 // How to mend a colour that is too dim in a theme.
 const mend = {
@@ -170,8 +176,7 @@ for (const theme of ["light", "dark"]) {
         if (base && !(base === "white" || inPalette(base) || themes[theme].includes(`--${base}:`))) continue;
         const paint = value ? fill(theme, value) : undefined;
 
-        const graphic = sized(names, "size") || (sized(names, "h") && sized(names, "w"));
-        const need = graphic || names.some((name) => /^text-[2-9]xl$/.test(name)) ? AA_LARGE : AA;
+        const need = needOf(names);
         checked += 1;
         for (const name of shown) {
           const ink = linear(named(theme, name));
@@ -185,5 +190,111 @@ for (const theme of ["light", "dark"]) {
     }
     assert.ok(checked > 0, "the screens write text colours");
     assert.deepEqual([...dim], [], `too dim in the ${theme} theme: ${mend[theme]}`);
+  });
+}
+
+// --- under the pointer ---
+// A class name's conditions and what it sets: `dark:hover:bg-muted/50` is ["dark", "hover"] and `bg-muted/50`.
+const parts = (name) => {
+  const when = [];
+  let depth = 0;
+  let from = 0;
+  for (let at = 0; at < name.length; at += 1) {
+    if ("[(".includes(name[at])) depth += 1;
+    else if ("])".includes(name[at])) depth -= 1;
+    else if (name[at] === ":" && depth === 0) {
+      when.push(name.slice(from, at));
+      from = at + 1;
+    }
+  }
+  return { when, sets: name.slice(from) };
+};
+const pointerOn = (condition) => /^(hover|group-hover(\/[\w-]+)?|peer-hover(\/[\w-]+)?)$/.test(condition);
+// `text-…` and `bg-…` names that set something other than a colour.
+const notColour = {
+  text: /^(xs|sm|base|lg|xl|[2-9]xl|left|center|right|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|current|inherit|shadow.*)$/,
+  bg: /^(clip-.*|gradient-.*|linear-.*|radial.*|conic.*|none|cover|contain|center|no-repeat|repeat.*|fixed|local|scroll|origin-.*|blend-.*|size-.*|position-.*|auto|top|bottom|left|right|current|inherit)$/,
+};
+// The red of a label on a red tint: the theme's red pulled toward the main text colour.
+const strongRed = (theme) => {
+  const mix = /color-mix\(in oklab, var\(--destructive\) (\d+)%, var\(--foreground\)\)/.exec(
+    declared(globals, "color-destructive-strong", "globals.css"),
+  );
+  assert.ok(mix, "--color-destructive-strong mixes the red with the main text colour");
+  const share = Number(mix[1]) / 100;
+  return token(theme, "destructive").map((v, i) => v * share + token(theme, "foreground")[i] * (1 - share));
+};
+// A colour by the name a class gives it, with how much of it the theme declares
+// (`oklch(1 0 0 / 15%)`), or nothing when the theme has no colour of that name.
+const colourOf = (theme, name) => {
+  if (name === "destructive-strong") return { colour: linear(strongRed(theme)), alpha: 1 };
+  if (name === "white" || inPalette(name)) return { colour: linear(named(theme, name)), alpha: 1 };
+  if (!themes[theme].includes(`--${name}:`)) return undefined;
+  const share = /\/\s*([\d.]+)(%?)\s*\)/.exec(declared(themes[theme], name, `the ${theme} theme`));
+  return { colour: linear(token(theme, name)), alpha: share ? Number(share[1]) / (share[2] ? 100 : 1) : 1 };
+};
+
+for (const theme of ["light", "dark"]) {
+  test(`every text colour the screens write stays readable in the ${theme} theme while the pointer is on it`, () => {
+    const src = join(here, "..");
+    const rows = Object.values(backdrops(theme));
+    const wrong = new Set();
+    let checked = 0;
+    for (const file of screens(src)) {
+      for (const classes of classStrings(readFileSync(file, "utf8"))) {
+        const names = classes.split(" ");
+        // What the string writes for each state: plain, for the dark theme, under the pointer, and for both.
+        const written = { text: {}, bg: {} };
+        for (const name of names) {
+          const { when, sets } = parts(name);
+          const kind = ["text", "bg"].find((lead) => sets.startsWith(`${lead}-`));
+          if (!kind || when.some((condition) => condition !== "dark" && !pointerOn(condition))) continue;
+          const value = sets.slice(kind.length + 1);
+          if (notColour[kind].test(value)) continue;
+          written[kind][`${when.includes("dark") ? "dark " : ""}${when.some(pointerOn) ? "hover" : "plain"}`] = value;
+        }
+        // Where two rules apply the later one wins. The built stylesheet has a colour for the dark theme
+        // after one for the pointer, and one for both (`dark:hover:`) outweighs either.
+        const order = theme === "dark" ? ["dark hover", "dark plain", "hover", "plain"] : ["hover", "plain"];
+        const shown = (kind) => {
+          const state = order.find((one) => written[kind][one] !== undefined);
+          return state ? { hover: state.endsWith("hover"), value: written[kind][state] } : undefined;
+        };
+        const text = shown("text");
+        const bg = shown("bg");
+        // A string that leaves the text colour to its surroundings cannot be judged alone.
+        if (!text || !(text.hover || bg?.hover)) continue;
+
+        // A value in brackets is a colour of its own, and a text colour with an opacity is faint on purpose.
+        const worked = (value) => /^[a-z][a-z0-9-]*(\/\d+)?$/.test(value);
+        if (!worked(text.value) || text.value.includes("/") || (bg && !worked(bg.value))) continue;
+        const ink = colourOf(theme, text.value);
+        const [fillName, share] = bg?.value.split("/") ?? [];
+        const paint = fillName && fillName !== "transparent" ? colourOf(theme, fillName) : undefined;
+        const missing = [
+          ...(ink ? [] : [`text-${text.value}`]),
+          ...(fillName && fillName !== "transparent" && !paint ? [`bg-${fillName}`] : []),
+        ];
+        for (const name of missing) {
+          wrong.add(`${relative(src, file)}: "${classes}" writes ${name}, a colour the theme does not have`);
+        }
+        if (missing.length > 0) continue;
+
+        const need = needOf(names);
+        const alpha = paint ? paint.alpha * (share ? Number(share) / 100 : 1) : 0;
+        checked += 1;
+        const worst = Math.min(
+          ...rows.map((row) => contrast(ink.colour, paint ? over(paint.colour, alpha, row) : row)),
+        );
+        if (worst < need) {
+          const on = bg ? `bg-${bg.value}` : "the row";
+          wrong.add(
+            `${relative(src, file)}: "${classes}" shows ${text.value} on ${on} at ${worst.toFixed(2)}:1, below ${need}:1`,
+          );
+        }
+      }
+    }
+    assert.ok(checked > 0, "the screens write colours for the pointer");
+    assert.deepEqual([...wrong], [], `in the ${theme} theme while the pointer is on it`);
   });
 }

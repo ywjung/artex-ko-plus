@@ -609,7 +609,7 @@ export default function LLMRecordsPage() {
                 confirmDelete();
               }}
               disabled={deleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
             >
               {deleting ? t("deleting") : t("confirmDelete")}
             </AlertDialogAction>

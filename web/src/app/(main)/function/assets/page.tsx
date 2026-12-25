@@ -772,7 +772,7 @@ export default function AssetsPage() {
                 void confirmDelete();
               }}
               disabled={deleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
             >
               {deleting ? t("deleting") : t("deleteDialog.confirm")}
             </AlertDialogAction>
@@ -824,7 +824,7 @@ export default function AssetsPage() {
                 void confirmDeleteCompany();
               }}
               disabled={companyDeleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
             >
               {companyDeleting ? t("deleting") : t("deleteDialog.confirm")}
             </AlertDialogAction>

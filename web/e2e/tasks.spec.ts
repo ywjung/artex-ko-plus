@@ -398,6 +398,25 @@ for (const theme of ["light", "dark"] as const) {
     expect(await textContrast(counts.getByText("2", { exact: true })), "high").toBeGreaterThanOrEqual(AA);
   });
 
+  test(`in the ${theme} theme the button that deletes a task stays readable under the pointer`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    const { row } = await open(page, seed());
+
+    await row("3").getByRole("button", { name: "작업 삭제" }).click();
+    const confirm = page.getByRole("alertdialog").getByRole("button", { name: "삭제", exact: true });
+    await expect(confirm).toBeVisible();
+    expect(await textContrast(confirm), "at rest").toBeGreaterThanOrEqual(AA);
+
+    // Its fill deepens under the pointer, and fades to that.
+    await confirm.hover();
+    await confirm.evaluate((el) => Promise.all(el.getAnimations().map((fade) => fade.finished)));
+    expect(await textContrast(confirm), "under the pointer").toBeGreaterThanOrEqual(AA);
+  });
+
   test(`in the ${theme} theme the warning sign on a task's overview stands out`, async ({ page, context, baseURL }) => {
     await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
     const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };

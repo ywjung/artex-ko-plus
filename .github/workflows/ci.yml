@@ -1,6 +1,6 @@
 # 푸시와 PR 마다 도는 검사. 로컬에서 손으로 돌리던 것과 같은 명령이다.
-#   go       gofmt, go vet, go test -race (빈 Postgres 를 띄워 DB 를 쓰는 시험까지 돌린다)
-#   web      biome(오류만 실패), 타입 검사, 라이브러리 테스트, 감사 프록시 테스트
+#   go       gofmt, go vet, 라이선스 원문, go test -race (빈 Postgres 를 띄워 DB 를 쓰는 시험까지 돌린다)
+#   web      라이선스 원문, biome(오류만 실패), 타입 검사, 라이브러리 테스트, 감사 프록시 테스트
 #   repo     문서 링크, 셸 스크립트 문법, 포워더 문법, compose 파일, 스크립트·실습 도구의 Python 테스트,
 #            실습 SIEM 탐지 규칙(lab/practice-opensearch/tests: 형식, 필드, 예시 이벤트, 실제로 보낼 요청, 샘플 데이터)
 #   advisory 알려진 취약점 조회(govulncheck, npm audit). 새 권고가 나오면 코드가 그대로여도 걸리므로
@@ -56,6 +56,9 @@ jobs:
           fi
       - name: go vet
         run: go vet ./...
+      # 원문이 빠진 부품이 있으면 이미지를 만들 때 실패한다. 합치기 전에 여기서 먼저 본다.
+      - name: 앱 부품의 라이선스 원문
+        run: sh scripts/collect-licenses.sh go "$RUNNER_TEMP/licenses.txt"
       # -race: 고루틴끼리 같은 값을 잠그지 않고 읽고 쓰면 실패한다.
       - name: go test
         run: |
@@ -80,6 +83,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - name: 화면 부품의 라이선스 원문
+        run: sh ../scripts/collect-licenses.sh web "$RUNNER_TEMP/licenses.txt"
       - name: 도움말 문서 동기화
         run: node scripts/sync-help.mjs
       - name: biome

@@ -1,0 +1,18 @@
+# 라이선스 원문이 들어 있지 않은 채로 배포되는 부품. collect-licenses.sh 가 읽는다.
+#
+#   이름|라이선스|저작권 표시
+#
+# 라이선스는 package.json 의 license 값과 같아야 하고, 그 이름의 표준 원문(<라이선스>.txt)이 이 폴더에 있어야 한다.
+# 저작권 표시는 부품의 저장소에 있는 LICENSE 에서 옮긴다. 없으면 지어내지 말고, 밝힌 곳을 적는다.
+@antv/algorithm|MIT|(no copyright line published) https://github.com/antvis/algorithm
+@antv/event-emitter|MIT|(no copyright line published) https://github.com/antvis/event-emitter
+@antv/g-lite|MIT|(no copyright line published) https://github.com/antvis/g
+@antv/util|ISC|Copyright (c) 2021 AntV
+@schummar/icu-type-parser|MIT|Copyright (c) 2021 Marco Schumacher
+@shadcn/react|MIT|Copyright (c) 2023 shadcn
+@swc/counter|Apache-2.0|(no copyright line published) https://github.com/swc-project/pkgs
+babel-plugin-react-compiler|MIT|Copyright (c) Meta Platforms, Inc. and affiliates.
+client-only|MIT|(no copyright line published) https://www.npmjs.com/package/client-only
+embla-carousel|MIT|Copyright (c) David Jerleke.
+embla-carousel-react|MIT|Copyright (c) David Jerleke.
+embla-carousel-reactive-utils|MIT|Copyright (c) David Jerleke.

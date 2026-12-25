@@ -10,8 +10,9 @@ COPY docs/ ../docs/
 
 FROM web-source AS web-build
 RUN npm run build:static
-RUN --mount=type=bind,source=scripts/collect-licenses.sh,target=/mnt/licenses.sh \
-    sh /mnt/licenses.sh web /out/THIRD-PARTY-WEB.txt
+RUN --mount=type=bind,source=scripts/collect-licenses.sh,target=/mnt/collect-licenses.sh \
+    --mount=type=bind,source=scripts/licenses,target=/mnt/licenses \
+    sh /mnt/collect-licenses.sh web /out/THIRD-PARTY-WEB.txt
 
 FROM golang:1.26.12-bookworm AS go-source
 WORKDIR /src

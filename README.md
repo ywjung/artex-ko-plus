@@ -489,4 +489,4 @@ flowchart LR
 
 ## 라이선스와 면책
 
-AegisLoop는 원본 ARTEX 및 한국어판의 저작권 표시를 유지하며 [AGPL-3.0](LICENSE)으로 배포됩니다. 소프트웨어는 보증 없이 제공됩니다. 자세한 조건은 라이선스 파일을 확인하세요. 공개 이미지에 함께 든 오픈소스의 라이선스 원문은 이미지 안의 `/usr/share/doc/`에 있습니다(앱에 들어간 것은 그 아래 `artex/`).
+AegisLoop는 원본 ARTEX 및 한국어판의 저작권 표시를 유지하며 [AGPL-3.0](LICENSE)으로 배포됩니다. 소프트웨어는 보증 없이 제공됩니다. 자세한 조건은 라이선스 파일을 확인하세요. 공개 이미지에 함께 든 오픈소스의 라이선스 원문은 이미지 안의 `/usr/share/doc/`에 있습니다(앱에 들어간 것은 그 아래 `artex/`). `skills/playwright-cli`는 Microsoft의 [playwright-cli](https://github.com/microsoft/playwright-cli)에 든 문서를 이 앱에 맞게 고친 것으로, [Apache-2.0](skills/playwright-cli/LICENSE)을 따릅니다.

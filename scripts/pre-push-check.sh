@@ -75,6 +75,7 @@ go_test() {
 job_go() {
   check 'gofmt' go_fmt &
   check 'go vet' go vet ./... &
+  check '앱 부품의 라이선스 원문' sh scripts/collect-licenses.sh go "$work/licenses-go.txt" &
   check 'go test, DB 시험이 돌았는지 확인' go_test &
   wait
 }
@@ -104,6 +105,7 @@ job_web() {
   check '타입 검사' in_web npx tsc --noEmit &
   check '라이브러리 테스트' lib_tests &
   check '감사 프록시 테스트' node --test scripts/practice-audit-proxy.test.mjs &
+  check '화면 부품의 라이선스 원문' in_web sh ../scripts/collect-licenses.sh web "$work/licenses-web.txt" &
   wait
   # 빌드는 타입 검사가 읽는 .next 를 다시 쓰므로 그 뒤에 한다.
   check '정적 빌드' in_web npm run build:static && check '화면 시험' screen_tests

@@ -153,19 +153,28 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 	if g.interceptor == nil {
 		return hook.Result{}
 	}
-	if !g.interceptor.IsToolEnabled(ev.ToolName) {
+	enabled, err := g.interceptor.IsToolEnabled(ev.ToolName)
+	if err == nil && !enabled {
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
-	dec, matched := g.interceptor.Match(ev.ToolName, ev.Input)
-	if !matched {
+	var dec intercept.Decision
+	var decided bool
+	if err == nil {
+		dec, decided, err = g.interceptor.Match(ev.ToolName, ev.Input)
+	}
+	if err == nil && !decided {
 		// No rule matched. Ask the LLM fallback judge (if enabled); when it is off
 		// or unwired, keep current behavior and allow.
-		d, judged := g.interceptor.Judge(ctx, ev.ToolName, ev.Input)
-		if !judged {
-			return hook.Result{}
-		}
-		dec = d
+		dec, decided, err = g.interceptor.Judge(ctx, ev.ToolName, ev.Input)
+	}
+	if err != nil {
+		dec = intercept.Decision{Action: "deny", Message: rulesUnreadMsg}
+		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "denied")
+		return g.block(ev.ToolName, rulesUnreadMsg, "")
+	}
+	if !decided {
+		return hook.Result{}
 	}
 	switch dec.Action {
 	case "deny":
@@ -240,6 +249,10 @@ var reMaskedSubstitution = regexp.MustCompile(`(^|[\s;&|{(])[A-Za-z_][A-Za-z0-9_
 // framed as a platform block (systemBlockMessage): the command is simply broken, so
 // we want a retry with the unmasked command, not a pivot to another approach.
 const maskedSubstitutionMsg = "명령에 `변수=***` 가 들어 있어 실행하지 않았습니다. 비밀값이라 가린 것 같지만, 그 자리에는 원래의 명령 치환(예: `$(curl …)`)이 있어야 합니다. 이대로는 셸 문법이 깨집니다. 가리지 말고 실제 명령을 그대로 적어 다시 실행하세요. 이 실습 환경의 명령 출력과 값은 기록으로만 남고 밖으로 나가지 않습니다."
+
+// rulesUnreadMsg is not framed as a platform block either: the call is not forbidden, so
+// we want the same one again and not another approach.
+const rulesUnreadMsg = "가로채기 규칙이나 모델 판정 설정을 읽지 못해 실행하지 않았습니다. 데이터베이스가 잠시 답하지 않은 것이며, 대상이 막은 것도 금지된 작업도 아닙니다. 잠시 뒤 같은 호출을 그대로 다시 실행하세요."
 
 // postToolUse is the Observer failure-attribution hook (G5): it classifies tool
 // results into blocked / error / ok so the planner can change strategy instead

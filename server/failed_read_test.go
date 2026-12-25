@@ -15,6 +15,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/intercept"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -100,6 +103,25 @@ func (c *failingConn) ExecContext(ctx context.Context, query string, args []driv
 	return c.Conn.ExecContext(ctx, query, args)
 }
 
+// failingDB lets the test fail the queries of d.
+func failingDB(t *testing.T, d *db.DB) *failingQueries {
+	t.Helper()
+	dsn, _, err := db.DSN()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &failingQueries{Connector: stdlib.GetConnector(*cfg)}
+	f.reset("", 0)
+	whole := d.DB
+	d.DB = sql.OpenDB(f)
+	t.Cleanup(func() { _ = d.DB.Close(); d.DB = whole })
+	return f
+}
+
 // answersWithout reports whether an address may answer without what the query reads.
 func answersWithout(route, query string) bool {
 	switch {
@@ -150,16 +172,7 @@ func TestFailedReadIsNotAnEmptyAnswer(t *testing.T) {
 	}
 	investigation := row("finding_investigations", "finding_id,evidence_version,source_fingerprint,payload", "$1,0,$2,$3", findingID, strings.Repeat("0", 32), evidence)
 
-	cfg, err := pgx.ParseConfig(os.Getenv("ARTEX_PG_DSN"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	broken := &failingQueries{Connector: stdlib.GetConnector(*cfg)}
-	broken.reset("", 0)
-	whole := s.m.pg.DB
-	s.m.pg.DB = sql.OpenDB(broken)
-	t.Cleanup(func() { _ = s.m.pg.DB.Close(); s.m.pg.DB = whole })
-
+	broken := failingDB(t, s.m.pg)
 	param := regexp.MustCompile(`\{[^}]+\}`)
 	path := func(route string) string {
 		for prefix, id := range ids {
@@ -221,4 +234,46 @@ func getRoutes(t *testing.T) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// While the rules or the settings of the model's judgement cannot be read, nobody knows
+// whether the user wanted to stop a command or to be asked, so it does not run.
+func TestCommandDoesNotRunWhileItsRulesCannotBeRead(t *testing.T) {
+	m := diagnosticManagerFixture(t)
+	m.interceptor.SetReviewer(func(context.Context, int64, string, intercept.ReviewInput) (intercept.Decision, error) {
+		return intercept.Decision{Action: "allow"}, nil
+	})
+	broken := failingDB(t, m.pg)
+	hooks := guard.NewWithInterceptor(m.interceptor).Hooks()
+	call := func() (blocked bool, reason string) {
+		blocked, reason, _ = hooks.PreToolUse(context.Background(), "Bash", []byte(`{"command":"true"}`))
+		return blocked, reason
+	}
+	m.interceptor.Invalidate()
+	broken.reset("", 0)
+	if blocked, reason := call(); blocked {
+		t.Fatal(reason)
+	}
+	queries, _ := broken.asked()
+	if len(queries) < 3 { // the rules, the tools they apply to, the model's settings
+		t.Fatalf("the call asked only for %q", queries)
+	}
+	for _, query := range queries {
+		m.interceptor.Invalidate()
+		broken.reset(query, 1)
+		blocked, reason := call()
+		if !blocked || !strings.Contains(reason, "읽지 못해 실행하지 않았습니다") {
+			t.Errorf("blocked = %v (%s) without %.150s", blocked, reason, query)
+		}
+		if blocked, reason := call(); blocked {
+			t.Errorf("still blocked (%s) once it could be read: %.150s", reason, query)
+		}
+	}
+	denied, err := m.pg.Exec(`DELETE FROM intercept_pending WHERE status='denied' AND reason LIKE '%읽지 못해 실행하지 않았습니다%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := denied.RowsAffected(); n != int64(len(queries)) {
+		t.Errorf("%d of %d refusals are in the approval history", n, len(queries))
+	}
 }

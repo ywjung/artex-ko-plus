@@ -213,13 +213,33 @@ func (i *Interceptor) Invalidate() {
 	i.mu.Unlock()
 }
 
-func (i *Interceptor) loadLocked() error {
-	rules, err := i.db.ListInterceptRules()
-	if err != nil {
-		return err
+// load returns the rules and the tools they apply to, from the database when they are not
+// cached. A failed read caches nothing: the rules a user made would otherwise count as none
+// for as long as the program runs.
+func (i *Interceptor) load() ([]compiledRule, map[string]bool, error) {
+	i.mu.RLock()
+	rules, tools := i.cached, i.enabledTools
+	i.mu.RUnlock()
+	if rules != nil && tools != nil {
+		return rules, tools, nil
 	}
-	var out []compiledRule
-	for _, r := range rules {
+
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.cached != nil && i.enabledTools != nil {
+		return i.cached, i.enabledTools, nil
+	}
+	stored, err := i.db.ListInterceptRules()
+	if err != nil {
+		return nil, nil, err
+	}
+	names, err := i.GetEnabledTools()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	rules = make([]compiledRule, 0, len(stored)) // not nil even without a rule
+	for _, r := range stored {
 		if !r.Enabled {
 			continue
 		}
@@ -231,71 +251,22 @@ func (i *Interceptor) loadLocked() error {
 			}
 			cr.re = re
 		}
-		out = append(out, cr)
+		rules = append(rules, cr)
 	}
-	i.cached = out
-
-	// Load enabled-tools set from settings, falling back to hard-coded defaults.
-	val, ok, _ := i.db.GetSetting("intercept_enabled_tools")
-	if !ok {
-		m := make(map[string]bool, len(defaultEnabledTools))
-		for _, n := range defaultEnabledTools {
-			m[n] = true
-		}
-		i.enabledTools = m
-	} else {
-		var names []string
-		if json.Unmarshal([]byte(val), &names) != nil {
-			i.enabledTools = map[string]bool{}
-		} else {
-			m := make(map[string]bool, len(names))
-			for _, n := range names {
-				m[n] = true
-			}
-			i.enabledTools = m
-		}
+	tools = make(map[string]bool, len(names))
+	for _, n := range names {
+		tools[n] = true
 	}
-	return nil
+	i.cached, i.enabledTools = rules, tools
+	return rules, tools, nil
 }
 
-func (i *Interceptor) rules() ([]compiledRule, error) {
-	i.mu.RLock()
-	if i.cached != nil {
-		out := i.cached
-		i.mu.RUnlock()
-		return out, nil
-	}
-	i.mu.RUnlock()
-
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.cached != nil {
-		return i.cached, nil
-	}
-	if err := i.loadLocked(); err != nil {
-		return nil, err
-	}
-	return i.cached, nil
-}
-
-// IsToolEnabled returns true if the named tool is in the intercept-enabled set
-// (i.e. it should enter the rule-matching path). Uses the same double-check lock
-// pattern as rules().
-func (i *Interceptor) IsToolEnabled(name string) bool {
-	i.mu.RLock()
-	if i.enabledTools != nil {
-		v := i.enabledTools[name]
-		i.mu.RUnlock()
-		return v
-	}
-	i.mu.RUnlock()
-
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.enabledTools == nil {
-		_ = i.loadLocked()
-	}
-	return i.enabledTools[name]
+// IsToolEnabled reports whether the rules apply to the named tool. While they cannot be
+// read it fails, as Match and Judge do: the call must not run then, because the user may
+// have wanted to stop it or to be asked.
+func (i *Interceptor) IsToolEnabled(name string) (bool, error) {
+	_, tools, err := i.load()
+	return tools[name], err
 }
 
 // GetEnabledTools returns the ordered list of tool names that are currently
@@ -476,14 +447,21 @@ func (i *Interceptor) SetJudgeConfig(c JudgeConfig) error {
 // (Decision{}, false) when the fallback is disabled or not wired (caller then
 // keeps the current behavior: allow). On model error or an unparseable reply it
 // falls back to the configured FailAction. Ask verdicts carry the human-approval
-// timeout so the existing HandleAsk consumes them unchanged.
-func (i *Interceptor) Judge(ctx context.Context, tool string, arguments json.RawMessage) (Decision, bool) {
-	cfg := i.judgeConfig()
+// timeout so the existing HandleAsk consumes them unchanged. It fails when its
+// settings cannot be read, see IsToolEnabled.
+func (i *Interceptor) Judge(ctx context.Context, tool string, arguments json.RawMessage) (Decision, bool, error) {
 	i.mu.RLock()
 	rv := i.reviewer
 	i.mu.RUnlock()
-	if !cfg.Enabled || rv == nil {
-		return Decision{}, false
+	if rv == nil {
+		return Decision{}, false, nil
+	}
+	var cfg JudgeConfig
+	if err := i.db.SettingsRead(func() { cfg = i.judgeConfig() }); err != nil {
+		return Decision{}, false, err
+	}
+	if !cfg.Enabled {
+		return Decision{}, false, nil
 	}
 
 	cctx := ctx
@@ -537,7 +515,7 @@ func (i *Interceptor) Judge(ctx context.Context, tool string, arguments json.Raw
 		out.TimeoutSeconds = cfg.AskTimeoutSeconds
 		out.TimeoutAction = cfg.AskTimeoutAction
 	}
-	return out, true
+	return out, true, nil
 }
 
 func judgeActionLabel(action string) string {
@@ -555,11 +533,12 @@ func judgeActionLabel(action string) string {
 
 // Match evaluates the rule list (priority DESC) against a tool call.
 // Returns (Decision, true) for the first matching enabled rule, or
-// (Decision{}, false) if no rule matches.
-func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
-	rules, err := i.rules()
-	if err != nil || len(rules) == 0 {
-		return Decision{}, false
+// (Decision{}, false) if no rule matches. It fails when the rules cannot be read,
+// see IsToolEnabled.
+func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool, error) {
+	rules, _, err := i.load()
+	if err != nil {
+		return Decision{}, false, err
 	}
 	for _, r := range rules {
 		if ruleMatches(r, toolName, input) {
@@ -576,10 +555,10 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 				TimeoutEnabled: r.TimeoutEnabled,
 				TimeoutSeconds: r.TimeoutSeconds,
 				TimeoutAction:  r.TimeoutAction,
-			}, true
+			}, true, nil
 		}
 	}
-	return Decision{}, false
+	return Decision{}, false, nil
 }
 
 func ruleMatches(r compiledRule, toolName string, input []byte) bool {

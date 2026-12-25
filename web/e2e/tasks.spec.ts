@@ -382,6 +382,23 @@ test("the kind of a new rule for the agents is a named choice", async ({ page })
   await expect(kind).toHaveValue("allow");
 });
 
+test("the account menu at the top right opens from the keyboard", async ({ page }) => {
+  await open(page, seed());
+
+  // Tab moves on from the theme button to the account picture, and Enter opens its menu.
+  await page.getByRole("button", { name: /현재 테마/ }).focus();
+  await page.keyboard.press("Tab");
+  const account = page.getByRole("button", { name: "계정 메뉴" });
+  await expect(account).toBeFocused();
+  await page.keyboard.press("Enter");
+  // The menu opens with the focus on its first entry, so the arrows go on from there.
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  await expect(page.getByRole("menuitem", { name: "비밀번호 변경" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(account).toBeFocused();
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`in the ${theme} theme the finding counts of a ticked task are readable`, async ({ page, context, baseURL }) => {
     await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
@@ -481,6 +498,22 @@ for (const theme of ["light", "dark"] as const) {
     expect(await focusMarkContrast(categories)).toBeGreaterThanOrEqual(AA_MARK);
   });
 
+  test(`in the ${theme} theme the account picture at the top right shows where the keyboard is`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    await open(page, seed());
+
+    // Tab moves on from the theme button to the picture.
+    await page.getByRole("button", { name: /현재 테마/ }).focus();
+    await page.keyboard.press("Tab");
+    const account = page.getByRole("button", { name: "계정 메뉴" });
+    await expect(account).toBeFocused();
+    expect(await focusMarkContrast(account)).toBeGreaterThanOrEqual(AA_MARK);
+  });
+
   test(`in the ${theme} theme the account menu shows which entry the keyboard is on`, async ({
     page,
     context,
@@ -490,7 +523,7 @@ for (const theme of ["light", "dark"] as const) {
     await open(page, seed());
 
     // Opened from the keyboard, the menu puts the focus on its first entry; the arrow moves it on.
-    await page.locator("button[data-slot=dropdown-menu-trigger]").focus();
+    await page.getByRole("button", { name: /e2e/ }).focus();
     await page.keyboard.press("Enter");
     const entry = page.getByRole("menuitem").and(page.locator(":focus"));
     await expect(entry).toHaveCount(1);

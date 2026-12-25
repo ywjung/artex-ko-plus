@@ -263,6 +263,7 @@
     }
   },
   "userMenu": {
+    "accountMenu": "계정 메뉴",
     "changePassword": "비밀번호 변경",
     "logout": "로그아웃",
     "logoutAll": "모든 기기에서 로그아웃",

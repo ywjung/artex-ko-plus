@@ -263,6 +263,7 @@
     }
   },
   "userMenu": {
+    "accountMenu": "账户菜单",
     "changePassword": "修改密码",
     "logout": "退出登录",
     "logoutAll": "在所有设备上退出登录",

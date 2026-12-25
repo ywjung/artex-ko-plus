@@ -32,6 +32,9 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  /* Red text on a red tint (badges): the red pulled toward the main text colour, so it
+  stays at 4.5:1 on hovered and selected rows in both themes and follows a colour preset. */
+  --color-destructive-strong: color-mix(in oklab, var(--destructive) 80%, var(--foreground));
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

@@ -57,7 +57,7 @@ export function TodoPopover({
           type="button"
           disabled={disabled}
           title={disabled ? tr("none") : tr("view")}
-          className="text-muted-foreground/70 hover:text-primary flex items-center gap-0.5 text-xs disabled:pointer-events-none disabled:opacity-40"
+          className="text-muted-foreground hover:text-primary flex items-center gap-0.5 text-xs disabled:pointer-events-none disabled:opacity-40"
         >
           <ListTodo className="size-3" />
           Todo

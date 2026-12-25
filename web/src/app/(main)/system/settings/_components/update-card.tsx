@@ -242,7 +242,7 @@ export function UpdateCard() {
         )}
 
         {info?.error && (
-          <p className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">
+          <p className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive-strong">
             <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
             {t("update.connectError", { error: info.error })}
           </p>
@@ -251,7 +251,7 @@ export function UpdateCard() {
         {info && !info.comparable && info.reason && <p className="text-xs text-muted-foreground">{info.reason}</p>}
 
         {info?.has_update && info.asset_available === false && (
-          <p className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">
+          <p className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive-strong">
             <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
             {t("update.noAsset", { latest: info.latest ?? "", os: info.os, arch: info.arch, asset: info.asset ?? "" })}
           </p>

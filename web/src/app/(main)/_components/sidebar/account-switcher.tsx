@@ -62,14 +62,17 @@ export function AccountSwitcher({
           {users.map((user) => (
             <DropdownMenuItem
               key={user.email}
-              className={cn("p-0", user.id === activeUser.id && "bg-accent/50")}
+              className={cn("p-0", user.id === activeUser.id && "bg-muted/50")}
               aria-current={user.id === activeUser.id ? "true" : undefined}
               onClick={() => setActiveId(user.id)}
             >
               <div className="flex w-full items-center gap-2 px-1 py-1.5">
                 <Avatar className="size-9 rounded-lg">
                   <AvatarImage src={user.avatar || undefined} alt={user.name} />
-                  <AvatarFallback>{getInitials(user.name)}</AvatarFallback>
+                  {/* The chosen entry colours every text in it for its own fill, so the avatar lets that fill through. */}
+                  <AvatarFallback className="group-focus/dropdown-menu-item:bg-transparent">
+                    {getInitials(user.name)}
+                  </AvatarFallback>
                 </Avatar>
                 <div className="grid min-w-0 flex-1 text-left text-sm leading-tight">
                   <span className="truncate font-semibold">{user.name}</span>
@@ -95,7 +98,7 @@ export function AccountSwitcher({
             <MonitorX />
             {t("logoutAll")}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={logout} className="text-destructive focus:text-destructive">
+          <DropdownMenuItem onClick={logout} variant="destructive">
             <LogOut />
             {t("logout")}
           </DropdownMenuItem>

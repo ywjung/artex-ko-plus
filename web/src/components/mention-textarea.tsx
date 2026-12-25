@@ -255,8 +255,8 @@ export function MentionTextarea({ value, onValueChange, onKeyDown, className, in
                 role="option"
                 aria-selected={activeIndex === index}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent",
-                  activeIndex === index && "bg-accent ring-1 ring-ring ring-inset",
+                  "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-muted",
+                  activeIndex === index && "bg-muted ring-1 ring-ring ring-inset",
                 )}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(index)}
@@ -290,8 +290,8 @@ export function MentionTextarea({ value, onValueChange, onKeyDown, className, in
                 role="option"
                 aria-selected={activeIndex === index}
                 className={cn(
-                  "flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left hover:bg-accent",
-                  activeIndex === index && "bg-accent ring-1 ring-ring ring-inset",
+                  "flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left hover:bg-muted",
+                  activeIndex === index && "bg-muted ring-1 ring-ring ring-inset",
                 )}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(index)}

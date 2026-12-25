@@ -331,8 +331,8 @@ function LLMProfileRow({
               setOpen(false);
             }}
             className={cn(
-              "flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-accent",
-              selected == null && "bg-accent",
+              "flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-muted",
+              selected == null && "bg-muted",
             )}
           >
             <span className="text-sm">{defaultLabel}</span>
@@ -351,8 +351,8 @@ function LLMProfileRow({
                 setOpen(false);
               }}
               className={cn(
-                "flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-accent",
-                selected === Number(p.id) && "bg-accent",
+                "flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-muted",
+                selected === Number(p.id) && "bg-muted",
               )}
             >
               <span className="text-sm">{p.name}</span>
@@ -825,7 +825,7 @@ function ChatView({
           ) : (
             <>
               {hasMore && (
-                <div className="text-muted-foreground/70 pb-2 text-center text-[11px]">{t("loadEarlierHint")}</div>
+                <div className="text-muted-foreground pb-2 text-center text-[11px]">{t("loadEarlierHint")}</div>
               )}
               <Transcript
                 activity={messages}
@@ -920,7 +920,7 @@ const ConversationItem = React.memo(function ConversationItem({
     <div
       className={cn(
         "group flex min-w-0 items-center gap-1 rounded-md pr-1 transition-colors",
-        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+        active ? "bg-muted" : "hover:bg-muted/50",
       )}
     >
       {selectionMode && (
@@ -1057,7 +1057,7 @@ function AgentGroupHeader({
       aria-expanded={!collapsed}
       title={collapsed ? t("group.expand", { name: group.name }) : t("group.collapse", { name: group.name })}
       className={cn(
-        "sticky top-0 z-10 flex min-w-0 items-center gap-1.5 rounded-md bg-card px-1.5 py-1 text-left font-medium text-[11px] transition-colors hover:bg-accent/50",
+        "sticky top-0 z-10 flex min-w-0 items-center gap-1.5 rounded-md bg-card px-1.5 py-1 text-left font-medium text-[11px] transition-colors hover:bg-muted/50",
         collapsed && hasActive ? "text-foreground" : "text-muted-foreground",
       )}
     >

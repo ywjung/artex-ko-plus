@@ -279,7 +279,7 @@ export function FindingsTable({
                     <Select value={f.status} onValueChange={(v) => onStatusChange(f, v as FindingStatus)}>
                       <SelectTrigger
                         size="sm"
-                        className="h-7 w-full border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-7 w-full border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-transparent dark:hover:bg-muted/50"
                       >
                         <StatusBadge domain="finding" value={f.status} dot />
                       </SelectTrigger>

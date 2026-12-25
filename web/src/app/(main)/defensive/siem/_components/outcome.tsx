@@ -104,12 +104,12 @@ export function Step({
     <span
       className={cn(
         "inline-flex flex-col rounded-md border px-2 py-0.5 leading-tight",
-        reached ? "border-foreground/20 bg-muted" : "border-dashed text-muted-foreground/60",
+        reached ? "border-foreground/20 bg-muted" : "border-dashed text-muted-foreground",
         reached && danger && "border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-300",
       )}
     >
       <span className="text-[11px]">{label}</span>
-      <span className="text-[10px] text-muted-foreground tabular-nums">{when}</span>
+      <span className={cn("text-[10px] tabular-nums", !(reached && danger) && "text-muted-foreground")}>{when}</span>
     </span>
   );
 }
@@ -178,7 +178,7 @@ export function AttackerCard({
                 // ARTEX's own diagnosis is never offered for blocking.
                 const blocked = blocking && !artexOnly ? practiceBlockFor(blocking.blocks, a.source_ip) : undefined;
                 return (
-                  <TableRow key={a.source_ip} data-stage={a.stage} className={cn(artexOnly && "opacity-70")}>
+                  <TableRow key={a.source_ip} data-stage={a.stage} className={cn(artexOnly && "text-muted-foreground")}>
                     <TableCell className="align-top">
                       <span className="flex items-center gap-0.5">
                         <span className="font-mono">{a.source_ip}</span>

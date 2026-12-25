@@ -2574,7 +2574,7 @@ function CategoryPicker({
               type="button"
               disabled={creating}
               onClick={() => void createAndSelect()}
-              className="flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+              className="flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
             >
               {creating ? <Spinner className="size-4" /> : <PlusIcon className="size-4" />}
               {t("categoryPicker.create", { name: trimmed })}
@@ -2711,7 +2711,7 @@ function CategoryDropTarget({
       type="button"
       className={cn(
         "min-w-0 rounded-md border border-transparent px-2.5 py-2 text-left transition-colors",
-        selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+        selected ? "bg-muted" : "hover:bg-muted/50",
         isOver && "border-primary bg-primary/10 text-foreground",
       )}
       onClick={onSelect}

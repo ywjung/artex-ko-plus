@@ -85,6 +85,7 @@ const backdrops = (theme) => {
     card,
     "a muted row": linear(token(theme, "muted")),
     "a selected row": over(linear(token(theme, "primary")), 0.05, card),
+    "the page": linear(token(theme, "background")),
   };
 };
 
@@ -107,7 +108,7 @@ const checkBadge = (label, theme, text, background) => {
 
 test("every status tone is readable on a card and on a hovered or selected row", () => {
   for (const [tone, classes] of Object.entries(toneClasses)) {
-    for (const theme of ["light", "dark"]) {
+    for (const theme of looks) {
       const text = linear(named(theme, classFor(classes, "text", theme)));
       checkBadge(`the ${tone} tone`, theme, text, fill(theme, classFor(classes, "bg", theme)));
     }
@@ -124,12 +125,15 @@ test("the red badge is readable on a card and on a hovered or selected row", () 
   );
   assert.ok(mix, "--color-destructive-strong mixes the red with the main text colour");
   const share = Number(mix[1]) / 100;
-  for (const theme of ["light", "dark"]) {
+  for (const theme of looks) {
     const red = token(theme, "destructive");
     const text = linear(red.map((v, i) => v * share + token(theme, "foreground")[i] * (1 - share)));
     checkBadge("the red badge", theme, text, fill(theme, classFor(classes, "bg", theme)));
   }
 });
+
+// The theme's own colours that the screens write as text on a card, a row or the page.
+const textTokens = ["primary", "destructive", "destructive-strong", "muted-foreground"];
 
 // The screens' own source files.
 const screens = (dir) =>
@@ -157,7 +161,7 @@ const mend = {
   dark: "write a lighter `dark:text-…` in the same class string",
 };
 
-for (const theme of ["light", "dark"]) {
+for (const theme of looks) {
   test(`every text colour the screens write is readable in the ${theme} theme, on a card and on a hovered or selected row`, () => {
     const src = join(here, "..");
     const rows = Object.values(backdrops(theme));
@@ -175,8 +179,11 @@ for (const theme of ["light", "dark"]) {
               .map((name) => name.slice(prefix.length + lead.length));
           return { own: isDark(theme) ? after("dark:") : [], both: after("") };
         };
-        // A colour with an opacity (`…/60`) is faint on purpose: the dots of a canvas, not text.
-        const colour = (name) => /^[a-z]+-\d+$/.test(name) && inPalette(name);
+        // A palette colour with an opacity (`…/60`) is faint on purpose: the dots of a canvas, not text.
+        // So is a grey icon beside a text; a text in a fainter grey is still to be read.
+        const token = (name) =>
+          textTokens.includes(sized(names, "size") || sized(names, "h") ? name : name.split("/")[0]);
+        const colour = (name) => (/^[a-z]+-\d+$/.test(name) && inPalette(name)) || token(name);
         const text = written("text-");
         const shown = text.own.some(colour) ? text.own.filter(colour) : text.both.filter(colour);
         if (shown.length === 0) continue;
@@ -192,8 +199,12 @@ for (const theme of ["light", "dark"]) {
         const need = needOf(names);
         checked += 1;
         for (const name of shown) {
-          const ink = linear(named(theme, name));
-          const ratios = rows.map((row) => contrast(ink, paint ? over(paint.colour, paint.alpha, row) : row));
+          const [inkName, share] = name.split("/");
+          const ink = colourOf(theme, inkName, "text").colour;
+          const ratios = rows.map((row) => {
+            const under = paint ? over(paint.colour, paint.alpha, row) : row;
+            return contrast(share ? over(ink, Number(share) / 100, under) : ink, under);
+          });
           const worst = Math.min(...ratios);
           if (worst < need) {
             dim.add(`${relative(src, file)}: "${classes}" shows ${name} at ${worst.toFixed(2)}:1, below ${need}:1`);
@@ -202,7 +213,7 @@ for (const theme of ["light", "dark"]) {
       }
     }
     assert.ok(checked > 0, "the screens write text colours");
-    assert.deepEqual([...dim], [], `too dim in the ${theme} theme: ${mend[theme]}`);
+    assert.deepEqual([...dim], [], `too dim in the ${theme} theme: ${mend[isDark(theme) ? "dark" : "light"]}`);
   });
 }
 
@@ -307,19 +318,27 @@ const inState = (names, theme, wanted) => {
     return [{ held, text: text.value, bg: bg?.value }];
   });
 };
-// The red of a label on a red tint: the theme's red pulled toward the main text colour.
-const strongRed = (theme) => {
-  const mix = /color-mix\(in oklab, var\(--destructive\) (\d+)%, var\(--foreground\)\)/.exec(
-    declared(globals, "color-destructive-strong", "globals.css"),
+// A colour that globals.css mixes from two of the theme's: `color-mix(in oklab, var(--primary) 80%, var(--foreground))`.
+const mixed = (theme, name) => {
+  const mix = /color-mix\(in oklab, var\(--([\w-]+)\) (\d+)%, var\(--([\w-]+)\)\)/.exec(
+    declared(globals, name, "globals.css"),
   );
-  assert.ok(mix, "--color-destructive-strong mixes the red with the main text colour");
-  const share = Number(mix[1]) / 100;
-  return token(theme, "destructive").map((v, i) => v * share + token(theme, "foreground")[i] * (1 - share));
+  assert.ok(mix, `--${name} mixes two colours of the theme`);
+  const share = Number(mix[2]) / 100;
+  return token(theme, mix[1]).map((v, i) => v * share + token(theme, mix[3])[i] * (1 - share));
 };
 // A colour by the name a class gives it, with how much of it the theme declares
 // (`oklch(1 0 0 / 15%)`), or nothing when the theme has no colour of that name.
-const colourOf = (theme, name) => {
-  if (name === "destructive-strong") return { colour: linear(strongRed(theme)), alpha: 1 };
+const colourOf = (theme, name, as) => {
+  // `text-…` looks for a text colour of that name first.
+  if (as === "text" && globals.includes(`--text-color-${name}:`)) {
+    return { colour: linear(mixed(theme, `text-color-${name}`)), alpha: 1 };
+  }
+  // `bg-input` looks for a fill of that name first, and a preset may name one.
+  if (as === "fill" && globals.includes(`--background-color-${name}:`) && themes[theme].includes(`--${name}-fill:`)) {
+    return colourOf(theme, `${name}-fill`);
+  }
+  if (name === "destructive-strong") return { colour: linear(mixed(theme, "color-destructive-strong")), alpha: 1 };
   if (name === "black") return { colour: [0, 0, 0], alpha: 1 };
   if (name === "white" || inPalette(name)) return { colour: linear(named(theme, name)), alpha: 1 };
   if (!themes[theme].includes(`--${name}:`)) return undefined;
@@ -339,9 +358,11 @@ const dimInState = (theme, wanted) => {
         // A value in brackets is a colour of its own, and a text colour with an opacity is faint on purpose.
         const worked = (value) => /^[a-z][a-z0-9-]*(\/\d+)?$/.test(value);
         if (!worked(text) || text.includes("/") || (bg && !worked(bg))) continue;
-        const ink = colourOf(theme, text);
-        const [fillName, share] = bg?.split("/") ?? [];
-        const paint = fillName && fillName !== "transparent" ? colourOf(theme, fillName) : undefined;
+        const ink = colourOf(theme, text, "text");
+        // `peer-hover/button:text-accent-foreground`: the neighbour draws the fill this colour is made for.
+        const beside = held.some((state) => /^(group|peer)-/.test(state)) && /^(.+)-foreground$/.exec(text)?.[1];
+        const [fillName, share] = (bg ?? (beside || undefined))?.split("/") ?? [];
+        const paint = fillName && fillName !== "transparent" ? colourOf(theme, fillName, "fill") : undefined;
         const missing = [
           ...(ink ? [] : [`text-${text}`]),
           ...(fillName && fillName !== "transparent" && !paint ? [`bg-${fillName}`] : []),
@@ -369,7 +390,7 @@ const dimInState = (theme, wanted) => {
   return { checked, wrong: [...wrong] };
 };
 
-for (const theme of ["light", "dark"]) {
+for (const theme of looks) {
   test(`every text colour the screens write stays readable in the ${theme} theme while the pointer is on it`, () => {
     const { checked, wrong } = dimInState(theme, ["pointer"]);
     assert.ok(checked > 0, "the screens write colours for the pointer");
@@ -583,7 +604,7 @@ for (const theme of looks) {
 for (const theme of looks) {
   test(`the focus colours stand out from every surface of the ${theme} theme`, () => {
     const of = (name) => linear(token(theme, name));
-    const surfaces = { ...backdrops(theme), "a menu": of("popover"), "the page": of("background") };
+    const surfaces = { ...backdrops(theme), "a menu": of("popover") };
     const faint = [];
     const judge = (name, places) => {
       for (const [where, surface] of Object.entries(places)) {
@@ -598,6 +619,55 @@ for (const theme of looks) {
     assert.deepEqual(faint, [], `below ${AA_MARK}:1`);
   });
 }
+
+for (const theme of looks) {
+  test(`the ${theme} theme's own colours are readable where they are written`, () => {
+    const of = (name) => linear(token(theme, name));
+    const text = (name) => colourOf(theme, name, "text").colour;
+    const surfaces = { ...backdrops(theme), "a menu": of("popover") };
+    const faint = [];
+    const judge = (name, where, ink, surface) => {
+      const ratio = contrast(ink, surface);
+      if (ratio < AA) faint.push(`${name} on ${where}: ${ratio.toFixed(2)}:1`);
+    };
+    for (const name of ["foreground", ...textTokens]) {
+      for (const [where, surface] of Object.entries(surfaces)) judge(name, where, text(name), surface);
+    }
+    // The name of the product stands on the sidebar in the colour of secondary text.
+    for (const name of ["sidebar-foreground", "muted-foreground"]) {
+      judge(name, "the sidebar", text(name), of("sidebar"));
+    }
+    // Each fill, with the text colour made for it.
+    for (const base of ["primary", "secondary", "accent", "sidebar-primary", "sidebar-accent"]) {
+      judge(`${base}-foreground`, base, of(`${base}-foreground`), of(base));
+    }
+    // A field and an outlined button of the dark theme are filled with a part of the input colour, or of
+    // the fill that a preset names beside it.
+    if (isDark(theme)) {
+      const input = colourOf(theme, "input", "fill");
+      for (const share of [0.3, 0.5]) {
+        const field = over(input.colour, input.alpha * share, of("card"));
+        for (const name of ["foreground", "muted-foreground"]) judge(name, `input/${share * 100}`, text(name), field);
+      }
+    }
+    assert.deepEqual(faint, [], `below ${AA}:1`);
+  });
+}
+
+// A chosen row, and one under the pointer, holds texts in colours of their own: a time, a status. They
+// are chosen to be read on `muted`. `accent` is a strong colour in some presets, made for one text colour only.
+test("a screen tints its rows with muted, not with the colour that highlights a menu entry", () => {
+  const src = join(here, "..");
+  const strong = [];
+  for (const file of screens(src)) {
+    const where = relative(src, file);
+    if (/^components\/(ui|calendar)\//.test(where)) continue;
+    for (const name of readFileSync(file, "utf8").match(/[\w\-[\]=:!&>]*\bbg-accent\b[/\d]*/g) ?? []) {
+      strong.push(`${where}: ${name}`);
+    }
+  }
+  assert.deepEqual(strong, []);
+});
 
 // `accent-foreground` is chosen to be read on `accent`, and so on. A colour preset may make it the
 // colour of the plain surface, so it may only be written where that fill is drawn as well.

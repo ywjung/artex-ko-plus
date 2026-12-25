@@ -83,7 +83,7 @@ export function NavUser({
               <MonitorX />
               {t("logoutAll")}
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={logout} className="text-destructive focus:text-destructive">
+            <DropdownMenuItem onClick={logout} variant="destructive">
               <LogOut />
               {t("logout")}
             </DropdownMenuItem>

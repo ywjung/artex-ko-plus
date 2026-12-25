@@ -99,7 +99,7 @@ export function TaskComparison({ taskId, refreshKey }: { taskId: string; refresh
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
-        className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm hover:bg-accent/40"
+        className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm hover:bg-muted/40"
       >
         <ChevronRightIcon
           className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}

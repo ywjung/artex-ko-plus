@@ -802,7 +802,7 @@ export default function SkillsPage() {
           aria-selected={isSelected}
           className={cn(
             "group relative flex cursor-pointer select-none items-center gap-1 rounded py-0.5 pr-1 text-sm",
-            isSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
+            isSelected ? "bg-muted" : "hover:bg-muted",
           )}
           style={{ paddingLeft: baseIndent + 16 }}
           onClick={() => choose({ skill, path: node.path })}
@@ -817,12 +817,7 @@ export default function SkillsPage() {
           <span className="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}>
             {node.name}
           </span>
-          <span
-            className={cn(
-              "absolute inset-y-0 right-1 hidden items-center rounded pl-1 group-hover:flex",
-              isSelected ? "bg-accent" : "bg-muted",
-            )}
-          >
+          <span className="absolute inset-y-0 right-1 hidden items-center rounded pl-1 group-hover:flex bg-muted">
             <Button
               size="icon"
               variant="ghost"
@@ -926,7 +921,7 @@ export default function SkillsPage() {
                       aria-selected={isSkillSelected}
                       className={cn(
                         "group relative flex cursor-pointer select-none items-center gap-1 rounded px-2 py-1 text-sm",
-                        isSkillSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
+                        isSkillSelected ? "bg-muted" : "hover:bg-muted",
                       )}
                       onClick={() => {
                         toggleExpanded(s.name);
@@ -959,12 +954,7 @@ export default function SkillsPage() {
                           {s.calls}
                         </span>
                       )}
-                      <span
-                        className={cn(
-                          "absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded pl-1 group-hover:flex",
-                          isSkillSelected ? "bg-accent" : "bg-muted",
-                        )}
-                      >
+                      <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded pl-1 group-hover:flex bg-muted">
                         <Button
                           size="icon"
                           variant="ghost"

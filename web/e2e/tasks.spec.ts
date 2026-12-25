@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { Task, TaskAccount, TaskAccountInput } from "../src/lib/types";
-import { AA, AA_LARGE, AA_MARK, focusMarkContrast, textContrast } from "./contrast";
+import { AA, AA_LARGE, AA_MARK, dimTexts, focusMarkContrast, LOOKS, textContrast, wear } from "./contrast";
 import { type ApiHandler, fakeApi, test } from "./fake-api";
 
 // The task list: finding a task, pausing and resuming, creating and deleting.
@@ -682,4 +682,25 @@ for (const preset of ["default", "soft-pop", "brutalist", "tangerine"]) {
         .toBeGreaterThanOrEqual(AA_LARGE);
     });
   }
+}
+
+for (const look of LOOKS) {
+  test(`with the ${look.preset} colours in the ${look.theme} theme every text of the list and of the account menu is readable`, async ({
+    page,
+    baseURL,
+  }) => {
+    await wear(page, baseURL, look);
+    await open(page, seed());
+    expect(await dimTexts(page), "the list").toEqual([]);
+
+    await page.getByRole("button", { name: "새 작업" }).hover();
+    expect(await dimTexts(page), "with the pointer on the main button").toEqual([]);
+
+    await page.getByRole("button", { name: "계정 메뉴" }).click();
+    await page.getByRole("menuitem").first().hover();
+    expect(await dimTexts(page), "with the pointer on the account").toEqual([]);
+
+    await page.getByRole("menuitem", { name: "로그아웃", exact: true }).hover();
+    expect(await dimTexts(page), "with the pointer on the way out").toEqual([]);
+  });
 }

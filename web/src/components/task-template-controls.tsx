@@ -228,7 +228,7 @@ function TaskTemplateManager({
                       type="button"
                       className={cn(
                         "min-w-0 rounded-md px-2.5 py-2 text-left transition-colors",
-                        selectedID === template.id ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+                        selectedID === template.id ? "bg-muted" : "hover:bg-muted/50",
                       )}
                       onClick={() => selectTemplate(template)}
                     >

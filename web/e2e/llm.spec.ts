@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile } from "../src/lib/types";
+import { dimTexts, wear } from "./contrast";
 import { type ApiHandler, fakeApi, test } from "./fake-api";
 
 // LLM settings: which profile is in use, editing one, and the failover pool.
@@ -128,7 +129,8 @@ test("the keyboard works the buttons on a card, not the card under them", async 
   await expect(page.getByRole("dialog")).toBeVisible();
 });
 
-test("a profile is tested and saved without retyping its key", async ({ page }) => {
+test("a profile is tested and saved without retyping its key", async ({ page, baseURL }) => {
+  await wear(page, baseURL, { preset: "default", theme: "dark" });
   const profiles = seed();
   const pool: LLMPoolStatus = { enabled: false, bind_fallback: false, chain: profiles.map((p) => member(p)) };
   const results = [
@@ -157,6 +159,8 @@ test("a profile is tested and saved without retyping its key", async ({ page }) 
   await sheet.getByRole("button", { name: "연결 테스트" }).click();
   await expect(page.getByText("연결 성공 · 420ms · model-2b")).toBeVisible();
   await expect(page.getByText("응답: pong")).toBeVisible();
+  // The message is laid over the dark screen too, whatever the system's own theme is.
+  expect(await dimTexts(page)).toEqual([]);
   await expect(sheet.getByRole("alert")).toHaveCount(0);
 
   await sheet.getByRole("button", { name: "저장", exact: true }).click();

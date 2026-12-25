@@ -385,7 +385,7 @@ function SessionItem({
     <div
       className={cn(
         "group/session flex w-full items-center rounded-md transition-colors",
-        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+        active ? "bg-muted" : "hover:bg-muted/50",
       )}
     >
       <button
@@ -1695,7 +1695,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                           disabled={creatingMain}
                           title={t("newMain.title")}
                           aria-label={t("newMain.aria")}
-                          className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent/60 hover:text-foreground disabled:opacity-50"
+                          className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
                         >
                           {creatingMain ? (
                             <Loader2Icon className="size-3.5 animate-spin" />
@@ -1736,7 +1736,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                         type="button"
                         onClick={loadOlderIntents}
                         disabled={loadingOlderIntents}
-                        className="mt-0.5 flex items-center justify-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent/50"
+                        className="mt-0.5 flex items-center justify-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted/50"
                       >
                         {loadingOlderIntents ? (
                           <Loader2Icon className="size-3.5 animate-spin" />
@@ -2160,7 +2160,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                   onClick={() => setDeleteMode("soft")}
                   className={cn(
                     "rounded-md border px-3 py-2 text-left text-sm transition-colors",
-                    deleteMode === "soft" ? "border-primary bg-primary/5" : "hover:bg-accent",
+                    deleteMode === "soft" ? "border-primary bg-primary/5" : "hover:bg-muted",
                   )}
                 >
                   <div className="font-medium">{t("deleteDialog.softLabel")}</div>
@@ -2171,7 +2171,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                   onClick={() => setDeleteMode("hard")}
                   className={cn(
                     "rounded-md border px-3 py-2 text-left text-sm transition-colors",
-                    deleteMode === "hard" ? "border-destructive bg-destructive/5" : "hover:bg-accent",
+                    deleteMode === "hard" ? "border-destructive bg-destructive/5" : "hover:bg-muted",
                   )}
                 >
                   <div className="font-medium">{t("deleteDialog.hardLabel")}</div>

@@ -428,7 +428,7 @@ function FoldSheet({
                     key={n.key}
                     type="button"
                     onClick={() => onPick(n)}
-                    className="hover:bg-accent flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm"
+                    className="hover:bg-muted flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm"
                   >
                     <span
                       className={cn(

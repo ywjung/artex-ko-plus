@@ -78,7 +78,7 @@ function TechniqueChip({
     <>
       <Icon className="size-3 shrink-0" aria-hidden />
       {technique.id}
-      {n > 0 ? <span className="font-sans opacity-80">{n.toLocaleString()}</span> : null}
+      {n > 0 ? <span className="font-sans">{n.toLocaleString()}</span> : null}
       <span className="sr-only">{t(`status.${technique.status}`)}</span>
     </>
   );

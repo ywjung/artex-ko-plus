@@ -133,7 +133,7 @@ function Count({ label, total, handled }: { label: React.ReactNode; total: numbe
   return (
     <li className="flex grow basis-24 flex-col gap-1 bg-card px-4 py-3">
       <span className="flex h-6 items-center">{label}</span>
-      <span className={`font-semibold text-2xl tabular-nums ${total === 0 ? "text-muted-foreground/60" : ""}`}>
+      <span className={`font-semibold text-2xl tabular-nums ${total === 0 ? "text-muted-foreground" : ""}`}>
         {total}
       </span>
       <span className="text-muted-foreground text-xs">{total > 0 ? t("handled", { n: handled }) : t("none")}</span>

@@ -18,6 +18,7 @@ import type {
   SiemTriageSaved,
   SiemVerdict,
 } from "../src/lib/siem-api";
+import { dimTexts, LOOKS, wear } from "./contrast";
 import { type ApiCall, fakeApi, test } from "./fake-api";
 import { readFile } from "node:fs/promises";
 
@@ -1698,3 +1699,15 @@ test.describe("SIEM 개요", () => {
     await expect(rulesCard(page)).not.toContainText("소급 탐지");
   });
 });
+
+for (const look of LOOKS) {
+  test(`with the ${look.preset} colours in the ${look.theme} theme every text of the overview is readable`, async ({
+    page,
+    baseURL,
+  }) => {
+    await wear(page, baseURL, look);
+    await open(page);
+    await expect(page.getByTestId("siem-attackers").locator("tbody tr")).toHaveCount(3);
+    expect(await dimTexts(page)).toEqual([]);
+  });
+}

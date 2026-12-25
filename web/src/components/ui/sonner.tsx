@@ -39,6 +39,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: "cn-toast",
+          // The library picks this colour by the system's theme, not by the one chosen in the app.
+          description: "text-muted-foreground!",
         },
       }}
       {...props}

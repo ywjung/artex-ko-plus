@@ -61,7 +61,7 @@ function Row({
     // The row follows its own width, not the screen's: the sidebar and the page's padding
     // take a different share of each screen. Narrow, the name gets a line of its own.
     <div className="@container border-b last:border-b-0">
-      <div className="flex w-full flex-wrap items-center justify-end gap-x-3 gap-y-2 px-4 py-3 text-sm hover:bg-accent/40">
+      <div className="flex w-full flex-wrap items-center justify-end gap-x-3 gap-y-2 px-4 py-3 text-sm hover:bg-muted/40">
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
@@ -108,7 +108,7 @@ function Row({
           <Select value={f.status} onValueChange={(v) => onStatus(f, v as FindingStatus)}>
             <SelectTrigger
               size="sm"
-              className="h-7 w-28 shrink-0 border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-7 w-28 shrink-0 border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-transparent dark:hover:bg-muted/50"
             >
               <StatusBadge domain="finding" value={f.status} dot />
             </SelectTrigger>

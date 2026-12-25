@@ -589,7 +589,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
                 aria-pressed={active}
                 className={cn(
                   "rounded-md border px-2 py-0.5 text-xs font-medium transition-colors",
-                  active ? meta.chip : "border-transparent text-muted-foreground hover:bg-accent",
+                  active ? meta.chip : "border-transparent text-muted-foreground hover:bg-muted",
                 )}
               >
                 {t(`kind.${kind}`)}

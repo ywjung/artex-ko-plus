@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { ActiveFindingRetest, DuplicateGroup, Finding, FindingChange } from "../src/lib/types";
-import { AA_MARK, focusMarkContrast } from "./contrast";
+import { AA_MARK, dimTexts, focusMarkContrast, LOOKS, wear } from "./contrast";
 import { type ApiCall, type ApiReply, fakeApi, test } from "./fake-api";
 
 // The findings list against a fake API that keeps the state of each finding.
@@ -549,5 +549,38 @@ for (const theme of ["light", "dark"] as const) {
     await page.keyboard.press("ArrowDown");
     await expect(choice).not.toHaveText(first);
     expect(await focusMarkContrast(choice)).toBeGreaterThanOrEqual(AA_MARK);
+  });
+}
+
+for (const look of LOOKS) {
+  test(`with the ${look.preset} colours in the ${look.theme} theme every text of the list is readable`, async ({
+    page,
+    baseURL,
+  }) => {
+    await wear(page, baseURL, look);
+    await open(page);
+    expect(await dimTexts(page), "the list").toEqual([]);
+
+    await page.locator("tr").filter({ hasText: NAMES[2] }).hover();
+    expect(await dimTexts(page), "with the pointer on a row").toEqual([]);
+  });
+}
+
+for (const look of LOOKS) {
+  test(`with the ${look.preset} colours in the ${look.theme} theme every text of a finding's own page is readable`, async ({
+    page,
+    baseURL,
+  }) => {
+    await wear(page, baseURL, look);
+    const { findings, handle } = backend();
+    findings[1].status = "risk_accepted";
+    await fakeApi(page, handle);
+    await page.goto("/function/findings/detail/?id=2");
+    const status = page.getByRole("combobox").filter({ hasText: "위험 수용" });
+    await expect(status).toBeVisible();
+    expect(await dimTexts(page), "the page").toEqual([]);
+
+    await status.hover();
+    expect(await dimTexts(page), "with the pointer on the status").toEqual([]);
   });
 }

@@ -283,7 +283,7 @@ export function AssetTree({
         onClick={() => onSelect(null)}
         className={cn(
           "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm",
-          selected === null ? "bg-accent font-medium" : "hover:bg-accent/50",
+          selected === null ? "bg-muted font-medium" : "hover:bg-muted/50",
         )}
       >
         <span>{t("asset.all")}</span>
@@ -329,7 +329,7 @@ function AssetTreeRow({
     <div
       className={cn(
         "group flex items-center gap-1 rounded-md pr-1 text-sm",
-        selected ? "bg-accent" : "hover:bg-accent/50",
+        selected ? "bg-muted" : "hover:bg-muted/50",
       )}
       style={{ paddingLeft: `${node.depth * 10}px` }}
     >

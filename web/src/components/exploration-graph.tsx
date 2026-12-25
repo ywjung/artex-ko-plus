@@ -532,7 +532,7 @@ function NodeDetailSheet({
                               key={m.id}
                               type="button"
                               onClick={() => onSelect(m)}
-                              className="hover:bg-accent flex items-start gap-2 rounded-md border p-2 text-left transition-colors"
+                              className="hover:bg-muted flex items-start gap-2 rounded-md border p-2 text-left transition-colors"
                             >
                               <span
                                 className={cn(
@@ -670,7 +670,7 @@ function ExplorationGraphInner({ nodes, edges, emptyHint }: { nodes: TaskNode[];
         />
         <Controls
           showInteractive={false}
-          className="!rounded-lg !border !shadow-sm [&>button]:!border-border [&>button]:!bg-card [&>button:hover]:!bg-accent [&_svg]:!fill-foreground"
+          className="!rounded-lg !border !shadow-sm [&>button]:!border-border [&>button]:!bg-card [&>button:hover]:!bg-muted [&_svg]:!fill-foreground"
         />
         <MiniMap
           pannable

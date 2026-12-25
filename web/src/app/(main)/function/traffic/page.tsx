@@ -429,7 +429,7 @@ export default function TrafficPage() {
                   <label
                     key={h.host}
                     htmlFor={`traffic-host-${index}`}
-                    className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs hover:bg-accent"
+                    className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs hover:bg-muted"
                   >
                     <Checkbox
                       id={`traffic-host-${index}`}
@@ -690,7 +690,7 @@ export default function TrafficPage() {
                 {exchanges.map((e) => (
                   <TableRow
                     key={e.id}
-                    className={cn("cursor-pointer", selected?.id === e.id && "bg-accent hover:bg-accent")}
+                    className={cn("cursor-pointer", selected?.id === e.id && "bg-muted hover:bg-muted")}
                     onClick={() => setSelected(e)}
                   >
                     <TableCell>
@@ -755,7 +755,10 @@ export default function TrafficPage() {
               <SheetHeader className="border-b px-5 py-4">
                 <div className="flex items-center gap-2 pr-8">
                   <MethodBadge method={selected.method} />
-                  <Badge variant="secondary" className={cn("font-mono tabular-nums", statusTone(selected.status))}>
+                  <Badge
+                    variant="secondary"
+                    className={cn("bg-muted font-mono tabular-nums", statusTone(selected.status))}
+                  >
                     {selected.status}
                   </Badge>
                   <span className="ml-auto text-xs text-muted-foreground tabular-nums">{fmtTime(selected.ts)}</span>

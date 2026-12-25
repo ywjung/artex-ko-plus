@@ -446,7 +446,7 @@ export default function LLMRecordsPage() {
                   records.map((rec) => (
                     <TableRow
                       key={rec.id}
-                      className={cn("cursor-pointer", selected?.id === rec.id && "bg-accent hover:bg-accent")}
+                      className={cn("cursor-pointer", selected?.id === rec.id && "bg-muted hover:bg-muted")}
                       onClick={() => setSelected(rec)}
                     >
                       <TableCell className="text-xs text-muted-foreground tabular-nums">{fmtTime(rec.ts)}</TableCell>
@@ -476,7 +476,10 @@ export default function LLMRecordsPage() {
                       </TableCell>
                       <TableCell>
                         {rec.status === "ok" ? (
-                          <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-500">
+                          <Badge
+                            variant="secondary"
+                            className="bg-muted text-xs text-emerald-700 dark:text-emerald-500"
+                          >
                             OK
                           </Badge>
                         ) : (
@@ -517,7 +520,7 @@ export default function LLMRecordsPage() {
                 {fmtLatency(selected.latency_ms)}
               </span>
               {selected.status === "ok" ? (
-                <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-500">
+                <Badge variant="secondary" className="bg-muted text-xs text-emerald-700 dark:text-emerald-500">
                   OK
                 </Badge>
               ) : (

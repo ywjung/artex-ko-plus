@@ -572,9 +572,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                 <DialogDescription>
                   {viewVer?.note || tr("version.noNote")}
                   {viewVer?.ts && (
-                    <span className="ml-2 text-muted-foreground/60">
-                      {new Date(viewVer.ts).toLocaleString("ko-KR")}
-                    </span>
+                    <span className="ml-2 text-muted-foreground">{new Date(viewVer.ts).toLocaleString("ko-KR")}</span>
                   )}
                 </DialogDescription>
               </DialogHeader>

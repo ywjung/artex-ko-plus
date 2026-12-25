@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 
 import type { CommandRecord } from "../src/lib/types";
-import { AA, textContrast } from "./contrast";
+import { AA, dimTexts, LOOKS, textContrast, wear } from "./contrast";
 import { fakeApi, test } from "./fake-api";
 
 // The list of tool runs against a fake API.
@@ -33,5 +33,22 @@ for (const theme of ["light", "dark"] as const) {
     expect(await textContrast(result("/login", "성공")), "성공").toBeGreaterThanOrEqual(AA);
     expect(await textContrast(result("/admin", "실패")), "실패").toBeGreaterThanOrEqual(AA);
     expect(unexpected).toEqual([]);
+  });
+}
+
+for (const look of LOOKS) {
+  test(`with the ${look.preset} colours in the ${look.theme} theme every text of the list and of the chosen run is readable`, async ({
+    page,
+    baseURL,
+  }) => {
+    await wear(page, baseURL, look);
+    await fakeApi(page, (call) => {
+      if (call.path === "/commands") return { json: { commands, total: commands.length } };
+      return undefined;
+    });
+    await page.goto("/function/commands/");
+    await page.getByRole("row").filter({ hasText: "/login" }).click();
+    await expect(page.getByText("HTTP/1.1 200 OK").first()).toBeVisible();
+    expect(await dimTexts(page)).toEqual([]);
   });
 }

@@ -239,7 +239,7 @@ export default function CommandsPage() {
                   commands.map((cmd) => (
                     <TableRow
                       key={cmd.id}
-                      className={cn("cursor-pointer", selected?.id === cmd.id && "bg-accent hover:bg-accent")}
+                      className={cn("cursor-pointer", selected?.id === cmd.id && "bg-muted hover:bg-muted")}
                       onClick={() => setSelected(cmd)}
                     >
                       <TableCell className="text-xs text-muted-foreground tabular-nums">
@@ -267,7 +267,10 @@ export default function CommandsPage() {
                             {t("failed")}
                           </Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-500">
+                          <Badge
+                            variant="secondary"
+                            className="bg-muted text-xs text-emerald-700 dark:text-emerald-500"
+                          >
                             {t("success")}
                           </Badge>
                         )}
@@ -366,7 +369,7 @@ export default function CommandsPage() {
                       {t("failed")}
                     </Badge>
                   ) : (
-                    <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-500">
+                    <Badge variant="secondary" className="bg-muted text-xs text-emerald-700 dark:text-emerald-500">
                       {t("success")}
                     </Badge>
                   )}

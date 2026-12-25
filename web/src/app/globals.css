@@ -35,8 +35,14 @@
   /* Red text on a red tint (badges): the red pulled toward the main text colour, so it
   stays at 4.5:1 on hovered and selected rows in both themes and follows a colour preset. */
   --color-destructive-strong: color-mix(in oklab, var(--destructive) 80%, var(--foreground));
+  /* `text-primary` alone: the primary pulled toward the main text colour. A colour preset picks a primary
+  to be a fill, too bright to be read as small text; the default one hardly changes. */
+  --text-color-primary: color-mix(in oklab, var(--primary) 60%, var(--foreground));
   --color-border: var(--border);
   --color-input: var(--input);
+  /* `bg-input/30` fills a field of the dark theme. A preset whose field border is solid white names a
+  fainter fill of its own, or the text on it could not be read. */
+  --background-color-input: var(--input-fill, var(--input));
   --color-ring: var(--ring);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);

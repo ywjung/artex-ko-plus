@@ -1,4 +1,4 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 // WCAG AA for text of ordinary size.
 export const AA = 4.5;
@@ -73,3 +73,75 @@ export const textContrast = (element: Locator): Promise<number> => measure(eleme
 // its border takes) against what lies around the element: 1 when it draws none. The element must have
 // the focus, reached with the keyboard: a control the pointer puts the focus on shows no mark.
 export const focusMarkContrast = (element: Locator): Promise<number> => measure(element, "focus mark");
+
+// The colour schemes a user can choose: the default colours and the presets, in both themes.
+export const LOOKS = ["default", "soft-pop", "brutalist", "tangerine"].flatMap((preset) =>
+  (["light", "dark"] as const).map((theme) => ({ preset, theme })),
+);
+export const wear = (page: Page, url: string | undefined, { preset, theme }: (typeof LOOKS)[number]) =>
+  page.context().addCookies([
+    { name: "theme_mode", value: theme, url },
+    { name: "theme_preset", value: preset, url },
+  ]);
+
+// The texts on the page that are too dim to read, each with its contrast: 4.5:1 is asked of ordinary
+// text, 3:1 of large text. A control that cannot be used is left out: it is faint on purpose.
+export const dimTexts = (page: Page): Promise<string[]> =>
+  page.evaluate(async () => {
+    const passing = document.getAnimations().filter((one) => one.effect?.getComputedTiming().iterations !== Infinity);
+    await Promise.all(passing.map((one) => one.finished.catch(() => undefined)));
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("no 2d canvas");
+    const painted = (colour: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = colour;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      return { rgb: [r, g, b], alpha: a / 255 };
+    };
+    const luminance = (rgb: number[]) => {
+      const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+
+    const dim = new Set<string>();
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+      const text = node.textContent?.trim();
+      const el = node.parentElement;
+      if (!text || !el) continue;
+      if (el.closest("script, style, svg, .sr-only, :disabled, [aria-disabled=true], [data-disabled]")) continue;
+      const style = getComputedStyle(el);
+      const { width, height } = el.getBoundingClientRect();
+      if (width < 2 || height < 2 || style.visibility !== "visible") continue;
+
+      const ink = painted(style.color);
+      const layers: ReturnType<typeof painted>[] = [];
+      let opacity = 1;
+      for (let at: Element | null = el; at; at = at.parentElement) {
+        const around = getComputedStyle(at);
+        opacity *= Number(around.opacity);
+        if (layers.at(-1)?.alpha === 1) continue;
+        const layer = painted(around.backgroundColor);
+        if (layer.alpha > 0) layers.push(layer);
+      }
+      if (opacity === 0) continue; // not shown: a message behind a newer one
+      const under = layers.reduceRight(
+        (below, layer) => below.map((v, i) => layer.rgb[i] * layer.alpha + v * (1 - layer.alpha)),
+        [255, 255, 255],
+      );
+      const shown = ink.rgb.map((v, i) => v * ink.alpha * opacity + under[i] * (1 - ink.alpha * opacity));
+      const [light, dark] = [luminance(shown), luminance(under)].sort((a, b) => b - a);
+      const ratio = (light + 0.05) / (dark + 0.05);
+      const size = Number.parseFloat(style.fontSize);
+      const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+      if (ratio < (large ? 3 : 4.5)) dim.add(`${text.slice(0, 40)} ${ratio.toFixed(2)}:1`);
+    }
+    return [...dim];
+  });

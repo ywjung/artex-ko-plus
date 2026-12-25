@@ -168,7 +168,7 @@ export function MuteRules({
                     {t("mute.until", { until: untilLabel(m.until) })}
                     {m.reason ? ` · ${m.reason}` : null}
                   </div>
-                  <div className="break-words text-muted-foreground opacity-80">{silenced ?? noMatch}</div>
+                  <div className="break-words text-muted-foreground">{silenced ?? noMatch}</div>
                 </div>
                 <Button
                   variant="ghost"

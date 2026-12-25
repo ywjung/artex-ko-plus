@@ -329,7 +329,7 @@ function FindingDetailInner() {
                     <Select value={finding.severity} onValueChange={(v) => changeSeverity(v as Severity)}>
                       <SelectTrigger
                         size="sm"
-                        className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-transparent dark:hover:bg-muted/50"
                       >
                         <StatusBadge domain="severity" value={finding.severity} dot />
                       </SelectTrigger>
@@ -354,7 +354,7 @@ function FindingDetailInner() {
                     <Select value={finding.status} onValueChange={(v) => changeStatus(v as FindingStatus)}>
                       <SelectTrigger
                         size="sm"
-                        className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-transparent dark:hover:bg-muted/50"
                       >
                         <StatusBadge domain="finding" value={finding.status} dot />
                       </SelectTrigger>

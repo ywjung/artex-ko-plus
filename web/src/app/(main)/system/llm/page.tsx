@@ -375,8 +375,8 @@ function OrcaRouterModelPicker({
               data-orca-model={id}
               aria-current={id === value ? "true" : undefined}
               className={cn(
-                "w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground",
-                id === value && "bg-accent/60",
+                "w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-muted",
+                id === value && "bg-muted/60",
               )}
               onClick={() => {
                 onSelect(id);
@@ -917,7 +917,7 @@ function ProfileSheet({
                           <button
                             key={m}
                             type="button"
-                            className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
+                            className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-muted"
                             onClick={() => {
                               setModel(m);
                               setModelsOpen(false);

@@ -241,7 +241,7 @@ export function AssetDslSearch({
                 key={i}
                 className={cn(
                   "flex w-full cursor-pointer items-center gap-3 px-3 py-1.5 text-left",
-                  i === selIdx ? "bg-accent" : "hover:bg-accent/50",
+                  i === selIdx ? "bg-muted" : "hover:bg-muted/50",
                 )}
                 onMouseEnter={() => setSelIdx(i)}
                 onMouseDown={(e) => {

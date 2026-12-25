@@ -166,7 +166,7 @@ export default function WorkspacePage() {
                 type="button"
                 onClick={() => load(c.path)}
                 className={cn(
-                  "max-w-[160px] truncate rounded px-1.5 py-0.5 hover:bg-accent",
+                  "max-w-[160px] truncate rounded px-1.5 py-0.5 hover:bg-muted",
                   i === crumbs.length - 1 ? "text-foreground font-medium" : "text-muted-foreground",
                 )}
               >

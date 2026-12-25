@@ -515,7 +515,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                   )}
                   <span className="text-muted-foreground truncate flex-1">{ver.note}</span>
                   {ver.ts && (
-                    <span className="text-muted-foreground/60 shrink-0 tabular-nums">
+                    <span className="text-muted-foreground shrink-0 tabular-nums">
                       {new Date(ver.ts).toLocaleDateString("ko-KR", {
                         month: "2-digit",
                         day: "2-digit",

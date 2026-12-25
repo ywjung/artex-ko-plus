@@ -607,6 +607,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <NativeSelect
               size="sm"
+              aria-label={t("constraints.kind")}
               value={conKind}
               onChange={(e) => setConKind(e.target.value as TaskConstraint["kind"])}
             >
@@ -641,6 +642,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                   <div key={c.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
                     <NativeSelect
                       size="sm"
+                      aria-label={t("constraints.kind")}
                       value={editConKind}
                       onChange={(e) => setEditConKind(e.target.value as TaskConstraint["kind"])}
                     >

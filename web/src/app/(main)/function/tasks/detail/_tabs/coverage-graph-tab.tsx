@@ -703,7 +703,7 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
             {t("graph.legendOutOfScope")}
           </span>
         </div>
-        <p className="text-muted-foreground/80 border-border/60 border-t pt-2 leading-relaxed">{t("graph.hint")}</p>
+        <p className="text-muted-foreground border-border/60 border-t pt-2 leading-relaxed">{t("graph.hint")}</p>
       </div>
 
       <AssetSheet node={selectedAsset} taskId={taskId} onOpenChange={(o) => !o && setSelectedAsset(null)} />

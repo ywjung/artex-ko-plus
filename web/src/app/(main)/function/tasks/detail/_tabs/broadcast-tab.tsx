@@ -347,7 +347,7 @@ function BroadcastRow({
       {/* 时间列 */}
       <div className="py-3 text-right text-xs text-muted-foreground tabular-nums">
         <div>{Number.isNaN(ts) ? "--:--:--" : clockFmt.format(ts)}</div>
-        <div className="text-[11px] opacity-70">{relTime(ts, now)}</div>
+        <div className="text-[11px]">{relTime(ts, now)}</div>
       </div>
 
       {/* 时间轴:竖线 + 类型圆点 */}

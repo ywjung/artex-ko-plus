@@ -663,6 +663,7 @@
       "constraints": {
         "title": "동작 제약",
         "hint": "(planner/worker 의 탐색 경계를 설정합니다. 총 {count}개 · 변경은 다음 계획 회차부터 적용됩니다)",
+        "kind": "제약 종류",
         "deny": "금지",
         "allow": "허용",
         "addPlaceholder": "동작 제약 한 건, 예: 『현재 포트만 테스트하고 다른 포트는 스캔하지 않음』",

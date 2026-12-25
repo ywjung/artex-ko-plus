@@ -364,3 +364,19 @@ test("the accounts of a task are added, changed and deleted without showing a se
   await confirm.getByRole("button", { name: "삭제", exact: true }).click();
   await expect(list.getByRole("listitem")).toHaveCount(2);
 });
+
+test("the kind of a new rule for the agents is a named choice", async ({ page }) => {
+  const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
+  await fakeApi(page, (call) => {
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    return undefined;
+  });
+  await page.goto("/function/tasks/detail/?id=7&tab=overview");
+
+  // A screen reader says what the choice is for, not only "금지".
+  const kind = page.getByRole("combobox", { name: "제약 종류" });
+  await expect(kind).toHaveValue("deny");
+  await kind.selectOption("allow");
+  await expect(kind).toHaveValue("allow");
+});

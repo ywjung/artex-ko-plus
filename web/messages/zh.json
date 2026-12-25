@@ -663,6 +663,7 @@
       "constraints": {
         "title": "操作约束",
         "hint": "（框定 planner/worker 的探索边界，共 {count} 条；改动下一轮规划生效）",
+        "kind": "约束类型",
         "deny": "禁止",
         "allow": "允许",
         "addPlaceholder": "一条操作约束，如『仅测当前端口，不扫其他端口』",

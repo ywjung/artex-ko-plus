@@ -65,10 +65,12 @@ These serve as the fallback; there is no separate default.css file. */
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  /* 0.54, not the stock 0.556: small secondary text on a muted chip then reaches 4.5:1. */
+  --muted-foreground: oklch(0.54 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  /* A little darker than the stock red (0.577 0.245): red text on its own 10% tint then reaches 4.5:1. */
+  --destructive: oklch(0.55 0.225 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);

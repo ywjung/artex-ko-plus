@@ -743,11 +743,11 @@ export default function SkillsPage() {
                 {node.name}
               </span>
               {/* Absolute so a long name can never push the actions out of view */}
-              <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded bg-muted pl-1 group-hover:flex">
+              <span className="absolute inset-y-0 right-1 flex items-center gap-0.5 rounded bg-muted pl-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
                 <Button
                   size="icon"
                   variant="ghost"
-                  className="size-5"
+                  className="size-6"
                   title={t("newFile")}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -759,7 +759,7 @@ export default function SkillsPage() {
                 <Button
                   size="icon"
                   variant="ghost"
-                  className="size-5"
+                  className="size-6"
                   title={t("newFolder")}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -771,7 +771,7 @@ export default function SkillsPage() {
                 <Button
                   size="icon"
                   variant="ghost"
-                  className="size-5"
+                  className="size-6"
                   title={t("deleteFolder")}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -817,11 +817,11 @@ export default function SkillsPage() {
           <span className="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}>
             {node.name}
           </span>
-          <span className="absolute inset-y-0 right-1 hidden items-center rounded pl-1 group-hover:flex bg-muted">
+          <span className="absolute inset-y-0 right-1 flex items-center rounded bg-muted pl-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
             <Button
               size="icon"
               variant="ghost"
-              className="size-5"
+              className="size-6"
               title={t("deleteFile")}
               onClick={(e) => {
                 e.stopPropagation();
@@ -875,9 +875,9 @@ export default function SkillsPage() {
           </Popover>
         )}
       </div>
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
         {/* ── 左侧文件树 ── */}
-        <div className="flex w-64 shrink-0 flex-col border-r">
+        <div className="flex max-h-72 w-full shrink-0 flex-col border-b lg:max-h-none lg:w-64 lg:border-r lg:border-b-0">
           <div className="flex flex-col gap-2 border-b p-2">
             <Button size="sm" variant="outline" className="w-full" onClick={() => setNewOpen(true)}>
               <PlusIcon className="size-3.5" />
@@ -948,17 +948,17 @@ export default function SkillsPage() {
                       </span>
                       {s.calls > 0 && (
                         <span
-                          className="shrink-0 rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground"
+                          className="shrink-0 rounded bg-muted px-1 text-[11px] tabular-nums text-muted-foreground"
                           title={t("callCountTitle", { count: s.calls, last: fmtTime(s.last_used, t("neverCalled")) })}
                         >
                           {s.calls}
                         </span>
                       )}
-                      <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded pl-1 group-hover:flex bg-muted">
+                      <span className="absolute inset-y-0 right-1 flex items-center gap-0.5 rounded bg-muted pl-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
                         <Button
                           size="icon"
                           variant="ghost"
-                          className="size-5"
+                          className="size-6"
                           title={t("newFile")}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -970,7 +970,7 @@ export default function SkillsPage() {
                         <Button
                           size="icon"
                           variant="ghost"
-                          className="size-5"
+                          className="size-6"
                           title={t("newFolder")}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -982,7 +982,7 @@ export default function SkillsPage() {
                         <Button
                           size="icon"
                           variant="ghost"
-                          className="size-5"
+                          className="size-6"
                           title={t("deleteSkillAction")}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1166,6 +1166,7 @@ export default function SkillsPage() {
                 <p className="text-xs text-muted-foreground">{fileLoading ? t("loading") : t("readFileFailed")}</p>
               ) : (
                 <Textarea
+                  aria-label={selected.path}
                   className="flex-1 resize-none font-mono text-xs"
                   value={fileContent}
                   onChange={(e) => {
@@ -1228,7 +1229,7 @@ export default function SkillsPage() {
               <TabsTrigger value="mcp">
                 {t("linkedMcp")}
                 {newMcps.length > 0 && (
-                  <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] leading-none text-primary-foreground">
+                  <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[11px] leading-none text-primary-foreground">
                     {newMcps.length}
                   </span>
                 )}
@@ -1236,7 +1237,7 @@ export default function SkillsPage() {
               <TabsTrigger value="visibility">
                 {t("tabVisibility")}
                 {newVisibility.length > 0 && (
-                  <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] leading-none text-primary-foreground">
+                  <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[11px] leading-none text-primary-foreground">
                     {newVisibility.length}
                   </span>
                 )}

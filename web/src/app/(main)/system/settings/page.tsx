@@ -564,7 +564,7 @@ export default function SystemSettingsPage() {
                     saveWebSearch({ web_search_backend: v });
                   }}
                 >
-                  <SelectTrigger className="w-48 shrink-0">
+                  <SelectTrigger aria-label={t("webSearch.sourcePlaceholder")} className="w-48 shrink-0">
                     <SelectValue placeholder={t("webSearch.sourcePlaceholder")} />
                   </SelectTrigger>
                   <SelectContent>
@@ -760,8 +760,8 @@ export default function SystemSettingsPage() {
             </CardTitle>
             <CardDescription>{t.rich("sendKey.desc", richTags)}</CardDescription>
           </CardHeader>
-          <CardContent className="flex items-center justify-between gap-4">
-            <Label htmlFor="chat-send-mode" className="text-sm font-normal text-muted-foreground">
+          <CardContent className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <Label htmlFor="chat-send-mode" className="shrink-0 text-sm font-normal text-muted-foreground">
               {t("sendKey.label")}
             </Label>
             <Select value={sendMode} onValueChange={(v) => setChatSendMode(v as ChatSendMode)}>

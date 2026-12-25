@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import { NextIntlClientProvider } from "next-intl";
 
+import { CutText } from "@/components/cut-text";
+import { ScreenTitle } from "@/components/screen-title";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { APP_CONFIG } from "@/config/app-config";
@@ -14,8 +16,8 @@ import { PreferencesStoreProvider } from "@/stores/preferences/preferences-provi
 
 import "./globals.css";
 
+// The title is each screen's own (ScreenTitle).
 export const metadata: Metadata = {
-  title: APP_CONFIG.meta.title,
   description: APP_CONFIG.meta.description,
 };
 
@@ -41,6 +43,8 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
       </head>
       <body className={`${fontVars} min-h-screen antialiased`}>
         <NextIntlClientProvider>
+          <ScreenTitle />
+          <CutText />
           <TooltipProvider>
             <PreferencesStoreProvider
               themeMode={theme_mode}

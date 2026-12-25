@@ -345,12 +345,12 @@ export default function TrafficPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">{t("title")}</h1>
           <p className="text-muted-foreground text-sm">{t("subtitle")}</p>
         </div>
-        <div className="flex items-center gap-4 text-sm">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 whitespace-nowrap text-sm">
           <span
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
@@ -495,7 +495,7 @@ export default function TrafficPage() {
           <EraserIcon className="size-3.5" />
           {t("toolbar.purgeAll")}
         </Button>
-        <div className="relative max-w-sm flex-1">
+        <div className="relative min-w-44 max-w-sm flex-1">
           <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder={t("toolbar.search")}
@@ -505,7 +505,7 @@ export default function TrafficPage() {
           />
         </div>
         <Select value={method} onValueChange={setMethod}>
-          <SelectTrigger size="sm" className="w-32">
+          <SelectTrigger aria-label={t("toolbar.method")} size="sm" className="w-32">
             <SelectValue placeholder={t("toolbar.method")} />
           </SelectTrigger>
           <SelectContent>
@@ -518,7 +518,7 @@ export default function TrafficPage() {
           </SelectContent>
         </Select>
         <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
-          <SelectTrigger size="sm" className="min-w-28">
+          <SelectTrigger aria-label={tp("perPage")} size="sm" className="min-w-28">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -581,7 +581,7 @@ export default function TrafficPage() {
           />
         </div>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger size="sm" className="min-w-28">
+          <SelectTrigger aria-label={t("filters.status")} size="sm" className="min-w-28">
             <SelectValue placeholder={t("filters.status")} />
           </SelectTrigger>
           <SelectContent>
@@ -663,9 +663,9 @@ export default function TrafficPage() {
                     onSort={toggleSort}
                     className="w-36"
                   />
-                  <TableHead className="w-44">host</TableHead>
+                  <TableHead className="hidden w-44 lg:table-cell">{t("table.host")}</TableHead>
                   <TableHead className="w-20">{t("table.method")}</TableHead>
-                  <TableHead>URL</TableHead>
+                  <TableHead className="min-w-60">URL</TableHead>
                   <SortableHead
                     field="status"
                     label={t("table.status")}
@@ -674,7 +674,7 @@ export default function TrafficPage() {
                     onSort={toggleSort}
                     className="w-20"
                   />
-                  <TableHead className="w-36">content-type</TableHead>
+                  <TableHead className="hidden w-36 xl:table-cell">{t("table.contentType")}</TableHead>
                   <SortableHead
                     field="resp_len"
                     label={t("table.respLen")}
@@ -709,19 +709,29 @@ export default function TrafficPage() {
                       />
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground tabular-nums">{fmtTime(e.ts)}</TableCell>
-                    <TableCell className="font-mono text-xs">{e.host}</TableCell>
+                    <TableCell className="hidden font-mono text-xs lg:table-cell">{e.host}</TableCell>
                     <TableCell>
                       <MethodBadge method={e.method} />
                     </TableCell>
                     <TableCell className="max-w-0">
-                      <span className="block truncate font-mono text-xs">{e.url}</span>
+                      {/* Opens the row from the keyboard: its click is the row's. */}
+                      <button
+                        type="button"
+                        aria-haspopup="dialog"
+                        title={e.url}
+                        className="block w-full truncate text-left font-mono text-xs"
+                      >
+                        {e.url}
+                      </button>
                     </TableCell>
                     <TableCell>
                       <span className={cn("font-mono text-xs font-semibold tabular-nums", statusTone(e.status))}>
                         {e.status}
                       </span>
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{e.content_type}</TableCell>
+                    <TableCell className="hidden text-xs text-muted-foreground xl:table-cell">
+                      {e.content_type}
+                    </TableCell>
                     <TableCell className="text-right text-xs tabular-nums">{fmtBytes(e.resp_len)}</TableCell>
                   </TableRow>
                 ))}

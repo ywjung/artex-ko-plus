@@ -306,7 +306,7 @@ function SyncWorkbench() {
       return projects.map((p) => (
         <TableRow key={p.id} className="cursor-pointer" onClick={() => toggle(p.id)}>
           <TableCell onClick={(e) => e.stopPropagation()}>
-            <Checkbox checked={selected.has(p.id)} onCheckedChange={() => toggle(p.id)} />
+            <Checkbox checked={selected.has(p.id)} onCheckedChange={() => toggle(p.id)} aria-label={p.name} />
           </TableCell>
           <TableCell className="font-medium">{p.name}</TableCell>
           <TableCell>{p.tag ? <Badge variant="secondary">{p.tag}</Badge> : "—"}</TableCell>
@@ -317,7 +317,11 @@ function SyncWorkbench() {
     return tasks.map((task) => (
       <TableRow key={task.id} className="cursor-pointer" onClick={() => toggle(task.name)}>
         <TableCell onClick={(e) => e.stopPropagation()}>
-          <Checkbox checked={selected.has(task.name)} onCheckedChange={() => toggle(task.name)} />
+          <Checkbox
+            checked={selected.has(task.name)}
+            onCheckedChange={() => toggle(task.name)}
+            aria-label={task.name}
+          />
         </TableCell>
         <TableCell className="font-medium">{task.name}</TableCell>
         <TableCell>
@@ -372,8 +376,8 @@ function SyncWorkbench() {
         </div>
 
         {/* 검색 + 동작 */}
-        <div className="flex items-center gap-2">
-          <div className="relative max-w-xs flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-60 max-w-xs flex-1">
             <SearchIcon className="absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               className="pl-8"
@@ -391,8 +395,9 @@ function SyncWorkbench() {
           <Button variant="outline" size="sm" aria-label={tc("refresh")} onClick={load} disabled={loading}>
             <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
           </Button>
-          <div className="flex-1" />
-          <span className="text-muted-foreground text-xs">{t("selectedCount", { count: selected.size })}</span>
+          <span className="ml-auto whitespace-nowrap text-muted-foreground text-xs">
+            {t("selectedCount", { count: selected.size })}
+          </span>
           <Button onClick={runSync} disabled={syncing || selected.size === 0}>
             <DownloadIcon className={syncing ? "size-4 animate-pulse" : "size-4"} /> {t("syncSelected")}
           </Button>
@@ -404,7 +409,11 @@ function SyncWorkbench() {
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10">
-                  <Checkbox checked={rows.length > 0 && selected.size === rows.length} onCheckedChange={toggleAll} />
+                  <Checkbox
+                    aria-label={t("selectAll")}
+                    checked={rows.length > 0 && selected.size === rows.length}
+                    onCheckedChange={toggleAll}
+                  />
                 </TableHead>
                 <TableHead>{dimension === "project" ? t("colProjectName") : t("colTaskName")}</TableHead>
                 {dimension === "project" ? (

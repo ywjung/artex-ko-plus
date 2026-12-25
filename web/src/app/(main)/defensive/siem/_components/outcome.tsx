@@ -109,7 +109,7 @@ export function Step({
       )}
     >
       <span className="text-[11px]">{label}</span>
-      <span className={cn("text-[10px] tabular-nums", !(reached && danger) && "text-muted-foreground")}>{when}</span>
+      <span className={cn("text-[11px] tabular-nums", !(reached && danger) && "text-muted-foreground")}>{when}</span>
     </span>
   );
 }

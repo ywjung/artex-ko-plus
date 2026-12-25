@@ -79,7 +79,7 @@ function MethodBadge({ method }: { method: string }) {
   return (
     <span
       className={cn(
-        "inline-block rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
+        "inline-block rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none",
         METHOD_COLOR[m] ?? "bg-muted text-muted-foreground",
       )}
     >
@@ -442,7 +442,11 @@ export default function AssetsPage() {
             {slice(tabData("root_domain")).map((a) => (
               <TableRow key={a.id} className={selected.has(a.id) ? "bg-muted/40" : undefined}>
                 <TableCell className="w-8 pr-0">
-                  <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggleSelect(a.id)} />
+                  <Checkbox
+                    aria-label={t("selectOne", { name: a.domain ?? a.id })}
+                    checked={selected.has(a.id)}
+                    onCheckedChange={() => toggleSelect(a.id)}
+                  />
                 </TableCell>
                 <TableCell className="font-mono text-xs font-medium">{a.domain}</TableCell>
                 <TableCell className="text-xs">{a.icp || "—"}</TableCell>
@@ -483,7 +487,11 @@ export default function AssetsPage() {
             {slice(tabData("ip")).map((a) => (
               <TableRow key={a.id} className={selected.has(a.id) ? "bg-muted/40" : undefined}>
                 <TableCell className="w-8 pr-0">
-                  <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggleSelect(a.id)} />
+                  <Checkbox
+                    aria-label={t("selectOne", { name: a.ip ?? a.id })}
+                    checked={selected.has(a.id)}
+                    onCheckedChange={() => toggleSelect(a.id)}
+                  />
                 </TableCell>
                 <TableCell className="font-mono text-xs font-medium">{a.ip}</TableCell>
                 <TableCell className="font-mono text-xs">{a.c_segment || "—"}</TableCell>
@@ -530,7 +538,11 @@ export default function AssetsPage() {
             {slice(tabData("subdomain")).map((a) => (
               <TableRow key={a.id} className={selected.has(a.id) ? "bg-muted/40" : undefined}>
                 <TableCell className="w-8 pr-0">
-                  <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggleSelect(a.id)} />
+                  <Checkbox
+                    aria-label={t("selectOne", { name: a.domain ?? a.id })}
+                    checked={selected.has(a.id)}
+                    onCheckedChange={() => toggleSelect(a.id)}
+                  />
                 </TableCell>
                 <TableCell className="font-mono text-xs font-medium">{a.domain}</TableCell>
                 <TableCell className="font-mono text-xs">{a.root_domain || "—"}</TableCell>
@@ -572,7 +584,11 @@ export default function AssetsPage() {
             {slice(tabData("app")).map((a) => (
               <TableRow key={a.id} className={selected.has(a.id) ? "bg-muted/40" : undefined}>
                 <TableCell className="w-8 pr-0">
-                  <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggleSelect(a.id)} />
+                  <Checkbox
+                    aria-label={t("selectOne", { name: a.app_name || a.id })}
+                    checked={selected.has(a.id)}
+                    onCheckedChange={() => toggleSelect(a.id)}
+                  />
                 </TableCell>
                 <TableCell className="text-xs font-medium">{a.app_name || "—"}</TableCell>
                 <TableCell className="font-mono text-xs">{a.bundle_id || "—"}</TableCell>
@@ -641,10 +657,14 @@ export default function AssetsPage() {
               return (
                 <TableRow key={a.id} className={selected.has(a.id) ? "bg-muted/40" : undefined}>
                   <TableCell className="w-8 pr-0">
-                    <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggleSelect(a.id)} />
+                    <Checkbox
+                      aria-label={t("selectOne", { name: a.domain || a.ip || a.id })}
+                      checked={selected.has(a.id)}
+                      onCheckedChange={() => toggleSelect(a.id)}
+                    />
                   </TableCell>
                   <TableCell className="text-xs">
-                    <Badge variant={isHttp ? "default" : "secondary"} className="font-mono text-[10px]">
+                    <Badge variant={isHttp ? "default" : "secondary"} className="font-mono text-[11px]">
                       {svc || "—"}
                     </Badge>
                   </TableCell>
@@ -719,7 +739,11 @@ export default function AssetsPage() {
             {slice(tabData("endpoint")).map((a) => (
               <TableRow key={a.id} className={selected.has(a.id) ? "bg-muted/40" : undefined}>
                 <TableCell className="w-8 pr-0">
-                  <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggleSelect(a.id)} />
+                  <Checkbox
+                    aria-label={t("selectOne", { name: a.url ?? a.id })}
+                    checked={selected.has(a.id)}
+                    onCheckedChange={() => toggleSelect(a.id)}
+                  />
                 </TableCell>
                 <TableCell className="w-16">
                   <MethodBadge method={a.method || ""} />
@@ -881,6 +905,7 @@ function AssetCard({
                 c === "" && i === 0 && onToggleAll ? (
                   <TableHead key={i} className="w-8 pr-0">
                     <Checkbox
+                      aria-label={t("selectAll")}
                       checked={allSelected ? true : someSelected ? "indeterminate" : false}
                       onCheckedChange={() => onToggleAll(pageIds)}
                     />
@@ -910,7 +935,7 @@ function AssetCard({
       {total > 0 && (
         <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground">
           <Select value={String(size)} onValueChange={(v) => onSize(Number(v))}>
-            <SelectTrigger size="sm" className="h-7 min-w-24">
+            <SelectTrigger aria-label={tp("perPage")} size="sm" className="h-7 min-w-24">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -966,7 +991,7 @@ function Chips({ items, mono }: { items: string[]; mono?: boolean }) {
   return (
     <div className="flex flex-wrap gap-1">
       {clean.map((s, i) => (
-        <Badge key={i} variant="outline" className={cn("text-[10px]", mono && "font-mono")}>
+        <Badge key={i} variant="outline" className={cn("text-[11px]", mono && "font-mono")}>
           {s}
         </Badge>
       ))}

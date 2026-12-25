@@ -162,10 +162,10 @@ export default function DashboardPage() {
           <CardDescription>{t("overview.flowHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
+          <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-[1fr_auto_1fr_auto_1fr]">
             {steps.map((item, i) => (
               <React.Fragment key={item.step}>
-                {i ? <ArrowRightIcon className="hidden size-4 self-center text-muted-foreground md:block" /> : null}
+                {i ? <ArrowRightIcon className="hidden size-4 self-center text-muted-foreground lg:block" /> : null}
                 <div className={cn("rounded-lg border bg-background/80 p-4", item === next && "border-primary")}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-muted-foreground">0{i + 1}</span>

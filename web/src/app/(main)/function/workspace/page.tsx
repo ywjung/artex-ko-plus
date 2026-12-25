@@ -155,6 +155,10 @@ export default function WorkspacePage() {
 
   return (
     <div className="flex flex-col gap-4">
+      <div>
+        <h1 className="font-semibold text-xl tracking-tight">{t("title")}</h1>
+        <p className="text-muted-foreground text-sm">{t("subtitle")}</p>
+      </div>
       {/* 헤더: 경로(브레드크럼) + 동작 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-1 text-sm">
@@ -289,6 +293,7 @@ export default function WorkspacePage() {
                 <>
                   <div className="min-h-0 flex-1 p-3">
                     <Textarea
+                      aria-label={edit.file.path}
                       value={edit.content}
                       onChange={(ev) => setEdit({ ...edit, content: ev.target.value, dirty: true })}
                       spellCheck={false}

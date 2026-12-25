@@ -381,7 +381,7 @@ function ExploreNode({ data, selected }: NodeProps<ExploreRFNode>) {
           {showPriority && (
             <span
               className={cn(
-                "shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
+                "shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
                 toneClasses[prioTone(n.priority)],
               )}
             >
@@ -406,12 +406,12 @@ function ExploreNode({ data, selected }: NodeProps<ExploreRFNode>) {
               domain={n.type === "goal" ? "goal" : "intent"}
               value={n.state}
               dot
-              className="px-1.5 py-0 text-[10px]"
+              className="px-1.5 py-0 text-[11px]"
             />
           ) : (
-            <span className="text-[10px] text-neutral-600 dark:text-neutral-400">{label}</span>
+            <span className="text-[11px] text-neutral-600 dark:text-neutral-400">{label}</span>
           )}
-          <span className="shrink-0 font-mono text-[10px] text-neutral-600 dark:text-neutral-400">#{n.id}</span>
+          <span className="shrink-0 font-mono text-[11px] text-neutral-600 dark:text-neutral-400">#{n.id}</span>
         </div>
         <Handle
           type="source"
@@ -495,7 +495,7 @@ function NodeDetailSheet({
                         domain={node.type === "goal" ? "goal" : "intent"}
                         value={node.state}
                         dot
-                        className="px-1.5 py-0 text-[10px]"
+                        className="px-1.5 py-0 text-[11px]"
                       />
                     ) : (
                       <span className="font-mono text-xs">{node.state}</span>
@@ -556,7 +556,7 @@ function NodeDetailSheet({
                                 <span className="text-foreground line-clamp-2 text-xs leading-snug">
                                   {nodeSummary(m) || t(mMeta.labelKey)}
                                 </span>
-                                <span className="text-muted-foreground block font-mono text-[10px]">
+                                <span className="text-muted-foreground block font-mono text-[11px]">
                                   {t(mMeta.labelKey)} · #{m.id}
                                 </span>
                               </span>
@@ -564,7 +564,7 @@ function NodeDetailSheet({
                           );
                         })}
                         {members.length < memberIds.length && (
-                          <span className="text-muted-foreground text-[10px]">
+                          <span className="text-muted-foreground text-[11px]">
                             {t("detail.membersNotLoaded", { count: memberIds.length - members.length })}
                           </span>
                         )}
@@ -579,7 +579,7 @@ function NodeDetailSheet({
                     <button
                       type="button"
                       onClick={copy}
-                      className="text-muted-foreground hover:text-foreground text-xs transition-colors"
+                      className="min-h-6 px-1.5 text-muted-foreground text-xs transition-colors hover:text-foreground"
                     >
                       {copied ? t("detail.copied") : t("detail.copy")}
                     </button>
@@ -642,7 +642,7 @@ function ExplorationGraphInner({ nodes, edges, emptyHint }: { nodes: TaskNode[];
           type: "default",
           animated,
           labelShowBg: false,
-          labelStyle: { fontSize: 10, fontWeight: 600 },
+          labelStyle: { fontSize: 11, fontWeight: 600 },
           className: relText[e.rel] ?? otherRelText,
           style: { stroke: color, strokeWidth: 2, strokeOpacity: animated ? 0.9 : 0.55 },
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },

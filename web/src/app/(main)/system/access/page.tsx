@@ -418,8 +418,8 @@ export default function RemoteAccessPage() {
       </Card>
 
       <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
-          <div className="space-y-1.5">
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+          <div className="min-w-60 flex-1 space-y-1.5">
             <CardTitle className="text-base">{t("denied.title")}</CardTitle>
             <CardDescription>{t("denied.desc")}</CardDescription>
           </div>

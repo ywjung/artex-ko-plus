@@ -52,6 +52,7 @@ export function AssetInterceptRulesEditor({
           // biome-ignore lint/suspicious/noArrayIndexKey: 行无稳定 id，按索引受控即可
           <div key={i} className="flex items-center gap-2">
             <NativeSelect
+              aria-label={t("actionLabel")}
               size="sm"
               className="w-[84px] shrink-0"
               value={r.action}
@@ -61,6 +62,7 @@ export function AssetInterceptRulesEditor({
               <NativeSelectOption value="allow">{t("action.allow")}</NativeSelectOption>
             </NativeSelect>
             <NativeSelect
+              aria-label={t("kindLabel")}
               size="sm"
               className="w-[120px] shrink-0"
               value={r.kind}

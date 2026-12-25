@@ -1,4 +1,10 @@
 {
+  "screenError": {
+    "home": "통합 현황으로",
+    "reload": "새로 고침",
+    "description": "새로 고치면 대부분 풀립니다. 앱을 새 버전으로 올린 뒤 열려 있던 탭에서도 한 번 나올 수 있습니다. 같은 화면에서 되풀이되면 아래 내용을 함께 알려 주세요.",
+    "title": "화면을 표시하지 못했습니다"
+  },
   "auth": {
     "login": {
       "agree": "<terms>《사용 시 유의사항》</terms>을 읽고 동의합니다",
@@ -12,12 +18,12 @@
       "submitting": "로그인 중…",
       "title": "로그인",
       "username": "사용자 이름",
-      "welcome": "다시 오신 것을 환영합니다. 비밀번호를 입력하면 ARTEX 를 계속 사용할 수 있습니다."
+      "welcome": "비밀번호를 입력하면 AegisLoop를 이어서 쓸 수 있습니다."
     },
     "setup": {
       "confirmPassword": "비밀번호 확인",
       "confirmPlaceholder": "비밀번호를 다시 입력해 주세요",
-      "desc": "ARTEX 를 처음 사용합니다. 계정에 로그인 비밀번호를 설정해 주세요(8자 이상).",
+      "desc": "AegisLoop를 처음 엽니다. 관리자 계정(ARTEX)으로 로그인할 비밀번호를 정해 주세요(8자 이상).",
       "errorBackend": "백엔드 서비스에 연결할 수 없습니다",
       "errorInit": "초기화에 실패했습니다",
       "errorMismatch": "두 번 입력한 비밀번호가 일치하지 않습니다",
@@ -26,7 +32,7 @@
       "newPasswordPlaceholder": "8자 이상",
       "submit": "비밀번호 설정 후 로그인",
       "submitting": "저장 중…",
-      "title": "비밀번호 초기화"
+      "title": "관리자 비밀번호 정하기"
     },
     "terms": {
       "a1Body": "본 소프트웨어(ARTEX)는 GNU Affero General Public License v3.0(AGPL-3.0)에 따라 배포되는 오픈소스 프로그램입니다. 귀하는 이 라이선스에 따라 본 소프트웨어를 자유롭게 사용·복제·수정·배포할 수 있습니다. 다만 모든 2차적 저작물(네트워크를 통해 제3자에게 제공하는 온라인 서비스를 포함합니다)도 동일하게 AGPL-3.0 으로 공개하고 이용자에게 그에 해당하는 완전한 소스 코드를 공개해야 합니다. AGPL-3.0 의 전체 조항은 함께 배포되는 LICENSE 파일을 따릅니다.",
@@ -154,6 +160,7 @@
     "version": "버전 · {version}"
   },
   "nav": {
+    "skip": "본문으로 건너뛰기",
     "group": {
       "function": "기능",
       "system": "시스템"
@@ -194,7 +201,7 @@
   "search": {
     "button": "검색",
     "empty": "검색 결과가 없습니다.",
-    "placeholder": "대시보드, 사용자 등 검색…"
+    "placeholder": "화면 이름으로 찾기…"
   },
   "status": {
     "audit": {
@@ -357,6 +364,7 @@
       }
     },
     "findings": {
+      "status": "처리 상태",
       "columnFinding": "취약점",
       "sortTime": "발견 시각",
       "orderAsc": "오름차순",
@@ -655,6 +663,7 @@
         "goalLabel": "목표"
       },
       "goals": {
+        "editAria": "목표 내용",
         "title": "목표 관리",
         "hint": "(최종 검증 가능한 목표, 총 {count}개 · 추가·수정 시 플래너에 알리고 작업을 재개합니다)",
         "addPlaceholder": "목표 추가, 예: 『관리자 계정의 권한 우회 접근 확보』",
@@ -662,6 +671,7 @@
         "empty": "목표가 없습니다. 추가하면 플래너가 이를 바탕으로 탐색 의도를 배정하고 달성 여부를 판정합니다."
       },
       "constraints": {
+        "editAria": "제약 내용",
         "title": "동작 제약",
         "hint": "(planner/worker 의 탐색 경계를 설정합니다. 총 {count}개 · 변경은 다음 계획 회차부터 적용됩니다)",
         "kind": "제약 종류",
@@ -688,6 +698,7 @@
         "empty": "LLM 사용량이 없습니다(작업이 아직 호출을 생성하지 않았거나, 기록을 쓰는 중입니다)."
       },
       "scope": {
+        "kindLabel": "범위 종류",
         "title": "테스트 범위",
         "hint": "(커버리지 분모 + 허가 경계, 총 {count}개)",
         "kind": {
@@ -718,7 +729,7 @@
       "heartbeat": {
         "title": "하트비트",
         "engineState": "엔진 상태",
-        "runningWorker": "실행 중 Worker",
+        "runningWorker": "실행 중 워커",
         "lastActivity": "최근 활동",
         "goals": "목표 {met}/{total}",
         "completedAt": "완료 시각"
@@ -761,6 +772,9 @@
         "totalSub": "현재 작업의 전체 의도"
       },
       "rule": {
+        "patternLabel": "대조할 값",
+        "kindLabel": "대조 방식",
+        "actionLabel": "규칙 동작",
         "title": "작업 단위 자산 가로채기 / 허용",
         "hint": "(현재 작업에만 적용되고 전역에는 들어가지 않습니다. 가로채기를 먼저, 허용을 다음에 적용 · 총 {count}개)",
         "block": "가로채기",
@@ -2002,6 +2016,8 @@
     "removeFailed": "시험 계정을 삭제하지 못했습니다: {error}"
   },
   "assetInterceptRules": {
+    "kindLabel": "대조 방식",
+    "actionLabel": "동작",
     "action": {
       "block": "차단",
       "allow": "허용"
@@ -2292,6 +2308,7 @@
     "empty": "로그가 없습니다."
   },
   "mcpPage": {
+    "edit": "{name} 고치기",
     "subtitle": "외부 MCP 도구 서버 · 에이전트별로 노출 허용",
     "addCard": "MCP 추가",
     "enableAria": "사용",
@@ -2335,6 +2352,8 @@
     "visibilityRevoked": "「{name}」 노출을 해제했습니다"
   },
   "toolsPage": {
+    "httpMethodLabel": "메서드",
+    "deferred": "필요할 때 로드",
     "title": "도구",
     "subtitle": "시스템 도구의 설명·연결, 그리고 사용자 정의 도구(command/script/http)",
     "searchPlaceholder": "도구 이름, 설명, 에이전트 검색…",
@@ -2433,7 +2452,7 @@
     "deleteFolder": "폴더 삭제",
     "deleteFile": "파일 삭제",
     "deleteSkillAction": "스킬 삭제",
-    "emptyOverview": "스킬이 없습니다. 왼쪽의 「새 스킬」 또는 「압축 파일 업로드」를 눌러 시작하세요.",
+    "emptyOverview": "스킬이 없습니다. 「새 스킬」이나 「압축 파일 업로드」를 눌러 시작하세요.",
     "statTotal": "스킬 총 개수",
     "statTotalHint": "{count}개가 호출됨",
     "statCalls": "누적 호출",
@@ -2444,7 +2463,7 @@
     "statMissingHintSome": "존재하지 않는 스킬 {count}개",
     "statMissingHintNone": "없음",
     "overviewTitle": "스킬 라이브러리 전체 보기",
-    "overviewDesc": "왼쪽의 스킬을 선택하면 상세 정보와 호출 기록을 볼 수 있습니다. 또는 여기에서 전체 사용 현황을 빠르게 파악할 수 있습니다.",
+    "overviewDesc": "목록에서 스킬을 고르면 상세 정보와 호출 기록을 볼 수 있습니다. 또는 여기에서 전체 사용 현황을 빠르게 파악할 수 있습니다.",
     "ranking": "호출 순위",
     "rankingEmpty": "아직 스킬 호출 기록이 없습니다.",
     "callsCount": "{count}회",
@@ -2532,6 +2551,7 @@
     "successKeptSessions": "비밀번호는 바꿨지만 다른 기기의 로그인을 끊지 못했습니다. 사용자 메뉴에서 「모든 기기에서 로그아웃」을 눌러 주세요"
   },
   "commands": {
+    "colWorker": "워커",
     "title": "도구 실행",
     "searchPlaceholder": "도구 / 인자 검색…",
     "taskIdPlaceholder": "작업 ID",
@@ -2551,11 +2571,13 @@
     "unitCalls": "회 호출",
     "statsEmpty": "통계 데이터가 없습니다",
     "detailTitle": "도구 실행 상세",
-    "inputLabel": "입력 Input",
-    "outputLabel": "출력 Output",
+    "inputLabel": "입력",
+    "outputLabel": "출력",
     "emptyOutput": "(비어 있음)"
   },
   "workspace": {
+    "subtitle": "에이전트가 만들거나 받은 파일을 보고 고칩니다",
+    "title": "작업 공간",
     "crumbRoot": "작업 공간",
     "newFolder": "새 폴더",
     "upload": "업로드",
@@ -2592,9 +2614,18 @@
     "downloadFailed": "다운로드 실패: {msg}"
   },
   "llmRecords": {
+    "response": "응답",
+    "request": "요청",
+    "taskFilter": "기록을 지울 작업",
+    "error": "오류",
+    "ok": "성공",
+    "colTokens": "토큰",
+    "colModel": "모델",
+    "colProfile": "설정",
+    "colWorker": "워커",
     "modelFilter": "모델 이름으로 거르기",
     "title": "LLM 기록",
-    "searchPlaceholder": "Session ID 검색…",
+    "searchPlaceholder": "세션 ID 검색…",
     "taskPlaceholder": "작업 선택…",
     "taskEmpty": "작업 기록이 없습니다",
     "deleteTaskConversations": "작업 대화 삭제",
@@ -2621,6 +2652,7 @@
     "confirmDelete": "삭제"
   },
   "assetSync": {
+    "selectAll": "이 페이지 전체 선택",
     "title": "자산 동기화",
     "subtitle": "외부 데이터 소스의 자산을 동기화해 등록합니다",
     "notReady": "데이터 소스가 준비되면 프로젝트·작업을 선택해 동기화할 수 있습니다.",
@@ -2681,6 +2713,8 @@
     "moreErrors": "… 오류 총 {count}건"
   },
   "assets": {
+    "selectAll": "이 페이지 전체 선택",
+    "selectOne": "{name} 선택",
     "title": "자산",
     "totalAssets": "총 <n>{count}</n>건",
     "deleteSelected": "선택 삭제 ({count})",
@@ -2783,6 +2817,8 @@
     }
   },
   "tasksPage": {
+    "subtitle": "진단 작업을 만들고 진행 상황을 봅니다",
+    "title": "작업",
     "tab": {
       "current": "현재 작업",
       "archived": "보관됨"
@@ -2807,6 +2843,7 @@
       "noMatch": "일치하는 작업이 없습니다."
     },
     "table": {
+      "tokens": "토큰",
       "selectAllAria": "이 페이지 작업 전체 선택",
       "name": "이름",
       "description": "설명",
@@ -2816,7 +2853,7 @@
       "findings": "취약점",
       "findingsSub": "심각/높음/중간/낮음",
       "findingsTitle": "심각 / 높음 / 중간 / 낮음",
-      "runningWorker": "실행 중 Worker",
+      "runningWorker": "실행 중 워커",
       "created": "생성 시각",
       "duration": "실행 시간",
       "actions": "동작"
@@ -3184,6 +3221,8 @@
       "clear": "선택 비우기"
     },
     "table": {
+      "contentType": "콘텐츠 형식",
+      "host": "호스트",
       "selectPage": "이 페이지 트래픽 선택",
       "time": "시간",
       "method": "메서드",
@@ -3271,6 +3310,7 @@
       "placeholder": "에이전트 선택…"
     },
     "item": {
+      "renameAria": "대화 이름",
       "selectAria": "대화 「{title}」 선택",
       "renameHint": "더블클릭하여 이름 변경",
       "pinnedAria": "고정됨",
@@ -3585,6 +3625,7 @@
       "label": "전송 방식"
     },
     "update": {
+      "progress": "업데이트 진행률",
       "title": "버전과 업데이트",
       "desc": "GitHub에서 새 버전을 확인하고 설치합니다. 업데이트하면 프로그램이 재시작되고 실행 중인 작업이 중단됩니다.",
       "currentVersion": "현재 버전",
@@ -5602,6 +5643,12 @@
     "zoomDiagram": "도식 크게 보기"
   },
   "common": {
+    "moveNow": "직접 이동",
+    "moving": "새 화면으로 이동합니다",
+    "clearChoice": "선택 지우기",
+    "openList": "목록 열기",
+    "notices": "알림",
+    "closeNotice": "알림 닫기",
     "toggleSidebar": "사이드바 접기·펼치기",
     "close": "닫기",
     "actionFailed": "처리하지 못했습니다: {msg}",
@@ -5620,6 +5667,7 @@
   },
   "hunting": {
     "page": {
+      "badge": "방어 · 자율 헌팅",
       "title": "자율 위협 헌팅",
       "description": "취약점·공격 기법을 조사하고 공격 가설과 탐지 질문을 설계한 뒤, 허용한 연결 로그(Splunk·OpenSearch)에서 근거를 찾습니다.",
       "tabsLabel": "자율 위협 헌팅 화면",
@@ -6018,7 +6066,7 @@
       "summary": "요청 {total}건 · 처음 {first} · 마지막 {last}",
       "none": "조건에 맞는 요청이 없습니다",
       "chartHint": "막대를 누르면 그 구간만 봅니다",
-      "chartOpenHint": "막대를 누르면 그 구간을 추적합니다",
+      "chartOpenHint": "막대를 누르면 그 구간을 추적합니다. 키보드로는 화살표와 Enter를 씁니다",
       "listHint": "누르면 이 값으로 좁혀 봅니다",
       "approximate": "필드 구성이 다른 인덱스를 따로 집계해 합쳐, 상위 목록은 근사치입니다.",
       "events": "요청",

@@ -5,16 +5,29 @@ import { Popover as PopoverPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
+// A popover goes by the name of the button that opens it, unless it is given one.
+const TriggerId = React.createContext<string | undefined>(undefined)
+
 function Popover({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+  return (
+    <TriggerId.Provider value={React.useId()}>
+      <PopoverPrimitive.Root data-slot="popover" {...props} />
+    </TriggerId.Provider>
+  )
 }
 
 function PopoverTrigger({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
-  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
+  return (
+    <PopoverPrimitive.Trigger
+      data-slot="popover-trigger"
+      id={React.useContext(TriggerId)}
+      {...props}
+    />
+  )
 }
 
 function PopoverContent({
@@ -23,10 +36,12 @@ function PopoverContent({
   sideOffset = 4,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+  const triggerId = React.useContext(TriggerId)
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
         data-slot="popover-content"
+        aria-labelledby={props["aria-label"] ? undefined : triggerId}
         align={align}
         sideOffset={sideOffset}
         className={cn(

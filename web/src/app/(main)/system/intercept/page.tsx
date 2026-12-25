@@ -188,7 +188,12 @@ function JudgeCard() {
           <span className="text-xs text-muted-foreground">
             {cfg.enabled ? t("judge.enabled") : t("judge.disabled")}
           </span>
-          <Switch checked={cfg.enabled} disabled={loading} onCheckedChange={(v) => patch({ enabled: v })} />
+          <Switch
+            aria-label={t("judge.title")}
+            checked={cfg.enabled}
+            disabled={loading}
+            onCheckedChange={(v) => patch({ enabled: v })}
+          />
         </div>
       </div>
 
@@ -223,12 +228,12 @@ function JudgeCard() {
           <Card className="lg:col-span-2">
             <CardContent className="space-y-5 p-4">
               <div className="space-y-4">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   {t("judge.modelAndPolicy")}
                 </p>
                 <Field label={t("judge.approvalModel")}>
                   <Select value={String(cfg.profile_id || 0)} onValueChange={(v) => patch({ profile_id: Number(v) })}>
-                    <SelectTrigger>
+                    <SelectTrigger aria-label={t("judge.approvalModel")}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -243,6 +248,7 @@ function JudgeCard() {
                 </Field>
                 <Field label={t("judge.judgeTimeout")}>
                   <Input
+                    aria-label={t("judge.judgeTimeout")}
                     type="number"
                     min={1}
                     value={cfg.timeout_seconds}
@@ -257,7 +263,7 @@ function JudgeCard() {
                     value={cfg.fail_action}
                     onValueChange={(v) => patch({ fail_action: v as JudgeConfig["fail_action"] })}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label={t("judge.failAction")}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -272,11 +278,12 @@ function JudgeCard() {
               <Separator />
 
               <div className="space-y-4">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   {t("judge.manualApproval")}
                 </p>
                 <Field label={t("judge.askTimeout")}>
                   <Input
+                    aria-label={t("judge.askTimeout")}
                     type="number"
                     min={5}
                     value={cfg.ask_timeout_seconds}
@@ -291,7 +298,7 @@ function JudgeCard() {
                     value={cfg.ask_timeout_action}
                     onValueChange={(v) => patch({ ask_timeout_action: v as JudgeConfig["ask_timeout_action"] })}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label={t("judge.askTimeoutAction")}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -710,6 +717,7 @@ export default function InterceptPage() {
 
             <Field label={t("editor.priority")}>
               <Input
+                aria-label={t("editor.priority")}
                 type="number"
                 value={form.priority}
                 onChange={(e) => set({ priority: parseInt(e.target.value, 10) || 0 })}
@@ -723,7 +731,7 @@ export default function InterceptPage() {
                 value={form.match_target}
                 onValueChange={(v) => set({ match_target: v as RuleForm["match_target"] })}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label={t("editor.matchTarget")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -735,7 +743,7 @@ export default function InterceptPage() {
 
             <Field label={t("editor.matchTypeLabel")}>
               <Select value={form.match_type} onValueChange={(v) => set({ match_type: v as RuleForm["match_type"] })}>
-                <SelectTrigger>
+                <SelectTrigger aria-label={t("editor.matchTypeLabel")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -764,7 +772,7 @@ export default function InterceptPage() {
 
             <Field label={t("editor.actionLabel")}>
               <Select value={form.action} onValueChange={(v) => set({ action: v as InterceptAction })}>
-                <SelectTrigger>
+                <SelectTrigger aria-label={t("editor.actionLabel")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -795,12 +803,17 @@ export default function InterceptPage() {
                     <p className="text-sm font-medium">{t("editor.enableTimeout")}</p>
                     <p className="text-xs text-muted-foreground">{t("editor.enableTimeoutHint")}</p>
                   </div>
-                  <Switch checked={form.timeout_enabled} onCheckedChange={(v) => set({ timeout_enabled: v })} />
+                  <Switch
+                    aria-label={t("editor.enableTimeout")}
+                    checked={form.timeout_enabled}
+                    onCheckedChange={(v) => set({ timeout_enabled: v })}
+                  />
                 </div>
                 {form.timeout_enabled && (
                   <div className="flex items-end gap-3">
                     <Field label={t("editor.timeoutSeconds")}>
                       <Input
+                        aria-label={t("editor.timeoutSeconds")}
                         type="number"
                         min={5}
                         className="w-28"
@@ -816,7 +829,7 @@ export default function InterceptPage() {
                         value={form.timeout_action}
                         onValueChange={(v) => set({ timeout_action: v as "deny" | "allow" })}
                       >
-                        <SelectTrigger className="w-32">
+                        <SelectTrigger aria-label={t("editor.timeoutAction")} className="w-32">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -872,7 +885,7 @@ export default function InterceptPage() {
               toolGroups.map((group, gi) => (
                 <div key={group.label}>
                   {gi > 0 && <Separator className="mb-5" />}
-                  <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                  <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2">
                     {group.label}
                   </p>
                   <div className="space-y-0.5">
@@ -887,7 +900,7 @@ export default function InterceptPage() {
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono text-sm">{tool.key}</span>
                             {tool.kind && tool.kind !== "builtin" && (
-                              <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                              <Badge variant="outline" className="px-1 py-0 text-[11px]">
                                 {tool.kind}
                               </Badge>
                             )}

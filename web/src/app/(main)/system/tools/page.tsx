@@ -221,6 +221,7 @@ function ToolEditor({
         <div className="grid gap-1.5">
           <Label className="text-muted-foreground text-xs">{t("descLabel")}</Label>
           <Textarea
+            aria-label={t("descLabel")}
             className="font-mono text-xs"
             rows={6}
             value={description}
@@ -240,22 +241,23 @@ function ToolEditor({
               }
             >
               <div className="flex flex-wrap items-center gap-2">
-                {r.parentKey && <span className="text-muted-foreground font-mono text-[10px]">↳</span>}
+                {r.parentKey && <span className="text-muted-foreground font-mono text-[11px]">↳</span>}
                 <span className="font-mono text-sm">{r.name}</span>
-                <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
                   {r.type || "?"}
                 </Badge>
                 {r.required && (
-                  <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                  <Badge variant="outline" className="px-1.5 py-0 text-[11px]">
                     {t("required")}
                   </Badge>
                 )}
-                {r.parentKey && <span className="text-muted-foreground text-[10px]">{t("itemsSubfield")}</span>}
+                {r.parentKey && <span className="text-muted-foreground text-[11px]">{t("itemsSubfield")}</span>}
               </div>
               <div className="grid gap-2">
                 <div className="grid gap-1">
                   <Label className="text-muted-foreground text-[11px]">{t("rowDesc")}</Label>
                   <Input
+                    aria-label={t("rowDesc")}
                     className="text-xs"
                     value={r.description}
                     onChange={(e) => setRow(i, { description: e.target.value })}
@@ -302,27 +304,27 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-sm font-medium">{tool.key}</span>
         {tool.system ? (
-          <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+          <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
             {t("badgeSystem")}
           </Badge>
         ) : (
-          <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+          <Badge variant="outline" className="px-1.5 py-0 text-[11px]">
             {t("badgeCustom")}·{tool.kind}
           </Badge>
         )}
         {tool.deferred && (
-          <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-            deferred
+          <Badge variant="outline" className="px-1.5 py-0 text-[11px]">
+            {t("deferred")}
           </Badge>
         )}
         {!tool.enabled && (
-          <Badge variant="outline" className="text-destructive px-1.5 py-0 text-[10px]">
+          <Badge variant="outline" className="text-destructive px-1.5 py-0 text-[11px]">
             {t("badgeDisabled")}
           </Badge>
         )}
         <Badge
           variant="secondary"
-          className="ml-auto px-1.5 py-0 text-[10px] tabular-nums"
+          className="ml-auto px-1.5 py-0 text-[11px] tabular-nums"
           title={t("callsTitle", { count: tool.calls ?? 0 })}
         >
           {t("callsBadge", { count: tool.calls ?? 0 })}
@@ -330,9 +332,9 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
       </div>
       <p className="text-muted-foreground line-clamp-1 h-4 text-xs">{tool.description || t("noDescription")}</p>
       <div className="mt-auto flex flex-wrap gap-1 pt-1">
-        {tool.agents.length === 0 && <span className="text-muted-foreground text-[10px]">{t("noBoundAgents")}</span>}
+        {tool.agents.length === 0 && <span className="text-muted-foreground text-[11px]">{t("noBoundAgents")}</span>}
         {tool.agents.map((a) => (
-          <Badge key={a} variant="outline" className="px-1.5 py-0 text-[10px]">
+          <Badge key={a} variant="outline" className="px-1.5 py-0 text-[11px]">
             {a}
           </Badge>
         ))}
@@ -756,13 +758,18 @@ function CustomToolDialog({
           </div>
           <div className="grid gap-1.5">
             <Label className="text-xs">{t("descLabelShort")}</Label>
-            <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+            <Textarea
+              aria-label={t("descLabelShort")}
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
           </div>
 
           <div className="grid gap-1.5">
             <Label className="text-xs">{t("kindLabel")}</Label>
             <Select value={kind} onValueChange={(v) => setKind(v as "shell" | "command" | "script" | "http")}>
-              <SelectTrigger className="w-56">
+              <SelectTrigger aria-label={t("kindLabel")} className="w-56">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -779,6 +786,7 @@ function CustomToolDialog({
             <div className="grid gap-1.5">
               <Label className="text-xs">{t("cmdTemplateLabel")}</Label>
               <Textarea
+                aria-label={t("cmdTemplateLabel")}
                 className="font-mono text-xs"
                 rows={2}
                 value={ex.command}
@@ -802,8 +810,9 @@ function CustomToolDialog({
             <div className="grid gap-2">
               <div className="flex gap-2">
                 <div className="grid gap-1.5">
-                  <Label className="text-xs">Method</Label>
+                  <Label className="text-xs">{t("httpMethodLabel")}</Label>
                   <Input
+                    aria-label={t("httpMethodLabel")}
                     className="w-24"
                     value={ex.method}
                     onChange={(e) => setEx({ ...ex, method: e.target.value })}
@@ -812,6 +821,7 @@ function CustomToolDialog({
                 <div className="grid flex-1 gap-1.5">
                   <Label className="text-xs">{t("httpUrlLabel")}</Label>
                   <Input
+                    aria-label={t("httpUrlLabel")}
                     className="font-mono text-xs"
                     value={ex.url}
                     onChange={(e) => setEx({ ...ex, url: e.target.value })}
@@ -831,6 +841,7 @@ function CustomToolDialog({
               <div className="grid gap-1.5">
                 <Label className="text-xs">{t("httpBodyLabel")}</Label>
                 <Textarea
+                  aria-label={t("httpBodyLabel")}
                   className="font-mono text-xs"
                   rows={2}
                   value={ex.body}
@@ -841,6 +852,7 @@ function CustomToolDialog({
                 <div className="grid gap-1.5">
                   <Label className="text-xs">{t("proxyLabel")}</Label>
                   <Input
+                    aria-label={t("proxyLabel")}
                     className="font-mono text-xs w-56"
                     value={ex.proxy}
                     onChange={(e) => setEx({ ...ex, proxy: e.target.value })}
@@ -862,6 +874,7 @@ function CustomToolDialog({
               <div className="grid gap-1.5">
                 <Label className="text-xs">{t("timeoutLabel")}</Label>
                 <Input
+                  aria-label={t("timeoutLabel")}
                   type="number"
                   className="w-32"
                   value={ex.timeout_ms}

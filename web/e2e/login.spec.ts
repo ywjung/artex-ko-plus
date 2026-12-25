@@ -89,7 +89,7 @@ test("a new installation is sent to choose a password", async ({ page }) => {
   await signedOut(page, (call) => (call.path === "/auth/status" ? { json: { initialized: false } } : undefined));
   await page.goto("/login/");
   await expect(page).toHaveURL(/\/setup\/?$/);
-  await expect(page.getByRole("heading", { name: "비밀번호 초기화" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "관리자 비밀번호 정하기" })).toBeVisible();
 });
 
 test("the login page says when the server does not answer", async ({ page }) => {

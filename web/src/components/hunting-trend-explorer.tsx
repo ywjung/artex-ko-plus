@@ -176,7 +176,7 @@ export function HuntingTrendExplorer({
                     <span className="flex items-center gap-2 text-muted-foreground text-xs">
                       <Badge
                         variant={report.priority === "high" ? "destructive" : "outline"}
-                        className="px-1.5 py-0 text-[10px]"
+                        className="px-1.5 py-0 text-[11px]"
                       >
                         {t(PRIORITY_LABEL_KEYS[report.priority])}
                       </Badge>

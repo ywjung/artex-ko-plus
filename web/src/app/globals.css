@@ -153,6 +153,13 @@ These serve as the fallback; there is no separate default.css file. */
     @apply font-sans;
   }
 
+  /* Korean lines break between words. The browser's own rule breaks inside them, which leaves single
+     letters on a line where room is short. A word longer than its line still breaks. */
+  body:lang(ko) {
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
   /* The hint in an empty field, also in one that names no colour for it: the default is half of the
      text's own colour, which is too faint to read. */
   ::placeholder {

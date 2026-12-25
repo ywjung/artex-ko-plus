@@ -91,7 +91,7 @@ function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
         onClick={onRemove}
         aria-label={t("remove")}
         title={t("remove")}
-        className="-mr-0.5 rounded-sm p-0.5 hover:bg-foreground/10"
+        className="-my-0.5 -mr-1 flex size-6 shrink-0 items-center justify-center rounded-sm hover:bg-foreground/10"
       >
         <XIcon className="size-3" />
       </button>
@@ -463,6 +463,7 @@ export function TraceSheet({
                       </CardHeader>
                       <CardContent>
                         <TimelineChart
+                          name={t("chart.requestsTitle")}
                           data={requestRows(data.timeline)}
                           config={requestConfig(t)}
                           keys={data.status_classes ? ["ok", "client", "server"] : ["ok"]}

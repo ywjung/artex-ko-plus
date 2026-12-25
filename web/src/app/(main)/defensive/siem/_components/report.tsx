@@ -137,7 +137,7 @@ export function ReportButton({
           <FileTextIcon className="size-4" />
           {t("button")}
           {unread > 0 ? (
-            <Badge className="px-1.5 text-[10px]" title={t("auto.unreadTitle", { n: unread })}>
+            <Badge className="px-1.5 text-[11px]" title={t("auto.unreadTitle", { n: unread })}>
               {t("auto.unread", { n: unread })}
             </Badge>
           ) : null}

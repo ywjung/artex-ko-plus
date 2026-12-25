@@ -127,7 +127,7 @@ function groupByAgent(conversations: Conversation[], agentByKey: Map<string, Age
 function LiveBadge() {
   const t = useTranslations("chat");
   return (
-    <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:text-blue-400">
+    <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-400">
       <span className="size-1 animate-pulse rounded-full bg-blue-500" />
       {t("live")}
     </span>
@@ -206,7 +206,7 @@ function Composer({
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {leftSlot ? <div className="w-full sm:w-auto">{leftSlot}</div> : null}
+        {leftSlot ? <div className="w-full xl:w-auto">{leftSlot}</div> : null}
         {onPickFiles && (
           <>
             <input
@@ -433,7 +433,7 @@ function DraftChat({
 
   const agentPicker = (
     <Select value={agentKey} onValueChange={setAgentKey}>
-      <SelectTrigger className="w-full sm:w-40">
+      <SelectTrigger aria-label={t("agentPicker.placeholder")} className="w-full xl:w-56">
         <SelectValue placeholder={t("agentPicker.placeholder")} />
       </SelectTrigger>
       <SelectContent>
@@ -444,7 +444,7 @@ function DraftChat({
                 <Bot className="size-3.5" />
                 {a.name}
                 {!a.builtin && (
-                  <Badge variant="outline" className="px-1 py-0 text-[9px]">
+                  <Badge variant="outline" className="px-1 py-0 text-[11px]">
                     {t("custom")}
                   </Badge>
                 )}
@@ -790,12 +790,12 @@ function ChatView({
         <span className="min-w-0 max-w-48 truncate text-sm font-medium">{agent?.name ?? conv.agent_key}</span>
         <span className="text-muted-foreground hidden shrink-0 font-mono text-xs sm:inline">{conv.agent_key}</span>
         {agent && !agent.builtin && (
-          <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">
+          <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[11px]">
             {t("custom")}
           </Badge>
         )}
         {agent?.description && (
-          <span className="text-muted-foreground min-w-0 truncate text-xs">{agent.description}</span>
+          <span className="text-muted-foreground hidden min-w-0 truncate text-xs lg:inline">{agent.description}</span>
         )}
         {running && <LiveBadge />}
         <SideQuestionButton side={side} />
@@ -933,6 +933,7 @@ const ConversationItem = React.memo(function ConversationItem({
       )}
       {renaming ? (
         <input
+          aria-label={t("item.renameAria")}
           ref={renameInputRef}
           value={renameText}
           onChange={(e) => onRenameText(e.target.value)}
@@ -1077,6 +1078,7 @@ function AgentGroupHeader({
 
 export default function ChatPage() {
   const t = useTranslations("chat");
+  const tn = useTranslations("nav");
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [convs, setConvs] = React.useState<Conversation[]>([]);
@@ -1393,7 +1395,8 @@ export default function ChatPage() {
       data-content-padding="false"
       className="flex h-[calc(100svh-3rem)] min-w-0 flex-col overflow-hidden p-3 sm:p-4 md:h-[calc(100svh-4rem)] md:p-6"
     >
-      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,15rem)_minmax(0,1fr)] gap-3 md:grid-cols-[18rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-4">
+      <h1 className="sr-only">{tn("item.chat")}</h1>
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,15rem)_minmax(0,1fr)] gap-3 lg:grid-cols-[18rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-4">
         {/* left: conversation list */}
         <div className="bg-card flex flex-col overflow-hidden rounded-lg border">
           <div className="flex flex-col gap-2 border-b p-2">

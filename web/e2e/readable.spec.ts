@@ -186,3 +186,26 @@ for (const look of LOOKS) {
     expect(await dimTexts(page)).toEqual([]);
   });
 }
+
+// Old addresses that lead on to another screen. What they show in the meantime is there for as long as
+// the next screen takes to arrive, so here it never does.
+for (const look of LOOKS) {
+  test(`with the ${look.preset} colours in the ${look.theme} theme an old address can be read while the next screen loads`, async ({
+    page,
+    baseURL,
+  }) => {
+    await wear(page, baseURL, look);
+    await fakeApi(page, () => undefined);
+    for (const [from, to] of [
+      ["/defensive/", "/defensive/hunting/"],
+      ["/offensive/assessments/", "/function/tasks/"],
+      ["/offensive/diagnostics/", "/function/tasks/"],
+    ]) {
+      await page.route(`**${to}**`, () => undefined);
+      await page.goto(from);
+      await expect(page.getByRole("main").getByRole("link", { name: "직접 이동" })).toHaveAttribute("href", to);
+      expect(new URL(page.url()).pathname).toBe(from);
+      expect(await dimTexts(page), from).toEqual([]);
+    }
+  });
+}

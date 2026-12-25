@@ -363,6 +363,7 @@ function OrcaRouterModelPicker({
           </Button>
         </PopoverTrigger>
         <PopoverContent
+          aria-labelledby="p-model"
           align="end"
           className="max-h-72 w-80 gap-0 overflow-y-auto overscroll-contain border border-border bg-popover p-1"
         >
@@ -838,7 +839,7 @@ function ProfileSheet({
             <div className="grid gap-2">
               <Label>{t("profile.format.label")}</Label>
               <Select value={format} onValueChange={(v) => changeFormat(v as LLMProfile["format"])}>
-                <SelectTrigger>
+                <SelectTrigger aria-label={t("profile.format.label")}>
                   <SelectValue placeholder={t("profile.format.placeholder")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -1172,7 +1173,7 @@ function ProfileSheet({
               <div className="grid gap-2">
                 <Label>{t("profile.marketplace.schemaLabel")}</Label>
                 <Select value={invokeSchema} onValueChange={(value) => setInvokeSchema(value as typeof invokeSchema)}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label={t("profile.marketplace.schemaLabel")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1184,7 +1185,7 @@ function ProfileSheet({
               <div className="grid gap-2">
                 <Label>{t("profile.marketplace.promptLabel")}</Label>
                 <Select value={promptStyle} onValueChange={(value) => setPromptStyle(value as typeof promptStyle)}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label={t("profile.marketplace.promptLabel")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1216,7 +1217,7 @@ function ProfileSheet({
                 <div className="flex items-center justify-between gap-4 border-t pt-3">
                   <Label className="text-sm">{t("profile.daybreak.program")}</Label>
                   <Select value={cyberProgram} onValueChange={(v) => setCyberProgram(v as CyberAccessProgram)}>
-                    <SelectTrigger className="w-48 shrink-0">
+                    <SelectTrigger aria-label={t("profile.daybreak.program")} className="w-48 shrink-0">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1328,7 +1329,7 @@ function ProfileSheet({
                   onValueChange={setMaxTokensField}
                   disabled={format !== "openai"}
                 >
-                  <SelectTrigger className="w-56 shrink-0">
+                  <SelectTrigger aria-label={t("profile.maxTokensField.label")} className="w-56 shrink-0">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1351,7 +1352,7 @@ function ProfileSheet({
                   <p className="text-muted-foreground text-xs">{t("profile.thinkingType.hint")}</p>
                 </div>
                 <Select value={thinkingType} onValueChange={setThinkingType}>
-                  <SelectTrigger className="w-32 shrink-0">
+                  <SelectTrigger aria-label={t("profile.thinkingType.label")} className="w-48 shrink-0">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1369,7 +1370,7 @@ function ProfileSheet({
                   <p className="text-muted-foreground text-xs">{t("profile.effort.hint")}</p>
                 </div>
                 <Select value={effort} onValueChange={setEffort}>
-                  <SelectTrigger className="w-32 shrink-0">
+                  <SelectTrigger aria-label={t("profile.effort.label")} className="w-48 shrink-0">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

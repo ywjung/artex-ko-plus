@@ -18,6 +18,7 @@ import {
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { ItemTitle } from "@/components/screen-title";
 import { StatusBadge } from "@/components/status-badge";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -328,9 +329,9 @@ function TaskDetailInner() {
   if (!task) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
-        <p className="text-muted-foreground">
+        <h1 className="text-muted-foreground">
           {failed ? tFailure("here") : loaded ? t("header.notFound", { id }) : t("header.loading")}
-        </p>
+        </h1>
         {loaded && (
           <Button asChild variant="outline">
             <Link href="/function/tasks">
@@ -385,6 +386,7 @@ function TaskDetailInner() {
               <ArrowLeftIcon />
             </Link>
           </Button>
+          <ItemTitle name={task.name || task.description} />
           <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={task.name || task.description}>
             {task.name || task.description}
           </h1>
@@ -441,7 +443,7 @@ function TaskDetailInner() {
               <TabsTrigger key={value} value={value}>
                 {t(`tabs.${value}`)}
                 {value === "intercept" && interceptPendingCount > 0 && (
-                  <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold leading-none text-amber-950">
+                  <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[11px] font-semibold leading-none text-amber-950">
                     {interceptPendingCount > 99 ? "99+" : interceptPendingCount}
                   </span>
                 )}

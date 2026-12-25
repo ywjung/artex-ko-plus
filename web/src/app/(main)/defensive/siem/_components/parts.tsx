@@ -2,11 +2,11 @@
 
 // Pieces shared by the SIEM overview and its drill-down.
 
-import type * as React from "react";
+import * as React from "react";
 
 import { format } from "date-fns";
 import { useTranslations } from "next-intl";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, useActiveTooltipLabel, XAxis, YAxis } from "recharts";
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -162,7 +162,7 @@ export function TopList({
                     <span className="flex min-w-0 items-center gap-1.5">
                       <span className="min-w-0 truncate font-mono">{label ? label(item.key) : item.key || "—"}</span>
                       {fresh?.includes(item.key) ? (
-                        <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px]" title={freshTitle}>
+                        <Badge variant="outline" className="h-4 shrink-0 px-1 text-[11px]" title={freshTitle}>
                           {t("baseline.new")}
                         </Badge>
                       ) : null}
@@ -197,24 +197,43 @@ export function TopList({
   );
 }
 
+// Keeps the bar the chart points at, which the arrow keys move too, where the key handler can read it.
+function PointedBar({ bar }: { bar: React.RefObject<string> }) {
+  const label = useActiveTooltipLabel();
+  React.useEffect(() => {
+    bar.current = label == null ? "" : String(label);
+  }, [bar, label]);
+  return null;
+}
+
 // Stacked bars over time. With onSelect a click anywhere in a bar's column
-// hands back that bar's start.
+// hands back that bar's start, and so does Enter on the bar the arrow keys chose.
 export function TimelineChart({
+  name,
   data,
   config,
   keys,
   range,
   onSelect,
 }: {
+  name: string;
   data: Array<Record<string, number | string>>;
   config: ChartConfig;
   keys: string[];
   range: SiemRange;
   onSelect?: (time: string) => void;
 }) {
+  const pointed = React.useRef("");
   return (
-    <ChartContainer config={config} className={cn("h-[220px] w-full", onSelect && "cursor-pointer")}>
+    <ChartContainer
+      config={config}
+      className={cn("h-[220px] w-full", onSelect && "cursor-pointer")}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && pointed.current) onSelect?.(pointed.current);
+      }}
+    >
       <BarChart
+        aria-label={name}
         data={data}
         margin={{ top: 4, right: 4, bottom: 0, left: 0 }}
         barCategoryGap={1}
@@ -226,17 +245,18 @@ export function TimelineChart({
             : undefined
         }
       >
+        <PointedBar bar={pointed} />
         <CartesianGrid vertical={false} />
         <XAxis
           dataKey="time"
           tickLine={false}
           axisLine={false}
-          tick={{ fontSize: 10 }}
+          tick={{ fontSize: 11 }}
           tickMargin={6}
           minTickGap={24}
           tickFormatter={(value) => timeLabel(String(value), range)}
         />
-        <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} width={40} />
+        <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 11 }} width={40} />
         <ChartTooltip
           cursor={{ fillOpacity: 0.15 }}
           content={

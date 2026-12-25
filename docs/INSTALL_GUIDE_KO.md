@@ -20,6 +20,7 @@ flowchart TD
 | 기기를 바꿈 | [쓰던 설치를 그대로 옮기기](#쓰던-설치를-그대로-옮기기) |
 | 새 버전으로 올리기, 백업 | [업데이트와 백업](#업데이트와-백업) |
 | 안 될 때 | [문제가 생겼을 때](#문제가-생겼을-때) |
+| 더 쓰지 않음 | [설치 지우기](#설치-지우기) |
 
 ## 준비물
 
@@ -286,6 +287,38 @@ echo 'ARTEX_MEM_LIMIT=8g' >> .env.local
 | 인증서 경고가 계속 나옴 | 주소가 바뀌었으면 `ARTEX_REMOTE_RENEW_CERT=1 ./scripts/remote-access-start.sh`로 새로 만듭니다. 경고를 없애려면 사내 인증서를 씁니다 |
 | OpenSearch가 뜨지 않음(Linux) | `sudo sysctl -w vm.max_map_count=262144`를 실행한 뒤 다시 켭니다. `install.sh --opensearch`는 이 값을 넣을지 물어봅니다 |
 | 작업이 메모리 부족으로 끊김 | `.env.local`에 `ARTEX_MEM_LIMIT=8g`처럼 적고 다시 띄웁니다 |
+
+## 설치 지우기
+
+잠시 쓰지 않을 뿐이라면 `./scripts/local-stop.sh`로 멈추기만 하세요. 데이터가 그대로 남습니다. 아래는 이 기기에서 완전히 지우는 순서입니다.
+
+> **되돌릴 수 없습니다.** 작업, 취약점, 설정, 수집한 로그가 모두 지워집니다. 나중에 볼 수도 있다면 먼저 `./scripts/local-backup.sh`를 실행하고, `backups/` 폴더를 설치 폴더 **밖으로** 옮겨 두세요. 그 백업으로 [다시 설치할 수 있습니다](#쓰던-설치를-그대로-옮기기).
+
+```mermaid
+flowchart TD
+    A{"데이터를 나중에<br/>볼 수도 있나?"} -- "예" --> B["백업을 만들어<br/>설치 폴더 밖으로 옮김"] --> C
+    A -- "아니요" --> C["자동 백업 예약 지우기"]
+    C --> D["컨테이너와 데이터 지우기"]
+    D --> E["설치 폴더 지우기"]
+```
+
+모두 설치 폴더에서 실행합니다.
+
+1. 자동 백업 예약을 지웁니다. 예약을 건 적이 없으면 건너뜁니다.
+
+   ```sh
+   ./scripts/local-backup-schedule.sh --remove
+   ```
+
+2. 컨테이너와 데이터를 지웁니다. `--volumes`가 데이터베이스와 OpenSearch에 쌓인 로그까지 지웁니다.
+
+   ```sh
+   docker compose --env-file .env.local -f docker-compose.local.yml --profile remote-access --profile opensearch down --volumes
+   ```
+
+3. 설치 폴더를 지웁니다. `.env.local`의 비밀번호와 접속 인증서, 옮겨 두지 않은 백업도 함께 지워집니다. Linux에서 권한이 없다는 파일이 있으면 `sudo`를 붙입니다.
+
+받아 둔 이미지는 다른 프로그램도 함께 쓸 수 있어 남습니다. `docker image ls`로 확인하고 필요 없는 것만 `docker image rm <이름>`으로 지우세요. 서버라면 방화벽에서 열어 둔 접속 포트도 닫습니다. Linux에서 `install.sh --opensearch`로 설치했다면 커널 설정 파일 `/etc/sysctl.d/99-aegisloop-opensearch.conf`가 남아 있습니다. 다른 프로그램에 영향을 주지 않지만, 필요 없으면 지워도 됩니다.
 
 ## 관련 문서
 

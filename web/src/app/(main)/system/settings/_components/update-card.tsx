@@ -279,7 +279,11 @@ export function UpdateCard() {
 
         {showProgress && (
           <div className="space-y-1.5">
-            <Progress value={pct} className={downloading ? undefined : "animate-pulse"} />
+            <Progress
+              aria-label={t("update.progress")}
+              value={pct}
+              className={downloading ? undefined : "animate-pulse"}
+            />
             <p className="text-xs text-muted-foreground">{restarting ? t("update.restarting") : progress?.message}</p>
           </div>
         )}

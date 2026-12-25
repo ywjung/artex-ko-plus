@@ -448,7 +448,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       {/* 생성 시 입력한 원본 작업 설명과 목표. 언제든 다시 보도록 맨 위에 둔다. */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
             <TargetIcon className="size-4 text-primary" /> {t("desc.title")}
           </CardTitle>
         </CardHeader>
@@ -468,7 +468,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           가능한 결과이며, 공격 단계나 정찰 동작이 아니다. */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
             <ListChecksIcon className="size-4 text-primary" /> {t("goals.title")}
             <span className="text-muted-foreground text-xs font-normal">
               {t("goals.hint", { count: goals.length })}
@@ -510,6 +510,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                 editingGoalId === g.id ? (
                   <div key={g.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
                     <Input
+                      aria-label={t("goals.editAria")}
                       className="h-7 min-w-56 flex-1 text-sm"
                       value={editText}
                       onChange={(e) => setEditText(e.target.value)}
@@ -595,7 +596,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           켜고 끈다). 변경은 즉시 중단시키지 않고, 다음 계획 회차가 자연히 읽는다. */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
             <ShieldAlertIcon className="size-4 text-amber-700 dark:text-amber-500" /> {t("constraints.title")}
             <span className="text-muted-foreground text-xs font-normal">
               {t("constraints.hint", { count: constraints.length })}
@@ -650,6 +651,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       <NativeSelectOption value="allow">{t("constraints.allow")}</NativeSelectOption>
                     </NativeSelect>
                     <Input
+                      aria-label={t("constraints.editAria")}
                       className="h-7 min-w-56 flex-1 text-sm"
                       value={editConText}
                       onChange={(e) => setEditConText(e.target.value)}
@@ -727,7 +729,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       {coverage?.enabled && coverage.scope_rows > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
               <TargetIcon className="size-4 text-emerald-600 dark:text-emerald-500" /> {t("coverage.title")}
               <span className="text-muted-foreground text-xs font-normal">{t("coverage.rough")}</span>
             </CardTitle>
@@ -741,7 +743,12 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                 {t("coverage.testedOf", { tested: coverage.tested, total: coverage.denominator })}
               </span>
             </div>
-            {coverage.pct != null && <Progress value={Math.round(coverage.pct * 100)} />}
+            {coverage.pct != null && (
+              <Progress
+                value={Math.round(coverage.pct * 100)}
+                aria-label={t("coverage.testedOf", { tested: coverage.tested, total: coverage.denominator })}
+              />
+            )}
             {coverage.by_type.length > 0 && (
               <div className="flex flex-wrap gap-1.5 text-xs">
                 {coverage.by_type.map((b) => (
@@ -760,7 +767,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       {/* LLM Token 사용량: 모델별로 묶으며, 데이터는 llm_records 에서 온다(LLM 녹화 필요). */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
             <CoinsIcon className="size-4 text-amber-700 dark:text-amber-500" /> {t("tokens.title")}
             <span className="text-muted-foreground text-xs font-normal">
               {t("tokens.hint", { calls: tokenTotals.calls })}
@@ -831,7 +838,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       {/* 테스트 범위: 커버리지 분모 + 허가 경계. 직접 추가·삭제할 수 있다. */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
             <ShieldCheckIcon className="size-4 text-emerald-600 dark:text-emerald-500" /> {t("scope.title")}
             <span className="text-muted-foreground text-xs font-normal">
               {t("scope.hint", { count: scope.length })}
@@ -842,6 +849,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           {/* 추가 폼 */}
           <div className="flex flex-wrap items-center gap-2">
             <NativeSelect
+              aria-label={t("scope.kindLabel")}
               size="sm"
               value={scopeKind}
               onChange={(e) => setScopeKind(e.target.value as TaskScopeRow["kind"])}
@@ -920,7 +928,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       {/* Heartbeat */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
             <ActivityIcon className="size-4 text-blue-500" /> {t("heartbeat.title")}
           </CardTitle>
         </CardHeader>
@@ -949,7 +957,11 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <div className="text-xs text-muted-foreground">
               {t("heartbeat.goals", { met: task?.goals_met ?? 0, total: task?.goals_total ?? 0 })}
             </div>
-            <Progress value={goalsPct} className="mt-2" />
+            <Progress
+              value={goalsPct}
+              aria-label={t("heartbeat.goals", { met: task?.goals_met ?? 0, total: task?.goals_total ?? 0 })}
+              className="mt-2"
+            />
           </div>
           {task?.completed_unix && task.completed_unix > 0 ? (
             <div>
@@ -1243,7 +1255,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
+        <CardTitle className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
           <ShieldCheckIcon className="size-4 text-sky-600 dark:text-sky-500" /> {t("rule.title")}
           <span className="text-muted-foreground text-xs font-normal">{t("rule.hint", { count: rules.length })}</span>
         </CardTitle>
@@ -1251,11 +1263,21 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
       <CardContent className="flex flex-col gap-3">
         {/* 추가 폼 */}
         <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect size="sm" value={newAction} onChange={(e) => setNewAction(e.target.value as "block" | "allow")}>
+          <NativeSelect
+            aria-label={t("rule.actionLabel")}
+            size="sm"
+            value={newAction}
+            onChange={(e) => setNewAction(e.target.value as "block" | "allow")}
+          >
             <NativeSelectOption value="block">{t("rule.block")}</NativeSelectOption>
             <NativeSelectOption value="allow">{t("rule.allow")}</NativeSelectOption>
           </NativeSelect>
-          <NativeSelect size="sm" value={newKind} onChange={(e) => setNewKind(e.target.value as AssetInterceptKind)}>
+          <NativeSelect
+            aria-label={t("rule.kindLabel")}
+            size="sm"
+            value={newKind}
+            onChange={(e) => setNewKind(e.target.value as AssetInterceptKind)}
+          >
             {TASK_RULE_KIND_OPTIONS.map((o) => (
               <NativeSelectOption key={o.value} value={o.value}>
                 {t(`rule.kind.${o.value}`)}
@@ -1291,6 +1313,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
               editId === r.id ? (
                 <div key={r.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
                   <NativeSelect
+                    aria-label={t("rule.actionLabel")}
                     size="sm"
                     value={editAction}
                     onChange={(e) => setEditAction(e.target.value as "block" | "allow")}
@@ -1299,6 +1322,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                     <NativeSelectOption value="allow">{t("rule.allow")}</NativeSelectOption>
                   </NativeSelect>
                   <NativeSelect
+                    aria-label={t("rule.kindLabel")}
                     size="sm"
                     value={editKind}
                     onChange={(e) => setEditKind(e.target.value as AssetInterceptKind)}
@@ -1310,6 +1334,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                     ))}
                   </NativeSelect>
                   <Input
+                    aria-label={t("rule.patternLabel")}
                     className="h-7 min-w-56 flex-1 text-sm"
                     value={editPattern}
                     onChange={(e) => setEditPattern(e.target.value)}

@@ -235,7 +235,7 @@ export default function AssetInterceptPage() {
                     <TableCell className="text-sm text-muted-foreground">
                       <div className="flex items-center gap-1.5">
                         {rule.builtin && (
-                          <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[10px]">
+                          <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[11px]">
                             {t("builtin")}
                           </Badge>
                         )}
@@ -292,13 +292,13 @@ export default function AssetInterceptPage() {
           <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
             <Field label={t("editor.matchType")}>
               <Select value={form.kind} onValueChange={(v) => set({ kind: v as AssetInterceptKind })}>
-                <SelectTrigger>
+                <SelectTrigger aria-label={t("editor.matchType")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {KIND_GROUPS.map((g) => (
                     <React.Fragment key={g}>
-                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                         {t(`group.${g}`)}
                       </div>
                       {KIND_OPTIONS.filter((o) => o.group === g).map((o) => (

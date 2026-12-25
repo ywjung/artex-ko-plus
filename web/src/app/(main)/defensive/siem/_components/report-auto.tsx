@@ -139,7 +139,7 @@ export function AutoReports({
                       <>
                         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 tabular-nums">
                           {name}
-                          {r.opened_at ? null : <Badge className="px-1.5 text-[10px]">{t("auto.new")}</Badge>}
+                          {r.opened_at ? null : <Badge className="px-1.5 text-[11px]">{t("auto.new")}</Badge>}
                         </span>
                         <Button
                           size="icon-xs"

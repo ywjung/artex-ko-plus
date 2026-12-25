@@ -1006,7 +1006,7 @@ function FindingsList() {
           </Select>
 
           <Select value={vulnclass} onValueChange={setVulnclass}>
-            <SelectTrigger size="sm" className="w-40">
+            <SelectTrigger aria-label={t("vulnclass.placeholder")} size="sm" className="w-40">
               <SelectValue placeholder={t("vulnclass.placeholder")} />
             </SelectTrigger>
             <SelectContent>
@@ -1068,7 +1068,7 @@ function FindingsList() {
           </Select>
 
           <Select value={task} onValueChange={setTask}>
-            <SelectTrigger size="sm" className="w-48">
+            <SelectTrigger aria-label={t("task.placeholder")} size="sm" className="w-48">
               <SelectValue placeholder={t("task.placeholder")} />
             </SelectTrigger>
             <SelectContent>

@@ -915,6 +915,15 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  test("키보드로도 막대 하나를 골라 그 시간의 로그를 연다", async ({ page }) => {
+    await open(page);
+    const chart = page.getByRole("application", { name: "요청 추이" });
+    await chart.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toContainText(/요청 추이 · .+부터 30분/);
+  });
+
   test("자동 보고서를 켜면 지난주 보고서를 보관하고, 열기 전까지 새 것으로 알리며, 지울 수 있다", async ({ page }) => {
     // A notice's link opens the list.
     const { api } = await open(page, "?source=1&range=24h&report=12");

@@ -39,7 +39,7 @@ function GapRow({ source, gap }: { source: string; gap: DetectionGap }) {
   const defense = defenseHref(gap.finding_id);
   return (
     <TableRow>
-      <TableCell className="max-w-xs whitespace-normal pl-6">
+      <TableCell className="min-w-40 max-w-xs whitespace-normal pl-6">
         <Link className="font-medium hover:underline" href={defense}>
           {gap.name || gap.vulnclass}
         </Link>

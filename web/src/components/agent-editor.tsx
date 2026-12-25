@@ -448,7 +448,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                       className="hover:bg-muted inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs"
                     >
                       {`{{.${v.name}}}`}
-                      <Badge variant="secondary" className="px-1 py-0 text-[10px]">
+                      <Badge variant="secondary" className="px-1 py-0 text-[11px]">
                         {v.source}
                       </Badge>
                     </button>
@@ -805,12 +805,12 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                 />
                 <span className="font-mono text-xs">{t.key}</span>
                 {isTraffic && (
-                  <Badge variant="secondary" className="px-1 py-0 text-[9px]">
+                  <Badge variant="secondary" className="px-1 py-0 text-[11px]">
                     {tr("tools.trafficBadge")}
                   </Badge>
                 )}
                 {!t.enabled && (
-                  <Badge variant="outline" className="text-destructive px-1 py-0 text-[9px]">
+                  <Badge variant="outline" className="text-destructive px-1 py-0 text-[11px]">
                     {tr("tools.disabledBadge")}
                   </Badge>
                 )}
@@ -1108,7 +1108,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
                 void saveBehavior({ trigger_run_mode: rm });
               }}
             >
-              <SelectTrigger size="sm" className="h-8 w-40">
+              <SelectTrigger aria-label={tr("triggers.runMode")} size="sm" className="h-8 w-40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
@@ -1129,7 +1129,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
                 void saveBehavior({ trigger_merge_mode: mm });
               }}
             >
-              <SelectTrigger size="sm" className="h-8 w-44">
+              <SelectTrigger aria-label={tr("triggers.mergeMode")} size="sm" className="h-8 w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
@@ -1343,12 +1343,17 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
               editingId === t.id && "border-primary bg-primary/5",
             )}
           >
-            <Switch checked={t.enabled} onCheckedChange={() => toggleEnabled(t)} className="mt-0.5" />
+            <Switch
+              aria-label={condLabel(t)}
+              checked={t.enabled}
+              onCheckedChange={() => toggleEnabled(t)}
+              className="mt-0.5"
+            />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-medium">{condLabel(t)}</span>
                 {!t.enabled && (
-                  <Badge variant="outline" className="text-destructive px-1 py-0 text-[9px]">
+                  <Badge variant="outline" className="text-destructive px-1 py-0 text-[11px]">
                     {tr("tools.disabledBadge")}
                   </Badge>
                 )}

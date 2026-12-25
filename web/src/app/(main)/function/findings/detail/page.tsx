@@ -17,6 +17,7 @@ import { FindingInvestigationPanel } from "@/components/finding-investigation-pa
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
+import { ItemTitle } from "@/components/screen-title";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -140,9 +141,9 @@ function FindingDetailInner() {
   if (!finding) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
-        <p className="text-muted-foreground">
+        <h1 className="text-muted-foreground">
           {failed ? tFailure("here") : loaded ? t("detail.notFound", { id }) : t("common.loading")}
-        </p>
+        </h1>
         {loaded && (
           <Button asChild variant="outline">
             <Link href="/function/findings">
@@ -183,6 +184,7 @@ function FindingDetailInner() {
             </Link>
           </Button>
           <ShieldAlertIcon className="size-4 text-muted-foreground" />
+          <ItemTitle name={title} />
           <h1 className="max-w-md truncate text-sm font-semibold" title={title}>
             {title}
           </h1>
@@ -328,6 +330,7 @@ function FindingDetailInner() {
                   ) : (
                     <Select value={finding.severity} onValueChange={(v) => changeSeverity(v as Severity)}>
                       <SelectTrigger
+                        aria-label={t("detail.fieldSeverity")}
                         size="sm"
                         className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-transparent dark:hover:bg-muted/50"
                       >
@@ -353,6 +356,7 @@ function FindingDetailInner() {
                   ) : (
                     <Select value={finding.status} onValueChange={(v) => changeStatus(v as FindingStatus)}>
                       <SelectTrigger
+                        aria-label={t("detail.fieldStatus")}
                         size="sm"
                         className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-transparent dark:hover:bg-muted/50"
                       >

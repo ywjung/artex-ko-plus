@@ -47,7 +47,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 <img src="/logo.png" alt="ARTEX" width={40} height={40} className="shrink-0" />
                 <span className="flex flex-col">
                   <span className="font-semibold text-base">{APP_CONFIG.name}</span>
-                  <span className="text-[10px] text-muted-foreground">{t("attribution")}</span>
+                  <span className="text-[11px] text-muted-foreground">{t("attribution")}</span>
                 </span>
               </Link>
             </SidebarMenuButton>

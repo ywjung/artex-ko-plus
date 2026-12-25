@@ -362,7 +362,7 @@ export default function MCPPage() {
         <p className="text-muted-foreground text-sm">{t("subtitle")}</p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
         <button
           type="button"
           onClick={openAdd}
@@ -381,10 +381,17 @@ export default function MCPPage() {
             <CardHeader>
               <div className="flex items-center gap-2">
                 <ServerIcon className="text-muted-foreground size-4 shrink-0" />
-                <CardTitle className="min-w-0 truncate text-base">{s.name}</CardTitle>
-                <Badge variant="outline" className="shrink-0 uppercase">
-                  {s.transport}
-                </Badge>
+                <CardTitle className="min-w-0 text-base">
+                  {/* Opens the card from the keyboard: its click is the card's. */}
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    title={t("edit", { name: s.name })}
+                    className="block max-w-full truncate text-left"
+                  >
+                    {s.name}
+                  </button>
+                </CardTitle>
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: 부모 카드로의 클릭 전파만 차단하는 컨테이너다. 이 div 자체는 상호작용 요소가 아니고, 안쪽 Switch·삭제 버튼은 각각 키보드로 접근된다 */}
                 {/* biome-ignore lint/a11y/useKeyWithClickEvents: 위와 같이 클릭 전파 차단 전용이라 별도 키보드 핸들러가 필요 없다 */}
                 <div className="ml-auto flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
@@ -396,7 +403,10 @@ export default function MCPPage() {
               </div>
             </CardHeader>
             <CardContent className="grid gap-3">
-              <p className="text-muted-foreground text-sm">
+              <p className="flex items-center gap-2 text-muted-foreground text-sm">
+                <Badge variant="outline" className="shrink-0 uppercase">
+                  {s.transport}
+                </Badge>
                 {s.tools && s.tools.length > 0 ? t("toolCount", { count: s.tools.length }) : t("noTools")}
               </p>
               {/* biome-ignore lint/a11y/noStaticElementInteractions: 체크박스 영역의 클릭 전파만 차단하는 컨테이너다. 이 div 자체는 상호작용 요소가 아니고, 안쪽 체크박스는 각각 키보드로 접근된다 */}

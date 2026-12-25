@@ -148,11 +148,11 @@ export function ReportFindings({ findings }: { findings: ReportFinding[] }) {
           {findings.map((finding, i) => (
             <AccordionItem key={finding.id} value={String(finding.id)} data-testid="report-finding">
               <AccordionTrigger className="items-center gap-3 rounded-none px-2 py-3 hover:bg-muted/50 hover:no-underline">
-                <span className="w-5 shrink-0 self-start pt-0.5 text-right text-muted-foreground text-xs tabular-nums sm:self-center sm:pt-0">
+                <span className="w-5 shrink-0 self-start pt-0.5 text-right text-muted-foreground text-xs tabular-nums lg:self-center lg:pt-0">
                   {i + 1}
                 </span>
-                <span className="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-                  <span className="shrink-0 sm:w-14">
+                <span className="flex min-w-0 flex-1 flex-col items-start gap-1.5 lg:flex-row lg:items-center lg:gap-3">
+                  <span className="shrink-0 lg:w-14">
                     <StatusBadge domain="severity" value={severityOf(finding)} dot />
                   </span>
                   <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]">{finding.name}</span>

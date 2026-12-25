@@ -3,6 +3,8 @@
 import type { ReactNode } from "react";
 import * as React from "react";
 
+import { useTranslations } from "next-intl";
+
 import { AppSidebar } from "@/app/(main)/_components/sidebar/app-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { auth } from "@/lib/auth";
@@ -30,6 +32,7 @@ function readPref<T extends string>(key: string, allowed: readonly T[], fallback
 }
 
 export default function Layout({ children }: Readonly<{ children: ReactNode }>) {
+  const t = useTranslations("nav");
   // Client-side auth gate — replaces the Next proxy/middleware that static export
   // disables. No token → bounce to /login; render nothing until confirmed so no
   // protected UI (or its API calls) flashes for a logged-out visitor.
@@ -69,6 +72,14 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
         } as React.CSSProperties
       }
     >
+      {/* The first stop of the Tab key: past the menu and the bar at the top. */}
+      <button
+        type="button"
+        onClick={() => document.getElementById("content")?.focus()}
+        className="sr-only rounded-md bg-background font-medium text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:ring-2 focus:ring-ring focus:outline-none"
+      >
+        {t("skip")}
+      </button>
       <AppSidebar variant={variant} collapsible={collapsible} />
       <SidebarInset
         className={cn(

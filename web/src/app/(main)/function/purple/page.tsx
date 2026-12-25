@@ -171,7 +171,7 @@ function PurpleBoard() {
             </Card>
             <DetectionGapsCard />
             <h3 className="text-sm font-medium">{t("manualRecord")}</h3>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7" aria-busy={loading}>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 2xl:grid-cols-7" aria-busy={loading}>
               {METRICS.map((key) => (
                 <Card
                   key={key}

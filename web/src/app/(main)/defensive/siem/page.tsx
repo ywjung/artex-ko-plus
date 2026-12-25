@@ -622,7 +622,7 @@ export default function SiemOverviewPage() {
   const levelLabel = (level: string) => (LEVELS.includes(level) ? t(`level.${level}`) : level);
 
   return (
-    <main className="flex flex-col gap-4 p-4 md:p-6">
+    <div className="flex flex-col gap-4 p-4 md:p-6">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="font-semibold text-xl">{t("title")}</h1>
@@ -935,6 +935,7 @@ export default function SiemOverviewPage() {
                   <p className="text-muted-foreground text-xs">{requestNote}</p>
                 ) : (
                   <TimelineChart
+                    name={t("chart.requestsTitle")}
                     data={requestRows(logs.timeline)}
                     config={requestChart}
                     keys={hasStatusClasses ? ["ok", "client", "server"] : ["ok"]}
@@ -956,6 +957,7 @@ export default function SiemOverviewPage() {
                   <p className="text-muted-foreground text-xs">{detectionNote}</p>
                 ) : (
                   <TimelineChart
+                    name={t("chart.detectionsTitle")}
                     data={detections.timeline.map((bucket) => ({
                       time: bucket.time,
                       found: bucket.total - (bucket.retro ?? 0),
@@ -1348,6 +1350,6 @@ export default function SiemOverviewPage() {
       ) : null}
 
       <TraceSheet sourceId={sourceId} range={range} index={index} stack={trace} onChange={setTrace} />
-    </main>
+    </div>
   );
 }

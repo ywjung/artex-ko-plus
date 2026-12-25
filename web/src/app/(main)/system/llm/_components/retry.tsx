@@ -130,8 +130,8 @@ export function RetryRuleFields({
         {!compact && <p className="text-muted-foreground text-xs">{t(`retryLayer.${layer}.desc`)}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex items-center gap-2">
-          <Label htmlFor={`${idPrefix}-${layer}-n`} className="text-muted-foreground text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor={`${idPrefix}-${layer}-n`} className="shrink-0 text-muted-foreground text-xs">
             {t(`retryLayer.${layer}.attemptsLabel`)}
           </Label>
           <NumField
@@ -142,8 +142,8 @@ export function RetryRuleFields({
             onChange={(n) => onChange({ ...value, attempts: n })}
           />
         </div>
-        <div className="flex items-center gap-2">
-          <Label htmlFor={`${idPrefix}-${layer}-ms`} className="text-muted-foreground text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor={`${idPrefix}-${layer}-ms`} className="shrink-0 text-muted-foreground text-xs">
             {t("retry.intervalMs")}
           </Label>
           <NumField
@@ -247,7 +247,7 @@ export function RetryPolicyPanel() {
         })}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
         {(Object.keys(RETRY_LAYERS) as LayerKey[]).map((k) => (
           <RetryRuleFields key={k} layer={k} idPrefix="gl" value={policy[k]} onChange={set(k)} />
         ))}

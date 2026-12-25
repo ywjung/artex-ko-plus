@@ -71,7 +71,7 @@ export function ConfigField({
       <div className="grid gap-2">
         <Label>{t(def.label)}</Label>
         <Select value={raw || def.options?.[0]?.value} onValueChange={onChange}>
-          <SelectTrigger>
+          <SelectTrigger aria-label={t(def.label)}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

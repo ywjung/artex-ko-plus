@@ -78,32 +78,35 @@ export default function AccessLogPage() {
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead className="w-[190px]">{t("col.at")}</TableHead>
-            <TableHead className="w-[170px]">{t("col.from")}</TableHead>
+            <TableHead className="w-24 sm:w-[190px]">{t("col.at")}</TableHead>
+            <TableHead className="hidden w-[170px] md:table-cell">{t("col.from")}</TableHead>
             <TableHead>{t("col.action")}</TableHead>
-            <TableHead className="w-[90px]">{t("col.result")}</TableHead>
+            <TableHead className="w-20 sm:w-[90px]">{t("col.result")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {events.map((event) => (
             <TableRow key={event.id}>
-              <TableCell className="text-muted-foreground text-sm tabular-nums">
+              <TableCell className="whitespace-normal text-muted-foreground text-xs tabular-nums sm:whitespace-nowrap sm:text-sm">
                 {new Date(event.at).toLocaleString()}
               </TableCell>
-              <TableCell className="text-sm">{fromLabel(event)}</TableCell>
+              <TableCell className="hidden text-sm md:table-cell">{fromLabel(event)}</TableCell>
               <TableCell className="whitespace-normal text-sm">
-                {event.action === "api" ? null : <span className="font-medium">{actionLabel(event)}</span>}
+                {event.action === "api" ? null : (
+                  <span className="whitespace-nowrap font-medium">{actionLabel(event)}</span>
+                )}
                 {event.detail ? (
                   <span
                     className={
                       event.action === "api"
-                        ? "break-all font-mono text-xs"
-                        : "ml-2 break-all text-muted-foreground text-xs"
+                        ? "font-mono text-xs [overflow-wrap:anywhere]"
+                        : "ml-2 text-muted-foreground text-xs [overflow-wrap:anywhere]"
                     }
                   >
                     {event.detail}
                   </span>
                 ) : null}
+                <div className="mt-1 text-muted-foreground text-xs md:hidden">{fromLabel(event)}</div>
               </TableCell>
               <TableCell className="text-sm">{resultLabel(event)}</TableCell>
             </TableRow>

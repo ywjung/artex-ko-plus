@@ -107,6 +107,7 @@ function Row({
         {f.finding_id && !f.inherited ? (
           <Select value={f.status} onValueChange={(v) => onStatus(f, v as FindingStatus)}>
             <SelectTrigger
+              aria-label={t("status")}
               size="sm"
               className="h-7 w-28 shrink-0 border-none px-1 shadow-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-transparent dark:hover:bg-muted/50"
             >

@@ -457,7 +457,7 @@ export default function NotifyPage() {
                   }}
                   disabled={!!editing}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label={t("sheet.kindLabel")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -498,7 +498,7 @@ export default function NotifyPage() {
               <div className="grid gap-2">
                 <Label>{t("sheet.modeLabel")}</Label>
                 <Select value={form.mode} onValueChange={(v) => setF({ mode: v as "realtime" | "digest" })}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label={t("sheet.modeLabel")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -531,7 +531,7 @@ export default function NotifyPage() {
                       value={form.minSeverity || "all"}
                       onValueChange={(v) => setF({ minSeverity: v === "all" ? "" : v })}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger aria-label={t("filter.minSeverity")}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

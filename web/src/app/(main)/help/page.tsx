@@ -9,6 +9,7 @@ import { ArrowDownIcon, ArrowRightIcon, BookOpenIcon, LifeBuoyIcon, RepeatIcon, 
 import { useTranslations } from "next-intl";
 
 import { HelpMarkdown } from "@/components/help-markdown";
+import { ItemTitle } from "@/components/screen-title";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -424,7 +425,9 @@ function HelpInner() {
     <div className="flex flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b px-4 py-3 lg:px-6">
         <LifeBuoyIcon className="size-5 text-violet-500" />
-        <h1 className="font-semibold">{t("title")}</h1>
+        {/* A guide has its own first heading. */}
+        {doc ? <p className="font-semibold">{t("title")}</p> : <h1 className="font-semibold">{t("title")}</h1>}
+        {doc ? <ItemTitle name={doc.title} /> : null}
         {doc ? (
           <Button asChild variant="ghost" size="sm">
             <Link href="/help">{t("allDocs")}</Link>

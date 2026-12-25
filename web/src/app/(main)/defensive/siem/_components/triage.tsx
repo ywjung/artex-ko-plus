@@ -128,7 +128,7 @@ export function TriageCard({
   return (
     <Card className="gap-3" data-testid="siem-triage">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-sm">
+        <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
           <ListChecksIcon className="size-4" />
           {t("title")}
           <Badge variant={counts.todo > 0 ? "default" : "secondary"} className="tabular-nums">

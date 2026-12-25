@@ -316,7 +316,7 @@ export default function LLMRecordsPage() {
           onChange={(e) => setModel(e.target.value)}
         />
         <Select value={pickedTask} onValueChange={setPickedTask}>
-          <SelectTrigger size="sm" className="w-56">
+          <SelectTrigger size="sm" aria-label={t("taskFilter")} className="w-56">
             <SelectValue placeholder={t("taskPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
@@ -346,7 +346,7 @@ export default function LLMRecordsPage() {
           {t("deleteTaskConversations")}
         </Button>
         <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
-          <SelectTrigger size="sm" className="w-28">
+          <SelectTrigger size="sm" aria-label={tp("perPage")} className="min-w-28">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -418,11 +418,11 @@ export default function LLMRecordsPage() {
                 <TableRow>
                   <TableHead className="w-[130px]">{t("colTime")}</TableHead>
                   <TableHead className="w-[60px]">{t("colTask")}</TableHead>
-                  <TableHead className="w-[90px]">Worker</TableHead>
-                  <TableHead className="w-[100px]">Profile</TableHead>
-                  <TableHead className="w-[140px]">Model</TableHead>
+                  <TableHead className="w-[90px]">{t("colWorker")}</TableHead>
+                  <TableHead className="w-[100px]">{t("colProfile")}</TableHead>
+                  <TableHead className="w-[140px]">{t("colModel")}</TableHead>
                   <TableHead className="w-[70px]">{t("colLatency")}</TableHead>
-                  <TableHead className="w-[90px]">Tokens</TableHead>
+                  <TableHead className="w-[90px]">{t("colTokens")}</TableHead>
                   <TableHead className="w-[60px]">{t("colStatus")}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -449,7 +449,12 @@ export default function LLMRecordsPage() {
                       className={cn("cursor-pointer", selected?.id === rec.id && "bg-muted hover:bg-muted")}
                       onClick={() => setSelected(rec)}
                     >
-                      <TableCell className="text-xs text-muted-foreground tabular-nums">{fmtTime(rec.ts)}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground tabular-nums">
+                        {/* Opens the row from the keyboard: its click is the row's. */}
+                        <button type="button" aria-expanded={selected?.id === rec.id} className="py-1">
+                          {fmtTime(rec.ts)}
+                        </button>
+                      </TableCell>
                       <TableCell className="text-xs font-mono text-muted-foreground">
                         {rec.task_id ? `#${rec.task_id}` : "-"}
                       </TableCell>
@@ -480,11 +485,11 @@ export default function LLMRecordsPage() {
                             variant="secondary"
                             className="bg-muted text-xs text-emerald-700 dark:text-emerald-500"
                           >
-                            OK
+                            {t("ok")}
                           </Badge>
                         ) : (
                           <Badge variant="destructive" className="text-xs">
-                            Error
+                            {t("error")}
                           </Badge>
                         )}
                       </TableCell>
@@ -500,7 +505,7 @@ export default function LLMRecordsPage() {
         {selected && (
           <Card className="flex h-[42%] min-h-0 flex-col overflow-hidden py-0">
             {/* Detail header */}
-            <div className="flex items-center gap-2 border-b px-3 py-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
               <Badge variant="outline" className="text-xs font-mono">
                 #{selected.id}
               </Badge>
@@ -521,11 +526,11 @@ export default function LLMRecordsPage() {
               </span>
               {selected.status === "ok" ? (
                 <Badge variant="secondary" className="bg-muted text-xs text-emerald-700 dark:text-emerald-500">
-                  OK
+                  {t("ok")}
                 </Badge>
               ) : (
                 <Badge variant="destructive" className="text-xs">
-                  Error
+                  {t("error")}
                 </Badge>
               )}
               {/* 원문 뷰 토글. 옛 기록은 원문이 없어 이때는 조용히 폴백하지 않고 비활성화해, 「원문과 파싱이 같다」처럼
@@ -554,7 +559,10 @@ export default function LLMRecordsPage() {
             <div className="grid min-h-0 flex-1 grid-cols-2 divide-x">
               <div className="flex min-h-0 min-w-0 flex-col">
                 <div className="flex items-center gap-2 border-b py-0.5 pr-1.5 pl-3 text-[11px] font-medium text-muted-foreground">
-                  <span>Request{showRaw && ` · ${t("raw")}`}</span>
+                  <span>
+                    {t("request")}
+                    {showRaw && ` · ${t("raw")}`}
+                  </span>
                   <CopyButton text={reqText || ""} />
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto">
@@ -572,7 +580,10 @@ export default function LLMRecordsPage() {
               </div>
               <div className="flex min-h-0 min-w-0 flex-col">
                 <div className="flex items-center gap-2 border-b py-0.5 pr-1.5 pl-3 text-[11px] font-medium text-muted-foreground">
-                  <span>Response{showRaw && ` · ${t("raw")}(SSE)`}</span>
+                  <span>
+                    {t("response")}
+                    {showRaw && ` · ${t("raw")}(SSE)`}
+                  </span>
                   <CopyButton text={respText || ""} />
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto">

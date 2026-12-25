@@ -1,4 +1,10 @@
 {
+  "screenError": {
+    "home": "返回总览",
+    "reload": "刷新",
+    "description": "刷新通常可以解决。应用升级后，之前打开的标签页也可能出现一次。如果同一页面反复出现，请附上以下内容告知我们。",
+    "title": "无法显示此页面"
+  },
   "auth": {
     "login": {
       "agree": "我已阅读并同意<terms>《使用须知》</terms>",
@@ -12,12 +18,12 @@
       "submitting": "登录中...",
       "title": "登录",
       "username": "用户名",
-      "welcome": "欢迎回来，请输入密码以继续使用 ARTEX"
+      "welcome": "输入密码即可继续使用 AegisLoop。"
     },
     "setup": {
       "confirmPassword": "确认密码",
       "confirmPlaceholder": "再次输入密码",
-      "desc": "首次使用 ARTEX，请为账户设置一个登录密码（至少 8 位）",
+      "desc": "首次打开 AegisLoop，请为管理员账户（ARTEX）设置登录密码（至少 8 位）。",
       "errorBackend": "无法连接到后端服务",
       "errorInit": "初始化失败",
       "errorMismatch": "两次输入的密码不一致",
@@ -26,7 +32,7 @@
       "newPasswordPlaceholder": "至少 8 位",
       "submit": "设置密码并登录",
       "submitting": "保存中...",
-      "title": "初始化密码"
+      "title": "设置管理员密码"
     },
     "terms": {
       "a1Body": "本软件（ARTEX）是一款基于 GNU Affero General Public License v3.0（AGPL-3.0）发布的开源程序。您可依据该协议自由使用、复制、修改和分发本软件；但任何衍生作品（包括通过网络向第三方提供的在线服务）均须同样以 AGPL-3.0 协议开源并向使用者公开对应的完整源代码。AGPL-3.0 完整条款以随附的 LICENSE 文件为准。",
@@ -154,6 +160,7 @@
     "version": "版本 · {version}"
   },
   "nav": {
+    "skip": "跳到正文",
     "group": {
       "function": "功能",
       "system": "系统"
@@ -194,7 +201,7 @@
   "search": {
     "button": "Search",
     "empty": "No results found.",
-    "placeholder": "Search dashboards, users, and more…"
+    "placeholder": "按页面名称查找…"
   },
   "status": {
     "audit": {
@@ -357,6 +364,7 @@
       }
     },
     "findings": {
+      "status": "处理状态",
       "columnFinding": "漏洞",
       "sortTime": "发现时间",
       "orderAsc": "正序",
@@ -655,6 +663,7 @@
         "goalLabel": "目标"
       },
       "goals": {
+        "editAria": "目标内容",
         "title": "目标管理",
         "hint": "（最终可核验的目标，共 {count} 条；新增/修改会通知规划者并复活任务）",
         "addPlaceholder": "新增目标，如『拿到管理员账号的越权访问』",
@@ -662,6 +671,7 @@
         "empty": "暂无目标，添加后规划者会据此派发探索意图并判定达成。"
       },
       "constraints": {
+        "editAria": "约束内容",
         "title": "操作约束",
         "hint": "（框定 planner/worker 的探索边界，共 {count} 条；改动下一轮规划生效）",
         "kind": "约束类型",
@@ -688,6 +698,7 @@
         "empty": "暂无 LLM 用量（任务尚未产生调用，或记录仍在写入）。"
       },
       "scope": {
+        "kindLabel": "范围类型",
         "title": "测试范围",
         "hint": "（覆盖度分母 + 授权边界，共 {count} 条）",
         "kind": {
@@ -761,6 +772,9 @@
         "totalSub": "本任务全部意图"
       },
       "rule": {
+        "patternLabel": "匹配值",
+        "kindLabel": "匹配方式",
+        "actionLabel": "规则动作",
         "title": "任务级资产拦截 / 允许",
         "hint": "（仅本任务生效，不进全局；先拦截后允许，共 {count} 条）",
         "block": "拦截",
@@ -2002,6 +2016,8 @@
     "removeFailed": "无法删除测试账号：{error}"
   },
   "assetInterceptRules": {
+    "kindLabel": "匹配方式",
+    "actionLabel": "动作",
     "action": {
       "block": "拦截",
       "allow": "允许"
@@ -2292,6 +2308,7 @@
     "empty": "暂无日志。"
   },
   "mcpPage": {
+    "edit": "编辑 {name}",
     "subtitle": "外部 MCP 工具服务器 · 按 Agent 授权可见",
     "addCard": "添加 MCP",
     "enableAria": "启用",
@@ -2335,6 +2352,8 @@
     "visibilityRevoked": "取消「{name}」可见"
   },
   "toolsPage": {
+    "httpMethodLabel": "方法",
+    "deferred": "按需加载",
     "title": "工具",
     "subtitle": "系统工具的描述/绑定，以及自定义工具(command/script/http)",
     "searchPlaceholder": "搜索工具名、描述、Agent…",
@@ -2433,7 +2452,7 @@
     "deleteFolder": "删除文件夹",
     "deleteFile": "删除文件",
     "deleteSkillAction": "删除 Skill",
-    "emptyOverview": "暂无 Skill，点击左侧「新建」或「上传压缩包」开始",
+    "emptyOverview": "暂无 Skill，点击「新建」或「上传压缩包」开始",
     "statTotal": "Skill 总数",
     "statTotalHint": "{count} 个被调用过",
     "statCalls": "累计调用",
@@ -2444,7 +2463,7 @@
     "statMissingHintSome": "{count} 个不存在的 skill",
     "statMissingHintNone": "无",
     "overviewTitle": "技能库总览",
-    "overviewDesc": "选择左侧的 Skill 查看详情与调用记录，或从这里快速了解整体使用情况。",
+    "overviewDesc": "从列表中选择 Skill 查看详情与调用记录，或从这里快速了解整体使用情况。",
     "ranking": "调用排行",
     "rankingEmpty": "还没有任何 Skill 调用记录。",
     "callsCount": "{count} 次",
@@ -2532,6 +2551,7 @@
     "successKeptSessions": "密码已修改，但未能使其他设备的登录失效。请在用户菜单中点击「在所有设备上退出登录」"
   },
   "commands": {
+    "colWorker": "Worker",
     "title": "工具执行",
     "searchPlaceholder": "搜索工具 / 参数...",
     "taskIdPlaceholder": "任务 ID",
@@ -2556,6 +2576,8 @@
     "emptyOutput": "（空）"
   },
   "workspace": {
+    "subtitle": "查看和编辑 Agent 创建或接收的文件",
+    "title": "工作空间",
     "crumbRoot": "工作空间",
     "newFolder": "新建文件夹",
     "upload": "上传",
@@ -2592,6 +2614,15 @@
     "downloadFailed": "下载失败：{msg}"
   },
   "llmRecords": {
+    "response": "响应",
+    "request": "请求",
+    "taskFilter": "要删除记录的任务",
+    "error": "错误",
+    "ok": "成功",
+    "colTokens": "Token",
+    "colModel": "模型",
+    "colProfile": "配置",
+    "colWorker": "Worker",
     "modelFilter": "按模型名称筛选",
     "title": "LLM 录制",
     "searchPlaceholder": "搜索 Session ID...",
@@ -2621,6 +2652,7 @@
     "confirmDelete": "确认删除"
   },
   "assetSync": {
+    "selectAll": "全选本页",
     "title": "资产同步",
     "subtitle": "从外部数据源同步资产入库",
     "notReady": "数据源就绪后即可选择项目 / 任务进行同步。",
@@ -2681,6 +2713,8 @@
     "moreErrors": "…共 {count} 条错误"
   },
   "assets": {
+    "selectAll": "全选本页",
+    "selectOne": "选择 {name}",
     "title": "资产",
     "totalAssets": "共 <n>{count}</n> 项资产",
     "deleteSelected": "删除已选 ({count})",
@@ -2783,6 +2817,8 @@
     }
   },
   "tasksPage": {
+    "subtitle": "创建诊断任务并查看进展",
+    "title": "任务",
     "tab": {
       "current": "当前任务",
       "archived": "已归档"
@@ -2807,6 +2843,7 @@
       "noMatch": "没有匹配的任务。"
     },
     "table": {
+      "tokens": "Token",
       "selectAllAria": "选择本页全部任务",
       "name": "名称",
       "description": "描述",
@@ -3184,6 +3221,8 @@
       "clear": "清空选择"
     },
     "table": {
+      "contentType": "内容类型",
+      "host": "主机",
       "selectPage": "选择本页流量",
       "time": "时间",
       "method": "方法",
@@ -3271,6 +3310,7 @@
       "placeholder": "选择 Agent…"
     },
     "item": {
+      "renameAria": "对话名称",
       "selectAria": "选择对话「{title}」",
       "renameHint": "双击重命名",
       "pinnedAria": "已置顶",
@@ -3585,6 +3625,7 @@
       "label": "发送方式"
     },
     "update": {
+      "progress": "更新进度",
       "title": "版本与更新",
       "desc": "从 GitHub 检查并安装新版本。更新会重启程序，正在运行的任务会被中断。",
       "currentVersion": "当前版本",
@@ -5602,6 +5643,12 @@
     "zoomDiagram": "放大查看图表"
   },
   "common": {
+    "moveNow": "直接前往",
+    "moving": "正在前往新页面",
+    "clearChoice": "清除选择",
+    "openList": "打开列表",
+    "notices": "通知",
+    "closeNotice": "关闭通知",
     "toggleSidebar": "折叠/展开侧边栏",
     "close": "关闭",
     "actionFailed": "操作失败：{msg}",
@@ -5620,6 +5667,7 @@
   },
   "hunting": {
     "page": {
+      "badge": "防御 · 自主狩猎",
       "title": "自主威胁狩猎",
       "description": "调研漏洞与攻击手法，设计攻击假设和检测问题，然后在已授权的日志连接（Splunk、OpenSearch）中查找证据。",
       "tabsLabel": "自主威胁狩猎视图",

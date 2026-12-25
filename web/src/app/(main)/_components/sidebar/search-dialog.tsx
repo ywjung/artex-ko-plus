@@ -85,9 +85,17 @@ function groupBy(items: SearchItem[]) {
   }));
 }
 
+const noChange = () => () => undefined;
+
 export function SearchDialog() {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
+  // Both keys work; the one shown is on the keyboard in front of the user.
+  const mac = React.useSyncExternalStore(
+    noChange,
+    () => /Mac|iP(hone|ad)/.test(navigator.platform),
+    () => true,
+  );
   const router = useRouter();
   const t = useTranslations("search");
   const tNav = useTranslations("nav");
@@ -161,12 +169,12 @@ export function SearchDialog() {
       >
         <Search data-icon="inline-start" />
         {t("button")}
-        <kbd className="inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-medium text-[10px]">
-          <span className="text-xs">⌘</span>J
+        <kbd className="inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-medium text-[11px]">
+          <span className="text-xs">{mac ? "⌘" : "Ctrl"}</span>J
         </kbd>
       </Button>
       <CommandDialog open={open} onOpenChange={handleOpenChange} title={t("button")} description={t("placeholder")}>
-        <Command>
+        <Command label={t("placeholder")}>
           <CommandInput placeholder={t("placeholder")} value={query} onValueChange={setQuery} />
           <CommandList>
             <CommandEmpty>{t("empty")}</CommandEmpty>

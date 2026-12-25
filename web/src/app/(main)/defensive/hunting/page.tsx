@@ -536,7 +536,7 @@ export default function HuntingPage() {
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-2">
-          <Badge variant="outline">Defensive · Autonomous Hunting</Badge>
+          <Badge variant="outline">{t("badge")}</Badge>
           <h1 className="font-semibold text-2xl tracking-tight">{t("title")}</h1>
           <p className="max-w-3xl text-muted-foreground text-sm leading-relaxed">{t("description")}</p>
         </div>

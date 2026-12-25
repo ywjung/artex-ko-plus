@@ -115,7 +115,7 @@ export function LayoutControls() {
             <div className="space-y-1">
               <Label className="font-medium text-xs">{t("themePreset")}</Label>
               <Select value={themePreset} onValueChange={onThemePresetChange}>
-                <SelectTrigger size="sm" className="w-full text-xs">
+                <SelectTrigger aria-label={t("themePreset")} size="sm" className="w-full text-xs">
                   <SelectValue placeholder={t("presetPlaceholder")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -140,7 +140,7 @@ export function LayoutControls() {
             <div className="space-y-1">
               <Label className="font-medium text-xs">{t("fonts")}</Label>
               <Select value={font} onValueChange={onFontChange}>
-                <SelectTrigger size="sm" className="w-full text-xs">
+                <SelectTrigger aria-label={t("fonts")} size="sm" className="w-full text-xs">
                   <SelectValue placeholder={t("fontPlaceholder")} />
                 </SelectTrigger>
                 <SelectContent>

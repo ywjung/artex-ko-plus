@@ -40,11 +40,11 @@ function toolInput(raw: string): string {
   return raw;
 }
 
-// truncate clips a string to maxLen characters.
-function truncate(s: string, maxLen: number): string {
-  const first = s.split("\n")[0]; // single-line preview
-  if (first.length <= maxLen) return first;
-  return first.slice(0, maxLen) + "…";
+// preview puts a tool's input on one line of the list. Its first line alone would say nothing:
+// that of JSON is just "{".
+function preview(raw: string): string {
+  const line = toolInput(raw).replace(/\s+/g, " ").trim();
+  return line.length <= CMD_MAX_LEN ? line : `${line.slice(0, CMD_MAX_LEN)}…`;
 }
 
 const PAGE_SIZES = [25, 50, 100];
@@ -156,7 +156,7 @@ export default function CommandsPage() {
           onChange={(e) => setTaskFilter(e.target.value.replace(/\D/g, ""))}
         />
         <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
-          <SelectTrigger size="sm" className="min-w-28">
+          <SelectTrigger aria-label={tp("perPage")} size="sm" className="min-w-28">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -213,9 +213,9 @@ export default function CommandsPage() {
                 <TableRow>
                   <TableHead className="w-[130px]">{t("colTime")}</TableHead>
                   <TableHead className="w-[60px]">{t("colTask")}</TableHead>
-                  <TableHead className="w-[90px]">Worker</TableHead>
+                  <TableHead className="hidden w-[90px] md:table-cell">{t("colWorker")}</TableHead>
                   <TableHead className="w-[110px]">{t("colTool")}</TableHead>
-                  <TableHead>{t("colInput")}</TableHead>
+                  <TableHead className="min-w-60">{t("colInput")}</TableHead>
                   <TableHead className="w-[60px]">{t("colStatus")}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -246,7 +246,7 @@ export default function CommandsPage() {
                         {fmtTime(cmd.created_at)}
                       </TableCell>
                       <TableCell className="text-xs font-mono text-muted-foreground">#{cmd.exploration_id}</TableCell>
-                      <TableCell>
+                      <TableCell className="hidden md:table-cell">
                         <Badge variant="outline" className="text-xs font-mono">
                           {cmd.worker || "-"}
                         </Badge>
@@ -257,9 +257,15 @@ export default function CommandsPage() {
                         </Badge>
                       </TableCell>
                       <TableCell className="max-w-0">
-                        <code className="block truncate font-mono text-xs">
-                          {truncate(toolInput(cmd.command), CMD_MAX_LEN)}
-                        </code>
+                        {/* Opens the row from the keyboard: its click is the row's. */}
+                        <button
+                          type="button"
+                          aria-haspopup="dialog"
+                          title={preview(cmd.command)}
+                          className="block w-full truncate text-left font-mono text-xs"
+                        >
+                          {preview(cmd.command)}
+                        </button>
                       </TableCell>
                       <TableCell>
                         {cmd.is_error ? (

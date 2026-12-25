@@ -4,7 +4,10 @@
 #   build    Intel/AMD 용과 ARM 용을 각각 그 CPU 의 기기에서 만들어 이름 없이 올린다
 #   name     둘을 하나로 묶어 커밋 ID 로 이름을 붙인다
 #   install  로그인하지 않은 새 기기에서 받아 설치해 본다
-#   latest   설치까지 되면 latest 를 이 커밋으로 옮긴다
+#   stack    이 커밋까지의 스택 통합 시험(stack.yml)이 통과했는지 본다. 돌고 있으면 기다린다
+#   latest   설치와 스택 시험까지 통과하면 latest 를 이 커밋으로 옮긴다
+#
+# latest 가 가리키는 커밋이 곧 "검사를 통과한 마지막 버전"이다. 업데이트는 거기까지만 받는다(scripts/local-update.sh).
 #
 # 이미지에는 다시 나눠 줘도 되는 것만 넣는다. 브라우저는 Google Chrome 이 아니라 Debian 의 Chromium 이고
 # (scripts/use-debian-chromium.sh), 함께 든 오픈소스의 라이선스 원문은 /usr/share/doc/artex 에 있다.
@@ -121,9 +124,29 @@ jobs:
           [ "$revision" = "$GITHUB_SHA" ]
           printf '%s' "$health" | grep -qF "\"version\":\"$(local_env_version)\""
 
+  # 스택 시험은 관련 파일이 바뀐 커밋에서만 돈다. 고장 난 커밋 뒤에 문서만 고친 커밋이 와도 여기서 막힌다.
+  # 막혔으면 고친 커밋을 올리거나, 시험을 다시 돌려 통과한 뒤 이 작업을 다시 실행한다.
+  stack:
+    name: 스택 통합 시험 확인
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 scripts/stack-test-passed.py "$GITHUB_SHA"
+
   latest:
     name: latest 옮기기
-    needs: install
+    needs: [install, stack]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

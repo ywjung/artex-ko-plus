@@ -29,6 +29,18 @@ prebuilt_revision() {
   docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1" 2>/dev/null || true
 }
 
+# 검사를 모두 통과한 마지막 커밋을 prebuilt_verified 에 넣는다. latest 는 CI 와 새 기기 설치까지 통과한 커밋으로만
+# 옮겨 가므로, 이미지는 받지 않고 거기 적힌 커밋만 읽는다. 알아내지 못하면 1 로 끝난다.
+prebuilt_ask_verified() {
+  prebuilt_host=${prebuilt_repository%%/*} prebuilt_path=${prebuilt_repository#*/}
+  prebuilt_token=$(curl --fail --silent --max-time 30 "https://$prebuilt_host/token?scope=repository:$prebuilt_path:pull" |
+    sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+  prebuilt_verified=$(curl --fail --silent --max-time 30 -H "Authorization: Bearer $prebuilt_token" \
+    -H 'Accept: application/vnd.oci.image.index.v1+json' "https://$prebuilt_host/v2/$prebuilt_path/manifests/latest" |
+    sed -n 's/.*"org\.opencontainers\.image\.revision": *"\([0-9a-f]\{40\}\)".*/\1/p' | head -n 1)
+  [ -n "$prebuilt_verified" ]
+}
+
 prebuilt_published() {
   docker manifest inspect "$prebuilt_ref" >/dev/null 2>&1
 }

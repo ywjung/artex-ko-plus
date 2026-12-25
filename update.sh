@@ -12,12 +12,13 @@ warn(){ printf '\033[33m[!]\033[0m %s\n' "$*"; }
 die(){  printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 ask(){  local p="$1" d="${2:-}" a; read -rp "$p${d:+ [$d]}: " a; echo "${a:-$d}"; }
 
-# ── 선택: 저장소를 최신 코드로 동기화합니다(compose·스크립트·로컬 컴파일 소스가 모두 이걸로 갱신됩니다) ───────
+# ── 선택: 새 코드를 받습니다(compose·스크립트·로컬 컴파일 소스가 모두 이걸로 갱신됩니다) ───────
+# Docker 업데이트와 같은 스크립트로, 검사를 통과한 마지막 버전까지만 받습니다.
 sync_repo(){
-  [ -d .git ] && command -v git >/dev/null 2>&1 || { warn "git 작업 사본이 아니라 git pull 을 건너뜁니다"; return; }
-  [ "$(ask '최신 코드를 받을까요 (git pull --ff-only)? (y/n)' y)" = y ] || return
-  if ! git pull --ff-only; then
-    warn "git pull 을 빨리 감기로 진행하지 못했습니다(로컬 변경이 있거나 브랜치가 갈라졌습니다). 직접 처리한 뒤 다시 시도하세요. 이번에는 현재 코드를 그대로 사용합니다"
+  [ -d .git ] && command -v git >/dev/null 2>&1 || { warn "git 작업 사본이 아니라 새 코드 받기를 건너뜁니다"; return; }
+  [ "$(ask '검사를 통과한 새 버전의 코드를 받을까요? (y/n)' y)" = y ] || return 0
+  if ! ./scripts/local-update.sh --source-only; then
+    warn "새 코드를 받지 못했습니다(까닭은 바로 위에 있습니다). 이번에는 현재 코드를 그대로 사용합니다"
   fi
 }
 

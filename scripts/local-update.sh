@@ -1,13 +1,15 @@
 #!/bin/sh
 # AegisLoop 를 새 버전으로 올린다: 백업 → 소스 받기 → 이미지 받기(없으면 빌드) → 상태 확인.
 #
-#   ./scripts/local-update.sh               새 커밋이 있으면 올린다
+#   ./scripts/local-update.sh               검사를 통과한 새 버전이 있으면 올린다
+#   ./scripts/local-update.sh --unverified  검사가 안 끝났거나 통과하지 못한 커밋까지 모두 받는다
 #   ./scripts/local-update.sh --rebuild     새 커밋이 없어도 소스에서 다시 빌드한다
 #   ./scripts/local-update.sh --no-backup   백업을 건너뛴다(방금 받아 뒀을 때)
+#   ./scripts/local-update.sh --source-only 소스만 받는다(update.sh 의 로컬 컴파일이 쓴다)
 #
-# 소스는 지금 브랜치가 따라가는 원격에서 `git pull --ff-only` 로 받는다. 직접 고친 파일이 있어 그대로
-# 받을 수 없으면 아무것도 바꾸지 않고 멈춘다. 이미지를 준비하는 동안에는 예전 버전이 계속 돌고, 그 뒤
-# 컨테이너를 바꾸는 잠깐만 끊긴다. 진행 중인 작업이 있으면 끝난 뒤에 올린다.
+# 소스는 지금 브랜치가 따라가는 원격에서 받되, 자동 검사와 새 기기 설치를 모두 통과한 마지막 커밋에서 멈춘다. 직접
+# 고친 파일이 있어 그대로 받을 수 없으면 아무것도 바꾸지 않고 멈춘다. 이미지를 준비하는 동안에는 예전 버전이 계속
+# 돌고, 그 뒤 컨테이너를 바꾸는 잠깐만 끊긴다. 진행 중인 작업이 있으면 끝난 뒤에 올린다.
 #
 # 올린 뒤 문제가 생기면 예전 커밋으로 돌아가 다시 빌드한다(스크립트가 끝에 명령을 알려 준다). DB 까지
 # 되돌려야 하면 올리기 전에 받은 백업으로 ./scripts/local-restore.sh 를 쓴다.
@@ -15,20 +17,25 @@ set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 . scripts/local-env.sh
 local_env_load
+. scripts/prebuilt-image.sh
 
 backup=1
 rebuild=0
+source_only=0
+unverified=0
 for arg in "$@"; do
   case "$arg" in
     --no-backup) backup=0 ;;
     --rebuild) rebuild=1 ;;
+    --source-only) source_only=1 ;;
+    --unverified) unverified=1 ;;
     *)
       printf '알 수 없는 옵션입니다: %s\n' "$arg" >&2
       exit 2
       ;;
   esac
 done
-if [ ! -s .env.local ]; then
+if [ "$source_only" = 0 ] && [ ! -s .env.local ]; then
   printf '설치된 적이 없습니다(.env.local 없음). ./scripts/local-start.sh 로 시작하세요.\n' >&2
   exit 1
 fi
@@ -47,31 +54,59 @@ if ! upstream=$(git rev-parse '@{upstream}' 2>/dev/null); then
   printf '지금 브랜치가 따라가는 원격 브랜치가 없습니다. git branch -u origin/main 처럼 정해 주세요.\n' >&2
   exit 1
 fi
-if [ "$before" = "$upstream" ] && [ "$rebuild" = 0 ]; then
-  printf '이미 최신입니다(%s). 다시 빌드하려면 --rebuild 를 붙이세요.\n' "$(git rev-parse --short HEAD)"
-  exit 0
-fi
 if ! git merge-base --is-ancestor "$before" "$upstream"; then
   printf '이 폴더에 원격에 없는 커밋이 있어 그대로 올릴 수 없습니다. git status 로 확인하세요.\n' >&2
   exit 1
 fi
-if [ "$before" != "$upstream" ]; then
+
+# 어디까지 받을지 정한다. 검사를 통과한 버전이 어느 것인지 모르면 짐작하지 않고 멈춘다.
+target=$upstream
+if [ "$before" != "$upstream" ] && [ "$unverified" = 0 ]; then
+  if ! prebuilt_ask_verified; then
+    printf '새 커밋이 있지만, 검사를 통과한 것이 어디까지인지 %s 에서 알아내지 못했습니다. 잠시 뒤 다시 실행하세요.\n' "${prebuilt_repository%%/*}" >&2
+    printf '검사와 관계없이 모두 받으려면 --unverified 를 붙이세요. 아무것도 바꾸지 않았습니다.\n' >&2
+    exit 1
+  fi
+  if ! git merge-base --is-ancestor "$prebuilt_verified" "$upstream" 2>/dev/null; then
+    printf '지금 브랜치가 따라가는 원격에는 검사를 통과한 버전(%.7s)이 없어, 새 커밋이 통과했는지 알 수 없습니다.\n' "$prebuilt_verified" >&2
+    printf '그래도 받으려면 --unverified 를 붙이세요. 아무것도 바꾸지 않았습니다.\n' >&2
+    exit 1
+  fi
+  # 지금 버전이 통과한 마지막 버전보다 새로우면 되돌리지 않고 그대로 둔다.
+  target=$before
+  if git merge-base --is-ancestor "$before" "$prebuilt_verified"; then target=$prebuilt_verified; fi
+fi
+waiting=$(git rev-list --count "$target..$upstream")
+if [ "$before" != "$target" ]; then
   printf '받을 변경:\n'
-  git log --oneline "$before..$upstream" | sed 's/^/  /'
+  git log --oneline "$before..$target" | sed 's/^/  /'
+fi
+if [ "$waiting" != 0 ]; then
+  printf '새 커밋 %s개는 검사가 아직 끝나지 않았거나 통과하지 못해 받지 않습니다(--unverified 를 붙이면 받습니다).\n' "$waiting"
+  printf '  검사 상태: https://github.com/%s/actions\n' "${prebuilt_repository#*/}"
+fi
+if [ "$before" = "$target" ] && [ "$rebuild" = 0 ]; then
+  if [ "$waiting" = 0 ]; then
+    printf '이미 최신입니다(%s). 다시 빌드하려면 --rebuild 를 붙이세요.\n' "$(git rev-parse --short HEAD)"
+  else
+    printf '검사를 통과한 버전 가운데서는 이미 최신입니다(%s).\n' "$(git rev-parse --short HEAD)"
+  fi
+  exit 0
 fi
 
-if [ "$backup" = 1 ]; then
+if [ "$backup" = 1 ] && [ "$source_only" = 0 ]; then
   printf '\n올리기 전에 백업합니다.\n'
   ./scripts/local-backup.sh
 fi
 
-if [ "$before" != "$upstream" ]; then
+if [ "$before" != "$target" ]; then
   printf '\n소스를 받는 중...\n'
-  if ! git pull --ff-only --quiet; then
+  if ! git merge --ff-only --quiet "$target"; then
     printf '소스를 받지 못했습니다. 직접 고친 파일과 겹치는지 git status 로 확인하세요. 아무것도 바꾸지 않았습니다.\n' >&2
     exit 1
   fi
 fi
+[ "$source_only" = 0 ] || exit 0
 
 if [ "$rebuild" = 1 ]; then export ARTEX_PREBUILT=0; fi
 printf '\n새 버전을 준비해 띄우는 중... (몇 분 걸립니다)\n'

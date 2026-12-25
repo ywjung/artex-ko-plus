@@ -172,6 +172,7 @@ jobs:
     # 포크에서는 올리지 않는다.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'ywjung/artex-ko-plus'
     permissions:
+      actions: read # 스택 통합 시험의 결과를 읽는다
       contents: read
       packages: write
     uses: ./.github/workflows/publish-image.yml

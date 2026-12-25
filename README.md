@@ -248,7 +248,7 @@ curl -fsSL https://raw.githubusercontent.com/ywjung/artex-ko-plus/main/install.s
 # 에이전트의 브라우저 도구·자주 쓰는 프로그램이 제대로 갖춰졌는지 확인(설치 직후·다른 서버에 올린 뒤)
 ./scripts/verify-agent.sh
 
-# 백업한 뒤 새 버전으로 올리기
+# 백업한 뒤, 검사를 통과한 새 버전으로 올리기
 ./scripts/local-update.sh
 
 # 별도 임시 DB와 모의 모델·Splunk를 이용한 통합 테스트
@@ -279,7 +279,7 @@ curl -fsSL https://raw.githubusercontent.com/ywjung/artex-ko-plus/main/install.s
 
 | CI 워크플로 | 도는 때 | 하는 일 |
 |---|---|---|
-| `ci.yml` | `main`에 푸시할 때와 모든 PR | Go 시험, 화면 검사와 화면 시험, 문서 링크·스크립트·compose·실습 규칙 검사, Go·npm의 알려진 취약점 조회 |
+| `ci.yml` | `main`에 푸시할 때와 모든 PR | Go 시험, 화면 검사와 화면 시험, 문서 링크·스크립트·compose·실습 규칙 검사, Go·npm의 알려진 취약점 조회. `main`에서 모두 통과하면 앱 이미지를 공개 저장소에 올리고, 새 기기 설치와 스택 시험까지 통과한 커밋을 `latest`로 삼음 |
 | `stack.yml` | 스택, 설치 스크립트, SIEM에 관련된 파일이 바뀔 때 | 스택을 처음부터 띄워 로그 수집, 탐지, 알림, 차단, 백업·복원까지 확인 |
 | `detections.yml` | `detections/`가 바뀔 때 | 탐지 규칙과 로그 분류 스크립트 검사 |
 | `image-scan.yml` | 매주 월요일 06:30, 컨테이너 구성이 바뀔 때 | 앱이 쓰는 컨테이너 이미지의 알려진 취약점 점검 |
@@ -374,7 +374,8 @@ PLAYWRIGHT_CHANNEL=chrome npm run test:e2e
 - **새 서버로 옮길 때**는 소스를 받은 뒤 `local-start.sh`를 실행하기 전에 `local-restore.sh <백업 폴더> --yes`를 실행합니다. 백업의 비밀값과 원격 접속 설정까지 그대로 옮깁니다. 백업에 OpenSearch 데이터가 없으면 OpenSearch는 꺼진 채로 뜨므로, 필요하면 `./scripts/opensearch-start.sh`로 켭니다.
 - `--keep`을 주지 않으면 오래된 백업을 지우지 않습니다.
 - **날마다 자동으로 받으려면** `./scripts/local-backup-schedule.sh`를 한 번 실행합니다. 날마다 03:30에 받고 최근 14개만 남깁니다(macOS는 launchd, Linux는 crontab에 등록). `--time 01:00 --keep 30`으로 바꾸고, `--with-opensearch`로 OpenSearch 데이터도 담고, `--status`로 확인하고, `--remove`로 지웁니다. 기록은 `backups/backup.log`에 쌓입니다. 백업할 시각에 기기가 꺼져 있거나 Docker가 돌고 있지 않으면 그날은 건너뜁니다. 백업을 다른 디스크나 서버로 옮기는 일은 하지 않으므로 따로 챙기세요.
-- `./scripts/local-update.sh`는 새 소스를 받기 전에 백업부터 합니다. 방금 백업했으면 `--no-backup`으로 건너뛰고, 새 커밋이 없어도 소스에서 다시 빌드하려면 `--rebuild`를 줍니다. 직접 고친 파일 때문에 새 소스를 그대로 받을 수 없으면 아무것도 바꾸지 않고 멈춥니다. 올린 뒤 문제가 생기면 스크립트가 알려 주는 명령으로 예전 커밋에 돌아갑니다.
+- `./scripts/local-update.sh`는 자동 검사와 새 기기 설치를 모두 통과한 마지막 버전까지만 받습니다. 그 뒤에 올라온 커밋이 있으면 몇 개인지 알려 주고, 통과한 다음에 받습니다. 통과했는지 확인할 수 없으면(`ghcr.io`에 닿지 못할 때) 아무것도 바꾸지 않고 멈춥니다. 검사와 관계없이 모두 받으려면 `--unverified`를 줍니다.
+- 새 소스를 받기 전에 백업부터 합니다. 방금 백업했으면 `--no-backup`으로 건너뛰고, 새 커밋이 없어도 소스에서 다시 빌드하려면 `--rebuild`를 줍니다. 직접 고친 파일 때문에 새 소스를 그대로 받을 수 없으면 아무것도 바꾸지 않고 멈춥니다. 올린 뒤 문제가 생기면 스크립트가 알려 주는 명령으로 예전 커밋에 돌아갑니다.
 - 진행 중인 작업이 있으면 그 작업의 파일과 DB가 조금 어긋날 수 있습니다. 조용한 시간에 받으세요.
 
 ### 실습 환경

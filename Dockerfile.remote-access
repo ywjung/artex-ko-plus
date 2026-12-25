@@ -1,6 +1,6 @@
 # 원격 접속 포워더 이미지. 다른 기기의 접속을 받아 AegisLoop 의 원격 접속 리스너로 넘긴다.
 # docker-compose.local.yml 의 remote-access 서비스가 쓴다. 직접 빌드하기보다 ./scripts/remote-access-start.sh 를 쓴다.
-FROM python:3.13-alpine
+FROM python:3.15-alpine
 # 기반 이미지가 나온 뒤에 고쳐진 OS 패키지를 올린다. 포워더는 표준 라이브러리만 쓰므로 pip 은 뺀다.
 RUN apk upgrade --no-cache && python3 -m pip uninstall -y pip
 COPY scripts/remote-access-forwarder.py /app/remote-access-forwarder.py

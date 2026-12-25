@@ -30,7 +30,10 @@ export function AccountSwitcher({
   }>;
 }) {
   const t = useTranslations("userMenu");
-  const [activeUser, setActiveUser] = useState(users[0]);
+  // Only the choice is kept: the first render comes before the signed-in user is read, and a copy
+  // of that user would stay on the placeholder.
+  const [activeId, setActiveId] = useState(users[0]?.id);
+  const activeUser = users.find((user) => user.id === activeId) ?? users[0];
   const [pwOpen, setPwOpen] = useState(false);
 
   const { logout, logoutAll } = useLogout();
@@ -61,7 +64,7 @@ export function AccountSwitcher({
               key={user.email}
               className={cn("p-0", user.id === activeUser.id && "bg-accent/50")}
               aria-current={user.id === activeUser.id ? "true" : undefined}
-              onClick={() => setActiveUser(user)}
+              onClick={() => setActiveId(user.id)}
             >
               <div className="flex w-full items-center gap-2 px-1 py-1.5">
                 <Avatar className="size-9 rounded-lg">

@@ -382,6 +382,28 @@ test("the kind of a new rule for the agents is a named choice", async ({ page })
   await expect(kind).toHaveValue("allow");
 });
 
+test("the account picture at the top right shows the initial of who is signed in", async ({ page }) => {
+  await open(page, seed());
+
+  // The tests sign in as "e2e"; the sidebar's account entry names the same user.
+  await expect(page.getByRole("button", { name: /e2e/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "계정 메뉴" })).toHaveText("E");
+});
+
+for (const key of ["Space", "ArrowDown"]) {
+  test(`the account menu at the top right opens with ${key} too`, async ({ page }) => {
+    await open(page, seed());
+
+    const account = page.getByRole("button", { name: "계정 메뉴" });
+    await account.focus();
+    await expect(account).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(page.getByRole("menuitem", { name: "비밀번호 변경" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(account).toBeFocused();
+  });
+}
+
 test("the account menu at the top right opens from the keyboard", async ({ page }) => {
   await open(page, seed());
 

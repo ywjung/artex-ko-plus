@@ -70,6 +70,11 @@ type Task struct {
 	lifecycleMu          sync.RWMutex
 	llmMu                sync.RWMutex
 
+	// activityMu is held from the insert that gives an activity row its id until
+	// that row is published. Live subscribers keep an id cursor and skip anything
+	// at or below it, so a task's rows must reach them in id order.
+	activityMu sync.Mutex
+
 	// pendingTriggers accumulates the concrete changes (worker done / finding) that
 	// fired planning rounds since the last one consumed them. The debounce coalesces
 	// a burst into one round, so several may pile up before drainTriggers() clears them.
@@ -230,6 +235,11 @@ type Manager struct {
 	pgEndpoint  targetgate.Endpoint    // where the database listens, see ownServices
 
 	companyMu sync.Mutex // serializes task/company-scope commits with live handle registration
+	// hostPurgeMu is taken first by the two sequences that hold the traffic write
+	// lock and PostgreSQL's asset table lock together. Archive compaction takes
+	// the traffic lock and then the table lock, a task delete the other way
+	// round; PostgreSQL cannot see the Go half of that cycle to break it.
+	hostPurgeMu sync.Mutex
 	// taskStateMu preserves commit order between PostgreSQL lifecycle writes and
 	// their in-memory mirrors. lifecycleMu makes snapshots race-free, but without
 	// this outer write lock an older request could commit first and publish last.
@@ -1597,9 +1607,16 @@ func (m *Manager) DeleteTask(id string, opts DeleteTaskOptions) (DeleteTaskResul
 		}
 	}
 
-	dbResult, err := m.pg.DeleteTaskCascadePrepared(
-		n, opts.DeleteAssets, opts.DeleteFindings, opts.DeleteLLMRecords, prepare,
-	)
+	dbResult, err := func() (pgdb.TaskDeleteResult, error) {
+		if prepare != nil {
+			// Before the table lock this transaction takes; see hostPurgeMu.
+			m.hostPurgeMu.Lock()
+			defer m.hostPurgeMu.Unlock()
+		}
+		return m.pg.DeleteTaskCascadePrepared(
+			n, opts.DeleteAssets, opts.DeleteFindings, opts.DeleteLLMRecords, prepare,
+		)
+	}()
 	if err != nil {
 		return result, rollbackTaskDelete(err, trafficStage, fileStage)
 	}

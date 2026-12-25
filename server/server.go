@@ -3121,6 +3121,10 @@ func csvValues(s string) []string {
 }
 
 // activity returns the worker execution step log (incremental via ?since=seq).
+// Without a cursor that starts at the task's oldest step; ?latest=1 returns the
+// newest `limit` steps of the whole task instead (still oldest first), for
+// callers that show recent activity without paging. It ignores since and
+// applies only to the task-wide list, not to ?intent.
 func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	t := s.m.ResolveTask(r.URL.Query().Get("task"))
 	if t == nil {
@@ -3129,6 +3133,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	}
 	since := int64(atoiDefault(r.URL.Query().Get("since"), 0))
 	limit := atoiDefault(r.URL.Query().Get("limit"), 300)
+	latest := r.URL.Query().Get("latest") == "1"
 	var intentPtr *int64
 	if iv := r.URL.Query().Get("intent"); iv != "" {
 		if n, err := strconv.ParseInt(iv, 10, 64); err == nil {
@@ -3140,13 +3145,16 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		cursor int64
 		err    error
 	)
-	if intentPtr != nil {
+	switch {
+	case intentPtr != nil:
 		items, cursor, err = t.Store.ActivityListWithSources(*intentPtr, since, limit)
-	} else {
+	case latest:
+		items, cursor, err = t.Store.ActivityLatest(limit)
+	default:
 		items, cursor, err = t.Store.ActivityList(nil, since, limit)
 	}
 	if err != nil {
-		log.Printf("[activity] task=%s since=%d limit=%d intent=%v: %v", t.ID, since, limit, intentPtr, err)
+		log.Printf("[activity] task=%s since=%d limit=%d latest=%v intent=%v: %v", t.ID, since, limit, latest, intentPtr, err)
 		writeErr(w, 500, err.Error())
 		return
 	}

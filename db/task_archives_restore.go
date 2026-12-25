@@ -363,7 +363,7 @@ func decodeArchiveRows(raw json.RawMessage) ([]map[string]any, error) {
 }
 
 func rowExists(tx *sql.Tx, table string, id int64) bool {
-	if table != "task_categories" && table != "llm_profiles" && table != "companies" && table != "tasks" && table != "assets" {
+	if table != "task_categories" && table != "llm_profiles" && table != "companies" && table != "tasks" && table != "assets" && table != "intercept_rules" {
 		return false
 	}
 	var exists bool
@@ -784,6 +784,11 @@ func restoreInterceptRows(tx *sql.Tx, raw json.RawMessage) error {
 				source = "model"
 			}
 			row["decision_source"] = source
+		}
+		// The rule may have been deleted while the row was archived, where
+		// ON DELETE SET NULL could not reach it. A stored audit still names it.
+		if ruleID, ok := jsonInt64(row["rule_id"]); ok && ruleID > 0 && !rowExists(tx, "intercept_rules", ruleID) {
+			row["rule_id"] = nil
 		}
 		if status, _ := row["status"].(string); status == "pending" {
 			row["status"] = "timeout"

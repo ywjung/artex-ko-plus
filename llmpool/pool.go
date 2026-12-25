@@ -100,7 +100,7 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 				}
 			}
 			if failed == nil {
-				p.health.Pass(m.ID) // completed (or failed in a non-failover way)
+				p.health.Pass(m.ID) // completed; a non-failover error returned above
 				return
 			}
 			lastErr = failed
@@ -137,9 +137,10 @@ func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Mes
 			return msg, sr, usage, nil
 		}
 		if !shouldFailover(ctx, err) {
-			// Non-failover error (e.g. ctx cancel, deterministic 4xx): surface as-is
-			// without tripping health, matching Stream's non-failover path.
-			p.health.Pass(m.ID)
+			// Non-failover error (e.g. ctx cancel, deterministic 4xx): surface as-is,
+			// matching Stream's non-failover path. It says nothing about the profile,
+			// so health is neither tripped nor passed: a pass would wipe the failures
+			// already counted against it.
 			return llm.Message{}, "", llm.Usage{}, err
 		}
 		lastErr = err

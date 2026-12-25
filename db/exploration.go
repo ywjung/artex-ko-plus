@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1484,6 +1485,14 @@ func (s *ExplorationStore) TokenStatsBySession() ([]SessionTokenUsage, error) {
 	return out, rows.Err()
 }
 
+// activityListCols is the list projection: everything but the detail blob.
+const activityListCols = `id, node_id, COALESCE(worker,''), COALESCE(kind,''), COALESCE(tool,''), COALESCE(tool_use_id,''), is_error, COALESCE(summary,''), metadata, created_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, main_seg`
+
+func scanActivityListRow(row interface{ Scan(...any) error }, a *Activity) error {
+	return row.Scan(&a.ID, &a.NodeID, &a.Worker, &a.Kind, &a.Tool, &a.ToolUseID, &a.IsError, &a.Summary, &a.Metadata, &a.CreatedAt,
+		&a.InputTokens, &a.OutputTokens, &a.CacheReadTokens, &a.CacheWriteTokens, &a.MainSeg)
+}
+
 // ActivityList returns steps after sinceID (exclusive), optionally filtered by node.
 // Returns items and the new cursor (max id seen).
 func (s *ExplorationStore) ActivityList(nodeID *int64, sinceID int64, limit int) ([]Activity, int64, error) {
@@ -1492,12 +1501,11 @@ func (s *ExplorationStore) ActivityList(nodeID *int64, sinceID int64, limit int)
 	}
 	var rows *sql.Rows
 	var err error
-	const cols = `id, node_id, COALESCE(worker,''), COALESCE(kind,''), COALESCE(tool,''), COALESCE(tool_use_id,''), is_error, COALESCE(summary,''), metadata, created_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, main_seg`
 	if nodeID != nil {
-		rows, err = s.db.Query(`SELECT `+cols+`
+		rows, err = s.db.Query(`SELECT `+activityListCols+`
 FROM activity WHERE exploration_id=$1 AND node_id=$2 AND id>$3 ORDER BY id LIMIT $4`, s.expID, *nodeID, sinceID, limit)
 	} else {
-		rows, err = s.db.Query(`SELECT `+cols+`
+		rows, err = s.db.Query(`SELECT `+activityListCols+`
 FROM activity WHERE exploration_id=$1 AND id>$2 ORDER BY id LIMIT $3`, s.expID, sinceID, limit)
 	}
 	if err != nil {
@@ -1508,8 +1516,7 @@ FROM activity WHERE exploration_id=$1 AND id>$2 ORDER BY id LIMIT $3`, s.expID, 
 	cursor := sinceID
 	for rows.Next() {
 		var a Activity
-		if err := rows.Scan(&a.ID, &a.NodeID, &a.Worker, &a.Kind, &a.Tool, &a.ToolUseID, &a.IsError, &a.Summary, &a.Metadata, &a.CreatedAt,
-			&a.InputTokens, &a.OutputTokens, &a.CacheReadTokens, &a.CacheWriteTokens, &a.MainSeg); err != nil {
+		if err := scanActivityListRow(rows, &a); err != nil {
 			return nil, sinceID, err
 		}
 		if a.ID > cursor {
@@ -1518,6 +1525,54 @@ FROM activity WHERE exploration_id=$1 AND id>$2 ORDER BY id LIMIT $3`, s.expID, 
 		out = append(out, a)
 	}
 	return out, cursor, rows.Err()
+}
+
+// ActivityLatest returns the task's newest steps, oldest of them first, and the
+// newest id as cursor. ActivityList without a cursor starts at the oldest step
+// instead, which is right for paging forward but not for "what just happened".
+func (s *ExplorationStore) ActivityLatest(limit int) ([]Activity, int64, error) {
+	if limit <= 0 {
+		limit = 300
+	}
+	rows, err := s.db.Query(`SELECT `+activityListCols+`
+FROM activity WHERE exploration_id=$1 ORDER BY id DESC LIMIT $2`, s.expID, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []Activity{}
+	for rows.Next() {
+		var a Activity
+		if err := scanActivityListRow(rows, &a); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	slices.Reverse(out)
+	var cursor int64
+	if len(out) > 0 {
+		cursor = out[len(out)-1].ID
+	}
+	return out, cursor, nil
+}
+
+// LatestActivityOfKind returns a node's newest step of one kind, or nil when it
+// has none. A worker writes its 'result' last, so on a long run this finds the
+// conclusion where a first page of ActivityList does not reach it.
+func (s *ExplorationStore) LatestActivityOfKind(nodeID int64, kind string) (*Activity, error) {
+	var a Activity
+	err := scanActivityListRow(s.db.QueryRow(`SELECT `+activityListCols+`
+FROM activity WHERE exploration_id=$1 AND node_id=$2 AND kind=$3 ORDER BY id DESC LIMIT 1`, s.expID, nodeID, kind), &a)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
 }
 
 // ActivityListForTerminalIntent is the inherited, incremental-read boundary.

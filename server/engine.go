@@ -699,7 +699,18 @@ const (
 )
 
 func (e *Engine) emitActivity(t *Task, r db.Activity) db.Activity {
+	// Planner, workers, main agent and user turns of one task emit concurrently;
+	// see Task.activityMu for why insert and publish are one critical section.
+	t.activityMu.Lock()
 	id, err := e.appendActivity(t, r)
+	if err == nil {
+		r.ID = id
+		if r.CreatedAt.IsZero() {
+			r.CreatedAt = time.Now()
+		}
+		e.bc.Publish(t.ID, r)
+	}
+	t.activityMu.Unlock()
 	if err != nil {
 		// NO LONGER SILENT: dropping a record breaks command↔result pairing in the
 		// trace — a tool_use whose tool_result was lost shows as "执行中" forever, and
@@ -725,13 +736,22 @@ func (e *Engine) emitActivity(t *Task, r db.Activity) db.Activity {
 		e.touch(t.ID)
 		return r
 	}
-	r.ID = id
-	if r.CreatedAt.IsZero() {
-		r.CreatedAt = time.Now()
-	}
-	e.bc.Publish(t.ID, r)
 	e.touch(t.ID)
 	return r
+}
+
+// emitStoredActivity is emitActivity for a row that the caller's own
+// transaction writes: store inserts and commits it, and the committed row is
+// published under the same per-task lock, so it keeps its place in id order.
+func (e *Engine) emitStoredActivity(t *Task, store func() (db.Activity, error)) (db.Activity, error) {
+	t.activityMu.Lock()
+	defer t.activityMu.Unlock()
+	r, err := store()
+	if err != nil {
+		return db.Activity{}, err
+	}
+	e.bc.Publish(t.ID, r)
+	return r, nil
 }
 
 // appendActivity persists one activity row, retrying briefly on write failure.

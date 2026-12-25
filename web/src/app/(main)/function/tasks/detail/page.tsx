@@ -246,10 +246,12 @@ function TaskDetailInner() {
   React.useEffect(() => {
     let alive = true;
     const load = () =>
+      // Only the count is shown, so ask the server to count pending rows
+      // instead of loading the task's whole approval history every poll.
       api
-        .interceptTask(id)
-        .then((rows) => {
-          if (alive) setInterceptPendingCount(rows.filter((r) => r.status === "pending").length);
+        .interceptTaskPage(id, 1, 1, { status: "pending" })
+        .then((pending) => {
+          if (alive) setInterceptPendingCount(pending.total);
         })
         .catch(() => {
           // Polling is best-effort; the next interval retries automatically.

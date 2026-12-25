@@ -76,8 +76,10 @@ type Client struct {
 	legacyMu     sync.Mutex
 	pendingMu    sync.Mutex
 	pending      map[int]chan *rpcResponse
-	streamErr    chan error
-	protocol     string
+	// streamCause is why the stream ended; written before streamDone is closed
+	// and read only after it, so every later call can report it.
+	streamCause error
+	protocol    string
 }
 
 func normalizeHeaders(headers map[string]string) (map[string]string, error) {
@@ -131,6 +133,16 @@ func NewSSE(ctx context.Context, server, sseURL string, headers map[string]strin
 		hc.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	}
 	streamCtx, cancel := context.WithCancel(context.Background())
+	// The stream must outlive ctx, but connecting must not: until the handshake
+	// is done, the caller's deadline or cancel also ends the stream request.
+	stopConnectWatch := context.AfterFunc(ctx, cancel)
+	defer stopConnectWatch()
+	connectErr := func(err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("mcp sse connect: %w", ctxErr)
+		}
+		return err
+	}
 	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, sseURL, nil)
 	if err != nil {
 		cancel()
@@ -143,7 +155,7 @@ func NewSSE(ctx context.Context, server, sseURL string, headers map[string]strin
 	resp, err := hc.Do(req)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, connectErr(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
@@ -155,7 +167,7 @@ func NewSSE(ctx context.Context, server, sseURL string, headers map[string]strin
 	if err != nil {
 		resp.Body.Close()
 		cancel()
-		return nil, err
+		return nil, connectErr(err)
 	}
 	c := &Client{
 		server:       server,
@@ -168,13 +180,18 @@ func NewSSE(ctx context.Context, server, sseURL string, headers map[string]strin
 		streamCancel: cancel,
 		streamDone:   make(chan struct{}),
 		pending:      make(map[int]chan *rpcResponse),
-		streamErr:    make(chan error, 1),
 		protocol:     legacySSEProtocolVersion,
 	}
 	go c.readLegacySSE(reader)
 	if err := c.initialize(ctx); err != nil {
 		_ = c.Close()
 		return nil, err
+	}
+	// Connected: from here a cancel of ctx must leave the stream alone. A false
+	// result means ctx ended first and has already cancelled the stream.
+	if !stopConnectWatch() {
+		_ = c.Close()
+		return nil, connectErr(context.Canceled)
 	}
 	return c, nil
 }
@@ -214,10 +231,7 @@ func (c *Client) readLegacySSE(r *bufio.Reader) {
 		line, err := r.ReadString('\n')
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
-				select {
-				case c.streamErr <- err:
-				default:
-				}
+				c.streamCause = err
 			}
 			return
 		}
@@ -484,6 +498,14 @@ func (c *Client) legacyRoundTrip(ctx context.Context, body rpcRequest, expectRes
 	c.legacyMu.Lock()
 	defer c.legacyMu.Unlock()
 
+	// A response can only arrive on the stream; once it has ended, waiting for
+	// one would just burn the caller's whole timeout.
+	select {
+	case <-c.streamDone:
+		return nil, c.streamEndedError()
+	default:
+	}
+
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -523,11 +545,26 @@ func (c *Client) legacyRoundTrip(ctx context.Context, body rpcRequest, expectRes
 	select {
 	case response := <-responseCh:
 		return response, nil
-	case err := <-c.streamErr:
-		return nil, fmt.Errorf("mcp sse stream: %w", err)
+	case <-c.streamDone:
+		// The reader may have delivered this response just before the stream ended.
+		select {
+		case response := <-responseCh:
+			return response, nil
+		default:
+		}
+		return nil, c.streamEndedError()
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// streamEndedError reports why the legacy SSE stream is gone. Call it only
+// after streamDone is closed.
+func (c *Client) streamEndedError() error {
+	if c.streamCause != nil {
+		return fmt.Errorf("mcp sse stream: %w", c.streamCause)
+	}
+	return errors.New("mcp sse stream closed")
 }
 
 // parseSSE reads an SSE stream and returns the first data frame that is a JSON-RPC

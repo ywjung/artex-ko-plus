@@ -2043,23 +2043,14 @@ func (t *ToolSet) getWorkerOutput() actool.CoreTool {
 			if intentNode == nil || intentNode.Kind != db.KindIntent {
 				return actool.Errorf("intent_id가 이 작업 또는 직접 연결된 작업에 속하지 않습니다"), nil
 			}
-			acts, _, err := t.ts.ActivityListWithSources(id, 0, 1000)
+			// Newest result, else newest text, asked for directly: a list page from
+			// the start of a long run does not reach the rows written last.
+			pick, err := t.ts.LatestActivityOfKindWithSources(id, "result")
+			if err == nil && pick == nil {
+				pick, err = t.ts.LatestActivityOfKindWithSources(id, "text")
+			}
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
-			}
-			var chosen, fallback *db.Activity
-			for i := range acts {
-				switch acts[i].Kind {
-				case "result":
-					chosen = &acts[i]
-					fallback = &acts[i]
-				case "text":
-					fallback = &acts[i]
-				}
-			}
-			pick := chosen
-			if pick == nil {
-				pick = fallback
 			}
 			if pick == nil {
 				if intentNode.Inherited {

@@ -23,6 +23,8 @@ type Scheduler struct {
 	s    *Server
 	pg   *db.DB
 	tick time.Duration
+	// getState replaces the watermark read; nil reads scheduler_state through pg.
+	getState func(key string) (string, error)
 }
 
 const (
@@ -58,60 +60,14 @@ func (sc *Scheduler) Run(ctx context.Context) {
 
 // init seeds the watermarks on first run so pre-existing findings/goals don't all
 // fire at once — only events created AFTER the scheduler first starts count.
+// Reading a watermark is what seeds a missing one; one that cannot be read is
+// left as stored.
 func (sc *Scheduler) init() {
-	if sc.mustState(schedKeyLastFinding) == "" {
-		var maxID int64
-		if evs, err := sc.pg.NewFindingsSince(0); err == nil {
-			for _, e := range evs {
-				if e.NodeID > maxID {
-					maxID = e.NodeID
-				}
-			}
-		}
-		_ = sc.pg.SetSchedState(schedKeyLastFinding, strconv.FormatInt(maxID, 10))
-	}
-	if sc.mustState(schedKeyFiredGoals) == "" {
-		set := map[int64]bool{}
-		if evs, err := sc.pg.MetGoals(); err == nil {
-			for _, e := range evs {
-				set[e.NodeID] = true
-			}
-		}
-		sc.saveFiredGoalSet(set)
-	}
-	if sc.mustState(schedKeyLastTimeout) == "" {
-		var maxID int64
-		if evs, err := sc.pg.TimedOutTasksSince(0); err == nil {
-			for _, e := range evs {
-				if e.NodeID > maxID {
-					maxID = e.NodeID
-				}
-			}
-		}
-		_ = sc.pg.SetSchedState(schedKeyLastTimeout, strconv.FormatInt(maxID, 10))
-	}
-	if sc.mustState(schedKeyLastToolCall) == "" {
-		var maxID int64
-		if evs, err := sc.pg.NewToolCallsSince(0); err == nil {
-			for _, e := range evs {
-				if e.NodeID > maxID {
-					maxID = e.NodeID
-				}
-			}
-		}
-		_ = sc.pg.SetSchedState(schedKeyLastToolCall, strconv.FormatInt(maxID, 10))
-	}
-	if sc.mustState(schedKeyLastTaskCreate) == "" {
-		var maxID int64
-		if evs, err := sc.pg.NewTasksSince(0); err == nil {
-			for _, e := range evs {
-				if e.NodeID > maxID {
-					maxID = e.NodeID
-				}
-			}
-		}
-		_ = sc.pg.SetSchedState(schedKeyLastTaskCreate, strconv.FormatInt(maxID, 10))
-	}
+	sc.watermark(schedKeyLastFinding, sc.pg.NewFindingsSince)
+	sc.firedGoalSet()
+	sc.watermark(schedKeyLastTimeout, sc.pg.TimedOutTasksSince)
+	sc.watermark(schedKeyLastToolCall, sc.pg.NewToolCallsSince)
+	sc.watermark(schedKeyLastTaskCreate, sc.pg.NewTasksSince)
 }
 
 func (sc *Scheduler) step() {
@@ -188,7 +144,10 @@ func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger) {
 			want = append(want, tr)
 		}
 	}
-	last, _ := strconv.ParseInt(sc.mustState(schedKeyLastFinding), 10, 64)
+	last, ok := sc.watermark(schedKeyLastFinding, sc.pg.NewFindingsSince)
+	if !ok {
+		return
+	}
 	events, err := sc.pg.NewFindingsSince(last)
 	if err != nil || len(events) == 0 {
 		return
@@ -209,7 +168,7 @@ func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger) {
 			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("finding 트리거 · task#%d", e.TaskID), tr.FindingMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
-	_ = sc.pg.SetSchedState(schedKeyLastFinding, strconv.FormatInt(maxID, 10))
+	sc.setState(schedKeyLastFinding, strconv.FormatInt(maxID, 10))
 }
 
 // fireGoals fires on_goal_met triggers for met goals not yet in the fired set.
@@ -226,7 +185,10 @@ func (sc *Scheduler) fireGoals(triggers []*db.AgentTrigger) {
 	}
 	// Mark goals as consumed whether or not a trigger is active, so enabling an
 	// on_goal_met trigger later doesn't replay every already-met goal.
-	fired := sc.firedGoalSet()
+	fired, ok := sc.firedGoalSet()
+	if !ok {
+		return
+	}
 	changed := false
 	for _, e := range events {
 		if fired[e.NodeID] {
@@ -256,7 +218,10 @@ func (sc *Scheduler) fireTaskTimeouts(triggers []*db.AgentTrigger) {
 			want = append(want, tr)
 		}
 	}
-	last, _ := strconv.ParseInt(sc.mustState(schedKeyLastTimeout), 10, 64)
+	last, ok := sc.watermark(schedKeyLastTimeout, sc.pg.TimedOutTasksSince)
+	if !ok {
+		return
+	}
 	events, err := sc.pg.TimedOutTasksSince(last)
 	if err != nil || len(events) == 0 {
 		return
@@ -274,7 +239,7 @@ func (sc *Scheduler) fireTaskTimeouts(triggers []*db.AgentTrigger) {
 			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("시간 초과 트리거 · task#%d", e.TaskID), tr.TaskTimeoutMessage+taskTimeoutTriggerContext, e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
-	_ = sc.pg.SetSchedState(schedKeyLastTimeout, strconv.FormatInt(maxID, 10))
+	sc.setState(schedKeyLastTimeout, strconv.FormatInt(maxID, 10))
 }
 
 // fireTaskCreates fires on_task_create triggers for tasks newly created above the
@@ -286,7 +251,10 @@ func (sc *Scheduler) fireTaskCreates(triggers []*db.AgentTrigger) {
 			want = append(want, tr)
 		}
 	}
-	last, _ := strconv.ParseInt(sc.mustState(schedKeyLastTaskCreate), 10, 64)
+	last, ok := sc.watermark(schedKeyLastTaskCreate, sc.pg.NewTasksSince)
+	if !ok {
+		return
+	}
 	events, err := sc.pg.NewTasksSince(last)
 	if err != nil || len(events) == 0 {
 		return
@@ -304,7 +272,7 @@ func (sc *Scheduler) fireTaskCreates(triggers []*db.AgentTrigger) {
 			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("작업 생성 트리거 · task#%d", e.TaskID), tr.TaskCreateMessage+taskCreateTriggerContext, e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
-	_ = sc.pg.SetSchedState(schedKeyLastTaskCreate, strconv.FormatInt(maxID, 10))
+	sc.setState(schedKeyLastTaskCreate, strconv.FormatInt(maxID, 10))
 }
 
 // fireToolCalls fires on_tool_call triggers for tool calls (tool_result rows) above
@@ -317,7 +285,10 @@ func (sc *Scheduler) fireToolCalls(triggers []*db.AgentTrigger) {
 			want = append(want, tr)
 		}
 	}
-	last, _ := strconv.ParseInt(sc.mustState(schedKeyLastToolCall), 10, 64)
+	last, ok := sc.watermark(schedKeyLastToolCall, sc.pg.NewToolCallsSince)
+	if !ok {
+		return
+	}
 	events, err := sc.pg.NewToolCallsSince(last)
 	if err != nil || len(events) == 0 {
 		return
@@ -344,7 +315,7 @@ func (sc *Scheduler) fireToolCalls(triggers []*db.AgentTrigger) {
 			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("도구 트리거 · %s · task#%d", e.Tool, e.TaskID), tr.ToolCallMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
-	_ = sc.pg.SetSchedState(schedKeyLastToolCall, strconv.FormatInt(maxID, 10))
+	sc.setState(schedKeyLastToolCall, strconv.FormatInt(maxID, 10))
 }
 
 // containsFold reports whether name is in set (case-insensitive).
@@ -366,24 +337,88 @@ func trunc(s string, max int) string {
 	return string(r[:max]) + fmt.Sprintf("…(잘림, 전체 %d자)", len(r))
 }
 
-func (sc *Scheduler) mustState(key string) string {
-	v, _ := sc.pg.GetSchedState(key)
-	return v
+// state reads one scheduler_state value. A missing row is "" with no error, so
+// an error here is a read that failed.
+func (sc *Scheduler) state(key string) (string, error) {
+	if sc.getState != nil {
+		return sc.getState(key)
+	}
+	return sc.pg.GetSchedState(key)
 }
 
-func (sc *Scheduler) firedGoalSet() map[int64]bool {
-	out := map[int64]bool{}
-	raw := sc.mustState(schedKeyFiredGoals)
+// watermark returns the id up to which key's events were handled. ok is false
+// when the caller must skip its tick: the value could not be read, or it was
+// never stored and has only now been seeded from since. Carrying on from zero
+// in either case would fire a run for every event in the history.
+func (sc *Scheduler) watermark(key string, since func(int64) ([]db.TaskEvent, error)) (last int64, ok bool) {
+	raw, err := sc.state(key)
+	if err != nil {
+		log.Printf("[scheduler] read %s failed: %v", key, err)
+		return 0, false
+	}
 	if raw == "" {
-		return out
+		sc.seedWatermark(key, since)
+		return 0, false
+	}
+	last, _ = strconv.ParseInt(raw, 10, 64)
+	return last, true
+}
+
+// seedWatermark stores the newest existing id as key's starting point, so only
+// later events fire. Nothing is stored when the history cannot be read: the key
+// stays unseeded and the next read tries again.
+func (sc *Scheduler) seedWatermark(key string, since func(int64) ([]db.TaskEvent, error)) {
+	events, err := since(0)
+	if err != nil {
+		log.Printf("[scheduler] seed %s failed: %v", key, err)
+		return
+	}
+	var maxID int64
+	for _, e := range events {
+		if e.NodeID > maxID {
+			maxID = e.NodeID
+		}
+	}
+	sc.setState(key, strconv.FormatInt(maxID, 10))
+}
+
+// setState stores a watermark. A failed write is only logged: the events above
+// the stored value are picked up, and fire, again on the next tick.
+func (sc *Scheduler) setState(key, value string) {
+	if err := sc.pg.SetSchedState(key, value); err != nil {
+		log.Printf("[scheduler] save %s failed: %v", key, err)
+	}
+}
+
+// firedGoalSet returns the goals a run was already fired for. ok is false when
+// the caller must skip its tick, for the same two reasons as in watermark: a
+// set that was never stored is seeded with every goal met so far.
+func (sc *Scheduler) firedGoalSet() (fired map[int64]bool, ok bool) {
+	raw, err := sc.state(schedKeyFiredGoals)
+	if err != nil {
+		log.Printf("[scheduler] read %s failed: %v", schedKeyFiredGoals, err)
+		return nil, false
+	}
+	fired = map[int64]bool{}
+	if raw == "" {
+		events, err := sc.pg.MetGoals()
+		if err != nil {
+			log.Printf("[scheduler] seed %s failed: %v", schedKeyFiredGoals, err)
+			return nil, false
+		}
+		for _, e := range events {
+			fired[e.NodeID] = true
+		}
+		sc.saveFiredGoalSet(fired)
+		return nil, false
 	}
 	var ids []int64
 	if json.Unmarshal([]byte(raw), &ids) == nil {
 		for _, id := range ids {
-			out[id] = true
+			fired[id] = true
 		}
 	}
-	return out
+	return fired, true
 }
 
 func (sc *Scheduler) saveFiredGoalSet(set map[int64]bool) {

@@ -276,16 +276,22 @@ func intentSummary(ts *db.ExplorationStore, id int64) string {
 // workerOutput returns the finished worker's conclusion for an intent — the last
 // 'result' (else 'text') activity's full detail, truncated. Same source get_worker_output uses.
 func workerOutput(ts *db.ExplorationStore, id int64) string {
-	acts, _, err := ts.ActivityList(&id, 0, 1000)
+	// The result is the run's last row; a list page from the start of a long
+	// run (or of an intent that was rerun) does not reach it.
+	pick, err := ts.LatestActivityOfKind(id, "result")
 	if err != nil {
 		return "(取输出失败)"
 	}
-	var pick *db.Activity
-	for i := range acts {
-		if acts[i].Kind == "result" {
-			pick = &acts[i]
-		} else if acts[i].Kind == "text" && pick == nil {
-			pick = &acts[i]
+	if pick == nil {
+		acts, _, err := ts.ActivityList(&id, 0, 1000)
+		if err != nil {
+			return "(取输出失败)"
+		}
+		for i := range acts {
+			if acts[i].Kind == "text" {
+				pick = &acts[i]
+				break
+			}
 		}
 	}
 	if pick == nil {

@@ -194,7 +194,7 @@ export default function OffensivePage() {
           api.stats(),
           api.settings(),
           api.interceptPending(),
-          api.activity(undefined, { limit: 30 }),
+          api.activity(undefined, { limit: 30, latest: true }),
           api.conversationTokens(),
         ]);
         if (!alive) return;

@@ -73,8 +73,8 @@ func trendUsefulProduct(words []string) bool {
 
 // A technology fingerprint may contain a version (e.g. nginx/1.25). The
 // headline check uses the product prefix only; it cannot verify that version.
-func trendTechnologyName(raw string) []string {
-	words := trendWords(raw)
+// words is the fingerprint already split by trendWords.
+func trendTechnologyName(words []string) []string {
 	out := make([]string, 0, 4)
 	for _, word := range words {
 		if len(out) >= 4 || len(word) == 0 || word[0] >= '0' && word[0] <= '9' {
@@ -88,32 +88,30 @@ func trendTechnologyName(raw string) []string {
 	return out
 }
 
-func trendMatch(report TrendReport, asset TrendAsset) (TrendAssetMatch, bool) {
-	fields := append([]string(nil), asset.Technologies...)
-	if asset.AppName != "" {
-		fields = append(fields, asset.AppName)
-	}
-	for _, observed := range fields {
+// trendAssetField is one observed technology or application name of an asset,
+// split into words once so that every report can be compared against it.
+type trendAssetField struct {
+	observed string
+	words    []string // all words, for the KEV product check
+	name     []string // product prefix, for the headline check
+}
+
+// trendAssetFields lists an asset's non-empty fields in match order:
+// technologies first, then the application name.
+func trendAssetFields(asset TrendAsset) []trendAssetField {
+	fields := make([]trendAssetField, 0, len(asset.Technologies)+1)
+	add := func(observed string) {
 		if observed == "" {
-			continue
+			return
 		}
-		basis := ""
-		if report.Product != "" {
-			product := trendWords(report.Product)
-			if trendUsefulProduct(product) && trendHasWords(trendWords(observed), product) {
-				basis = "kev_product"
-			}
-		} else if report.Kind == "news" {
-			name := trendTechnologyName(observed)
-			if trendHasWords(trendWords(report.Title), name) {
-				basis = "headline_technology"
-			}
-		}
-		if basis != "" {
-			return TrendAssetMatch{AssetID: asset.ID, Label: asset.Label, Target: asset.Target, Observed: trendClean(observed, 160), Basis: basis, LastSeen: asset.LastSeen}, true
-		}
+		words := trendWords(observed)
+		fields = append(fields, trendAssetField{observed: observed, words: words, name: trendTechnologyName(words)})
 	}
-	return TrendAssetMatch{}, false
+	for _, technology := range asset.Technologies {
+		add(technology)
+	}
+	add(asset.AppName)
+	return fields
 }
 
 // MatchTrendAssets decorates saved source reports at read time so an inventory
@@ -122,17 +120,49 @@ func trendMatch(report TrendReport, asset TrendAsset) (TrendAssetMatch, bool) {
 func MatchTrendAssets(reports []TrendReport, assets []TrendAsset) []TrendReport {
 	out := make([]TrendReport, len(reports))
 	copy(out, reports)
+	// Each report is checked against each asset field, so both sides are split
+	// into words once here and not again for every pair.
+	fields := make([][]trendAssetField, len(assets))
+	if len(reports) > 0 {
+		for i, asset := range assets {
+			fields[i] = trendAssetFields(asset)
+		}
+	}
 	for i := range out {
 		out[i].AssetMatches = nil
 		out[i].AssetMatchCount = 0
-		for _, asset := range assets {
-			match, ok := trendMatch(out[i], asset)
-			if !ok {
+		// A report is matched by its KEV product when it names one, by its
+		// headline when it is news, and not at all otherwise.
+		var basis string
+		var needle []string
+		switch {
+		case out[i].Product != "":
+			basis, needle = "kev_product", trendWords(out[i].Product)
+			if !trendUsefulProduct(needle) {
 				continue
 			}
-			out[i].AssetMatchCount++
-			if len(out[i].AssetMatches) < 5 {
-				out[i].AssetMatches = append(out[i].AssetMatches, match)
+		case out[i].Kind == "news":
+			basis, needle = "headline_technology", trendWords(out[i].Title)
+		default:
+			continue
+		}
+		for a, asset := range assets {
+			for _, field := range fields[a] {
+				matched := false
+				if basis == "kev_product" {
+					matched = trendHasWords(field.words, needle)
+				} else {
+					matched = trendHasWords(needle, field.name)
+				}
+				if !matched {
+					continue
+				}
+				out[i].AssetMatchCount++
+				if len(out[i].AssetMatches) < 5 {
+					out[i].AssetMatches = append(out[i].AssetMatches, TrendAssetMatch{AssetID: asset.ID, Label: asset.Label, Target: asset.Target,
+						Observed: trendClean(field.observed, 160), Basis: basis, LastSeen: asset.LastSeen})
+				}
+				break // an asset counts once, by its first matching field
 			}
 		}
 	}

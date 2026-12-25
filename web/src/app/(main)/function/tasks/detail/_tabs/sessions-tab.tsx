@@ -863,10 +863,11 @@ export function SessionsTab({ taskId }: { taskId: string }) {
   React.useEffect(() => {
     let alive = true;
     const load = () =>
+      // Pending rows only: the unfiltered list is the task's whole approval history.
       api
-        .interceptTask(taskId)
-        .then((rows) => {
-          if (alive) setPendingIntercepts(rows.filter((r) => r.status === "pending"));
+        .interceptTaskPage(taskId, 1, 100, { status: "pending" })
+        .then((pending) => {
+          if (alive) setPendingIntercepts(pending.items.filter((r) => r.status === "pending"));
         })
         .catch(() => {
           // Polling is best-effort; the next interval retries automatically.

@@ -101,6 +101,9 @@ func (s *Server) chatUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errChatUploadParse+err.Error())
 		return
 	}
+	// Parts past the memory limit are spilled to temp files. net/http deletes them
+	// only for its own request, and middleware may have handed us a copy of it.
+	defer r.MultipartForm.RemoveAll()
 	files := r.MultipartForm.File["file"]
 	if len(files) == 0 {
 		writeErr(w, 400, errChatUploadNoFile)

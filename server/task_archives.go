@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
@@ -200,8 +201,14 @@ func (s *Server) archiveTask(job *pgdb.TaskArchive) (runErr error) {
 		}
 	}()
 	var trafficStage *traffic.HostDeleteStage
+	// Held from before the traffic write lock is taken until CompleteTaskArchive
+	// has let go of the asset table lock; see Manager.hostPurgeMu.
+	releaseHostPurge := func() {}
+	defer func() { releaseHostPurge() }()
 	if s.m.traffic != nil && len(snapshot.ExclusiveHosts) > 0 {
 		_ = s.m.pg.UpdateTaskArchiveProgress(job.ID, "compact_traffic", 68)
+		s.m.hostPurgeMu.Lock()
+		releaseHostPurge = sync.OnceFunc(s.m.hostPurgeMu.Unlock)
 		trafficStage, err = s.m.traffic.StageDeleteHostsExactForArchive(snapshot.ExclusiveHosts, job.ID, job.TaskID)
 		if err != nil {
 			return err
@@ -213,7 +220,9 @@ func (s *Server) archiveTask(job *pgdb.TaskArchive) (runErr error) {
 		}()
 	}
 	_ = s.m.pg.UpdateTaskArchiveProgress(job.ID, "compact_database", 78)
-	if err := s.m.pg.CompleteTaskArchive(job.ID, snapshot, archivePath, checksum, originalSize, compressedSize); err != nil {
+	err = s.m.pg.CompleteTaskArchive(job.ID, snapshot, archivePath, checksum, originalSize, compressedSize)
+	releaseHostPurge()
+	if err != nil {
 		return err
 	}
 	committed = true

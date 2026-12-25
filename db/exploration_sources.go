@@ -267,6 +267,57 @@ func (s *ExplorationStore) ActivityListWithSources(nodeID, sinceID int64, limit 
 	return []Activity{}, sinceID, nil
 }
 
+// LatestActivityOfKindWithSources is the source-aware LatestActivityOfKind. An
+// inherited intent is read under the same boundary as
+// ActivityListForTerminalIntent: terminal intents only, never reasoning or
+// accounting rows.
+func (s *ExplorationStore) LatestActivityOfKindWithSources(nodeID int64, kind string) (*Activity, error) {
+	node, err := s.GetNode(nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if node != nil {
+		return s.LatestActivityOfKind(nodeID, kind)
+	}
+	sources, err := s.DirectSourceStores()
+	if err != nil {
+		return nil, err
+	}
+	for _, source := range sources {
+		node, err = source.Store.GetNode(nodeID)
+		if err != nil {
+			return nil, err
+		}
+		if node == nil || node.Kind != KindIntent {
+			continue
+		}
+		if kind == "thinking" || kind == "usage" {
+			return nil, nil
+		}
+		// The state is checked in the statement itself, so an intent reopened
+		// after GetNode cannot expose its new in-flight trace.
+		var a Activity
+		err = source.Store.db.QueryRow(`SELECT a.id, a.node_id, COALESCE(a.worker,''), COALESCE(a.kind,''),
+		COALESCE(a.tool,''), COALESCE(a.tool_use_id,''), a.is_error, COALESCE(a.summary,''),
+		a.created_at, a.input_tokens, a.output_tokens, a.cache_read_tokens, a.cache_write_tokens
+	FROM activity a
+	JOIN exploration_nodes n ON n.id=a.node_id AND n.exploration_id=a.exploration_id
+	WHERE a.exploration_id=$1 AND a.node_id=$2 AND a.kind=$3
+	  AND n.kind='intent' AND n.state IN ('done','blocked','exhausted','stopped')
+	ORDER BY a.id DESC LIMIT 1`, source.Store.expID, nodeID, kind).Scan(&a.ID, &a.NodeID, &a.Worker, &a.Kind, &a.Tool, &a.ToolUseID,
+			&a.IsError, &a.Summary, &a.CreatedAt, &a.InputTokens, &a.OutputTokens, &a.CacheReadTokens, &a.CacheWriteTokens)
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		a.SourceTaskID, a.Inherited = source.Task.TaskID, true
+		return &a, nil
+	}
+	return nil, nil
+}
+
 // ActivityDetailWithSources keeps the legacy local-task lookup (including local
 // thinking rows), while inherited details are restricted to terminal worker
 // intents. Source planner/main rows have no node id and must never become part of

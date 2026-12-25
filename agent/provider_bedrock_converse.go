@@ -130,12 +130,14 @@ func (p *bedrockConverseProvider) reserve(ctx context.Context) error {
 }
 
 func (p *bedrockConverseProvider) Complete(ctx context.Context, request llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
+	// Queue on the caller's context: the 120 s below is for the model call, and
+	// a call that waited for a slot or the rate limit must not start with less.
 	if err := p.reserve(ctx); err != nil {
 		return llm.Message{}, "", llm.Usage{}, err
 	}
 	defer func() { <-p.semaphore }()
+	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
 
 	body, err := converseRequestBody(request, p.config.MaxTokens)
 	if err != nil {

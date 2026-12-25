@@ -156,7 +156,17 @@ func (s *Server) deepenFinding(w http.ResponseWriter, r *http.Request) {
 		Summary: auditFindingFollowUpSummary,
 		Detail:  description,
 	}
-	intentID, audit, err := t.Store.AddFindingFollowUpIntent(id, *finding.NodeID, description, audit)
+	// The audit row commits atomically with the intent, so it is published as
+	// that exact row: emitActivity would insert a second copy. It goes out before
+	// admission, which can add rows of its own and wake a Worker; published after
+	// them, its lower id would be skipped by every live subscriber.
+	var intentID int64
+	_, err = s.engine.emitStoredActivity(t, func() (db.Activity, error) {
+		var stored db.Activity
+		var storeErr error
+		intentID, stored, storeErr = t.Store.AddFindingFollowUpIntent(id, *finding.NodeID, description, audit)
+		return stored, storeErr
+	})
 	if errors.Is(err, db.ErrFindingOriginUnavailable) {
 		writeErr(w, 409, "finding origin task or node is no longer available")
 		return
@@ -173,9 +183,6 @@ func (s *Server) deepenFinding(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	// The audit row committed atomically with the intent. Publish that exact row;
-	// emitActivity would insert a second copy and break DB/SSE correspondence.
-	s.engine.Broadcaster().Publish(t.ID, audit)
 	s.engine.touch(t.ID)
 	// Admission can wake a Worker immediately. Report the persisted intent state
 	// observed at response time instead of always claiming it is still open. The

@@ -783,12 +783,15 @@ export const api = {
       assets: r.assets ?? {},
     }));
   },
-  activity: (task?: string, opts?: { intent?: string; since?: number; limit?: number }) => {
+  // Steps come oldest first, starting after `since`. With no cursor that is the
+  // start of the task; `latest` asks for the newest `limit` steps instead.
+  activity: (task?: string, opts?: { intent?: string; since?: number; limit?: number; latest?: boolean }) => {
     const q = new URLSearchParams();
     if (task) q.set("task", task);
     if (opts?.intent) q.set("intent", opts.intent);
     if (opts?.since) q.set("since", String(opts.since));
     if (opts?.limit) q.set("limit", String(opts.limit));
+    if (opts?.latest) q.set("latest", "1");
     return get<{ items: Activity[]; cursor: number }>(`/exploration/activity?${q.toString()}`).then((r) => ({
       items: arr(r.items),
       cursor: r.cursor ?? 0,

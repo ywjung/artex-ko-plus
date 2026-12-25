@@ -297,9 +297,15 @@ func (d *DB) ListAllInterceptsPage(page, size int, filter InterceptApprovalFilte
 	return d.listInterceptsPage("", page, size, filter)
 }
 
-// ListTaskIntercepts returns all intercept_pending rows for a specific task (newest first).
+// taskInterceptListMax caps the unpaged task list. A long task collects one row
+// per rule hit and judge verdict, each with its full tool input.
+const taskInterceptListMax = 500
+
+// ListTaskIntercepts returns a task's newest intercept_pending rows (newest
+// first), at most taskInterceptListMax. Use ListTaskInterceptsPage to read a
+// whole history or one status.
 func (d *DB) ListTaskIntercepts(taskID string) ([]InterceptApprovalRow, error) {
-	rows, err := d.Query(approvalRowSelect+` WHERE ip.task_id=$1 ORDER BY ip.created_at DESC`, taskID)
+	rows, err := d.Query(approvalRowSelect+` WHERE ip.task_id=$1 ORDER BY ip.created_at DESC, ip.id DESC LIMIT $2`, taskID, taskInterceptListMax)
 	if err != nil {
 		return nil, err
 	}

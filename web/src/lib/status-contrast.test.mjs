@@ -599,6 +599,37 @@ for (const theme of looks) {
   });
 }
 
+// `accent-foreground` is chosen to be read on `accent`, and so on. A colour preset may make it the
+// colour of the plain surface, so it may only be written where that fill is drawn as well.
+test("a text colour made for a fill is written only together with that fill", () => {
+  const src = join(here, "..");
+  // `hover:[&>svg]:text-…`: `[&>svg]` says whose colour it is, `hover` says when.
+  const whenOf = (conditions) => conditions.filter((condition) => !/^(\[&.*\]|\*{1,2}|dark)$/.test(condition));
+  const stray = [];
+  let checked = 0;
+  for (const file of screens(src)) {
+    for (const classes of classStrings(readFileSync(file, "utf8"))) {
+      const names = classes.split(" ").map((name) => {
+        const parts = name.replace(/^!|!$/g, "").split(/:(?![^[]*\])/);
+        return { name, bare: parts.at(-1), when: whenOf(parts.slice(0, -1)) };
+      });
+      for (const { name, bare, when } of names) {
+        const base = /^text-((?:sidebar-)?(?:primary|secondary|accent))-foreground$/.exec(bare)?.[1];
+        if (!base) continue;
+        checked += 1;
+        // `group-focus/item:…`, `peer-hover/button:…`: the group or the neighbour draws the fill in that state.
+        if (when.some((state) => /^(group|peer)-/.test(state))) continue;
+        const filled = names.some(
+          (other) => other.bare.split("/")[0] === `bg-${base}` && other.when.every((state) => when.includes(state)),
+        );
+        if (!filled) stray.push(`${relative(src, file)}: "${classes}" writes ${name} without bg-${base}`);
+      }
+    }
+  }
+  assert.ok(checked > 0, "the screens write text colours made for a fill");
+  assert.deepEqual(stray, [], "on a plain surface these can be the colour of the surface itself");
+});
+
 test("no screen switches the mark of keyboard focus off without drawing another", () => {
   const src = join(here, "..");
   // The kit (components/ui, and the calendar that came with it) may leave the mark to a wrapper,

@@ -652,3 +652,34 @@ for (const preset of ["soft-pop", "brutalist", "tangerine"]) {
     });
   }
 }
+
+for (const preset of ["default", "soft-pop", "brutalist", "tangerine"]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`with the ${preset} colours in the ${theme} theme every icon of the sidebar can be seen`, async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      await context.addCookies([
+        { name: "theme_mode", value: theme, url: baseURL },
+        { name: "theme_preset", value: preset, url: baseURL },
+      ]);
+      await open(page, seed());
+      await expect(page.locator("html")).toHaveAttribute("data-theme-preset", preset);
+
+      const entries = page.locator("[data-slot=sidebar] a:visible").filter({ has: page.locator("svg") });
+      await expect(entries.filter({ hasText: "취약점" }).first()).toBeVisible();
+      for (const entry of await entries.all()) {
+        const name = (await entry.textContent()) ?? "";
+        expect.soft(await textContrast(entry.locator("svg").first()), name).toBeGreaterThanOrEqual(AA_LARGE);
+      }
+
+      // Under the pointer the entry takes the highlight, and its icon the colour that goes with it.
+      const link = page.getByRole("link", { name: "취약점", exact: true }).first();
+      await link.hover();
+      await expect
+        .poll(() => textContrast(link.locator("svg")), { message: "under the pointer" })
+        .toBeGreaterThanOrEqual(AA_LARGE);
+    });
+  }
+}

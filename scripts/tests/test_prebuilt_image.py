@@ -1,7 +1,7 @@
 """이 커밋으로 만들어 둔 이미지를 받아 쓰는 규칙(scripts/prebuilt-image.sh).
 
 git 은 진짜를 쓰고 docker 는 가짜를 쓴다. 가짜는 저장소에 올라온 이미지와 이 기기의 이미지를 파일로 갖는다.
-파일 이름이 이미지 이름이고, 내용이 그 이미지를 만든 커밋이다.
+파일 이름이 이미지 이름이고, 첫 줄이 그 이미지를 만든 커밋, 둘째 줄이 OS 패키지를 받은 주다.
 """
 
 import os
@@ -19,9 +19,11 @@ REPOSITORY = "ghcr.io/ywjung/artex-ko-plus"
 
 DOCKER = """#!/bin/sh
 echo "$*" >> "$STATE/calls"
-file() { printf '%s/%s' "$1" "$(printf '%s' "$2" | tr '/:' '__')"; }
+file() { printf '%s/%s' "$1" "$(printf '%s' "$2" | tr '/:@' '___')"; }
 case "$1 $2" in
-  'image inspect') cat "$(file "$STATE/local" "$5")" 2>/dev/null ;;
+  'image inspect')
+    case "$4" in *image.revision*) line=1 ;; *artex.os-packages*) line=2 ;; *) exit 9 ;; esac
+    sed -n "${line}p" "$(file "$STATE/local" "$5")" 2>/dev/null ;;
   'image rm') rm "$(file "$STATE/local" "$3")" ;;
   'manifest inspect') [ -e "$(file "$STATE/registry" "$3")" ] ;;
   pull*) [ ! -e "$STATE/broken" ] && cp "$(file "$STATE/registry" "$2")" "$(file "$STATE/local" "$2")" ;;
@@ -59,9 +61,9 @@ class PrebuiltImageTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "x")
         return self.git("rev-parse", "HEAD")
 
-    def publish(self, commit, made_from=None):
-        name = f"{REPOSITORY}:{commit}".replace("/", "_").replace(":", "_")
-        (self.state / "registry" / name).write_text(made_from or commit)
+    def publish(self, commit, made_from=None, os_week="", name=None):
+        name = (name or f"{REPOSITORY}:{commit}").replace("/", "_").replace(":", "_").replace("@", "_")
+        (self.state / "registry" / name).write_text("\n".join(filter(None, [made_from or commit, os_week])))
 
     def use(self, cwd=None, **env):
         """(받아 쓰는지, 빌드하는 까닭) 과 docker 를 부른 기록."""
@@ -99,6 +101,31 @@ class PrebuiltImageTest(unittest.TestCase):
         self.publish(newer)
         self.assertEqual(self.use()[0], "USED")
         self.assertEqual(self.local(), {"app_dev": newer})
+
+    def test_a_refreshed_image_is_fetched_only_when_asked(self):
+        self.publish(self.commit, os_week="2026-52")
+        self.use()
+        self.publish(self.commit, os_week="2026-53")
+        # 다시 띄울 때는 새로 나왔는지 묻지 않는다. 업데이트할 때만 받는다.
+        self.assertEqual(self.use()[0], "USED")
+        self.assertEqual(self.local(), {"app_dev": f"{self.commit}\n2026-52"})
+        self.assertEqual(self.use(ARTEX_PREBUILT="new")[0], "USED")
+        self.assertEqual(self.local(), {"app_dev": f"{self.commit}\n2026-53"})
+        # 받지 못하면 있던 것을 그대로 쓴다. 빌드하지 않는다.
+        self.publish(self.commit, os_week="2027-01")
+        (self.state / "broken").touch()
+        self.assertEqual(self.use(ARTEX_PREBUILT="new")[0], "USED")
+        self.assertEqual(self.local(), {"app_dev": f"{self.commit}\n2026-53"})
+
+    def test_an_image_without_a_name_yet_can_be_tried(self):
+        unnamed = f"{REPOSITORY}@sha256:{'0' * 64}"
+        self.publish(self.commit, name=unnamed)
+        self.assertTrue(self.use()[0].startswith("BUILD"))
+        self.assertEqual(self.use(ARTEX_PREBUILT_REF=unnamed)[0], "USED")
+        self.assertEqual(self.local(), {"app_dev": self.commit})
+        # 다른 커밋으로 만든 것이면 이름을 짚어 줘도 쓰지 않는다.
+        self.commit_all()
+        self.assertIn("이 커밋으로 만든 것이 아니라", self.use(ARTEX_PREBUILT_REF=unnamed)[0])
 
     def test_changed_source_is_built_here(self):
         self.publish(self.commit)

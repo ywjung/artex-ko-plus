@@ -65,6 +65,10 @@ local_env_version() {
   unset version_now version_commit
 }
 
+# 이미지에 든 OS 패키지(에이전트가 쓰는 Chromium 등)를 받은 주. 이 값이 그대로면 Docker 가 지난번에 받은 것을 다시 쓰고,
+# 바뀌면 새로 받는다(Dockerfile.local).
+local_env_os_week() { printf '%s' "${ARTEX_OS_WEEK-$(date -u +%G-%V)}"; }
+
 # ── 포트 ──────────────────────────────────────────────────────────────────────────────────
 # 이 스택이 이 기기에 여는 포트: 변수 이름, 기본값, 쓰는 곳, 뜨는 조건.
 local_env_ports='ARTEX_LOCAL_PORT|8787|앱 화면과 API|always

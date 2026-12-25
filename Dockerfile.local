@@ -49,8 +49,10 @@ FROM node:22-bookworm-slim AS runtime
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright PLAYWRIGHT_MCP_BROWSER=chromium
 # 편집기(vim)는 넣지 않는다. 에이전트가 쓰지 않는데 알려진 취약점이 많다.
 # 기반 이미지가 나온 뒤에 고쳐진 OS 패키지를 올린다. 기반 이미지에 든 npm 도 알려진 취약점이 고쳐진 버전으로 올린다.
-# ARTEX_OS_WEEK 는 공개 이미지를 올릴 때 주마다 바뀐다. 층을 다시 쓰더라도 OS 패키지는 한 주에 한 번 새로 받는다.
+# ARTEX_OS_WEEK 는 그 패키지를 받은 주다. 값이 바뀌면 빌드 캐시가 있어도 새로 받는다. 공개 이미지는 주마다
+# (.github/workflows/publish-image.yml), 소스에서 빌드하는 설치는 업데이트할 때 바꾼다(scripts/local-start.sh).
 ARG ARTEX_OS_WEEK=
+LABEL io.github.ywjung.artex.os-packages=${ARTEX_OS_WEEK}
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
       ca-certificates python3 python3-pip python3-venv ripgrep curl wget git jq unzip \
       dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \

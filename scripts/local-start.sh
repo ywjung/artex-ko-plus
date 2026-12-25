@@ -87,11 +87,15 @@ else
   local_env_check_ports "$ports" || exit 1
 fi
 ARTEX_VERSION=${ARTEX_VERSION:-$(local_env_version)}
-export ARTEX_VERSION
-docker compose "$@" config --quiet
 . scripts/prebuilt-image.sh
 app_image=${ARTEX_LOCAL_IMAGE:-artex-ko-local:dev}
 old_image=$(docker image inspect --format '{{.Id}}' "$app_image" 2>/dev/null || true)
+# OS 패키지는 업데이트할 때 새로 받는다(local-update.sh 가 ARTEX_OS_WEEK 를 준다). 다시 띄우거나 고친 소스로 빌드할 때는
+# 지금 이미지가 받아 둔 것을 그대로 쓴다. 그래야 빠르고, 인터넷이 없어도 빌드된다.
+if [ -n "$old_image" ] && [ -z "${ARTEX_OS_WEEK+x}" ]; then ARTEX_OS_WEEK=$(prebuilt_os "$app_image"); fi
+ARTEX_OS_WEEK=$(local_env_os_week)
+export ARTEX_VERSION ARTEX_OS_WEEK
+docker compose "$@" config --quiet
 if prebuilt_use "$app_image"; then
   # 앱 말고 직접 빌드하는 것(켜 둔 원격 접속 포워더 등)은 작으므로 그대로 빌드한다.
   # 그런 것이 없을 때 나오는 경고는 숨긴다.

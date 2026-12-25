@@ -33,6 +33,7 @@ services:
       dockerfile: Dockerfile.local
       args:
         ARTEX_VERSION: ${ARTEX_VERSION:-local-dev}
+        ARTEX_OS_WEEK: ${ARTEX_OS_WEEK:-}
     init: true
     logging: *logging
     # 진단 중에 뜨는 브라우저와 도구가 메모리를 끝없이 쓰지 못하게 한다. 동시에 돌리는 작업이 많아

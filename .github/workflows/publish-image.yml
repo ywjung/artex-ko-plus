@@ -1,11 +1,15 @@
-# main 의 검사가 끝난 커밋의 앱 이미지를 만들어 공개 저장소(ghcr.io)에 올린다. ci.yml 이 부른다.
+# 앱 이미지를 만들어 공개 저장소(ghcr.io)에 올린다. 두 가지 때에 돈다.
+#   새 커밋     main 의 검사가 끝나면 ci.yml 이 부른다
+#   주마다      커밋은 그대로 두고 OS 패키지만 새로 받아 다시 만든다. 에이전트가 쓰는 Chromium 은 거의 매주 보안 수정이
+#               나오는데, 커밋이 없으면 아무도 새로 만들지 않기 때문이다. 급하면 Run workflow 로 바로 돌린다
 # 설치 스크립트는 같은 커밋의 이미지가 있으면 빌드하지 않고 받아 쓴다(scripts/prebuilt-image.sh).
 #
+#   plan     어느 커밋을 어느 주의 OS 패키지로 만들지 정한다(scripts/image-plan.sh)
 #   build    Intel/AMD 용과 ARM 용을 각각 그 CPU 의 기기에서 만들어 이름 없이 올린다
-#   name     둘을 하나로 묶어 커밋 ID 로 이름을 붙인다
+#   name     둘을 하나로 묶는다. 아직 시험하지 않았으므로 testing 이라는 이름만 붙인다
 #   install  로그인하지 않은 새 기기에서 받아 설치해 본다
 #   stack    이 커밋까지의 스택 통합 시험(stack.yml)이 통과했는지 본다. 돌고 있으면 기다린다
-#   latest   설치와 스택 시험까지 통과하면 latest 를 이 커밋으로 옮긴다
+#   latest   모두 통과하면 커밋 ID 와 latest 로 이름을 붙인다. 이 이름이 없는 이미지는 아무도 받아 쓰지 않는다
 #
 # latest 가 가리키는 커밋이 곧 "검사를 통과한 마지막 버전"이다. 업데이트는 거기까지만 받는다(scripts/local-update.sh).
 #
@@ -16,6 +20,10 @@ name: 이미지 올리기
 
 on:
   workflow_call:
+  schedule:
+    # 월요일 09:20 (KST). 주가 바뀌는 때(00:00 UTC)보다 앞서면 지난주에 받은 층을 다시 쓰게 된다.
+    - cron: "20 0 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,8 +32,28 @@ env:
   IMAGE: ghcr.io/ywjung/artex-ko-plus
 
 jobs:
+  plan:
+    name: 만들 것 정하기
+    # 새 커밋으로 부를 때의 조건은 ci.yml 에 있다. 예약과 손으로 돌리는 실행은 이 저장소의 main 에서만 올린다.
+    if: github.event_name == 'push' || (github.repository == 'ywjung/artex-ko-plus' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      os: ${{ steps.plan.outputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          plan=$(./scripts/image-plan.sh build "$GITHUB_EVENT_NAME" "$GITHUB_SHA")
+          printf '%s\n' "$plan" | tee -a "$GITHUB_OUTPUT"
+
   build:
     name: 만들기 (${{ matrix.arch }})
+    needs: plan
+    if: needs.plan.outputs.commit != ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     permissions:
@@ -42,6 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
       - name: 저장소 로그인
         env:
@@ -52,15 +81,17 @@ jobs:
         id: push
         env:
           ARCH: ${{ matrix.arch }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          OS: ${{ needs.plan.outputs.os }}
         run: |
           . scripts/local-env.sh
           docker buildx create --use >/dev/null
           docker buildx build --file Dockerfile.local --platform "linux/$ARCH" \
             --build-arg "ARTEX_VERSION=$(local_env_version)" \
-            --build-arg "ARTEX_OS_WEEK=$(date -u +%G-%V)" \
+            --build-arg "ARTEX_OS_WEEK=$OS" \
             --label "org.opencontainers.image.title=AegisLoop" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.revision=$COMMIT" \
             --label "org.opencontainers.image.version=$(local_env_version)" \
             --label "org.opencontainers.image.licenses=AGPL-3.0" \
             --cache-from "type=registry,ref=$IMAGE:latest" --cache-to type=inline \
@@ -69,33 +100,42 @@ jobs:
           printf '%s=%s\n' "$ARCH" "$(jq -er '."containerimage.digest"' /tmp/built.json)" >> "$GITHUB_OUTPUT"
 
   name:
-    name: 이름 붙이기
-    needs: build
+    name: 하나로 묶기
+    needs: [plan, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       packages: write
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
     steps:
       - name: 저장소 로그인
         env:
           TOKEN: ${{ github.token }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # 다음 작업은 이름이 아니라 내용(digest)으로 받는다. testing 은 다른 실행이 그새 옮겼을 수 있다.
       - name: 두 CPU 용을 하나로 묶기
+        id: index
         env:
           AMD64: ${{ needs.build.outputs.amd64 }}
           ARM64: ${{ needs.build.outputs.arm64 }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          OS: ${{ needs.plan.outputs.os }}
         run: |
-          docker buildx imagetools create --tag "$IMAGE:$GITHUB_SHA" \
+          docker buildx imagetools create --tag "$IMAGE:testing" \
             --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
+            --annotation "index:org.opencontainers.image.revision=$COMMIT" \
+            --annotation "index:io.github.ywjung.artex.os-packages=$OS" \
             --annotation "index:org.opencontainers.image.licenses=AGPL-3.0" \
             --annotation "index:org.opencontainers.image.description=AegisLoop 앱 이미지. 설치: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             "$IMAGE@$AMD64" "$IMAGE@$ARM64"
-          docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA"
+          docker buildx imagetools inspect "$IMAGE:testing"
+          digest=$(docker buildx imagetools inspect "$IMAGE:testing" --format '{{json .Manifest}}' | jq -er .digest)
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
   install:
     name: 받아서 설치 (${{ matrix.arch }})
-    needs: name
+    needs: [plan, name]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -104,30 +144,39 @@ jobs:
         include:
           - { arch: amd64, runner: ubuntu-latest }
           - { arch: arm64, runner: ubuntu-24.04-arm }
+    env:
+      COMMIT: ${{ needs.plan.outputs.commit }}
+      OS: ${{ needs.plan.outputs.os }}
+      # 설치 스크립트가 커밋 ID 로 찾는 대신 이번에 만든 것을 받게 한다. 아직 이름이 없다.
+      ARTEX_PREBUILT_REF: ghcr.io/ywjung/artex-ko-plus@${{ needs.name.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
       - name: 로그인하지 않고 받을 수 있는지
         run: |
-          docker manifest inspect "$IMAGE:$GITHUB_SHA" >/dev/null ||
+          docker manifest inspect "$ARTEX_PREBUILT_REF" >/dev/null ||
             { echo "::error::로그인하지 않고는 받을 수 없습니다. 패키지 설정(Package settings)에서 공개(Public)로 바꿔 주세요."; exit 1; }
       - name: 설치
         run: ./install.sh --local --yes
-      - name: 빌드하지 않고 이 커밋의 이미지를 썼는지
+      - name: 빌드하지 않고 이번에 만든 이미지를 썼는지
         run: |
-          used=$(docker compose --env-file .env.local -f docker-compose.local.yml images artex --format json | jq -r '.[0].ID')
-          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$used")
-          health=$(curl -fsS http://127.0.0.1:8787/api/health)
           . scripts/local-env.sh
-          printf '이미지의 커밋: %s\n%s\n' "$revision" "$health"
-          [ "$revision" = "$GITHUB_SHA" ]
+          . scripts/prebuilt-image.sh
+          used=$(docker compose --env-file .env.local -f docker-compose.local.yml images artex --format json | jq -r '.[0].ID')
+          revision=$(prebuilt_revision "$used") os=$(prebuilt_os "$used")
+          health=$(curl -fsS http://127.0.0.1:8787/api/health)
+          printf '이미지의 커밋: %s\nOS 패키지: %s\n%s\n' "$revision" "$os" "$health"
+          [ "$revision $os" = "$COMMIT $OS" ]
           printf '%s' "$health" | grep -qF "\"version\":\"$(local_env_version)\""
 
   # 스택 시험은 관련 파일이 바뀐 커밋에서만 돈다. 고장 난 커밋 뒤에 문서만 고친 커밋이 와도 여기서 막힌다.
   # 막혔으면 고친 커밋을 올리거나, 시험을 다시 돌려 통과한 뒤 이 작업을 다시 실행한다.
   stack:
     name: 스택 통합 시험 확인
+    needs: plan
+    if: needs.plan.outputs.commit != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -142,18 +191,38 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python3 scripts/stack-test-passed.py "$GITHUB_SHA"
+          COMMIT: ${{ needs.plan.outputs.commit }}
+        run: python3 scripts/stack-test-passed.py "$COMMIT"
 
   latest:
-    name: latest 옮기기
-    needs: [install, stack]
+    name: 이름 붙이기
+    needs: [plan, name, install, stack]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       packages: write
+    # 새 커밋과 주마다 만드는 것이 겹치면 한 번에 하나씩 이름을 붙인다. 뒤의 것이 앞의 결과를 보고 정한다.
+    concurrency:
+      group: publish-image-names
+      cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
       - name: 저장소 로그인
         env:
           TOKEN: ${{ github.token }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - run: docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$GITHUB_SHA"
+      - name: 커밋 ID 와 latest
+        env:
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          DIGEST: ${{ needs.name.outputs.digest }}
+        run: |
+          names=$(./scripts/image-plan.sh names "$COMMIT")
+          set --
+          for name in $names; do set -- "$@" --tag "$IMAGE:$name"; done
+          docker buildx imagetools create "$@" "$IMAGE@$DIGEST"

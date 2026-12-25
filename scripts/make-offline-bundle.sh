@@ -95,7 +95,8 @@ while IFS='|' read -r kind source target; do
         continue
       fi
       # shellcheck disable=SC2086 # 빌드 인자는 한 이미지에만 있다.
-      docker build --quiet --platform "$platform" --build-arg "ARTEX_VERSION=$version" -f "$source" -t "$target" . >/dev/null
+      docker build --quiet --platform "$platform" --build-arg "ARTEX_VERSION=$version" \
+        --build-arg "ARTEX_OS_WEEK=$(local_env_os_week)" -f "$source" -t "$target" . >/dev/null
       ;;
     pull)
       repository=${source%@*}

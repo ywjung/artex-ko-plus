@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { ArrowRightIcon, BookOpenIcon, LifeBuoyIcon, SearchIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowRightIcon, BookOpenIcon, LifeBuoyIcon, RepeatIcon, SearchIcon, XIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { HelpMarkdown } from "@/components/help-markdown";
@@ -13,10 +13,12 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import helpDocs from "@/data/help-docs.json";
+import helpFlow from "@/data/help-flow.json";
 import helpTasks from "@/data/help-tasks.json";
 import {
   HELP_ASSET_BASE,
   type HelpDoc,
+  type HelpStep,
   type HelpTask,
   helpDocUrl,
   helpHeadings,
@@ -27,6 +29,7 @@ import { cn } from "@/lib/utils";
 
 const DOCS: readonly HelpDoc[] = helpDocs;
 const TASKS: readonly HelpTask[] = helpTasks;
+const FLOW: readonly HelpStep[] = helpFlow;
 const GROUPS = [...new Set(DOCS.map((doc) => doc.group))];
 
 type Loaded = { id: string; text: string } | { id: string; error: true };
@@ -123,6 +126,55 @@ function DocCard({ doc }: { doc: HelpDoc }) {
   );
 }
 
+// The work as a whole, drawn as numbered steps joined by arrows. The arrows sit in
+// the gaps of the grid: down between stacked steps, right between steps in a row,
+// and none after the step that ends a row.
+function FlowSteps() {
+  const t = useTranslations("help");
+  return (
+    <section className="space-y-3">
+      <h2 id="help-flow" className="font-semibold text-sm">
+        {t("flow")}
+      </h2>
+      <ol aria-labelledby="help-flow" className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
+        {FLOW.map((step, index) => (
+          <li key={step.title} className="relative">
+            <Link
+              href={helpDocUrl(step.doc, step.hash)}
+              className="flex h-full gap-3 rounded-lg border bg-card p-3 hover:border-primary/60 hover:bg-muted/40 2xl:flex-col"
+            >
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary font-semibold text-primary-foreground text-xs">
+                {index + 1}
+              </span>
+              <span className="min-w-0 space-y-1">
+                <span className="block text-[11px] text-muted-foreground leading-4">{step.stage}</span>
+                <span className="block font-medium text-sm">{step.title}</span>
+                <span className="block text-muted-foreground text-xs leading-5">{step.summary}</span>
+              </span>
+            </Link>
+            {index < FLOW.length - 1 ? (
+              <>
+                <ArrowDownIcon
+                  aria-hidden
+                  className="absolute top-full left-1/2 mt-[3px] size-3.5 -translate-x-1/2 text-muted-foreground sm:hidden"
+                />
+                <ArrowRightIcon
+                  aria-hidden
+                  className="absolute top-1/2 left-full ml-[3px] hidden size-3.5 -translate-y-1/2 text-muted-foreground sm:block sm:max-lg:[li:nth-child(2n)>&]:hidden lg:max-2xl:[li:nth-child(4n)>&]:hidden"
+                />
+              </>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+      <p className="flex items-center gap-2 text-muted-foreground text-xs">
+        <RepeatIcon aria-hidden className="size-3.5 shrink-0" />
+        {t("flowLoop")}
+      </p>
+    </section>
+  );
+}
+
 function DocIndex() {
   const t = useTranslations("help");
   const [first, ...rest] = GROUPS.map((group) => (
@@ -138,6 +190,7 @@ function DocIndex() {
   return (
     <div className="flex flex-col gap-6 p-4 lg:p-6">
       <p className="max-w-3xl text-muted-foreground text-sm">{t("description")}</p>
+      <FlowSteps />
       {first}
       <section className="space-y-3">
         <h2 className="font-semibold text-sm">{t("tasks")}</h2>

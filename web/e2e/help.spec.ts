@@ -21,6 +21,27 @@ test("a goal on the first help screen opens the section that explains it, with i
   await expect(page.getByRole("dialog").getByRole("img", { name: /^새 작업 입력창/ })).toBeVisible();
 });
 
+test("the first help screen draws the work as numbered steps, and a step opens its section", async ({ page }) => {
+  await fakeApi(page, () => undefined);
+  await page.goto("/help/");
+  const steps = page.getByRole("list", { name: "한눈에 보는 사용 흐름" }).getByRole("listitem");
+  await expect(steps).toHaveCount(7);
+  await expect(steps.first()).toContainText("설치");
+  await expect(steps.last()).toContainText("규칙 개선");
+
+  // On a phone the steps stack and nothing runs off the side.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(steps.last()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+
+  await steps
+    .nth(5)
+    .getByRole("link", { name: /방어 검증/ })
+    .click();
+  await expect(page).toHaveURL(/\/help\/\?doc=finding-defense-investigation#/);
+  await expect(page.getByRole("heading", { name: "2. 방어 검증" })).toBeInViewport();
+});
+
 test("a guide's link to another guide stays in the help screen", async ({ page }) => {
   await fakeApi(page, () => undefined);
   await page.goto("/help/?doc=getting-started");

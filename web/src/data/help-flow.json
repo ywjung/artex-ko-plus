@@ -1,0 +1,51 @@
+[
+  {
+    "stage": "준비",
+    "title": "설치",
+    "summary": "내 PC나 서버에 설치하고 관리자 비밀번호를 정합니다",
+    "doc": "install",
+    "hash": "내-pc에-설치하기"
+  },
+  {
+    "stage": "준비",
+    "title": "모델 연결",
+    "summary": "진단에 쓸 LLM을 등록하고 활성으로 정합니다",
+    "doc": "getting-started",
+    "hash": "3-모델-연결하기"
+  },
+  {
+    "stage": "Offensive",
+    "title": "진단",
+    "summary": "허가된 대상에 작업을 만들어 진단을 맡깁니다",
+    "doc": "getting-started",
+    "hash": "4-첫-작업-만들기"
+  },
+  {
+    "stage": "Offensive",
+    "title": "취약점 확인",
+    "summary": "진짜인지 확인하고 무엇부터 고칠지 정합니다",
+    "doc": "reading-results",
+    "hash": "1-취약점-목록에서-고르기"
+  },
+  {
+    "stage": "Defensive",
+    "title": "로그 살펴보기",
+    "summary": "SIEM 개요에서 사건과 이상 징후를 봅니다",
+    "doc": "opensearch-siem",
+    "hash": "앱-안의-siem-개요"
+  },
+  {
+    "stage": "Closed-loop",
+    "title": "방어 검증",
+    "summary": "같은 공격을 다시 보내 탐지·차단되는지 확인합니다",
+    "doc": "finding-defense-investigation",
+    "hash": "2-방어-검증"
+  },
+  {
+    "stage": "Closed-loop",
+    "title": "규칙 개선",
+    "summary": "놓친 공격을 잡도록 규칙을 고쳐 다시 비교합니다",
+    "doc": "opensearch-siem",
+    "hash": "8단계-규칙-개선"
+  }
+]

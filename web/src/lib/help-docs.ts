@@ -18,6 +18,13 @@ export interface HelpTask {
   hash: string;
 }
 
+// One step of the work as a whole, drawn in order on the first help screen.
+export interface HelpStep extends HelpTask {
+  // The menu group the step belongs to.
+  stage: string;
+  summary: string;
+}
+
 export interface HelpHeading {
   // 1-based line of the heading, which is how the renderer finds its anchor.
   line: number;

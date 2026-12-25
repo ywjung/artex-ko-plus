@@ -22,6 +22,12 @@
 발급은 인증 기준 주소(`www.orcarouter.ai`)에서 이루어지며, 두 주소를 서로 유도하지
 않습니다.
 
+```mermaid
+flowchart LR
+    A["AegisLoop 서버<br/>LLM 프로필 orcarouter"] -->|"추론 · 모델 조회<br/>(API 키)"| B["api.orcarouter.ai/v1"]
+    P["사람(브라우저)"] -->|"키 발급 · 계정 인증"| W["www.orcarouter.ai"]
+```
+
 ## 모델
 
 - 기본값: `orcarouter/auto`
@@ -45,6 +51,19 @@ Authorization: Bearer sk-orca-…
 
 프로필 화면의 **모델** 입력은 자유 입력 대신 이 카탈로그로 채워지는 드롭다운입니다. 키를
 입력했거나 저장한 상태에서 옆의 **API에서 사용 가능한 모델 불러오기** 버튼을 눌러야 채워집니다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 브라우저(LLM 설정)
+    participant A as AegisLoop 서버
+    participant O as api.orcarouter.ai
+    U->>A: API에서 사용 가능한 모델 불러오기
+    A->>O: GET /v1/models?capability=chat (API 키는 서버만 사용)
+    O-->>A: 이 계정에 내려오는 카탈로그
+    A-->>U: 텍스트 계열 모델만 남긴 목록
+    Note over U,A: 조회가 실패하거나 비면 목록도 비고 안내가 나옵니다
+```
 
 적용 규칙:
 

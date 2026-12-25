@@ -231,7 +231,7 @@ services:
       default:
         # 예전 서비스 이름. 저장해 둔 로그 연결과 수집기·Dashboards 설정이 이 이름으로 부른다.
         aliases: [practice-opensearch]
-    image: opensearchproject/opensearch:2.19.9@sha256:a18d1ba5245830372a50c159074e35caefbd9bf8300a3183815a5b6bae181b43
+    image: opensearchproject/opensearch:3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108
     environment:
       discovery.type: single-node
       OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m

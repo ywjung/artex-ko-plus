@@ -74,8 +74,8 @@ export default function LoginPage() {
       auth.setToken(token);
       window.location.replace("/dashboard");
     } catch (e) {
-      // 실패가 이어져 막힌 경우에는 서버가 알려 주는 남은 시간을 그대로 보여 준다.
-      setError(e instanceof HttpError && e.status === 429 ? e.message : t("login.errorCredential"));
+      // 401 만 입력이 틀렸다는 뜻이다. 실패가 이어져 막혔거나 서버에 문제가 있으면 그 이유를 그대로 보여 준다.
+      setError(e instanceof HttpError && e.status === 401 ? t("login.errorCredential") : (e as Error).message);
     } finally {
       setLoading(false);
     }

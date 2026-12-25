@@ -59,6 +59,7 @@ test("a refused login says why and keeps the form", async ({ page }) => {
   const replies = [
     { status: 401, json: { error: "사용자 이름 또는 비밀번호가 올바르지 않습니다" } },
     { status: 429, json: { error: locked } },
+    { status: 500, json: { error: "저장된 비밀번호를 읽지 못했습니다" } },
   ];
   await signedOut(page, (call) => {
     if (call.path === "/auth/status") return { json: { initialized: true } };
@@ -76,6 +77,9 @@ test("a refused login says why and keeps the form", async ({ page }) => {
   // Too many failures: the server's own text, with the time left.
   await submit.click();
   await expect(page.getByText(locked)).toBeVisible();
+  // A failure of the server is not a wrong password.
+  await submit.click();
+  await expect(page.getByText("저장된 비밀번호를 읽지 못했습니다")).toBeVisible();
 
   await expect(page).toHaveURL(/\/login\/?$/);
   expect(await storedToken(page)).toBeNull();

@@ -65,6 +65,7 @@ func TestAuthErrorConstantsLocalized(t *testing.T) {
 		"authErrSaveFailedPrefix":     authErrSaveFailedPrefix,
 		"authErrTokenGen":             authErrTokenGen,
 		"authErrBadRequest":           authErrBadRequest,
+		"authErrStoreUnread":          authErrStoreUnread,
 		"authErrPasswordNotInit":      authErrPasswordNotInit,
 		"authErrCurrentPasswordWrong": authErrCurrentPasswordWrong,
 		"authErrBadCredential":        authErrBadCredential,

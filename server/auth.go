@@ -37,6 +37,7 @@ const (
 	authErrSaveFailedPrefix     = "저장에 실패했습니다: "
 	authErrTokenGen             = "token 생성에 실패했습니다"
 	authErrBadRequest           = "요청 형식이 올바르지 않습니다"
+	authErrStoreUnread          = "저장된 비밀번호를 읽지 못했습니다. 데이터베이스가 켜져 있는지 확인한 뒤 다시 시도해 주세요"
 	authErrPasswordNotInit      = "비밀번호가 초기화되지 않았습니다. 먼저 비밀번호를 설정해 주세요"
 	authErrCurrentPasswordWrong = "현재 비밀번호가 올바르지 않습니다"
 	authErrBadCredential        = "사용자 이름 또는 비밀번호가 올바르지 않습니다"
@@ -170,7 +171,11 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	hash, _, _ := pg.GetSetting(authPassKey)
+	hash, _, err := pg.GetSetting(authPassKey)
+	if err != nil {
+		writeErr(w, 500, authErrStoreUnread)
+		return
+	}
 	writeJSON(w, 200, map[string]any{"initialized": hash != ""})
 }
 
@@ -180,7 +185,11 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	existing, _, _ := pg.GetSetting(authPassKey)
+	existing, _, err := pg.GetSetting(authPassKey)
+	if err != nil {
+		writeErr(w, 500, authErrStoreUnread)
+		return
+	}
 	if existing != "" {
 		writeErr(w, 403, authErrPasswordAlreadySet)
 		return
@@ -201,8 +210,11 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, authErrPasswordHash)
 		return
 	}
-	if err := pg.SetSetting(authPassKey, string(hash)); err != nil {
+	if set, err := pg.InitSetting(authPassKey, string(hash)); err != nil {
 		writeErr(w, 500, authErrSaveFailedPrefix+err.Error())
+		return
+	} else if !set {
+		writeErr(w, 403, authErrPasswordAlreadySet)
 		return
 	}
 	log.Printf("[auth] 관리자 비밀번호를 처음 설정했습니다 (%s)", loginClientKey(r))
@@ -252,7 +264,11 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
-	hash, ok, _ := pg.GetSetting(authPassKey)
+	hash, ok, err := pg.GetSetting(authPassKey)
+	if err != nil {
+		writeErr(w, 500, authErrStoreUnread)
+		return
+	}
 	if !ok || hash == "" {
 		writeErr(w, 403, authErrPasswordNotInit)
 		return
@@ -338,7 +354,11 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		s.loginRejected(w, r, client)
 		return
 	}
-	hash, ok, _ := pg.GetSetting(authPassKey)
+	hash, ok, err := pg.GetSetting(authPassKey)
+	if err != nil {
+		writeErr(w, 500, authErrStoreUnread)
+		return
+	}
 	if !ok || hash == "" {
 		writeErr(w, 403, authErrPasswordNotInit)
 		return

@@ -27,7 +27,7 @@ x-health: &service-health
 
 services:
   postgresdb:
-    image: postgres:14@sha256:14bfab572eec6abf65892e1db7c3ba8d41b2a2855c1b143664907d6e146eb6e1
+    image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     environment:
       POSTGRES_USER: admin
       POSTGRES_PASSWORD: ${CRAPI_DB_PASSWORD}

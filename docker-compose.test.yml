@@ -2,7 +2,7 @@ name: artex-purple-test
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: artex
       POSTGRES_DB: artex_test

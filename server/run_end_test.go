@@ -17,6 +17,7 @@ import (
 
 	"github.com/Autumn-27/artex/agentuser"
 	"github.com/Autumn-27/artex/db"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
 // alive reports whether the program that wrote its number to file is still there. It
@@ -99,6 +100,31 @@ subprocess.Popen(["sh", "-c", "sleep 0.5; echo late"])`, nil, t.TempDir(), nil, 
 	}
 }
 
+// A command tried out in the editor is over with its shell or its time limit, whoever
+// still holds its output open.
+func TestCommandTrialDoesNotWaitForWhatItLeft(t *testing.T) {
+	for name, c := range map[string]struct {
+		command string
+		limit   time.Duration
+		failed  bool
+		want    string
+	}{
+		"goes on behind it":   {"(sleep 60 &); echo started", time.Minute, false, "started\n"},
+		"runs out of time":    {"sleep 60 | cat", time.Second, true, "시간 초과"},
+		"fails":               {"echo no; exit 3", time.Minute, true, "no\n\n\n[exit code 3]"},
+		"does not print much": {"true", time.Minute, false, "(command produced no output)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec, _ := json.Marshal(commandExec{Command: c.command, TimeoutMs: int(c.limit.Milliseconds())})
+			begun := time.Now()
+			res, err := (&Server{}).runCommandTool(t.Context(), "test", spec, nil, &actool.ToolContext{WorkingDir: t.TempDir()})
+			if took := time.Since(begun); err != nil || took > 30*time.Second || res.IsError != c.failed || !strings.Contains(res.Flatten(), c.want) {
+				t.Errorf("after %v: %+v %v", took, res, err)
+			}
+		})
+	}
+}
+
 // The server of an MCP is part of the run that connects to it, with its own settings kept.
 func TestMCPServerBelongsToTheRun(t *testing.T) {
 	python := detectPython()
@@ -138,11 +164,13 @@ func TestTryingAToolLeavesNothingBehind(t *testing.T) {
 	s := New(context.Background(), m, dir, dir, dir)
 	defer s.Close()
 	for kind, exec := range map[string]string{
-		"command": `{"command": "setsid sleep 600 >/dev/null 2>&1 & echo $! > FILE"}`,
-		"script":  `{"code": "import subprocess\nchild = subprocess.Popen(['sleep', '600'], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nopen('FILE', 'w').write(str(child.pid))"}`,
+		"command":                       `{"command": "setsid sleep 600 >/dev/null 2>&1 & echo $! > FILE"}`,
+		"command that holds the output": `{"command": "setsid sleep 600 & echo $! > FILE"}`,
+		"script":                        `{"code": "import subprocess\nchild = subprocess.Popen(['sleep', '600'], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nopen('FILE', 'w').write(str(child.pid))"}`,
 	} {
 		t.Run(kind, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "pid")
+			kind, _, _ := strings.Cut(kind, " ")
 			body, _ := json.Marshal(map[string]any{"kind": kind, "exec": json.RawMessage(strings.ReplaceAll(exec, "FILE", file))})
 			rec := httptest.NewRecorder()
 			s.pgTestCustomTool(rec, httptest.NewRequest(http.MethodPost, "/api/tools/custom/test", bytes.NewReader(body)))

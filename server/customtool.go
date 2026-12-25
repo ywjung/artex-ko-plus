@@ -384,12 +384,14 @@ func (s *Server) runCommandTool(ctx context.Context, key string, execRaw json.Ra
 		return actool.Errorf("command 가 비어 있습니다"), nil
 	}
 	cmd := renderTemplate(spec.Command, params, shellQuote)
-	workDir := ""
-	if tc != nil {
-		workDir = tc.WorkingDir
+	if tc == nil {
+		tc = &actool.ToolContext{}
 	}
-	if res, blocked := s.denyTarget(ctx, key, params, s.targets().CheckCommand(ctx, agent.RunInfoFrom(ctx).TaskID, cmd, workDir)); blocked {
+	if res, blocked := s.denyTarget(ctx, key, params, s.targets().CheckCommand(ctx, agent.RunInfoFrom(ctx).TaskID, cmd, tc.WorkingDir)); blocked {
 		return res, nil
+	}
+	if tc.Tasks == nil {
+		return tryCommand(ctx, cmd, timeoutOr(spec.TimeoutMs, 120000), tc), nil
 	}
 	// 复用 Bash 也在用的底层 run(经 Bash CoreTool.Call):自动继承安全 floor/超时/
 	// 代理 env/输出溢出。工具与 Bash 平级、共用底层,不经过 Bash 这个工具让模型调。
@@ -400,6 +402,35 @@ func (s *Server) runCommandTool(ctx context.Context, key string, execRaw json.Ra
 		defer cancel()
 	}
 	return agentuser.Tools([]actool.CoreTool{actool.NewBash()})[0].Call(ctx, bashIn, tc)
+}
+
+// tryCommand runs a command for a trial in the editor. As in a run of an agent, it is over
+// when its shell is. The SDK can do that only with a task manager; its other way waits for
+// all who hold the output open ("scan &"), past the time limit.
+func tryCommand(ctx context.Context, command string, timeout time.Duration, tc *actool.ToolContext) actool.Result {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, "bash", "-c", command) // by this name, which agentuser.Setup leads to the agent user
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	c.WaitDelay = time.Second
+	c.Dir = tc.WorkingDir
+	c.Env = append(os.Environ(), tc.Env...)
+	out, err := c.CombinedOutput()
+	body := agentuser.Capture(tc, string(out))
+	if strings.TrimSpace(body) == "" {
+		body = "(command produced no output)"
+	}
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return actool.Errorf(body + "\n... [시간 초과로 종료] ...")
+	case errors.As(err, &exit):
+		return actool.Errorf(fmt.Sprintf("%s\n\n[exit code %d]", body, exit.ExitCode()))
+	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
+		return actool.Errorf(body + "\n\n[failed to run: " + err.Error() + "]")
+	}
+	return actool.Text(body)
 }
 
 // ---------- script(仅 Python):临时文件 + stdin JSON + env ----------

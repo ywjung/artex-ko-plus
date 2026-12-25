@@ -14,7 +14,7 @@ RUN --mount=type=bind,source=scripts/collect-licenses.sh,target=/mnt/collect-lic
     --mount=type=bind,source=scripts/licenses,target=/mnt/licenses \
     sh /mnt/collect-licenses.sh web /out/THIRD-PARTY-WEB.txt
 
-FROM golang:1.26.12-bookworm AS go-source
+FROM golang:1.27.5-bookworm AS go-source
 WORKDIR /src
 ENV CGO_ENABLED=0 GOMAXPROCS=4
 COPY go.mod go.sum ./

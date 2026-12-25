@@ -10,7 +10,7 @@
 
 </div>
 
-AegisLoop는 [ARTEX](https://github.com/Autumn-27/ARTEX)의 [한국어판 artex-ko](https://github.com/jiwoochris/artex-ko)를 기반으로 한 보안 검증 프로젝트입니다. 허가된 자산에서 찾은 취약점을 출발점으로 공격·탐지 시나리오를 설계하고, 실제 실행 로그로 탐지·차단 여부를 검증하며, 과거 로그에서 관련 행동을 조사합니다. 별도의 Defensive 자율헌팅은 입력한 취약점·공격 기법을 조사하고 허용한 Splunk·OpenSearch 로그에서 관련 근거를 찾습니다.
+AegisLoop는 ARTEX의 [한국어판 artex-ko](https://github.com/jiwoochris/artex-global)를 기반으로 한 보안 검증 프로젝트입니다. 허가된 자산에서 찾은 취약점을 출발점으로 공격·탐지 시나리오를 설계하고, 실제 실행 로그로 탐지·차단 여부를 검증하며, 과거 로그에서 관련 행동을 조사합니다. 별도의 Defensive 자율헌팅은 입력한 취약점·공격 기법을 조사하고 허용한 Splunk·OpenSearch 로그에서 관련 근거를 찾습니다.
 
 ## 전체 기능 한눈에 보기
 
@@ -487,9 +487,10 @@ flowchart LR
 - [Defense & Detection Guide](docs/defense-en.md): 영문 방어·탐지 자료.
 - [compose 파일 안내](docs/COMPOSE_FILES_KO.md): 저장소 루트의 `docker-compose*.yml` 파일마다 용도와 띄우는 방법.
 - [배포 검증 증적](docs/RELEASE_EVIDENCE_KO.md): 공개 소스의 빌드·테스트·비밀값 제외 확인 범위.
+- [보안 정책](SECURITY.md): AegisLoop 자체의 취약점을 비공개로 알리는 방법.
 
-배포 검증 증적과 compose 파일 안내를 뺀 한국어 가이드는 앱에서도 읽을 수 있습니다. 사이드바 **공통 도구 → 도움말**에서 문서나 하려는 일을 고르거나, SIEM 개요·로그 연결·방어 검증·침해 조사·자율헌팅 화면과 작업 상세의 CVE 개선·보고서 탭에 있는 **도움말** 버튼으로 해당 단계를 바로 엽니다. 상단 막대의 도움말 아이콘은 지금 보고 있는 화면의 설명을 엽니다. 앱에 싣는 문서 목록은 `web/src/data/help-docs.json`이며, 빌드할 때 `docs/`의 원문과 그림을 복사합니다.
+배포 검증 증적, compose 파일 안내, 보안 정책을 뺀 한국어 가이드는 앱에서도 읽을 수 있습니다. 사이드바 **공통 도구 → 도움말**에서 문서나 하려는 일을 고르거나, SIEM 개요·로그 연결·방어 검증·침해 조사·자율헌팅 화면과 작업 상세의 CVE 개선·보고서 탭에 있는 **도움말** 버튼으로 해당 단계를 바로 엽니다. 상단 막대의 도움말 아이콘은 지금 보고 있는 화면의 설명을 엽니다. 앱에 싣는 문서 목록은 `web/src/data/help-docs.json`이며, 빌드할 때 `docs/`의 원문과 그림을 복사합니다.
 
 ## 라이선스와 면책
 
-AegisLoop는 원본 ARTEX 및 한국어판의 저작권 표시를 유지하며 [AGPL-3.0](LICENSE)으로 배포됩니다. 소프트웨어는 보증 없이 제공됩니다. 자세한 조건은 라이선스 파일을 확인하세요. 공개 이미지에 함께 든 오픈소스의 라이선스 원문은 이미지 안의 `/usr/share/doc/`에 있습니다(앱에 들어간 것은 그 아래 `artex/`). `skills/playwright-cli`는 Microsoft의 [playwright-cli](https://github.com/microsoft/playwright-cli)에 든 문서를 이 앱에 맞게 고친 것으로, [Apache-2.0](skills/playwright-cli/LICENSE)을 따릅니다.
+AegisLoop는 원본 ARTEX 및 한국어판의 저작권 표시를 유지하며 [AGPL-3.0](LICENSE)으로 배포됩니다. 원본의 저장소(`Autumn-27/ARTEX`)는 지금 열리지 않습니다. 소프트웨어는 보증 없이 제공됩니다. 자세한 조건은 라이선스 파일을 확인하세요. 공개 이미지에 함께 든 오픈소스의 라이선스 원문은 이미지 안의 `/usr/share/doc/`에 있습니다(앱에 들어간 것은 그 아래 `artex/`). `skills/playwright-cli`는 Microsoft의 [playwright-cli](https://github.com/microsoft/playwright-cli)에 든 문서를 이 앱에 맞게 고친 것으로, [Apache-2.0](skills/playwright-cli/LICENSE)을 따릅니다.

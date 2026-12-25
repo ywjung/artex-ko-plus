@@ -186,7 +186,27 @@ class BootstrapTest(Checkout):
         self.server.mkdir()
         self.source = self.tmp / "source"
         self.make_repo(self.source)
-        self.stub("git", 'echo "git $1 $3" >> "$CALLS"; cp -R "$SOURCE" "$4"')
+        shutil.copy(ROOT / "scripts/prebuilt-image.sh", self.source / "scripts")
+        self.versions = [self.commit(name) for name in ("old", "passed", "not checked yet")]
+        # 받는 것만 가짜다. 정해 둔 주소로 가는지 적고, 만들어 둔 저장소에서 받는다.
+        real = shutil.which("git")
+        self.stub("git", f'[ "$1" = clone ] || exec {real} "$@"; echo "git $1 $3" >> "$CALLS"; '
+                         f'exec {real} clone --quiet "$SOURCE" "$4"')  # fmt: skip
+
+    def commit(self, name):
+        (self.source / "version").write_text(name)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+        for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", name]):
+            subprocess.run([*git, *args], cwd=self.source, check=True, capture_output=True)
+        done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.source, check=True, capture_output=True, text=True)
+        return done.stdout.strip()
+
+    def verified(self, commit):
+        self.stub("curl", f"""case "$*" in
+  *ghcr.io/token*) printf '{{"token":"t0ken"}}' ;;
+  *ghcr.io/v2/*) printf '{{"annotations":{{"org.opencontainers.image.revision":"{commit}"}}}}' ;;
+  *) printf '{{"initialized":true}}' ;;
+esac""")
 
     def pipe(self, *args):
         # curl … | bash -s -- <옵션> 과 같다. 스크립트가 표준 입력으로 들어온다. 새 세션이라 터미널이 없다.
@@ -208,6 +228,23 @@ class BootstrapTest(Checkout):
         done = self.pipe("--local", "--yes")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.called()[0], "preflight")
+
+    def test_a_new_install_starts_at_the_last_version_that_passed(self):
+        app = self.server / "artex-ko-plus/version"
+        self.verified(self.versions[1])
+        done = self.pipe("--local", "--yes")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(app.read_text(), "passed")
+        self.assertIn(f"마지막 버전({self.versions[1][:7]})", done.stdout)
+        # 알 수 없으면 받은 그대로 쓴다: 저장소에 닿지 못하거나, 다른 저장소에서 받았을 때.
+        for case in ("no answer", "another repository"):
+            with self.subTest(case):
+                shutil.rmtree(self.server / "artex-ko-plus")
+                self.stub("curl", "exit 6") if case == "no answer" else self.verified("0" * 40)
+                done = self.pipe("--local", "--yes")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(app.read_text(), "not checked yet")
+                self.assertNotIn("마지막 버전", done.stdout)
 
     def test_without_a_terminal_nothing_is_assumed(self):
         done = self.pipe("--local")

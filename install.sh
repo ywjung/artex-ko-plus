@@ -82,6 +82,16 @@ parse(){
 }
 
 # ── 소스를 받지 않은 곳에서 실행했을 때: 받은 뒤 그 폴더의 install.sh 로 넘긴다 ─────────────
+# 방금 받은 소스를 자동 검사를 통과한 마지막 버전에 맞춘다. 그보다 새 커밋은 미리 만들어 둔 이미지가 없어 이 기기에서
+# 빌드해야 하고, 검사에서 떨어질 수도 있다. 어느 것이 통과했는지 알 수 없으면 받은 그대로 쓴다.
+use_verified(){
+  (
+    cd "$1" && . scripts/prebuilt-image.sh && prebuilt_ask_verified &&
+      [ "$prebuilt_verified" != "$(git rev-parse HEAD)" ] &&
+      git merge-base --is-ancestor "$prebuilt_verified" HEAD && git reset --quiet --hard "$prebuilt_verified" &&
+      info "자동 검사를 통과한 마지막 버전(${prebuilt_verified:0:7})으로 맞췄습니다"
+  ) 2>/dev/null || true
+}
 bootstrap(){
   command -v git >/dev/null 2>&1 || die 'git 이 없습니다. 먼저 설치하세요(예: sudo apt-get install -y git, sudo dnf install -y git)'
   if [ -f "$dir/scripts/local-start.sh" ]; then
@@ -90,6 +100,7 @@ bootstrap(){
     [ ! -e "$dir" ] || die "$dir 가 이미 있는데 AegisLoop 소스가 아닙니다. --dir 로 다른 폴더를 주세요"
     info "소스를 받습니다: $repo_url → $dir"
     git clone --quiet "$repo_url" "$dir"
+    use_verified "$dir"
   fi
   # 파이프로 받아 실행하면 표준 입력이 이 스크립트다. 질문은 터미널에서 받는다. 터미널이 없으면 대신 답할
   # 사람이 없으므로, 기본값으로 가겠다고 --yes 로 밝혔을 때만 이어 간다.

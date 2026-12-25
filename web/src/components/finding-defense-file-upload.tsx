@@ -151,7 +151,7 @@ export function FindingDefenseFileUpload({
         }}
       >
         <fieldset className="flex flex-col gap-4" disabled={disabled || readOnly || reading || uploading}>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {(["audit", "alert"] as const).map((kind) => {
               const file = kind === "audit" ? auditFile : alertFile;
               return (
@@ -212,7 +212,7 @@ export function FindingDefenseFileUpload({
           {!alertFile && !noAlerts ? (
             <p className="text-xs text-amber-700 dark:text-amber-300">{t("missingAlert")}</p>
           ) : null}
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-2">
               <Label htmlFor={`${fieldId}-from`}>{t("coverageStart")}</Label>
               <Input

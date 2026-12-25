@@ -15,10 +15,10 @@ export const ASSET_INTERCEPT_KIND_OPTIONS: {
   value: AssetInterceptKind;
   placeholder: string;
 }[] = [
-  { value: "exact_domain", placeholder: "example.gov.cn" },
+  { value: "exact_domain", placeholder: "example.go.kr" },
   { value: "exact_ip", placeholder: "203.0.113.10" },
   { value: "exact_url", placeholder: "https://example.com/login" },
-  { value: "fuzzy_domain", placeholder: ".gov.cn" },
+  { value: "fuzzy_domain", placeholder: ".go.kr" },
   { value: "fuzzy_ip", placeholder: "203.0.113." },
   { value: "fuzzy_url", placeholder: "/admin" },
   { value: "cidr", placeholder: "192.168.0.0/16" },
@@ -34,6 +34,7 @@ export function AssetInterceptRulesEditor({
   onChange: (v: AssetInterceptRuleInput[]) => void;
 }) {
   const t = useTranslations("assetInterceptRules");
+  const tc = useTranslations("common");
   function update(i: number, patch: Partial<AssetInterceptRuleInput>) {
     onChange(value.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   }
@@ -88,6 +89,8 @@ export function AssetInterceptRulesEditor({
               size="icon"
               variant="ghost"
               className="text-destructive hover:text-destructive size-8 shrink-0"
+              aria-label={tc("delete")}
+              title={tc("delete")}
               onClick={() => remove(i)}
             >
               <Trash2Icon className="size-4" />

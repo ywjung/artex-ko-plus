@@ -121,7 +121,7 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
           <TableBody>
             {rows.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="text-muted-foreground py-8 text-center">
+                <TableCell colSpan={7} className="text-muted-foreground py-8 text-center whitespace-normal">
                   {loading ? t("delivery.loading") : t("delivery.empty")}
                 </TableCell>
               </TableRow>

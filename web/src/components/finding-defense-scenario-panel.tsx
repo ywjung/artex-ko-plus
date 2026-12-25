@@ -174,7 +174,7 @@ export function FindingDefenseScenarioPanel({
                             <p className="text-muted-foreground text-sm">{t("noEquipment")}</p>
                           )}
                         </div>
-                        <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                           <div>
                             <h5 className="font-medium text-sm">{t("logsTitle")}</h5>
                             {stage.log_sources.length ? (
@@ -204,7 +204,7 @@ export function FindingDefenseScenarioPanel({
                             </p>
                           ) : null}
                         </div>
-                        <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                           <div>
                             <h5 className="font-medium text-sm">{t("baselineTitle")}</h5>
                             <p className="mt-1 whitespace-pre-wrap text-sm">{stage.benign_baseline || t("unknown")}</p>

@@ -57,6 +57,7 @@ import {
   writePreferences,
 } from "@/lib/finding-link";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
+import { pollWhileVisible } from "@/lib/poll";
 import type {
   ActiveFindingRetest,
   Finding,
@@ -590,9 +591,12 @@ function FindingsList() {
   React.useEffect(() => {
     if (!preferencesHydrated) return;
     void activeRetestFingerprint; // 包括不定时轮询的资产视图，也在复测结束后刷新处置状态。
-    const refresh = () => {
+    // A tick waits for the load before it. The first load after the page, the filter or the
+    // asset changed does not: the load in flight asks for what was shown before, and its
+    // reply is dropped once a newer one has been sent.
+    const refresh = (changed = false) => {
       if (view === "flat" || view === "asset") {
-        if (!flatStateRef.current.loading) void loadFlat();
+        if (changed || !flatStateRef.current.loading) void loadFlat();
         return;
       }
       void refreshGroups();
@@ -602,10 +606,10 @@ function FindingsList() {
         if (state?.loaded && !state.loading) void loadGroup(key, state.page, state.pageSize);
       }
     };
-    refresh();
+    refresh(true);
     if (view === "asset") return;
-    const timer = setInterval(refresh, 5000);
-    return () => clearInterval(timer);
+    const timer = pollWhileVisible(() => refresh(), 5000);
+    return () => timer();
   }, [activeRetestFingerprint, loadFlat, loadGroup, preferencesHydrated, refreshGroups, view]);
 
   React.useEffect(() => {
@@ -637,10 +641,10 @@ function FindingsList() {
         });
     };
     load();
-    const t = setInterval(load, 5000);
+    const t = pollWhileVisible(load, 5000);
     return () => {
       alive = false;
-      clearInterval(t);
+      t();
     };
   }, []);
 
@@ -823,13 +827,28 @@ function FindingsList() {
 
   const statCards = [
     { label: t("stat.total"), value: stats.total, icon: BugIcon },
-    { label: t("stat.pending"), value: stats.pending, tone: "text-amber-500", icon: ClockIcon },
+    { label: t("stat.pending"), value: stats.pending, tone: "text-amber-700 dark:text-amber-500", icon: ClockIcon },
     { label: t("severity.critical"), value: stats.critical, tone: "text-rose-600", icon: ShieldAlertIcon },
-    { label: t("severity.high"), value: stats.high, tone: "text-red-500", icon: TriangleAlertIcon },
-    { label: t("severity.medium"), value: stats.medium, tone: "text-amber-500", icon: TriangleAlertIcon },
+    { label: t("severity.high"), value: stats.high, tone: "text-red-600 dark:text-red-500", icon: TriangleAlertIcon },
+    {
+      label: t("severity.medium"),
+      value: stats.medium,
+      tone: "text-amber-700 dark:text-amber-500",
+      icon: TriangleAlertIcon,
+    },
     { label: t("severity.low"), value: stats.low, tone: "text-slate-500", icon: InfoIcon },
-    { label: t("stat.observed"), value: stats.observed, tone: "text-emerald-600", icon: CircleCheckIcon },
-    { label: t("stat.inferred"), value: stats.inferred, tone: "text-amber-600", icon: FlaskConicalIcon },
+    {
+      label: t("stat.observed"),
+      value: stats.observed,
+      tone: "text-emerald-700 dark:text-emerald-600",
+      icon: CircleCheckIcon,
+    },
+    {
+      label: t("stat.inferred"),
+      value: stats.inferred,
+      tone: "text-amber-700 dark:text-amber-600",
+      icon: FlaskConicalIcon,
+    },
     { label: t("due.overdueStat"), value: stats.overdue, tone: "text-rose-600", icon: CalendarX2Icon },
   ];
 
@@ -1098,7 +1117,7 @@ function FindingsList() {
         {view === "flat" && flatListCard}
 
         {view === "asset" && (
-          <div className="grid min-h-0 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[24rem_minmax(0,1fr)]">
+          <div className="grid min-h-0 grid-cols-1 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[24rem_minmax(0,1fr)]">
             <Card className="gap-0 py-3 lg:sticky lg:top-4">
               <CardContent className="flex flex-col px-3">
                 {assetTree.loading && !assetTree.loaded ? (

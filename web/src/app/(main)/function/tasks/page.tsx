@@ -123,6 +123,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
+import { pollWhileVisible } from "@/lib/poll";
 import { type SortDirection, useStoredSortPreference } from "@/lib/sort-preference";
 import type {
   AssetInterceptRuleInput,
@@ -486,8 +487,8 @@ export default function TasksPage() {
   React.useEffect(() => {
     load();
     loadCategories();
-    const i = setInterval(load, POLL_MS);
-    return () => clearInterval(i);
+    const i = pollWhileVisible(load, POLL_MS);
+    return () => i();
   }, [load, loadCategories]);
 
   const refreshCategoriesAndTasks = React.useCallback(() => {
@@ -1248,7 +1249,7 @@ const TaskRow = React.memo(function TaskRow({
               <span className="text-muted-foreground">/</span>
               {seg(f.high, "text-red-600 dark:text-red-400")}
               <span className="text-muted-foreground">/</span>
-              {seg(f.medium, "text-amber-600 dark:text-amber-400")}
+              {seg(f.medium, "text-amber-700 dark:text-amber-400")}
               <span className="text-muted-foreground">/</span>
               {seg(f.low, "text-slate-600 dark:text-slate-400")}
             </span>
@@ -1700,7 +1701,8 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
         if (restored) onChanged();
       }
     } catch (error) {
-      toast.error(t("archive.loadFailed", { msg: (error as Error).message }));
+      // One notice that stays, not a new one for each two-second poll while the server is away.
+      toast.error(t("archive.loadFailed", { msg: (error as Error).message }), { id: "task-archives-load" });
     } finally {
       setLoading(false);
     }
@@ -1708,8 +1710,8 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
 
   React.useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), 2_000);
-    return () => clearInterval(timer);
+    const timer = pollWhileVisible(() => void load(), 2_000);
+    return () => timer();
   }, [load]);
 
   const selectable = React.useMemo(
@@ -2970,7 +2972,7 @@ function CategoryManagementSheet({
             onDragCancel={() => setActiveTaskID(null)}
             onDragEnd={handleDragEnd}
           >
-            <div className="grid min-h-0 overflow-y-auto lg:grid-cols-[15rem_minmax(0,1fr)] lg:overflow-hidden">
+            <div className="grid min-h-0 grid-cols-1 overflow-y-auto lg:grid-cols-[15rem_minmax(0,1fr)] lg:overflow-hidden">
               <div className="flex min-h-0 flex-col border-b p-3 lg:border-r lg:border-b-0">
                 <Button type="button" variant="outline" className="w-full" onClick={startNew}>
                   <PlusIcon data-icon="inline-start" />

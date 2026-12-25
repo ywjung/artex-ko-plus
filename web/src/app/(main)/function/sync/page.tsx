@@ -153,11 +153,11 @@ function DataSourceCard({
           </div>
         ) : (
           <>
-            {!status.configured && <p className="text-amber-600 text-sm dark:text-amber-500">{t("notConfigured")}</p>}
+            {!status.configured && <p className="text-amber-700 text-sm dark:text-amber-500">{t("notConfigured")}</p>}
             {status.configured && !status.enabled && (
-              <p className="text-amber-600 text-sm dark:text-amber-500">{t("notEnabled")}</p>
+              <p className="text-amber-700 text-sm dark:text-amber-500">{t("notEnabled")}</p>
             )}
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>{t("mcpUrl")}</Label>
                 <Input placeholder={t("mcpUrlPlaceholder")} value={url} onChange={(e) => setUrl(e.target.value)} />
@@ -210,6 +210,7 @@ function StatusBadge({ status, loading }: { status: SSStatus | null; loading: bo
 
 function SyncWorkbench() {
   const t = useTranslations("assetSync");
+  const tc = useTranslations("common");
   const tp = useTranslations("pagination");
   const [dimension, setDimension] = React.useState<Dimension>("project");
   const [assetTypes, setAssetTypes] = React.useState<Record<string, boolean>>({
@@ -286,7 +287,7 @@ function SyncWorkbench() {
     if (loading) {
       return (
         <TableRow>
-          <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">
+          <TableCell colSpan={4} className="whitespace-normal py-8 text-center text-muted-foreground text-sm">
             {t("loading")}
           </TableCell>
         </TableRow>
@@ -295,7 +296,7 @@ function SyncWorkbench() {
     if (rows.length === 0) {
       return (
         <TableRow>
-          <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">
+          <TableCell colSpan={4} className="whitespace-normal py-8 text-center text-muted-foreground text-sm">
             {t("noData")}
           </TableCell>
         </TableRow>
@@ -387,7 +388,7 @@ function SyncWorkbench() {
               }}
             />
           </div>
-          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+          <Button variant="outline" size="sm" aria-label={tc("refresh")} onClick={load} disabled={loading}>
             <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
           </Button>
           <div className="flex-1" />
@@ -462,7 +463,7 @@ function SyncResult({ result }: { result: Awaited<ReturnType<typeof api.ssSync>>
         <p className="text-muted-foreground">{t("resultCompanies", { names: result.companies.join(", ") })}</p>
       )}
       {result.warnings && result.warnings.length > 0 && (
-        <ul className="list-inside list-disc text-amber-600 dark:text-amber-500">
+        <ul className="list-inside list-disc text-amber-700 dark:text-amber-500">
           {result.warnings.map((wm) => (
             <li key={wm}>{wm}</li>
           ))}

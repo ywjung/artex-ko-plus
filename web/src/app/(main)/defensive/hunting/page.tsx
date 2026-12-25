@@ -37,6 +37,7 @@ import {
 import type { HuntingPhaseId } from "@/lib/hunting-progress";
 import { DEFAULT_INVESTIGATION_MAPPING, type InvestigationMapping } from "@/lib/investigation-api";
 import { investigationMappingForSource } from "@/lib/investigation-mapping";
+import { pollWhileVisible } from "@/lib/poll";
 import {
   downloadSecurityJSON,
   type SecuritySource,
@@ -267,8 +268,8 @@ export default function HuntingPage() {
   }, [trendCollection, loadTrends]);
 
   React.useEffect(() => {
-    const timer = setInterval(() => void loadTrends(), 30000);
-    return () => clearInterval(timer);
+    const timer = pollWhileVisible(() => void loadTrends(), 30000);
+    return () => timer();
   }, [loadTrends]);
 
   const collectTrends = async () => {
@@ -789,7 +790,7 @@ export default function HuntingPage() {
                             </div>
                           ) : null}
                         </div>
-                        <div className="grid gap-4 md:grid-cols-2">
+                        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                           <div className="space-y-2">
                             <Label htmlFor={`${fieldId}-target`}>{t("form.target")}</Label>
                             <Input
@@ -840,7 +841,7 @@ export default function HuntingPage() {
                         <details className="rounded-lg border p-4">
                           <summary className="cursor-pointer font-medium text-sm">{t("form.mapping")}</summary>
                           <p className="mt-3 text-muted-foreground text-xs leading-relaxed">{t("form.mappingHint")}</p>
-                          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                             {(Object.keys(mapping) as (keyof InvestigationMapping)[]).map((key) => (
                               <div key={key} className="space-y-1.5">
                                 <Label htmlFor={`${fieldId}-map-${key}`}>{t(`field.${key}`)}</Label>

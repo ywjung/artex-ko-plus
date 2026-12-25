@@ -247,7 +247,7 @@ export function RetryPolicyPanel() {
         })}
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {(Object.keys(RETRY_LAYERS) as LayerKey[]).map((k) => (
           <RetryRuleFields key={k} layer={k} idPrefix="gl" value={policy[k]} onChange={set(k)} />
         ))}

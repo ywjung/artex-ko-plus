@@ -244,7 +244,7 @@ function SkillsOverview({
         )}
       </div>
 
-      <div className="grid gap-6 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
         {/* 最近调用 */}
         <div className="space-y-2">
           <Label className="text-xs text-muted-foreground">{t("recent")}</Label>
@@ -458,12 +458,32 @@ export default function SkillsPage() {
     setFileLoading(true);
     setFileFailed(false);
     setDirty(false);
+    // A file picked after this one has its own load: this reply is then for a file that is
+    // no longer open, and saving would write it over the open one.
+    let live = true;
     api
       .readSkillFile(selected.skill, selected.path)
-      .then(setFileContent)
-      .catch(() => setFileFailed(true)) // The editor would show the file before this one.
-      .finally(() => setFileLoading(false));
+      .then((text) => {
+        if (live) setFileContent(text);
+      })
+      .catch(() => {
+        if (live) setFileFailed(true); // The editor would show the file before this one.
+      })
+      .finally(() => {
+        if (live) setFileLoading(false);
+      });
+    return () => {
+      live = false;
+    };
   }, [selected]);
+
+  // Opens a skill or one of its files. Picking what is open already changes nothing (it
+  // would load the file again over what was typed), and unsaved text is not dropped unasked.
+  function choose(next: { skill: string; path: string | null }) {
+    if (selected?.skill === next.skill && selected.path === next.path) return;
+    if (dirty && !window.confirm(t("discardConfirm"))) return;
+    setSelected(next);
+  }
 
   // ── Expand helpers ────────────────────────────────────────────────────────
   function toggleExpanded(key: string) {
@@ -785,11 +805,11 @@ export default function SkillsPage() {
             isSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
           )}
           style={{ paddingLeft: baseIndent + 16 }}
-          onClick={() => setSelected({ skill, path: node.path })}
+          onClick={() => choose({ skill, path: node.path })}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
-              setSelected({ skill, path: node.path });
+              choose({ skill, path: node.path });
             }
           }}
         >
@@ -910,13 +930,13 @@ export default function SkillsPage() {
                       )}
                       onClick={() => {
                         toggleExpanded(s.name);
-                        setSelected({ skill: s.name, path: null });
+                        choose({ skill: s.name, path: null });
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           toggleExpanded(s.name);
-                          setSelected({ skill: s.name, path: null });
+                          choose({ skill: s.name, path: null });
                         }
                       }}
                     >
@@ -1006,7 +1026,7 @@ export default function SkillsPage() {
             <SkillsOverview
               skills={skills}
               missing={missing}
-              onSelect={(name) => setSelected({ skill: name, path: null })}
+              onSelect={(name) => choose({ skill: name, path: null })}
             />
           )}
 

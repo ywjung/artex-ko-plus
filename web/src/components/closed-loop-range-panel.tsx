@@ -291,7 +291,7 @@ export function ClosedLoopRangePanel() {
           {busy === "load" && !status ? (
             <Skeleton className="h-14 w-full" />
           ) : status?.environment ? (
-            <dl className="grid gap-3 text-sm md:grid-cols-3">
+            <dl className="grid grid-cols-1 gap-3 text-sm md:grid-cols-3">
               {(["name", "host", "telemetry_source"] as const).map((key) => (
                 <div key={key} className="space-y-1 rounded-md bg-muted/30 p-3">
                   <dt className="text-muted-foreground text-xs">{t(`environmentFields.${key}`)}</dt>
@@ -315,7 +315,7 @@ export function ClosedLoopRangePanel() {
               <Label htmlFor="range-name">{t("cycleName")}</Label>
               <Input id="range-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={120} />
             </div>
-            <div className="grid gap-3 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
               {scenarios.map((scenario) => (
                 <div key={scenario.id} className="space-y-2 rounded-lg border p-4">
                   <div className="flex items-start gap-2">
@@ -371,7 +371,7 @@ export function ClosedLoopRangePanel() {
           {!records.length ? (
             <p className="text-muted-foreground text-sm">{t(recordsLoaded ? "emptyHistory" : "historyUnavailable")}</p>
           ) : (
-            <div className="grid gap-3 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               {records.map((record) => (
                 <button
                   key={record.id}
@@ -442,7 +442,7 @@ export function ClosedLoopRangePanel() {
                   <AlertDescription>{selected.error}</AlertDescription>
                 </Alert>
               ) : null}
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 <RangeRunView run={selected.baseline} phase="baseline" />
                 {selected.current ? (
                   <RangeRunView run={selected.current} phase="rerun" />
@@ -504,7 +504,7 @@ export function ClosedLoopRangePanel() {
                 {busy === "suggest" ? <Spinner /> : <WandSparklesIcon />}
                 {t("suggest")}
               </Button>
-              <div className="grid gap-4 xl:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <div className="space-y-2">
                   <h3 className="font-medium text-sm">{t("baselineRule")}</h3>
                   {isChainRule(selected.baseline_rule) ? (
@@ -881,7 +881,7 @@ function ChainMetricsView({ metrics }: { metrics: RangeMetrics | null | undefine
   const t = useTranslations("RangeLoop");
   if (!metrics) return <p className="text-muted-foreground text-sm">{t("notCollected")}</p>;
   return (
-    <div className="grid gap-2 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
       <div className="space-y-1 rounded-md border bg-emerald-500/5 p-3">
         <p className="text-muted-foreground text-xs">{t("chain.attackDetection")}</p>
         <p className="font-semibold text-lg">
@@ -912,7 +912,7 @@ function ChainComparison({ cycle }: { cycle: RangeCycle }) {
   return (
     <div className="space-y-4">
       <p className="text-muted-foreground text-sm">{t("chain.commonComparison")}</p>
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="space-y-2">
           <h3 className="font-medium text-sm">{t("baseline")}</h3>
           <ChainMetricsView metrics={cycle.comparison.baseline_metrics} />

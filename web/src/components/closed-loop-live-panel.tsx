@@ -316,7 +316,7 @@ export function ClosedLoopLivePanel() {
         {createOpen ? (
           <CardContent>
             <fieldset disabled={!!busy || uploadBusy} className="space-y-5">
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="live-scenario">{t("scenario")}</Label>
                   <Input
@@ -415,7 +415,7 @@ export function ClosedLoopLivePanel() {
                   </div>
                 </div>
               ) : null}
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="live-source-kind">{t("source")}</Label>
                   <select
@@ -464,7 +464,7 @@ export function ClosedLoopLivePanel() {
               {sourceKind === "file" ? (
                 <details className="rounded-lg border p-4">
                   <summary className="cursor-pointer font-medium text-sm">{t("fileMapping")}</summary>
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {(["timestamp_field", "correlation_field", "action_field", "event_id_field"] as const).map(
                       (key) => (
                         <div key={key} className="space-y-2">
@@ -484,7 +484,7 @@ export function ClosedLoopLivePanel() {
               <details className="rounded-lg border p-4">
                 <summary className="cursor-pointer font-medium text-sm">{t("logScope")}</summary>
                 <p className="mt-2 text-muted-foreground text-xs">{t("logScopeHelp")}</p>
-                <div className="mt-3 grid gap-3 md:grid-cols-2">
+                <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div className="space-y-2">
                     <Label htmlFor="live-log-target">{t("logTarget")}</Label>
                     <Input
@@ -562,7 +562,7 @@ export function ClosedLoopLivePanel() {
           ) : !records.length ? (
             <p className="text-muted-foreground text-sm">{t("emptyHistory")}</p>
           ) : (
-            <div className="grid gap-3 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               {records.map((record) => (
                 <button
                   key={record.id}
@@ -638,7 +638,7 @@ export function ClosedLoopLivePanel() {
                   </Link>
                 </Button>
               </div>
-              <div className="grid gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 <LiveExecutionView execution={selected.baseline} phase="baseline" />
                 {selected.current ? (
                   <LiveExecutionView execution={selected.current} phase="rerun" />
@@ -726,7 +726,7 @@ export function ClosedLoopLivePanel() {
                 {busy === "suggest" ? <Spinner /> : <WandSparklesIcon />}
                 {t("suggest")}
               </Button>
-              <div className="grid gap-4 xl:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <div className="space-y-2">
                   <h3 className="font-medium text-sm">{t("savedBaseline")}</h3>
                   <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-muted/20 p-3 text-xs">
@@ -959,7 +959,7 @@ function LiveObservationView({ observation }: { observation: LiveCycleObservatio
       <p className="break-all text-xs">
         {t("executionId")}: {observation.execution_id} · {t("assessmentId")}: {observation.assessment_id}
       </p>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <div className="space-y-2 rounded-md bg-muted/30 p-3">
           <p className="font-medium text-sm">{t("nativeTitle")}</p>
           <p className="text-sm">

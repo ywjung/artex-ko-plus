@@ -764,6 +764,7 @@
         "block": "拦截",
         "allow": "允许",
         "notePlaceholder": "备注(可选)",
+        "enabled": "启用规则",
         "empty": "暂无任务级规则。「拦截」命中即禁止测试，发往该目标的命令和请求也会被拦截；「允许」为白名单——配置后本任务只登记和测试命中允许规则的资产（未配置则不启用白名单）。",
         "kind": {
           "exact_domain": "域名(全等)",
@@ -1206,6 +1207,7 @@
       "noNote": "（无备注）",
       "empty": "（空）",
       "compareCurrent": "与当前版本对比",
+      "view": "查看此版本",
       "loadToEditor": "加载到编辑器"
     },
     "diff": {
@@ -1312,6 +1314,7 @@
       "addFailed": "添加失败：{error}",
       "savePolicyFailed": "保存策略失败：{error}",
       "deleteFailed": "删除失败：{error}",
+      "deleteConfirm": "确定删除此触发器吗？",
       "cond": {
         "everyN": "每 {sec}s",
         "finding": "发现 finding",
@@ -2092,6 +2095,7 @@
       "ruleUpdated": "规则已更新",
       "ruleCreated": "规则已创建",
       "ruleDeleted": "规则已删除",
+      "ruleDeleteConfirm": "确定删除拦截规则「{name}」吗？",
       "loadRulesFailed": "加载拦截规则失败",
       "nameRequired": "名称不能为空",
       "patternRequired": "模式不能为空",
@@ -2322,6 +2326,7 @@
     "foundTools": "发现 {count} 个工具",
     "refreshFailed": "刷新失败：{msg}",
     "removed": "已删除：{name}",
+    "deleteConfirm": "确定删除 MCP 服务器「{name}」吗？",
     "deleteFailed": "删除失败：{msg}",
     "actionFailed": "操作失败：{msg}",
     "visibilityGranted": "授予「{name}」可见",
@@ -2378,6 +2383,7 @@
     "saved": "已保存",
     "deleted": "已删除",
     "deleteFailed": "删除失败：{msg}",
+    "deleteConfirm": "确定删除工具「{name}」吗？脚本和配置也会一并删除。",
     "testParamsError": "测试参数 JSON 格式错误",
     "editCustom": "编辑 {key}",
     "customSheetDesc": "shell=bash 环境声明(只需名称+描述，告知模型可用 bash 调用)；command/script/http 需写执行规格。",
@@ -2447,6 +2453,7 @@
     "neverCalled": "从未调用",
     "installed": "已安装 Skill：{name}（{files} 个文件）",
     "overwriteConfirm": "{msg}\n\n是否覆盖同名 Skill？",
+    "discardConfirm": "有未保存的修改。要放弃并打开其他内容吗？",
     "uploadFailed": "上传失败：{msg}",
     "readFileFailed": "读取文件失败",
     "folderCreated": "已创建文件夹：{path}",
@@ -2583,6 +2590,7 @@
     "downloadFailed": "下载失败：{msg}"
   },
   "llmRecords": {
+    "modelFilter": "按模型名称筛选",
     "title": "LLM 录制",
     "searchPlaceholder": "搜索 Session ID...",
     "taskPlaceholder": "选择任务…",
@@ -3128,6 +3136,7 @@
     }
   },
   "traffic": {
+    "hostFilter": "按主机筛选",
     "title": "流量",
     "subtitle": "全局录制代理 · 所有 HTTP 往来",
     "recording": "录制中",
@@ -3637,6 +3646,7 @@
         "activated": "已激活：{name}",
         "activateFailed": "激活失败：{msg}",
         "cannotDeleteActive": "无法删除当前激活的配置",
+        "deleteConfirm": "确定删除 LLM 配置「{name}」吗？保存的 API Key 也会一并删除。",
         "deleted": "已删除：{name}",
         "deleteFailed": "删除失败：{msg}"
       }
@@ -5590,6 +5600,13 @@
   "common": {
     "toggleSidebar": "折叠/展开侧边栏",
     "close": "关闭",
+    "actionFailed": "操作失败：{msg}",
+    "back": "返回列表",
+    "edit": "编辑",
+    "delete": "删除",
+    "save": "保存",
+    "cancel": "取消",
+    "refresh": "刷新",
     "themeCycle": "当前主题：{mode} · 点击切换",
     "theme": {
       "light": "浅色",

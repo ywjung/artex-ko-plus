@@ -78,42 +78,42 @@ const typeMeta: Record<ExploreKind, TypeMeta> = {
     labelKey: "kind.goal",
     icon: Target,
     iconBg: "bg-emerald-500",
-    chip: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+    chip: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
     hex: "#10b981",
   },
   hint: {
     labelKey: "kind.hint",
     icon: Lightbulb,
     iconBg: "bg-violet-500",
-    chip: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+    chip: "bg-violet-500/15 text-violet-700 dark:text-violet-400",
     hex: "#8b5cf6",
   },
   intent: {
     labelKey: "kind.intent",
     icon: Compass,
     iconBg: "bg-blue-500",
-    chip: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+    chip: "bg-blue-500/15 text-blue-700 dark:text-blue-400",
     hex: "#3b82f6",
   },
   fact: {
     labelKey: "kind.fact",
     icon: FlaskConical,
     iconBg: "bg-amber-500",
-    chip: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+    chip: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
     hex: "#f59e0b",
   },
   finding: {
     labelKey: "kind.finding",
     icon: Bug,
     iconBg: "bg-rose-500",
-    chip: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+    chip: "bg-rose-500/15 text-rose-700 dark:text-rose-400",
     hex: "#f43f5e",
   },
   digest: {
     labelKey: "kind.digest",
     icon: Layers,
     iconBg: "bg-teal-500",
-    chip: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
+    chip: "bg-teal-500/15 text-teal-700 dark:text-teal-400",
     hex: "#14b8a6",
   },
 };
@@ -399,9 +399,9 @@ function ExploreNode({ data, selected }: NodeProps<ExploreRFNode>) {
               className="px-1.5 py-0 text-[10px]"
             />
           ) : (
-            <span className="text-[10px] text-neutral-400 dark:text-neutral-500">{label}</span>
+            <span className="text-[10px] text-neutral-600 dark:text-neutral-500">{label}</span>
           )}
-          <span className="shrink-0 font-mono text-[10px] text-neutral-400 dark:text-neutral-500">#{n.id}</span>
+          <span className="shrink-0 font-mono text-[10px] text-neutral-600 dark:text-neutral-500">#{n.id}</span>
         </div>
         <Handle
           type="source"

@@ -23,10 +23,12 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
 import { api } from "@/lib/api";
+import { pollWhileVisible } from "@/lib/poll";
 import type {
   Activity,
   ConvTokenSummary,
   Finding,
+  FindingStats,
   InterceptPending,
   LLMProfile,
   Settings,
@@ -38,6 +40,9 @@ import type {
 import { cn } from "@/lib/utils";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+// How many of the newest findings the overview lists.
+const RECENT_FINDINGS = 8;
 
 // Compact relative time. Returns the "{n}{unit}" fragment, or null when there is
 // no timestamp; the caller wraps it with the localized "{value} 전 / 前" suffix.
@@ -69,10 +74,10 @@ const ASSET_COLORS: Record<string, string> = {
 };
 
 function statusColor(code: number): string {
-  if (code < 300) return "text-emerald-500";
-  if (code < 400) return "text-blue-400";
-  if (code < 500) return "text-amber-400";
-  return "text-red-400";
+  if (code < 300) return "text-emerald-700 dark:text-emerald-500";
+  if (code < 400) return "text-blue-600 dark:text-blue-400";
+  if (code < 500) return "text-amber-700 dark:text-amber-400";
+  return "text-red-600 dark:text-red-400";
 }
 
 function statusBg(code: number): string {
@@ -130,7 +135,8 @@ export default function OffensivePage() {
 
   // data state
   const [tasks, setTasks] = React.useState<Task[]>([]);
-  const [findings, setFindings] = React.useState<Finding[]>([]);
+  const [findings, setFindings] = React.useState<Finding[]>([]); // the newest few
+  const [findingStats, setFindingStats] = React.useState<FindingStats | null>(null);
   const [stats, setStats] = React.useState<Stats | null>(null);
   const [settings, setSettings] = React.useState<Settings | null>(null);
   const [pending, setPending] = React.useState<InterceptPending[]>([]);
@@ -165,10 +171,10 @@ export default function OffensivePage() {
       }
     };
     void load();
-    const t = setInterval(load, 5000);
+    const t = pollWhileVisible(load, 5000);
     return () => {
       alive = false;
-      clearInterval(t);
+      t();
     };
   }, []);
 
@@ -180,8 +186,11 @@ export default function OffensivePage() {
       if (loading) return;
       loading = true;
       try {
-        const [findings, stats, settings, pending, activity, conversationTokens] = await Promise.all([
-          api.findings(),
+        // The counts come from the server's own count of every finding, and the list is
+        // the eight newest: the unpaged list stops at 500 and is far more than is shown.
+        const [recent, findingStats, stats, settings, pending, activity, conversationTokens] = await Promise.all([
+          api.findingsPage({ page: 1, pageSize: RECENT_FINDINGS, sort: "time" }),
+          api.findingStats(),
           api.stats(),
           api.settings(),
           api.interceptPending(),
@@ -189,7 +198,8 @@ export default function OffensivePage() {
           api.conversationTokens(),
         ]);
         if (!alive) return;
-        setFindings(findings);
+        setFindings(recent.items);
+        setFindingStats(findingStats);
         setStats(stats);
         setSettings(settings);
         setPending(pending);
@@ -202,10 +212,10 @@ export default function OffensivePage() {
       }
     };
     void load();
-    const timer = setInterval(load, 5000);
+    const timer = pollWhileVisible(load, 5000);
     return () => {
       alive = false;
-      clearInterval(timer);
+      timer();
     };
   }, []);
 
@@ -230,10 +240,10 @@ export default function OffensivePage() {
       }
     };
     void load();
-    const t = setInterval(load, 15000);
+    const t = pollWhileVisible(load, 15000);
     return () => {
       alive = false;
-      clearInterval(t);
+      t();
     };
   }, []);
 
@@ -245,13 +255,12 @@ export default function OffensivePage() {
     return m;
   }, [tasks]);
 
-  const findingsBySev = React.useMemo(() => {
-    const m = { critical: 0, high: 0, medium: 0, low: 0 };
-    for (const f of findings) {
-      if (f.severity in m) m[f.severity as keyof typeof m]++;
-    }
-    return m;
-  }, [findings]);
+  const findingsBySev = {
+    critical: findingStats?.critical ?? 0,
+    high: findingStats?.high ?? 0,
+    medium: findingStats?.medium ?? 0,
+    low: findingStats?.low ?? 0,
+  };
 
   const sortedTasks = React.useMemo(
     () =>
@@ -262,7 +271,7 @@ export default function OffensivePage() {
   );
 
   const recentFindings = React.useMemo(
-    () => [...findings].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, 8),
+    () => [...findings].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, RECENT_FINDINGS),
     [findings],
   );
 
@@ -460,9 +469,9 @@ export default function OffensivePage() {
   }
 
   function workerBg(w: string): string {
-    if (w === "planner") return "bg-violet-500/10 text-violet-400 border-violet-500/20";
-    if (w === "mainagent") return "bg-cyan-500/10 text-cyan-400 border-cyan-500/20";
-    return "bg-blue-500/10 text-blue-400 border-blue-500/20";
+    if (w === "planner") return "bg-violet-500/10 text-violet-700 dark:text-violet-400 border-violet-500/20";
+    if (w === "mainagent") return "bg-cyan-500/10 text-cyan-700 dark:text-cyan-400 border-cyan-500/20";
+    return "bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20";
   }
 
   // ── render ────────────────────────────────────────────────────────────────
@@ -492,17 +501,17 @@ export default function OffensivePage() {
           </CardHeader>
           <CardContent className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
             {(tasksByStatus.running ?? 0) > 0 && (
-              <span className="text-blue-400">
+              <span className="text-blue-600 dark:text-blue-400">
                 {t("statExplore")} {tasksByStatus.running}
               </span>
             )}
             {(tasksByStatus.paused ?? 0) > 0 && (
-              <span className="text-amber-400">
+              <span className="text-amber-700 dark:text-amber-400">
                 {t("statPaused")} {tasksByStatus.paused}
               </span>
             )}
             {(tasksByStatus.done ?? 0) > 0 && (
-              <span className="text-emerald-400">
+              <span className="text-emerald-700 dark:text-emerald-400">
                 {t("statDone")} {tasksByStatus.done}
               </span>
             )}
@@ -516,19 +525,19 @@ export default function OffensivePage() {
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <BugIcon className="size-3" /> {t("confirmedFindings")}
             </div>
-            <div className="text-2xl font-semibold tabular-nums">{findings.length}</div>
+            <div className="text-2xl font-semibold tabular-nums">{findingStats?.total ?? 0}</div>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
-            <span className="text-rose-500">
+            <span className="text-rose-600 dark:text-rose-500">
               {tStatus("severity.critical")} {findingsBySev.critical}
             </span>
-            <span className="text-red-400">
+            <span className="text-red-600 dark:text-red-400">
               {tStatus("severity.high")} {findingsBySev.high}
             </span>
-            <span className="text-amber-400">
+            <span className="text-amber-700 dark:text-amber-400">
               {tStatus("severity.medium")} {findingsBySev.medium}
             </span>
-            <span className="text-slate-400">
+            <span className="text-slate-600 dark:text-slate-400">
               {tStatus("severity.low")} {findingsBySev.low}
             </span>
           </CardContent>
@@ -658,7 +667,7 @@ export default function OffensivePage() {
                         "rounded px-1 py-0 text-[8px]",
                         tokenTab === resolvedKey
                           ? "bg-background/20 text-background"
-                          : "bg-emerald-500/20 text-emerald-400",
+                          : "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400",
                       )}
                     >
                       {t("default")}
@@ -695,19 +704,19 @@ export default function OffensivePage() {
                     label: t("inputUncached"),
                     value: displayedTokens.input - displayedTokens.cacheRead,
                     barColor: dailyTrendConfig.input.color!,
-                    text: "text-blue-400",
+                    text: "text-blue-600 dark:text-blue-400",
                   },
                   {
                     label: t("cacheHit"),
                     value: displayedTokens.cacheRead,
                     barColor: dailyTrendConfig.cacheRead.color!,
-                    text: "text-emerald-400",
+                    text: "text-emerald-700 dark:text-emerald-400",
                   },
                   {
                     label: t("output"),
                     value: displayedTokens.output,
                     barColor: dailyTrendConfig.output.color!,
-                    text: "text-violet-400",
+                    text: "text-violet-600 dark:text-violet-400",
                   },
                 ].map(({ label, value, barColor, text }) => {
                   const pct = total > 0 ? (value / total) * 100 : 0;
@@ -738,7 +747,10 @@ export default function OffensivePage() {
                 <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2 text-[10px]">
                   <span className="text-muted-foreground">{t("cacheHitRate")}</span>
                   <span
-                    className={cn("font-semibold tabular-nums", hitPct > 50 ? "text-emerald-400" : "text-amber-400")}
+                    className={cn(
+                      "font-semibold tabular-nums",
+                      hitPct > 50 ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400",
+                    )}
                   >
                     {hitPct}%
                   </span>
@@ -967,82 +979,84 @@ export default function OffensivePage() {
             </Link>
           </div>
         </div>
-        <table className="w-full border-collapse text-xs">
-          <thead>
-            <tr className="border-b">
-              {[
-                t("colTask"),
-                t("colStatus"),
-                t("colEngine"),
-                t("colGoalProgress"),
-                t("colInFlight"),
-                t("colLastActivity"),
-              ].map((h) => (
-                <th
-                  key={h}
-                  className="px-4 py-2 text-left text-[9px] font-semibold uppercase tracking-widest text-muted-foreground first:pl-4"
-                >
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {sortedTasks.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-xs text-muted-foreground">
-                  {t("noTasks")}
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              <tr className="border-b">
+                {[
+                  t("colTask"),
+                  t("colStatus"),
+                  t("colEngine"),
+                  t("colGoalProgress"),
+                  t("colInFlight"),
+                  t("colLastActivity"),
+                ].map((h) => (
+                  <th
+                    key={h}
+                    className="px-4 py-2 text-left text-[9px] font-semibold uppercase tracking-widest text-muted-foreground first:pl-4"
+                  >
+                    {h}
+                  </th>
+                ))}
               </tr>
-            ) : (
-              sortedTasks.map((t) => {
-                const goalsPct = t.goals_total ? Math.round(((t.goals_met ?? 0) / t.goals_total) * 100) : null;
-                return (
-                  <tr key={t.id} className="border-b last:border-0 transition-colors hover:bg-muted/30">
-                    <td className="max-w-xs px-4 py-3">
-                      <Link href={`/function/tasks/detail?id=${t.id}`} className="group flex flex-col">
-                        <span className="truncate font-medium group-hover:underline">{t.description}</span>
-                        <span className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">{t.id}</span>
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge domain="task" value={t.status} dot className="px-1.5 py-0 text-[10px]" />
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge
-                        domain="engine"
-                        value={t.engine_mode ?? "idle"}
-                        className="px-1.5 py-0 text-[10px]"
-                      />
-                    </td>
-                    <td className="px-4 py-3">
-                      {goalsPct !== null ? (
-                        <div className="flex items-center gap-2">
-                          <Progress value={goalsPct} className="h-1 w-14" />
-                          <span className="tabular-nums text-muted-foreground">
-                            {t.goals_met ?? 0}/{t.goals_total}
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 tabular-nums">
-                      {(t.in_flight ?? 0) > 0 ? (
-                        <span className="font-semibold">{t.in_flight}</span>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 tabular-nums text-muted-foreground">
-                      {rel(t.last_activity_unix ?? t.created_unix)}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {sortedTasks.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-xs text-muted-foreground">
+                    {t("noTasks")}
+                  </td>
+                </tr>
+              ) : (
+                sortedTasks.map((t) => {
+                  const goalsPct = t.goals_total ? Math.round(((t.goals_met ?? 0) / t.goals_total) * 100) : null;
+                  return (
+                    <tr key={t.id} className="border-b last:border-0 transition-colors hover:bg-muted/30">
+                      <td className="max-w-xs px-4 py-3">
+                        <Link href={`/function/tasks/detail?id=${t.id}`} className="group flex flex-col">
+                          <span className="truncate font-medium group-hover:underline">{t.description}</span>
+                          <span className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">{t.id}</span>
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge domain="task" value={t.status} dot className="px-1.5 py-0 text-[10px]" />
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge
+                          domain="engine"
+                          value={t.engine_mode ?? "idle"}
+                          className="px-1.5 py-0 text-[10px]"
+                        />
+                      </td>
+                      <td className="px-4 py-3">
+                        {goalsPct !== null ? (
+                          <div className="flex items-center gap-2">
+                            <Progress value={goalsPct} className="h-1 w-14" />
+                            <span className="tabular-nums text-muted-foreground">
+                              {t.goals_met ?? 0}/{t.goals_total}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {(t.in_flight ?? 0) > 0 ? (
+                          <span className="font-semibold">{t.in_flight}</span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums text-muted-foreground">
+                        {rel(t.last_activity_unix ?? t.created_unix)}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </Card>
 
       {/* ── Row 5: 资产分布 | 流量状态码 | 拦截 & 待审批 ── */}
@@ -1112,8 +1126,8 @@ export default function OffensivePage() {
                         className={cn(
                           "shrink-0 rounded border px-1 py-0 font-mono text-[9px]",
                           e.method === "GET"
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                            : "border-blue-500/30 bg-blue-500/10 text-blue-400",
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                            : "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-400",
                         )}
                       >
                         {e.method}
@@ -1143,8 +1157,8 @@ export default function OffensivePage() {
                 className={cn(
                   "text-[10px]",
                   stats?.llm_configured
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                    : "border-red-500/30 bg-red-500/10 text-red-400",
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                    : "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-400",
                 )}
               >
                 {stats?.llm_configured ? t("configured") : t("notConfigured")}
@@ -1158,7 +1172,7 @@ export default function OffensivePage() {
                 className={cn(
                   "text-[10px]",
                   settings?.traffic_capture
-                    ? "border-violet-500/30 bg-violet-500/10 text-violet-400"
+                    ? "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-400"
                     : "text-muted-foreground",
                 )}
               >
@@ -1177,7 +1191,7 @@ export default function OffensivePage() {
           {/* pending approvals */}
           {pendingCount > 0 && (
             <div className="mt-3">
-              <div className="mb-1.5 text-[10px] font-medium text-amber-400">
+              <div className="mb-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">
                 {t("pendingApprovals", { count: pendingCount })}
               </div>
               <div className="flex flex-col gap-1.5">

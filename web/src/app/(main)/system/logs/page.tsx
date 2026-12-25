@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { http, sseUrl } from "@/lib/api";
 import { followLoad } from "@/lib/load-failures";
+import { LOG_LINES_MAX, mergeLogLine } from "@/lib/log-lines";
 import { MOCK } from "@/lib/mock/enabled";
 import type { LogLine } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -60,7 +61,7 @@ const MOCK_LOGS: LogLine[] = [
 
 const levelTone: Record<LogLine["level"], string> = {
   info: "text-foreground/80",
-  warn: "text-amber-600 dark:text-amber-400",
+  warn: "text-amber-700 dark:text-amber-400",
   error: "text-red-600 dark:text-red-400",
 };
 const levelDot: Record<LogLine["level"], string> = {
@@ -112,7 +113,7 @@ export default function LogsPage() {
       if (pausedRef.current) return;
       try {
         const l = JSON.parse(e.data) as LogLine;
-        setLines((prev) => (prev.some((x) => x.seq === l.seq) ? prev : [...prev, l].slice(-3000)));
+        setLines((prev) => mergeLogLine(prev, l));
       } catch {
         /* ignore malformed frame */
       }
@@ -148,7 +149,7 @@ export default function LogsPage() {
             seen.add(l.db_id);
             return true;
           });
-          return deduped.slice(-5000);
+          return deduped.slice(-LOG_LINES_MAX);
         });
       }
       setHasMore(data.has_more ?? false);
@@ -223,7 +224,7 @@ export default function LogsPage() {
           </Button>
           <span className="ml-auto text-xs text-muted-foreground">
             {t("totalLines", { count: counts.total })} ·{" "}
-            <span className="text-amber-600 dark:text-amber-400">{t("warnCount", { count: counts.warn })}</span> ·{" "}
+            <span className="text-amber-700 dark:text-amber-400">{t("warnCount", { count: counts.warn })}</span> ·{" "}
             <span className="text-red-600 dark:text-red-400">{t("errorCount", { count: counts.error })}</span>
           </span>
         </div>

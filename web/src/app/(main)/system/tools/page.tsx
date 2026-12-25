@@ -433,7 +433,7 @@ export default function ToolsPage() {
                   {query.trim() ? t("systemNoMatch") : t("systemEmpty")}
                 </p>
               ) : (
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {systemTools.map((tool) => (
                     <ToolGridCard key={tool.key} tool={tool} onClick={() => openTool(tool)} />
                   ))}
@@ -466,7 +466,7 @@ export default function ToolsPage() {
                   {query.trim() ? t("customNoMatch") : t("customEmpty")}
                 </p>
               ) : (
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {customTools.map((tool) => (
                     <ToolGridCard key={tool.key} tool={tool} onClick={() => openTool(tool)} />
                   ))}
@@ -688,6 +688,7 @@ function CustomToolDialog({
   }
   async function del() {
     if (!tool) return;
+    if (!window.confirm(t("deleteConfirm", { name: tool.key }))) return;
     try {
       await api.deleteCustomTool(tool.key);
       toast.success(t("deleted"));

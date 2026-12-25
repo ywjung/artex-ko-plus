@@ -230,7 +230,7 @@ function OfflineClosedLoopPanel() {
           </TableBody>
         </Table>
         <p className="text-muted-foreground text-xs">{t("metricLimits")}</p>
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {(["tuning", "evaluation"] as const).map((kind) => (
             <div key={kind} className="space-y-2 rounded-md border p-3 text-sm">
               <p className="font-medium">{t(kind)}</p>
@@ -333,7 +333,7 @@ function OfflineClosedLoopPanel() {
             <CardDescription>{t("prepareDescription")}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
               <div className="space-y-2 lg:col-span-3">
                 <Label htmlFor="loop-scenario">{t("scenario")}</Label>
                 <Input
@@ -396,7 +396,7 @@ function OfflineClosedLoopPanel() {
                 <AlertDescription>{t("syntheticNotice")}</AlertDescription>
               </Alert>
             ) : null}
-            <div className="grid gap-5 xl:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
               {(["tuning", "evaluation"] as const).map((kind) => (
                 <div key={kind} className="space-y-3">
                   <Label htmlFor={`loop-${kind}`}>{t(kind)}</Label>
@@ -442,7 +442,7 @@ function OfflineClosedLoopPanel() {
             <CardDescription>{t("ruleDescription")}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid gap-5 xl:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="loop-baseline">{t("baselineRule")}</Label>
                 <Textarea
@@ -549,7 +549,9 @@ function OfflineClosedLoopPanel() {
                 {t("save")}
               </Button>
             </div>
-            {preview && !currentPreview ? <p className="text-amber-600 text-sm">{t("previewStale")}</p> : null}
+            {preview && !currentPreview ? (
+              <p className="text-amber-700 dark:text-amber-600 text-sm">{t("previewStale")}</p>
+            ) : null}
           </CardContent>
         </Card>
         {currentPreview ? (
@@ -683,11 +685,13 @@ export default function ClosedLoopPage() {
   return (
     <Tabs value={tab} onValueChange={changeTab} className="flex flex-1 flex-col gap-0">
       <div className="border-b px-4 py-3 lg:px-6">
-        <TabsList className="h-auto flex-wrap">
-          <TabsTrigger value="live">{t("liveTab")}</TabsTrigger>
-          <TabsTrigger value="range">{tr("tab")}</TabsTrigger>
-          <TabsTrigger value="offline">{t("offlineTab")}</TabsTrigger>
-        </TabsList>
+        <div className="no-scrollbar min-w-0 overflow-x-auto">
+          <TabsList className="min-w-max">
+            <TabsTrigger value="live">{t("liveTab")}</TabsTrigger>
+            <TabsTrigger value="range">{tr("tab")}</TabsTrigger>
+            <TabsTrigger value="offline">{t("offlineTab")}</TabsTrigger>
+          </TabsList>
+        </div>
       </div>
       <TabsContent value="live" className="mt-0">
         <ClosedLoopLivePanel />

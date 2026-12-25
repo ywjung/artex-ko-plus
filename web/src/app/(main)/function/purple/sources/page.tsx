@@ -414,7 +414,7 @@ export default function PurpleSourcesPage() {
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        <div className="grid items-start gap-5 xl:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
           <Card>
             <CardHeader>
               <CardTitle>{editing ? t("editTitle", { name: editing.name }) : t("createTitle")}</CardTitle>
@@ -523,7 +523,7 @@ export default function PurpleSourcesPage() {
                               {t("removeStream")}
                             </Button>
                           </div>
-                          <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <div className="flex flex-col gap-2">
                               <Label htmlFor={`${fieldId}-stream-${index}-index`}>
                                 {isOpenSearch ? t("indexOpenSearch") : t("index")}
@@ -607,7 +607,7 @@ export default function PurpleSourcesPage() {
                       </Button>
                     </div>
                   </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     {configFields.map((key) => (
                       <div key={key} className="flex flex-col gap-2">
                         <Label htmlFor={`${fieldId}-${key}`}>{t(key)}</Label>
@@ -659,7 +659,7 @@ export default function PurpleSourcesPage() {
                     </div>
                   ) : null}
                   {authMode === "basic" ? (
-                    <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div className="flex flex-col gap-2">
                         <Label htmlFor={`${fieldId}-username`}>{t("username")}</Label>
                         <Input

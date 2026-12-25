@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { api } from "@/lib/api";
+import { pollWhileVisible } from "@/lib/poll";
 import { useStoredSortPreference } from "@/lib/sort-preference";
 import type { Finding, FindingStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -57,20 +58,25 @@ function Row({
   const tStatus = useTranslations("status");
   const [open, setOpen] = React.useState(false);
   return (
-    <div className="border-b last:border-b-0">
-      <div className="flex w-full items-center gap-3 px-4 py-3 text-sm hover:bg-accent/40">
+    // The row follows its own width, not the screen's: the sidebar and the page's padding
+    // take a different share of each screen. Narrow, the name gets a line of its own.
+    <div className="@container border-b last:border-b-0">
+      <div className="flex w-full flex-wrap items-center justify-end gap-x-3 gap-y-2 px-4 py-3 text-sm hover:bg-accent/40">
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 @2xl:basis-0 basis-full items-center gap-3 text-left"
         >
           <ChevronRightIcon
             className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
           />
           <StatusBadge domain="severity" value={f.severity} dot />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-medium">{findingLabel(f, t("unclassified"))}</span>
+            <div className="flex min-w-0 flex-wrap @2xl:flex-nowrap items-center gap-x-2 gap-y-1">
+              <span className="@2xl:basis-auto basis-full truncate font-medium">
+                {findingLabel(f, t("unclassified"))}
+              </span>
               {f.inherited && f.source_task_id && (
                 <Badge variant="outline" className="shrink-0">
                   {t("sourceReadonly", { id: f.source_task_id })}
@@ -81,9 +87,11 @@ function Row({
             <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
           </div>
         </button>
-        <Badge variant="outline">{t("trafficEvidence", { count: f.traffic_count ?? 0 })}</Badge>
+        <Badge variant="outline" className="shrink-0">
+          {t("trafficEvidence", { count: f.traffic_count ?? 0 })}
+        </Badge>
         {f.assets && f.assets.length > 0 && (
-          <div className="hidden shrink-0 flex-wrap justify-end gap-1 sm:flex">
+          <div className="@5xl:flex hidden shrink-0 flex-wrap justify-end gap-1">
             {f.assets.slice(0, 2).map((a) => (
               <code
                 key={a.id}
@@ -114,7 +122,7 @@ function Row({
         ) : (
           <StatusBadge domain="finding" value={f.status} dot />
         )}
-        <span className="hidden shrink-0 text-xs text-muted-foreground md:block">
+        <span className="@3xl:block hidden shrink-0 text-muted-foreground text-xs">
           {new Date(f.ts).toLocaleString("ko-KR")}
         </span>
         {f.finding_id && (
@@ -171,8 +179,8 @@ export function FindingsTab({ taskId }: { taskId: string }) {
 
   React.useEffect(() => {
     load();
-    const timer = setInterval(load, 3000);
-    return () => clearInterval(timer);
+    const timer = pollWhileVisible(load, 3000);
+    return () => timer();
   }, [load]);
 
   const onStatus = React.useCallback(

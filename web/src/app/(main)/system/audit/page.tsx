@@ -59,7 +59,7 @@ export default function AccessLogPage() {
 
   function resultLabel(event: AccessEvent): React.ReactNode {
     if (event.status === 0) return <span className="text-muted-foreground">{t("result.system")}</span>;
-    if (event.status < 400) return <span className="text-emerald-600">{t("result.ok")}</span>;
+    if (event.status < 400) return <span className="text-emerald-700 dark:text-emerald-600">{t("result.ok")}</span>;
     return <span className="text-destructive">{t("result.fail", { status: event.status })}</span>;
   }
 

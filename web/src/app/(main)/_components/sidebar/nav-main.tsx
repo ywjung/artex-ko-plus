@@ -30,6 +30,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { api } from "@/lib/api";
+import { pollWhileVisible } from "@/lib/poll";
 import { cn } from "@/lib/utils";
 import type {
   NavBadge,
@@ -197,10 +198,10 @@ function InterceptPendingBadge() {
       }
     }
     void poll();
-    const t = setInterval(poll, 5000);
+    const t = pollWhileVisible(poll, 5000);
     return () => {
       live = false;
-      clearInterval(t);
+      t();
     };
   }, []);
   if (count === 0) return null;
@@ -363,7 +364,7 @@ function NavItemBadge({ badge }: { badge?: NavBadge }) {
       className={cn(
         "rounded-sm border capitalize",
         badge === "new" &&
-          "border-green-600 text-green-600 peer-hover/menu-button:text-green-600 peer-data-active/menu-button:text-green-600",
+          "border-green-600 text-green-700 dark:text-green-600 peer-hover/menu-button:text-green-600 peer-data-active/menu-button:text-green-600",
         badge === "soon" && "border-muted-foreground text-muted-foreground",
       )}
     >

@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
+import { pollWhileVisible } from "@/lib/poll";
 import { type Tone, toneClasses, toneDot } from "@/lib/status";
 import type { Edge, ExploreKind, FindingAsset, TaskNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -56,32 +57,32 @@ const KIND_META: Record<string, KindMeta> = {
   goal: {
     icon: TargetIcon,
     dot: "bg-emerald-500",
-    chip: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+    chip: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
   },
   intent: {
     icon: CompassIcon,
     dot: "bg-blue-500",
-    chip: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+    chip: "bg-blue-500/15 text-blue-700 dark:text-blue-400",
   },
   fact: {
     icon: FlaskConicalIcon,
     dot: "bg-amber-500",
-    chip: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+    chip: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
   },
   finding: {
     icon: BugIcon,
     dot: "bg-rose-500",
-    chip: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+    chip: "bg-rose-500/15 text-rose-700 dark:text-rose-400",
   },
   hint: {
     icon: LightbulbIcon,
     dot: "bg-violet-500",
-    chip: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+    chip: "bg-violet-500/15 text-violet-700 dark:text-violet-400",
   },
   digest: {
     icon: LayersIcon,
     dot: "bg-teal-500",
-    chip: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
+    chip: "bg-teal-500/15 text-teal-700 dark:text-teal-400",
   },
 };
 
@@ -517,10 +518,10 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
         alive = false;
       };
     }
-    const timer = setInterval(load, POLL_MS);
+    const timer = pollWhileVisible(load, POLL_MS);
     return () => {
       alive = false;
-      clearInterval(timer);
+      timer();
     };
   }, [taskId, page, size, kinds, query, order, live, atLive]);
 
@@ -687,7 +688,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="h-7 w-24">
+          <SelectTrigger size="sm" className="h-7 min-w-24">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

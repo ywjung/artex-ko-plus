@@ -349,12 +349,12 @@ function AssetSheet({
                   <DetailRow label={t("sheet.attrTestState")}>
                     {node.in_scope ? (
                       node.tested ? (
-                        <span className="text-emerald-600 dark:text-emerald-400">{t("sheet.tested")}</span>
+                        <span className="text-emerald-700 dark:text-emerald-400">{t("sheet.tested")}</span>
                       ) : (
                         <span className="text-neutral-500">{t("sheet.untested")}</span>
                       )
                     ) : (
-                      <span className="text-neutral-400">{t("sheet.outOfScope")}</span>
+                      <span className="text-neutral-600 dark:text-neutral-400">{t("sheet.outOfScope")}</span>
                     )}
                   </DetailRow>
                   <DetailRow label={t("sheet.attrDomain")}>{node.domain}</DetailRow>
@@ -662,7 +662,7 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
                 <>
                   {" "}
                   · {t("graph.tested")}{" "}
-                  <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{tested}</span>
+                  <span className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">{tested}</span>
                 </>
               )}
             </span>

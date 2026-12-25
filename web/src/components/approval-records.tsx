@@ -27,6 +27,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
+import { pollWhileVisible } from "@/lib/poll";
 import type {
   InterceptApprovalFilter,
   InterceptApprovalRow,
@@ -343,7 +344,7 @@ export function ApprovalDetail({
 
   return (
     <div className="flex min-w-0 flex-col gap-4 p-3 sm:p-5">
-      <div className="grid min-w-0 gap-5 rounded-xl border bg-muted/20 p-4 lg:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-5 rounded-xl border bg-muted/20 p-4 lg:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-3">
           <CodeBlock
             label={t("toolRequest", { agent: agentName })}
@@ -740,10 +741,10 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
 
   React.useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), 5000);
+    const timer = pollWhileVisible(() => void load(), 5000);
     return () => {
       request.current++;
-      clearInterval(timer);
+      timer();
     };
   }, [load]);
 

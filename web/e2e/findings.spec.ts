@@ -449,3 +449,66 @@ test("상세에서 기한과 CVSS를 고치고, 바뀐 이력과 수용한 이�
   await expect(page.getByText(/지나면 다시 열립니다/)).toBeVisible();
   await expect(page.getByRole("button", { name: "조치 기한 변경" })).toHaveCount(0);
 });
+
+test("2쪽을 보다가 검색어를 넣으면, 기다리지 않아도 새 결과의 첫 쪽이 나온다", async ({ page }) => {
+  // 45건, 그중 "특별"이 23건: 검색하면 두 쪽이 된다.
+  const all = Array.from({ length: 45 }, (_, index) => {
+    const number = String(index + 1).padStart(2, "0");
+    return {
+      id: `n${number}`,
+      finding_id: String(index + 1),
+      task_id: "7",
+      task_description: "실습 진단",
+      vulnclass: "실습",
+      name: `${index % 2 === 0 ? "특별" : "보통"} 취약점 ${number}`,
+      severity: "medium",
+      summary: "",
+      evidence: "",
+      status: "pending",
+      confidence: "",
+      ts: "2026-12-23T01:00:00Z",
+      traffic_count: 0,
+    };
+  });
+  const { calls } = await fakeApi(page, (call) => {
+    if (call.method !== "GET") return undefined;
+    if (call.path === "/exploration/findings") {
+      const word = call.query.get("q") ?? "";
+      const found = all.filter(({ name }) => name.includes(word));
+      const size = Number(call.query.get("limit") ?? 20);
+      const start = (Number(call.query.get("page") ?? 1) - 1) * size;
+      return { json: { items: found.slice(start, start + size), total: found.length, page: 1, page_size: size } };
+    }
+    if (call.path === "/exploration/findings/stats")
+      return {
+        json: {
+          total: all.length,
+          pending: all.length,
+          critical: 0,
+          high: 0,
+          medium: all.length,
+          low: 0,
+          observed: 0,
+          inferred: 0,
+          overdue: 0,
+          vulnclasses: ["실습"],
+          cwes: [],
+          tasks: [{ id: 7, name: "실습 진단", description: "", count: all.length }],
+        },
+      };
+    if (call.path === "/exploration/findings/duplicates") return { json: { groups: [] } };
+    if (call.path === "/exploration/findings/retests/active") return { json: { retests: [] } };
+    return undefined;
+  });
+  await page.goto("/function/findings/");
+  await expect(page.getByText("특별 취약점 01")).toBeVisible();
+  await page.getByRole("button", { name: "다음 페이지" }).click();
+  await expect(page.getByText("특별 취약점 21")).toBeVisible();
+
+  await page.getByPlaceholder("취약점 내용 검색").fill("특별");
+  // The list asks again every five seconds: the first page has to be there before that.
+  await expect(page.getByText("특별 취약점 01")).toBeVisible({ timeout: 3000 });
+  await expect(page.getByText("특별 취약점 41")).toHaveCount(0);
+  const searched = calls.filter((call) => call.path === "/exploration/findings" && call.query.get("q") === "특별");
+  expect(searched.map((call) => call.query.get("page"))).toContain("1");
+});

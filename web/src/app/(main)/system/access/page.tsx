@@ -190,12 +190,16 @@ export default function RemoteAccessPage() {
     const date = expires.toLocaleDateString();
     if (days < 0) {
       return (
-        <p className="text-amber-600 text-xs leading-relaxed">{t.rich("forwarder.certExpired", { date, code })}</p>
+        <p className="text-amber-700 dark:text-amber-600 text-xs leading-relaxed">
+          {t.rich("forwarder.certExpired", { date, code })}
+        </p>
       );
     }
     if (days <= 30) {
       return (
-        <p className="text-amber-600 text-xs leading-relaxed">{t.rich("forwarder.certSoon", { days, date, code })}</p>
+        <p className="text-amber-700 dark:text-amber-600 text-xs leading-relaxed">
+          {t.rich("forwarder.certSoon", { days, date, code })}
+        </p>
       );
     }
     return <p className="text-muted-foreground text-xs">{t("forwarder.certUntil", { date })}</p>;
@@ -215,12 +219,16 @@ export default function RemoteAccessPage() {
             {on ? t("forwarder.on", { scheme: scheme.toUpperCase(), port }) : t("forwarder.off")}
           </span>
         </p>
-        {on && !forwarder?.tls ? <p className="text-amber-600 text-xs">{t("forwarder.plain")}</p> : null}
+        {on && !forwarder?.tls ? (
+          <p className="text-amber-700 dark:text-amber-600 text-xs">{t("forwarder.plain")}</p>
+        ) : null}
         {on && forwarder?.masked ? (
-          <p className="text-amber-600 text-xs leading-relaxed">{t.rich("forwarder.masked", { code })}</p>
+          <p className="text-amber-700 dark:text-amber-600 text-xs leading-relaxed">
+            {t.rich("forwarder.masked", { code })}
+          </p>
         ) : null}
         {on && !forwarder?.masked && internal.length > 0 ? (
-          <p className="text-amber-600 text-xs leading-relaxed">
+          <p className="text-amber-700 dark:text-amber-600 text-xs leading-relaxed">
             {t.rich("forwarder.internalSeen", { ips: internal.join(", "), code })}
           </p>
         ) : null}
@@ -266,7 +274,7 @@ export default function RemoteAccessPage() {
               <TableCell>
                 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{entry.cidr}</code>
                 {entry.internal ? (
-                  <span className="ml-2 inline-flex items-center gap-1 rounded border border-amber-500/50 px-1.5 py-0.5 text-amber-600 text-xs">
+                  <span className="ml-2 inline-flex items-center gap-1 rounded border border-amber-500/50 px-1.5 py-0.5 text-amber-700 dark:text-amber-600 text-xs">
                     <TriangleAlertIcon className="h-3 w-3" />
                     {t("list.internalBadge")}
                   </span>
@@ -353,7 +361,7 @@ export default function RemoteAccessPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <form
-            className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_auto] sm:items-end"
+            className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_auto] sm:items-end"
             onSubmit={(event) => {
               event.preventDefault();
               void add(cidr, note, Number(ttl));
@@ -404,7 +412,7 @@ export default function RemoteAccessPage() {
 
           {renderEntries()}
           {entries.some((entry) => entry.internal) ? (
-            <p className="text-amber-600 text-xs leading-relaxed">{t("list.internalNote")}</p>
+            <p className="text-amber-700 dark:text-amber-600 text-xs leading-relaxed">{t("list.internalNote")}</p>
           ) : null}
         </CardContent>
       </Card>
@@ -482,7 +490,9 @@ export default function RemoteAccessPage() {
                     <TableCell>
                       <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{item.ip}</code>
                       {item.internal ? (
-                        <span className="ml-2 text-amber-600 text-xs">{t("denied.internalBadge")}</span>
+                        <span className="ml-2 text-amber-700 dark:text-amber-600 text-xs">
+                          {t("denied.internalBadge")}
+                        </span>
                       ) : null}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{item.count}</TableCell>

@@ -146,7 +146,7 @@ function PlanView({ plan }: { plan: InvestigationPlan }) {
             <summary className="cursor-pointer font-medium text-sm">{hypothesis.title}</summary>
             <div className="mt-3 space-y-3">
               <p className="text-sm leading-relaxed">{hypothesis.statement}</p>
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="space-y-1">
                   <h4 className="font-medium text-muted-foreground text-xs">{t("preconditions")}</h4>
                   <TextList items={hypothesis.preconditions} />
@@ -163,7 +163,7 @@ function PlanView({ plan }: { plan: InvestigationPlan }) {
                 <span className="font-medium">{t("hunt")}</span>
                 <p className="mt-1 whitespace-pre-wrap leading-relaxed">{hypothesis.hunt}</p>
               </div>
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="space-y-1">
                   <h4 className="font-medium text-muted-foreground text-xs">{t("benignAlternatives")}</h4>
                   <TextList items={hypothesis.benign_alternatives} />
@@ -362,7 +362,10 @@ export function InvestigationResult({
           ) : (
             <div className="space-y-2">
               {timeline.slice(activePage * PAGE_SIZE, (activePage + 1) * PAGE_SIZE).map((entry) => (
-                <div key={entry.evidence_ref} className="grid gap-2 rounded-md border p-3 md:grid-cols-[160px_1fr]">
+                <div
+                  key={entry.evidence_ref}
+                  className="grid grid-cols-1 gap-2 rounded-md border p-3 md:grid-cols-[160px_1fr]"
+                >
                   <div className="space-y-1">
                     <time className="text-muted-foreground text-xs">{new Date(entry.timestamp).toLocaleString()}</time>
                     {entry.known_artex ? (
@@ -818,7 +821,7 @@ export function FindingInvestigationPanel({
                 onChangeCapture={() => setPendingEvidence(true)}
                 className="space-y-5 disabled:opacity-70"
               >
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="space-y-2">
                     <Label htmlFor={`${fieldId}-title`}>{t("caseTitle")}</Label>
                     <Input
@@ -854,7 +857,7 @@ export function FindingInvestigationPanel({
                   />
                   <p className="text-muted-foreground text-xs">{t("questionHelp")}</p>
                 </div>
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="space-y-2">
                     <Label htmlFor={`${fieldId}-target`}>{t("target")}</Label>
                     <Input
@@ -889,7 +892,7 @@ export function FindingInvestigationPanel({
                     <p className="text-muted-foreground text-xs">{t("pathHelp")}</p>
                   </div>
                 </div>
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="space-y-2">
                     <Label htmlFor={`${fieldId}-start`}>{t("start")}</Label>
                     <Input
@@ -1052,7 +1055,7 @@ export function FindingInvestigationPanel({
                 <details className="rounded-lg border p-4">
                   <summary className="cursor-pointer font-medium text-sm">{t("mapping")}</summary>
                   <p className="mt-3 text-muted-foreground text-xs leading-relaxed">{t("mappingHelp")}</p>
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {(Object.keys(mapping) as (keyof InvestigationMapping)[]).map((key) => (
                       <div key={key} className="space-y-1.5">
                         <Label htmlFor={`${fieldId}-map-${key}`}>{t(`fields.${key}`)}</Label>

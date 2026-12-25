@@ -14,6 +14,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 
 import {
   AlertDialog,
@@ -120,6 +121,7 @@ const PAGE_SIZES = [25, 50, 100];
 export default function LLMRecordsPage() {
   const t = useTranslations("llmRecords");
   const tp = useTranslations("pagination");
+  const tc = useTranslations("common");
   const [page, setPage] = React.useState(0);
   const [size, setSize] = React.useState(50);
   const [session, setSession] = React.useState("");
@@ -182,8 +184,9 @@ export default function LLMRecordsPage() {
     try {
       const s = await api.setSettings({ llm_record: on });
       setRecEnabled(!!s.llm_record);
-    } catch {
+    } catch (e) {
       setRecEnabled(!on); // revert on failure
+      toast.error(tc("actionFailed", { msg: (e as Error).message }));
     } finally {
       setRecBusy(false);
     }
@@ -249,9 +252,8 @@ export default function LLMRecordsPage() {
         setPage(0);
         setReloadTick((n) => n + 1);
       })
-      .catch(() => {
-        /* 삭제 후 재조회 실패는 무시한다 (finally 에서 삭제 상태 해제) */
-      })
+      // The dialog stays open, so a failed deletion can be tried again.
+      .catch((e) => toast.error(tc("actionFailed", { msg: (e as Error).message })))
       .finally(() => setDeleting(false));
   };
 
@@ -306,7 +308,13 @@ export default function LLMRecordsPage() {
             className="h-8 pl-8"
           />
         </div>
-        <Input placeholder="Model" className="h-8 w-48" value={model} onChange={(e) => setModel(e.target.value)} />
+        <Input
+          placeholder={t("modelFilter")}
+          aria-label={t("modelFilter")}
+          className="h-8 w-48"
+          value={model}
+          onChange={(e) => setModel(e.target.value)}
+        />
         <Select value={pickedTask} onValueChange={setPickedTask}>
           <SelectTrigger size="sm" className="w-56">
             <SelectValue placeholder={t("taskPlaceholder")} />
@@ -381,6 +389,7 @@ export default function LLMRecordsPage() {
             className="size-8"
             disabled={page <= 0}
             onClick={() => setPage((p) => Math.max(0, p - 1))}
+            aria-label={tp("prev")}
           >
             <ChevronLeftIcon />
           </Button>
@@ -393,6 +402,7 @@ export default function LLMRecordsPage() {
             className="size-8"
             disabled={page + 1 >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+            aria-label={tp("next")}
           >
             <ChevronRightIcon />
           </Button>
@@ -419,13 +429,16 @@ export default function LLMRecordsPage() {
               <TableBody>
                 {loading && records.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={8} className="py-12 text-center">
+                    <TableCell colSpan={8} className="whitespace-normal py-12 text-center">
                       <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
                     </TableCell>
                   </TableRow>
                 ) : records.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
+                    <TableCell
+                      colSpan={8}
+                      className="whitespace-normal py-12 text-center text-muted-foreground text-sm"
+                    >
                       {t("empty")}
                     </TableCell>
                   </TableRow>
@@ -452,7 +465,7 @@ export default function LLMRecordsPage() {
                         <span className="text-xs font-mono">{rec.model || "-"}</span>
                       </TableCell>
                       <TableCell>
-                        <span className={cn("text-xs", rec.latency_ms > 30000 && "text-amber-500")}>
+                        <span className={cn("text-xs", rec.latency_ms > 30000 && "text-amber-700 dark:text-amber-500")}>
                           {fmtLatency(rec.latency_ms)}
                         </span>
                       </TableCell>
@@ -463,7 +476,7 @@ export default function LLMRecordsPage() {
                       </TableCell>
                       <TableCell>
                         {rec.status === "ok" ? (
-                          <Badge variant="secondary" className="text-xs text-emerald-600">
+                          <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-600">
                             OK
                           </Badge>
                         ) : (
@@ -500,11 +513,11 @@ export default function LLMRecordsPage() {
                 </Badge>
               )}
               <span className="text-xs text-muted-foreground">{fmtTime(selected.ts)}</span>
-              <span className={cn("text-xs", selected.latency_ms > 30000 && "text-amber-500")}>
+              <span className={cn("text-xs", selected.latency_ms > 30000 && "text-amber-700 dark:text-amber-500")}>
                 {fmtLatency(selected.latency_ms)}
               </span>
               {selected.status === "ok" ? (
-                <Badge variant="secondary" className="text-xs text-emerald-600">
+                <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-600">
                   OK
                 </Badge>
               ) : (
@@ -524,7 +537,13 @@ export default function LLMRecordsPage() {
               >
                 {t("raw")}
               </Button>
-              <Button variant="ghost" size="icon" className="size-7 shrink-0" onClick={() => setSelected(null)}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7 shrink-0"
+                aria-label={tc("close")}
+                onClick={() => setSelected(null)}
+              >
                 <XIcon />
               </Button>
             </div>

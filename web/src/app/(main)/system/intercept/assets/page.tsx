@@ -26,10 +26,10 @@ import type { AssetInterceptKind, AssetInterceptRule } from "@/lib/types";
 type KindGroup = "exact" | "fuzzy" | "cidr";
 
 const KIND_OPTIONS: { value: AssetInterceptKind; group: KindGroup; placeholder: string }[] = [
-  { value: "exact_domain", group: "exact", placeholder: "example.gov.cn" },
+  { value: "exact_domain", group: "exact", placeholder: "example.go.kr" },
   { value: "exact_ip", group: "exact", placeholder: "203.0.113.10" },
-  { value: "exact_url", group: "exact", placeholder: "https://example.gov.cn/login" },
-  { value: "fuzzy_domain", group: "fuzzy", placeholder: ".gov.cn" },
+  { value: "exact_url", group: "exact", placeholder: "https://example.go.kr/login" },
+  { value: "fuzzy_domain", group: "fuzzy", placeholder: ".go.kr" },
   { value: "fuzzy_ip", group: "fuzzy", placeholder: "203.0.113." },
   { value: "fuzzy_url", group: "fuzzy", placeholder: "/admin" },
   { value: "cidr", group: "cidr", placeholder: "192.168.0.0/16" },
@@ -45,10 +45,10 @@ function KindBadge({ kind, label }: { kind: AssetInterceptKind; label: string })
       variant="outline"
       className={
         cidr
-          ? "border-sky-400 text-sky-600"
+          ? "border-sky-400 text-sky-700 dark:text-sky-600"
           : fuzzy
-            ? "border-amber-400 text-amber-600"
-            : "border-emerald-400 text-emerald-600"
+            ? "border-amber-400 text-amber-700 dark:text-amber-600"
+            : "border-emerald-400 text-emerald-700 dark:text-emerald-600"
       }
     >
       {label}
@@ -93,6 +93,7 @@ function frontValidate(form: RuleForm): "contentRequired" | "cidrInvalid" | null
 export default function AssetInterceptPage() {
   const t = useTranslations("assetInterceptPage");
   const tr = useTranslations("assetInterceptRules");
+  const tc = useTranslations("common");
   const [rules, setRules] = React.useState<AssetInterceptRule[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [open, setOpen] = React.useState(false);
@@ -242,17 +243,30 @@ export default function AssetInterceptPage() {
                       </div>
                     </TableCell>
                     <TableCell className="text-center">
-                      <Switch checked={rule.enabled} onCheckedChange={() => handleToggle(rule)} />
+                      <Switch
+                        checked={rule.enabled}
+                        aria-label={t("colEnabled")}
+                        onCheckedChange={() => handleToggle(rule)}
+                      />
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-0.5">
-                        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEdit(rule)}>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7"
+                          aria-label={tc("edit")}
+                          title={tc("edit")}
+                          onClick={() => openEdit(rule)}
+                        >
                           <PencilIcon className="h-3.5 w-3.5" />
                         </Button>
                         <Button
                           size="icon"
                           variant="ghost"
                           className="h-7 w-7 text-destructive hover:text-destructive"
+                          aria-label={tc("delete")}
+                          title={tc("delete")}
                           onClick={() => handleDelete(rule)}
                         >
                           <Trash2Icon className="h-3.5 w-3.5" />

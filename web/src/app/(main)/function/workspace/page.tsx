@@ -203,7 +203,7 @@ export default function WorkspacePage() {
             <TableBody>
               {entries.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={4} className="text-muted-foreground py-10 text-center text-sm">
+                  <TableCell colSpan={4} className="text-muted-foreground py-10 text-center text-sm whitespace-normal">
                     {loading ? t("loading") : t("empty")}
                   </TableCell>
                 </TableRow>

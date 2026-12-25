@@ -48,6 +48,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, saysNo } from "@/lib/api";
 import { helpDocUrl, SCREEN_GUIDE_ID, screenHelpSection } from "@/lib/help-docs";
+import { pollWhileVisible } from "@/lib/poll";
 import type { LLMProfile, Task } from "@/lib/types";
 
 import { AssetsTab } from "./_tabs/assets-tab";
@@ -254,10 +255,10 @@ function TaskDetailInner() {
           // Polling is best-effort; the next interval retries automatically.
         });
     void load();
-    const t = setInterval(load, 5000);
+    const t = pollWhileVisible(load, 5000);
     return () => {
       alive = false;
-      clearInterval(t);
+      t();
     };
   }, [id]);
 
@@ -293,8 +294,8 @@ function TaskDetailInner() {
   }, [id]);
   React.useEffect(() => {
     load();
-    const timer = setInterval(load, 5000);
-    return () => clearInterval(timer);
+    const timer = pollWhileVisible(load, 5000);
+    return () => timer();
   }, [load]);
 
   async function togglePause() {
@@ -378,7 +379,7 @@ function TaskDetailInner() {
         <div className="flex items-center gap-2">
           <SidebarTrigger className="-ml-1" />
           <Button asChild variant="ghost" size="icon" className="size-7">
-            <Link href="/function/tasks">
+            <Link href="/function/tasks" aria-label={t("header.backToList")} title={t("header.backToList")}>
               <ArrowLeftIcon />
             </Link>
           </Button>

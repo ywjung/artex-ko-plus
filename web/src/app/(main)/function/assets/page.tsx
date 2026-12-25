@@ -89,10 +89,10 @@ function MethodBadge({ method }: { method: string }) {
 }
 
 function statusTone(code: number) {
-  if (code >= 500) return "text-red-500";
-  if (code >= 400) return "text-amber-500";
-  if (code >= 300) return "text-blue-500";
-  if (code >= 200) return "text-emerald-500";
+  if (code >= 500) return "text-red-600 dark:text-red-500";
+  if (code >= 400) return "text-amber-700 dark:text-amber-500";
+  if (code >= 300) return "text-blue-600 dark:text-blue-500";
+  if (code >= 200) return "text-emerald-700 dark:text-emerald-500";
   return "text-muted-foreground";
 }
 
@@ -410,7 +410,10 @@ export default function AssetsPage() {
                   ))}
                   {companies.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
+                      <TableCell
+                        colSpan={4}
+                        className="py-10 text-center text-sm text-muted-foreground whitespace-normal"
+                      >
                         {t("companyEmpty")}
                       </TableCell>
                     </TableRow>
@@ -893,7 +896,10 @@ function AssetCard({
               childRows
             ) : (
               <TableRow>
-                <TableCell colSpan={cols.length} className="py-12 text-center text-sm text-muted-foreground">
+                <TableCell
+                  colSpan={cols.length}
+                  className="py-12 text-center text-sm text-muted-foreground whitespace-normal"
+                >
                   {loaded ? t("emptyData") : t("loading")}
                 </TableCell>
               </TableRow>
@@ -904,7 +910,7 @@ function AssetCard({
       {total > 0 && (
         <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground">
           <Select value={String(size)} onValueChange={(v) => onSize(Number(v))}>
-            <SelectTrigger size="sm" className="h-7 w-24">
+            <SelectTrigger size="sm" className="h-7 min-w-24">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -929,6 +935,7 @@ function AssetCard({
                 className="size-7"
                 disabled={page <= 0}
                 onClick={() => onPage((p) => Math.max(0, p - 1))}
+                aria-label={tp("prev")}
               >
                 <ChevronLeftIcon />
               </Button>
@@ -941,6 +948,7 @@ function AssetCard({
                 className="size-7"
                 disabled={page + 1 >= pageCount}
                 onClick={() => onPage((p) => Math.min(pageCount - 1, p + 1))}
+                aria-label={tp("next")}
               >
                 <ChevronRightIcon />
               </Button>

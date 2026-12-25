@@ -56,7 +56,7 @@ function AssessmentView({ assessment }: { assessment: DefenseAssessment }) {
   if (upload) completenessLabel = assessment.evidence.complete ? tu("fileComplete") : tu("fileIncomplete");
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="rounded-lg border p-3">
           <p className="text-xs text-muted-foreground">{t("detectionTitle")}</p>
           <p className="mt-1 font-semibold">{t(`detection.${assessment.detection}`)}</p>
@@ -87,7 +87,7 @@ function AssessmentView({ assessment }: { assessment: DefenseAssessment }) {
         </ul>
       ) : null}
       {diagnostics.length ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {(["observed", "hypothesis"] as const).map((certainty) => {
             const items = diagnostics.filter((item) => item.certainty === certainty);
             return items.length ? (
@@ -233,7 +233,7 @@ function ComparisonView({ comparison }: { comparison: DefenseComparison }) {
         </ul>
       ) : null}
       {comparison.comparable ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {(["baseline", "current"] as const).map((key) => {
             const execution = comparison[key];
             const result = execution.assessments[0];
@@ -557,7 +557,7 @@ export function FindingDefenseExecutionPanel({
                   <details className="rounded-lg bg-muted/50 p-3">
                     <summary className="cursor-pointer text-sm">{tu("advancedMapping")}</summary>
                     <p className="mt-3 text-xs text-muted-foreground">{tu("mappingHelp")}</p>
-                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {FILE_MAPPING_FIELDS.map((key) => (
                         <div key={key} className="flex flex-col gap-2">
                           <Label htmlFor={`${fieldId}-${key}`}>{tu(key)}</Label>
@@ -581,7 +581,7 @@ export function FindingDefenseExecutionPanel({
                   </details>
                 </div>
               ) : null}
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {sourceKind === "splunk" ? (
                   <div className="flex flex-col gap-2">
                     <Label htmlFor={`${fieldId}-source`}>{t("source")}</Label>

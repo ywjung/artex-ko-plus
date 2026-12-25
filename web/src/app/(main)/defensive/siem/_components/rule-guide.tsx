@@ -26,7 +26,7 @@ function Part({ title, lines }: { title: string; lines: string[] }) {
 function Parts({ of }: { of: `rules.${RuleGuideKey}` | `anomalies.${SiemAnomalyKind}` }) {
   const t = useTranslations("siem.guide");
   return (
-    <div className="grid gap-3 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
       {GUIDE_PARTS.map((part) => (
         <Part key={part} title={t(part)} lines={t.raw(`${of}.${part}`) as string[]} />
       ))}

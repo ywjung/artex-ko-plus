@@ -156,7 +156,7 @@ export default function CommandsPage() {
           onChange={(e) => setTaskFilter(e.target.value.replace(/\D/g, ""))}
         />
         <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
-          <SelectTrigger size="sm" className="w-28">
+          <SelectTrigger size="sm" className="min-w-28">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -184,6 +184,7 @@ export default function CommandsPage() {
             className="size-8"
             disabled={page <= 0}
             onClick={() => setPage((p) => Math.max(0, p - 1))}
+            aria-label={tp("prev")}
           >
             <ChevronLeftIcon />
           </Button>
@@ -196,6 +197,7 @@ export default function CommandsPage() {
             className="size-8"
             disabled={page + 1 >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+            aria-label={tp("next")}
           >
             <ChevronRightIcon />
           </Button>
@@ -220,13 +222,16 @@ export default function CommandsPage() {
               <TableBody>
                 {loading && commands.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="py-12 text-center">
+                    <TableCell colSpan={6} className="whitespace-normal py-12 text-center">
                       <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
                     </TableCell>
                   </TableRow>
                 ) : commands.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="py-12 text-center text-sm text-muted-foreground">
+                    <TableCell
+                      colSpan={6}
+                      className="whitespace-normal py-12 text-center text-muted-foreground text-sm"
+                    >
                       {t("empty")}
                     </TableCell>
                   </TableRow>
@@ -262,7 +267,7 @@ export default function CommandsPage() {
                             {t("failed")}
                           </Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-xs text-emerald-600">
+                          <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-600">
                             {t("success")}
                           </Badge>
                         )}
@@ -361,7 +366,7 @@ export default function CommandsPage() {
                       {t("failed")}
                     </Badge>
                   ) : (
-                    <Badge variant="secondary" className="text-xs text-emerald-600">
+                    <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-600">
                       {t("success")}
                     </Badge>
                   )}

@@ -41,6 +41,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { parseCompanyScopeText } from "@/lib/company-scope";
+import { pollWhileVisible } from "@/lib/poll";
 import type { Asset, NewAssetType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -105,10 +106,10 @@ function MethodBadge({ method }: { method: string }) {
 }
 
 function statusTone(code: number) {
-  if (code >= 500) return "text-red-500";
-  if (code >= 400) return "text-amber-500";
-  if (code >= 300) return "text-blue-500";
-  if (code >= 200) return "text-emerald-500";
+  if (code >= 500) return "text-red-600 dark:text-red-500";
+  if (code >= 400) return "text-amber-700 dark:text-amber-500";
+  if (code >= 300) return "text-blue-600 dark:text-blue-500";
+  if (code >= 200) return "text-emerald-700 dark:text-emerald-500";
   return "text-muted-foreground";
 }
 
@@ -187,7 +188,7 @@ function AssetCard({
   if (!loaded) {
     tableRows = (
       <TableRow>
-        <TableCell colSpan={cols.length} className="py-14 text-center">
+        <TableCell colSpan={cols.length} className="whitespace-normal py-14 text-center">
           <Spinner className="mx-auto" />
         </TableCell>
       </TableRow>
@@ -197,7 +198,7 @@ function AssetCard({
   } else {
     tableRows = (
       <TableRow>
-        <TableCell colSpan={cols.length} className="py-10 text-center text-muted-foreground text-sm">
+        <TableCell colSpan={cols.length} className="whitespace-normal py-10 text-center text-muted-foreground text-sm">
           {t("empty")}
         </TableCell>
       </TableRow>
@@ -226,7 +227,7 @@ function AssetCard({
               onPage(0);
             }}
           >
-            <SelectTrigger size="sm" className="w-24">
+            <SelectTrigger size="sm" className="min-w-24">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -422,11 +423,11 @@ export function AssetsTab({ taskId }: { taskId: string }) {
     };
     // Debounce DSL keystrokes; plain (re)loads and polling run immediately.
     const debounce = setTimeout(() => void load(), dsl ? 400 : 0);
-    const timer = setInterval(() => void load(), 10_000);
+    const timer = pollWhileVisible(() => void load(), 10_000);
     return () => {
       active = false;
       clearTimeout(debounce);
-      clearInterval(timer);
+      timer();
     };
   }, [page, query, refreshKey, size, tab, taskId]);
 

@@ -127,7 +127,7 @@ function groupByAgent(conversations: Conversation[], agentByKey: Map<string, Age
 function LiveBadge() {
   const t = useTranslations("chat");
   return (
-    <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
+    <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:text-blue-400">
       <span className="size-1 animate-pulse rounded-full bg-blue-500" />
       {t("live")}
     </span>
@@ -399,12 +399,16 @@ function DraftChat({
     const msg = input.trim();
     if (!msg || !agentKey || sending) return;
     setSending(true);
+    let created: Conversation | undefined;
     try {
-      const c = await api.createConversation(agentKey, "", llmProfileId);
-      await api.sendConversationMessage(c.id, msg);
-      onStarted(c);
+      created = await api.createConversation(agentKey, "", llmProfileId);
+      await api.sendConversationMessage(created.id, msg);
+      onStarted(created);
     } catch (e) {
       toast.error(t("toast.sendFailed", { msg: (e as Error).message }));
+      // The conversation was made for this message alone: without it, it would stay in the
+      // list as an empty one for each try. The typed text is kept.
+      if (created) void api.deleteConversation(created.id).catch(() => undefined);
       setSending(false);
     }
   }

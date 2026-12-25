@@ -21,6 +21,7 @@ import {
   ZapOffIcon,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
 import { TaskAccountsCard } from "@/components/task-accounts";
@@ -31,6 +32,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
+import { pollWhileVisible } from "@/lib/poll";
 import type {
   AssetInterceptKind,
   AssetInterceptRule,
@@ -92,6 +94,7 @@ function StatCard({
 
 export function OverviewTab({ taskId }: { taskId: string }) {
   const t = useTranslations("taskDetail.overviewTab");
+  const tc = useTranslations("common");
   const [task, setTask] = React.useState<Task | null>(null);
   const [stats, setStats] = React.useState<Stats | null>(null);
   const [intents, setIntents] = React.useState<TaskNode[]>([]);
@@ -209,7 +212,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     setGoals((prev) => prev.filter((x) => x.id !== g.id));
     try {
       await api.deleteGoal(taskId, g.id);
-    } catch {
+    } catch (e) {
+      toast.error(tc("actionFailed", { msg: (e as Error).message }));
       await loadGoals(); // 삭제 실패: 다시 조회해 복원
     }
   };
@@ -271,7 +275,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     setConstraints((prev) => prev.filter((x) => x.id !== c.id));
     try {
       await api.deleteConstraint(taskId, c.id);
-    } catch {
+    } catch (e) {
+      toast.error(tc("actionFailed", { msg: (e as Error).message }));
       await loadConstraints(); // 삭제 실패: 다시 조회해 복원
     }
   };
@@ -296,7 +301,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     setScope((prev) => prev.filter((s) => s.id !== row.id));
     try {
       await api.deleteTaskScope(taskId, row.id);
-    } catch {
+    } catch (e) {
+      toast.error(tc("actionFailed", { msg: (e as Error).message }));
       await loadScope(); // 삭제 실패: 다시 조회해 복원
     }
   };
@@ -315,8 +321,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     try {
       await api.rerunIntent(taskId, id);
       setIntents((prev) => prev.map((i) => (i.id === id ? { ...i, state: "open" } : i)));
-    } catch {
-      // 실패 무시: 다음 폴링에서도 blocked 로 표시되어 사용자가 다시 누를 수 있다
+    } catch (e) {
+      toast.error(tc("actionFailed", { msg: (e as Error).message }));
+      // 다음 폴링에서도 blocked 로 표시되어 사용자가 다시 누를 수 있다
     } finally {
       markRerun(id, false);
     }
@@ -328,8 +335,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     try {
       await api.rerunBlocked(taskId);
       setIntents((prev) => prev.map((i) => (i.state === "blocked" ? { ...i, state: "open" } : i)));
-    } catch {
-      // ignore
+    } catch (e) {
+      toast.error(tc("actionFailed", { msg: (e as Error).message }));
+      // 다음 폴링에서 다시 blocked 로 보인다
     } finally {
       markRerun("__all__", false);
     }
@@ -343,8 +351,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     try {
       for (const i of exhausted) await api.rerunIntent(taskId, i.id);
       setIntents((prev) => prev.map((i) => (i.state === "exhausted" ? { ...i, state: "open" } : i)));
-    } catch {
-      // 실패 무시: 다음 폴링에서 다시 exhausted 로 보여 사용자가 다시 누를 수 있다
+    } catch (e) {
+      toast.error(tc("actionFailed", { msg: (e as Error).message }));
+      // 다음 폴링에서 다시 exhausted 로 보여 사용자가 다시 누를 수 있다
     } finally {
       markRerun("__exhausted_all__", false);
     }
@@ -403,7 +412,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     void loadTokens();
     void loadGoals();
     void loadConstraints();
-    const timer = setInterval(() => {
+    const timer = pollWhileVisible(() => {
       void load();
       void loadTokens();
       void loadGoals();
@@ -411,7 +420,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }, 3000);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      timer();
     };
   }, [taskId, loadScope, loadTokens, loadGoals, loadConstraints]);
 
@@ -492,7 +501,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <Button size="sm" variant="outline" disabled={goalBusy || !goalText.trim()} onClick={() => void addGoal()}>
               <PlusIcon className="size-3.5" /> {t("add")}
             </Button>
-            {goalErr && <span className="text-xs text-red-500">{goalErr}</span>}
+            {goalErr && <span className="text-xs text-red-600 dark:text-red-500">{goalErr}</span>}
           </div>
           {/* 목표 목록 */}
           {goals.length > 0 ? (
@@ -525,6 +534,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      aria-label={tc("save")}
                       className="h-6 shrink-0 px-1.5"
                       disabled={goalBusy || !editText.trim()}
                       onClick={() => void saveEditGoal(g)}
@@ -534,6 +544,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      aria-label={tc("cancel")}
                       className="h-6 shrink-0 px-1.5"
                       disabled={goalBusy}
                       onClick={cancelEditGoal}
@@ -553,6 +564,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      aria-label={tc("edit")}
                       className="h-6 shrink-0 px-1.5"
                       disabled={goalBusy}
                       onClick={() => startEditGoal(g)}
@@ -562,6 +574,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      aria-label={tc("delete")}
                       className="h-6 shrink-0 px-1.5"
                       disabled={goalBusy}
                       onClick={() => void removeGoal(g)}
@@ -618,7 +631,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             >
               <PlusIcon className="size-3.5" /> {t("add")}
             </Button>
-            {conErr && <span className="text-xs text-red-500">{conErr}</span>}
+            {conErr && <span className="text-xs text-red-600 dark:text-red-500">{conErr}</span>}
           </div>
           {/* 제약 목록 */}
           {constraints.length > 0 ? (
@@ -648,6 +661,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      aria-label={tc("save")}
                       className="h-6 shrink-0 px-1.5"
                       disabled={conBusy || !editConText.trim()}
                       onClick={() => void saveEditConstraint(c)}
@@ -657,6 +671,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      aria-label={tc("cancel")}
                       className="h-6 shrink-0 px-1.5"
                       disabled={conBusy}
                       onClick={cancelEditConstraint}
@@ -669,8 +684,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <span
                       className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
                         c.kind === "allow"
-                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                          : "bg-red-500/15 text-red-600 dark:text-red-400"
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                          : "bg-red-500/15 text-red-700 dark:text-red-400"
                       }`}
                     >
                       {c.kind === "allow" ? t("constraints.allow") : t("constraints.deny")}
@@ -679,6 +694,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      aria-label={tc("edit")}
                       className="h-6 shrink-0 px-1.5"
                       disabled={conBusy}
                       onClick={() => startEditConstraint(c)}
@@ -688,6 +704,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      aria-label={tc("delete")}
                       className="h-6 shrink-0 px-1.5"
                       disabled={conBusy}
                       onClick={() => void removeConstraint(c)}
@@ -767,7 +784,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                 </span>
                 <span className="tabular-nums">
                   <span className="text-muted-foreground">{t("tokens.cacheHitRate")} </span>
-                  <span className="font-semibold text-emerald-500">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-500">
                     {cacheHitRate(tokenTotals.cacheRead, tokenTotals.input)}
                   </span>
                 </span>
@@ -795,7 +812,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                         <td className="py-1.5 pr-3 text-right tabular-nums">{fmtTokens(m.input_tokens)}</td>
                         <td className="py-1.5 pr-3 text-right tabular-nums">{fmtTokens(m.output_tokens)}</td>
                         <td className="py-1.5 pr-3 text-right tabular-nums">{fmtTokens(m.cache_read_tokens)}</td>
-                        <td className="py-1.5 text-right tabular-nums text-emerald-500">
+                        <td className="py-1.5 text-right tabular-nums text-emerald-700 dark:text-emerald-500">
                           {cacheHitRate(m.cache_read_tokens, m.input_tokens)}
                         </td>
                       </tr>
@@ -863,7 +880,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             >
               <PlusIcon className="size-3.5" /> {t("add")}
             </Button>
-            {scopeErr && <span className="text-xs text-red-500">{scopeErr}</span>}
+            {scopeErr && <span className="text-xs text-red-600 dark:text-red-500">{scopeErr}</span>}
           </div>
           {/* 범위 목록 */}
           {scope.length > 0 ? (
@@ -881,6 +898,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      aria-label={tc("delete")}
                       className="h-6 shrink-0 px-1.5"
                       onClick={() => void removeScope(row)}
                     >
@@ -1104,10 +1122,10 @@ export function OverviewTab({ taskId }: { taskId: string }) {
 }
 
 const TASK_RULE_KIND_OPTIONS: { value: AssetInterceptKind; placeholder: string }[] = [
-  { value: "exact_domain", placeholder: "example.gov.cn" },
+  { value: "exact_domain", placeholder: "example.go.kr" },
   { value: "exact_ip", placeholder: "203.0.113.10" },
   { value: "exact_url", placeholder: "https://example.com/login" },
-  { value: "fuzzy_domain", placeholder: ".gov.cn" },
+  { value: "fuzzy_domain", placeholder: ".go.kr" },
   { value: "fuzzy_ip", placeholder: "203.0.113." },
   { value: "fuzzy_url", placeholder: "/admin" },
   { value: "cidr", placeholder: "192.168.0.0/16" },
@@ -1117,6 +1135,7 @@ const TASK_RULE_KIND_OPTIONS: { value: AssetInterceptKind; placeholder: string }
 // 목록 + 추가 + 인라인 편집 + 삭제 + 사용 토글. 규칙은 현재 작업에만 적용되고 전역 표에는 들어가지 않는다.
 function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   const t = useTranslations("taskDetail.overviewTab");
+  const tc = useTranslations("common");
   const [rules, setRules] = React.useState<AssetInterceptRule[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState("");
@@ -1198,7 +1217,8 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
     setRules((prev) => prev.filter((x) => x.id !== r.id));
     try {
       await api.deleteTaskInterceptRule(taskId, r.id);
-    } catch {
+    } catch (e) {
+      toast.error(tc("actionFailed", { msg: (e as Error).message }));
       await load();
     }
   }
@@ -1256,7 +1276,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
           <Button size="sm" variant="outline" disabled={busy || !newPattern.trim()} onClick={() => void add()}>
             <PlusIcon className="size-3.5" /> {t("add")}
           </Button>
-          {err && <span className="text-xs text-red-500">{err}</span>}
+          {err && <span className="text-xs text-red-600 dark:text-red-500">{err}</span>}
         </div>
         {/* 규칙 목록 */}
         {rules.length > 0 ? (
@@ -1304,6 +1324,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   <Button
                     size="sm"
                     variant="ghost"
+                    aria-label={tc("save")}
                     className="h-6 shrink-0 px-1.5"
                     disabled={busy || !editPattern.trim()}
                     onClick={() => void saveEdit(r)}
@@ -1313,6 +1334,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   <Button
                     size="sm"
                     variant="ghost"
+                    aria-label={tc("cancel")}
                     className="h-6 shrink-0 px-1.5"
                     disabled={busy}
                     onClick={() => setEditId(null)}
@@ -1325,8 +1347,8 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   <span
                     className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
                       r.action === "allow"
-                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                        : "bg-red-500/15 text-red-600 dark:text-red-400"
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                        : "bg-red-500/15 text-red-700 dark:text-red-400"
                     }`}
                   >
                     {r.action === "allow" ? t("rule.allow") : t("rule.block")}
@@ -1336,10 +1358,11 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   {r.note && (
                     <span className="text-muted-foreground max-w-[120px] shrink-0 truncate text-xs">{r.note}</span>
                   )}
-                  <Switch checked={r.enabled} onCheckedChange={() => void toggle(r)} />
+                  <Switch aria-label={t("rule.enabled")} checked={r.enabled} onCheckedChange={() => void toggle(r)} />
                   <Button
                     size="sm"
                     variant="ghost"
+                    aria-label={tc("edit")}
                     className="h-6 shrink-0 px-1.5"
                     disabled={busy}
                     onClick={() => startEdit(r)}
@@ -1349,6 +1372,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   <Button
                     size="sm"
                     variant="ghost"
+                    aria-label={tc("delete")}
                     className="h-6 shrink-0 px-1.5"
                     disabled={busy}
                     onClick={() => void remove(r)}

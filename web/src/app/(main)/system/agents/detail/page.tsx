@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { ArrowLeftIcon } from "lucide-react";
+import { useTranslations } from "next-intl";
 
 import { AgentEditor } from "@/components/agent-editor";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,8 @@ import { Button } from "@/components/ui/button";
 // /system/agents; this page reuses the same AgentEditor component full-width so a
 // direct URL (or an external link) still opens the editor.
 function AgentDetailInner() {
+  const t = useTranslations("agentsPage");
+  const tc = useTranslations("common");
   const searchParams = useSearchParams();
   const key = searchParams.get("key") ?? "";
 
@@ -21,12 +24,12 @@ function AgentDetailInner() {
     <div className="flex flex-1 flex-col gap-4">
       <div className="flex items-center gap-2">
         <Button asChild variant="ghost" size="icon-sm">
-          <Link href="/system/agents">
+          <Link href="/system/agents" aria-label={tc("back")} title={tc("back")}>
             <ArrowLeftIcon className="size-4" />
           </Link>
         </Button>
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Agent</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{t("title")}</h1>
           <p className="text-muted-foreground font-mono text-xs">{key}</p>
         </div>
       </div>

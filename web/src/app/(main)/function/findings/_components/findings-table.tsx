@@ -492,7 +492,10 @@ export function FindingsTable({
         })}
         {items.length === 0 && (
           <TableRow>
-            <TableCell colSpan={COLUMN_COUNT} className="py-12 text-center text-sm text-muted-foreground">
+            <TableCell
+              colSpan={COLUMN_COUNT}
+              className="py-12 text-center text-sm text-muted-foreground whitespace-normal"
+            >
               {t("empty")}
             </TableCell>
           </TableRow>

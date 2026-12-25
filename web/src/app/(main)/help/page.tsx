@@ -128,7 +128,7 @@ function DocIndex() {
   const [first, ...rest] = GROUPS.map((group) => (
     <section key={group} className="space-y-3">
       <h2 className="font-semibold text-sm">{t(`group.${group}`)}</h2>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {DOCS.filter((doc) => doc.group === group).map((doc) => (
           <DocCard key={doc.id} doc={doc} />
         ))}
@@ -141,7 +141,7 @@ function DocIndex() {
       {first}
       <section className="space-y-3">
         <h2 className="font-semibold text-sm">{t("tasks")}</h2>
-        <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+        <ul className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
           {TASKS.map((task) => (
             <li key={task.title}>
               <Link
@@ -221,7 +221,7 @@ function DocView({ doc }: { doc: HelpDoc }) {
     <div
       ref={columns}
       style={{ height }}
-      className="grid gap-6 p-4 lg:px-6 lg:pt-6 lg:pb-0 xl:grid-cols-[14rem_minmax(0,1fr)] 2xl:grid-cols-[14rem_minmax(0,1fr)_14rem]"
+      className="grid grid-cols-1 gap-6 p-4 lg:px-6 lg:pt-6 lg:pb-0 xl:grid-cols-[14rem_minmax(0,1fr)] 2xl:grid-cols-[14rem_minmax(0,1fr)_14rem]"
     >
       <aside className="hidden min-h-0 overflow-y-auto xl:block">
         <DocList activeId={doc.id} />

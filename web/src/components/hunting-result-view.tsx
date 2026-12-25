@@ -424,7 +424,7 @@ export function HuntingResultView({
                             <p className="whitespace-pre-wrap text-sm leading-relaxed">{stage.attack_description}</p>
                           </div>
                           <SourceLinks ids={stage.source_ids} sources={sources} />
-                          <div className="grid gap-4 md:grid-cols-2">
+                          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                             <StringList values={stage.required_fields} label={t("design.requiredFields")} />
                             <StringList values={stage.benign_alternatives} label={t("design.benignAlternatives")} />
                           </div>

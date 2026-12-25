@@ -7,7 +7,7 @@ import { dueState } from "@/lib/finding-triage";
 import type { DefenseRegression } from "@/lib/purple-api";
 import type { Finding } from "@/lib/types";
 
-const AMBER = "border-amber-500/50 text-amber-600 dark:text-amber-400";
+const AMBER = "border-amber-500/50 text-amber-700 dark:text-amber-400";
 
 // How a finding was found. Nothing is shown when that was not recorded, unless
 // showNone asks for it.

@@ -211,7 +211,7 @@ function TaskTemplateManager({
             <SheetTitle>{t("manager.title")}</SheetTitle>
             <SheetDescription>{t("manager.description")}</SheetDescription>
           </SheetHeader>
-          <div className="grid min-h-0 overflow-y-auto lg:grid-cols-[15rem_minmax(0,1fr)] lg:overflow-hidden">
+          <div className="grid min-h-0 grid-cols-1 overflow-y-auto lg:grid-cols-[15rem_minmax(0,1fr)] lg:overflow-hidden">
             <div className="flex min-h-0 flex-col border-b p-3 lg:border-r lg:border-b-0">
               <Button type="button" variant="outline" className="w-full" onClick={startNew}>
                 <PlusIcon data-icon="inline-start" />

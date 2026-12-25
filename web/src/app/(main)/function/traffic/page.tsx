@@ -43,6 +43,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
+import { pollWhileVisible } from "@/lib/poll";
 import { useStoredSortPreference } from "@/lib/sort-preference";
 import type { TrafficDetail, TrafficExchange, TrafficHost, TrafficResp } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -68,10 +69,10 @@ function fmtBytes(n: number) {
 }
 
 function statusTone(status: number) {
-  if (status >= 500) return "text-red-500";
-  if (status >= 400) return "text-amber-500";
-  if (status >= 300) return "text-blue-500";
-  if (status >= 200) return "text-emerald-500";
+  if (status >= 500) return "text-red-600 dark:text-red-500";
+  if (status >= 400) return "text-amber-700 dark:text-amber-500";
+  if (status >= 300) return "text-blue-600 dark:text-blue-500";
+  if (status >= 200) return "text-emerald-700 dark:text-emerald-500";
   return "text-muted-foreground";
 }
 
@@ -230,13 +231,13 @@ export default function TrafficPage() {
         });
     };
     load();
-    const t = setInterval(() => {
+    const t = pollWhileVisible(() => {
       if (page !== 0) return; // only auto-refresh the newest page
       load();
     }, 5000);
     return () => {
       alive = false;
-      clearInterval(t);
+      t();
     };
   }, [page, size, hostQ, method, queryQ, bodyQ, pathQ, statusFilter, respMinQ, respMaxQ, sort, reloadTick]);
 
@@ -297,7 +298,7 @@ export default function TrafficPage() {
       })
       .catch((e) => {
         // Keep the confirmation open so the user can retry a failed deletion.
-        if (mode === "all") toast.error(t("toast.purgeFailed", { msg: (e as Error).message }));
+        toast.error(t("toast.purgeFailed", { msg: (e as Error).message }));
       })
       .finally(() => setDeleting(false));
   };
@@ -354,7 +355,7 @@ export default function TrafficPage() {
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
               traffic?.enabled
-                ? "border-emerald-500/20 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                ? "border-emerald-500/20 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
                 : "border-transparent bg-muted text-muted-foreground",
             )}
           >
@@ -462,7 +463,13 @@ export default function TrafficPage() {
           </PopoverContent>
         </Popover>
         <div className="relative w-48">
-          <Input placeholder="host…" value={host} onChange={(e) => setHost(e.target.value)} className="h-8" />
+          <Input
+            placeholder={t("hostFilter")}
+            aria-label={t("hostFilter")}
+            value={host}
+            onChange={(e) => setHost(e.target.value)}
+            className="h-8"
+          />
         </div>
         <Button
           variant="destructive"
@@ -511,7 +518,7 @@ export default function TrafficPage() {
           </SelectContent>
         </Select>
         <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
-          <SelectTrigger size="sm" className="w-28">
+          <SelectTrigger size="sm" className="min-w-28">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -534,6 +541,7 @@ export default function TrafficPage() {
             className="size-8"
             disabled={page <= 0}
             onClick={() => setPage((p) => Math.max(0, p - 1))}
+            aria-label={tp("prev")}
           >
             <ChevronLeftIcon />
           </Button>
@@ -546,6 +554,7 @@ export default function TrafficPage() {
             className="size-8"
             disabled={page + 1 >= pageCount}
             onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
+            aria-label={tp("next")}
           >
             <ChevronRightIcon />
           </Button>
@@ -572,7 +581,7 @@ export default function TrafficPage() {
           />
         </div>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger size="sm" className="w-28">
+          <SelectTrigger size="sm" className="min-w-28">
             <SelectValue placeholder={t("filters.status")} />
           </SelectTrigger>
           <SelectContent>
@@ -718,7 +727,10 @@ export default function TrafficPage() {
                 ))}
                 {exchanges.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
+                    <TableCell
+                      colSpan={8}
+                      className="py-12 text-center text-sm text-muted-foreground whitespace-normal"
+                    >
                       {traffic === null ? t("table.loading") : t("table.empty")}
                     </TableCell>
                   </TableRow>

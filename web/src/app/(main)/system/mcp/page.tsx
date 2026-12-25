@@ -204,6 +204,7 @@ export default function MCPPage() {
   }
 
   async function removeServer(s: MCPServer) {
+    if (!window.confirm(t("deleteConfirm", { name: s.name }))) return;
     try {
       await api.deleteMcpServer(s.id);
       toast.success(t("removed", { name: s.name }));
@@ -380,13 +381,13 @@ export default function MCPPage() {
             <CardHeader>
               <div className="flex items-center gap-2">
                 <ServerIcon className="text-muted-foreground size-4 shrink-0" />
-                <CardTitle className="truncate text-base">{s.name}</CardTitle>
-                <Badge variant="outline" className="uppercase">
+                <CardTitle className="min-w-0 truncate text-base">{s.name}</CardTitle>
+                <Badge variant="outline" className="shrink-0 uppercase">
                   {s.transport}
                 </Badge>
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: 부모 카드로의 클릭 전파만 차단하는 컨테이너다. 이 div 자체는 상호작용 요소가 아니고, 안쪽 Switch·삭제 버튼은 각각 키보드로 접근된다 */}
                 {/* biome-ignore lint/a11y/useKeyWithClickEvents: 위와 같이 클릭 전파 차단 전용이라 별도 키보드 핸들러가 필요 없다 */}
-                <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                <div className="ml-auto flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
                   <Switch checked={s.enabled} onCheckedChange={() => toggleEnabled(s)} aria-label={t("enableAria")} />
                   <Button size="icon" variant="outline" aria-label={t("deleteAria")} onClick={() => removeServer(s)}>
                     <Trash2Icon className="text-destructive" />

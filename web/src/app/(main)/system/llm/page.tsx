@@ -40,6 +40,7 @@ import {
   optionsFromIDs,
   type SelectorOptions,
 } from "@/lib/orcarouter-catalog";
+import { pollWhileVisible } from "@/lib/poll";
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride, OllamaStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -150,8 +151,8 @@ function PoolSheet({
   // 冷却倒计时是后端算出的剩余秒数——抽屉开着且有配置不正常时才定时拉，让它走起来。
   React.useEffect(() => {
     if (!open || !pool?.enabled || !pool.chain.some((m) => m.state !== "ok")) return;
-    const t = setInterval(() => void onReload(), 10_000);
-    return () => clearInterval(t);
+    const t = pollWhileVisible(() => void onReload(), 10_000);
+    return () => t();
   }, [open, pool, onReload]);
 
   async function toggle(patch: { llm_pool_enabled?: boolean; llm_pool_bind_fallback?: boolean }) {
@@ -259,7 +260,7 @@ function PoolSheet({
                         </span>
                         <span className="font-medium">{m.name}</span>
                         {m.active && (
-                          <Badge variant="outline" className="border-amber-400/50 text-amber-500">
+                          <Badge variant="outline" className="border-amber-400/50 text-amber-700 dark:text-amber-500">
                             {t("pool.badge.active")}
                           </Badge>
                         )}
@@ -815,7 +816,7 @@ function ProfileSheet({
           <SheetTitle className="flex items-center gap-2">
             {isNew ? t("profile.titleNew") : t("profile.titleEdit", { name: profile?.name ?? "" })}
             {profile?.is_default && (
-              <Badge variant="outline" className="border-amber-400/50 text-amber-500">
+              <Badge variant="outline" className="border-amber-400/50 text-amber-700 dark:text-amber-500">
                 {t("profile.activeBadge")}
               </Badge>
             )}
@@ -824,7 +825,7 @@ function ProfileSheet({
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <Label htmlFor="p-name">{t("profile.name.label")}</Label>
               <Input
@@ -1031,7 +1032,7 @@ function ProfileSheet({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="grid gap-2">
                   <Label htmlFor="p-remote-concurrency">{t("profile.remote.concurrency")}</Label>
                   <Input
@@ -1229,7 +1230,7 @@ function ProfileSheet({
             </div>
           )}
 
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="grid gap-2">
               <Label htmlFor="p-rps">{t("profile.rps")}</Label>
               <Input id="p-rps" type="number" min={0} value={rps} onChange={(e) => setRps(e.target.value)} />
@@ -1453,13 +1454,13 @@ export default function LLMPage() {
       if (m?.state === "degraded") {
         return {
           label: t("health.degraded", { fails: m.fails }),
-          cls: "border-amber-500/50 text-amber-600 dark:text-amber-400",
+          cls: "border-amber-500/50 text-amber-700 dark:text-amber-400",
           hint: m.last_error,
         };
       }
       return {
         label: t(p.format === "ollama-remote" ? "health.noKnownError" : "health.ok"),
-        cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400",
+        cls: "border-emerald-500/50 text-emerald-700 dark:text-emerald-400",
         hint: p.format === "ollama-remote" ? t("health.remoteHint") : undefined,
       };
     },
@@ -1509,6 +1510,7 @@ export default function LLMPage() {
       toast.error(t("page.toast.cannotDeleteActive"));
       return;
     }
+    if (!window.confirm(t("page.toast.deleteConfirm", { name: p.name }))) return;
     try {
       await api.deleteLLMProfile(p.id);
       toast.success(t("page.toast.deleted", { name: p.name }));
@@ -1531,7 +1533,7 @@ export default function LLMPage() {
           <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
             <ZapIcon /> {t("page.poolConfig")}
             {poolOn && (
-              <Badge variant="outline" className="ml-1 border-emerald-500/50 text-emerald-600 dark:text-emerald-400">
+              <Badge variant="outline" className="ml-1 border-emerald-500/50 text-emerald-700 dark:text-emerald-400">
                 {t("page.enabled")}
               </Badge>
             )}
@@ -1559,6 +1561,8 @@ export default function LLMPage() {
                   tabIndex={0}
                   onClick={() => openEditor(p)}
                   onKeyDown={(e) => {
+                    // A key pressed on a button inside the card is that button's.
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       openEditor(p);

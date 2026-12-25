@@ -178,7 +178,7 @@ function FindingDetailInner() {
       <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant="ghost" size="icon" className="size-7">
-            <Link href="/function/findings">
+            <Link href="/function/findings" aria-label={t("detail.back")} title={t("detail.back")}>
               <ArrowLeftIcon />
             </Link>
           </Button>
@@ -240,7 +240,7 @@ function FindingDetailInner() {
               </AlertDescription>
             </Alert>
           ) : null}
-          <div className="grid gap-4 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             {/* 左栏 */}
             <div className="flex flex-col gap-4 lg:col-span-2">
               <Card>

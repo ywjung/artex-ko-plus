@@ -70,7 +70,7 @@ export default function DashboardPage() {
       id: "offensive",
       href: "/offensive/",
       icon: TargetIcon,
-      color: "text-orange-600 dark:text-orange-400",
+      color: "text-orange-700 dark:text-orange-400",
       count: data?.offensive.tasks,
       metric: "tasks",
       secondary: data
@@ -85,7 +85,7 @@ export default function DashboardPage() {
       id: "defensive",
       href: "/defensive/hunting/",
       icon: ShieldCheckIcon,
-      color: "text-sky-600 dark:text-sky-400",
+      color: "text-sky-700 dark:text-sky-400",
       count: hunts ? `${hunts.length}${displayedHuntsMayBeTruncated ? "+" : ""}` : undefined,
       metric: "hunts",
       secondary: defensiveSecondary,
@@ -122,7 +122,7 @@ export default function DashboardPage() {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {areas.map((area) => (
           <Card key={area.id} className="relative overflow-hidden">
             <CardHeader>
@@ -162,7 +162,7 @@ export default function DashboardPage() {
           <CardDescription>{t("overview.flowHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="grid items-stretch gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
+          <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
             {steps.map((item, i) => (
               <React.Fragment key={item.step}>
                 {i ? <ArrowRightIcon className="hidden size-4 self-center text-muted-foreground md:block" /> : null}
@@ -201,7 +201,7 @@ export default function DashboardPage() {
           <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{t("overview.metricsBoundary")}</p>
         </CardContent>
       </Card>
-      <div className="grid gap-4 lg:grid-cols-[1.5fr_1fr]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.5fr_1fr]">
         <Card>
           <CardHeader className="flex flex-row items-start justify-between gap-3">
             <div className="space-y-1.5">

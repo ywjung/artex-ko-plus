@@ -229,7 +229,7 @@ export function TrafficPickerDialog({
                 ))}
                 {!rows.length ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="py-8 text-center">
+                    <TableCell colSpan={5} className="whitespace-normal py-8 text-center">
                       {loading ? t("picker.loading") : t("picker.noMatch")}
                     </TableCell>
                   </TableRow>

@@ -114,38 +114,51 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const captureOn = !!settings?.traffic_capture;
   const webSearchGlobalOn = !!settings?.web_search_enabled;
 
-  const reload = React.useCallback(() => {
-    api
-      .getAgent(agentKey)
-      .then((d) => {
-        setDetail(d);
-        setPrompt(d.prompt ?? "");
-        setVariables(d.variables ?? []);
-        setVersions(d.versions ?? []);
-        setMcpVisible(d.visibility?.mcp ?? []);
-        setSkillVisible(d.visibility?.skill ?? []);
-        setMaxTurns(String(d.agent?.max_turns ?? 0));
-        setRunSecs(String(d.agent?.run_seconds ?? 600));
-        setLlmProfileId(d.agent?.llm_profile_id != null ? String(d.agent.llm_profile_id) : "");
-        setLlmProfiles(d.llm_profiles ?? []);
-        setWebSearch(!!d.agent?.web_search);
-        setInteractiveShell(!!d.agent?.interactive_shell);
-        setWrapup(d.wrapup_prompt ?? "");
-        setWrapupDefault(d.wrapup_default ?? "");
-        setWrapupTurns(String(d.wrapup_max_turns ?? 0));
-        setWrapupTurnsDefault(d.wrapup_max_turns_default ?? 5);
-        setTtSupported(!!d.task_timeout_wrapup_supported);
-        setTtWrapup(d.task_timeout_wrapup_prompt ?? "");
-        setTtWrapupDefault(d.task_timeout_wrapup_default ?? "");
-        setTtTurns(String(d.task_timeout_wrapup_max_turns ?? 0));
-        setTtTurnsDefault(d.task_timeout_wrapup_max_turns_default ?? 5);
-      })
-      .catch((e) => {
-        setDetail(null);
-        setFailed(!saysNo(e));
-      })
-      .finally(() => setLoaded(true));
-  }, [agentKey]);
+  // Reads the agent again. Each part of the editor (prompt, settings, the two wrap-ups) is
+  // typed into and saved on its own, so after one part is saved only that part takes the
+  // server's values: the others keep what was typed and not yet saved. "all" is the first load.
+  const reload = React.useCallback(
+    (part: "all" | "prompt" | "config" | "wrapup" | "taskTimeout" | "none" = "all") => {
+      const takes = (name: typeof part) => part === "all" || part === name;
+      api
+        .getAgent(agentKey)
+        .then((d) => {
+          setDetail(d);
+          setVariables(d.variables ?? []);
+          setVersions(d.versions ?? []);
+          setMcpVisible(d.visibility?.mcp ?? []);
+          setSkillVisible(d.visibility?.skill ?? []);
+          setLlmProfiles(d.llm_profiles ?? []);
+          setWrapupDefault(d.wrapup_default ?? "");
+          setWrapupTurnsDefault(d.wrapup_max_turns_default ?? 5);
+          setTtSupported(!!d.task_timeout_wrapup_supported);
+          setTtWrapupDefault(d.task_timeout_wrapup_default ?? "");
+          setTtTurnsDefault(d.task_timeout_wrapup_max_turns_default ?? 5);
+          if (takes("prompt")) setPrompt(d.prompt ?? "");
+          if (takes("config")) {
+            setMaxTurns(String(d.agent?.max_turns ?? 0));
+            setRunSecs(String(d.agent?.run_seconds ?? 600));
+            setLlmProfileId(d.agent?.llm_profile_id != null ? String(d.agent.llm_profile_id) : "");
+            setWebSearch(!!d.agent?.web_search);
+            setInteractiveShell(!!d.agent?.interactive_shell);
+          }
+          if (takes("wrapup")) {
+            setWrapup(d.wrapup_prompt ?? "");
+            setWrapupTurns(String(d.wrapup_max_turns ?? 0));
+          }
+          if (takes("taskTimeout")) {
+            setTtWrapup(d.task_timeout_wrapup_prompt ?? "");
+            setTtTurns(String(d.task_timeout_wrapup_max_turns ?? 0));
+          }
+        })
+        .catch((e) => {
+          setDetail(null);
+          setFailed(!saysNo(e));
+        })
+        .finally(() => setLoaded(true));
+    },
+    [agentKey],
+  );
   React.useEffect(() => {
     reload();
   }, [reload]);
@@ -162,7 +175,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     try {
       const r = await api.saveAgentPrompt(agentKey, prompt);
       toast.success(tr("toast.savedVersion", { version: r.version }));
-      reload();
+      reload("prompt");
       onSaved?.();
     } catch (e) {
       toast.error(tr("toast.saveFailed", { error: (e as Error).message }));
@@ -172,7 +185,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     try {
       const r = await api.resetAgentPrompt(agentKey);
       toast.success(tr("toast.resetToDefaultVersion", { version: r.version }));
-      reload();
+      reload("prompt");
     } catch (e) {
       toast.error(tr("toast.resetFailed", { error: (e as Error).message }));
     }
@@ -182,7 +195,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       const turns = Math.max(0, Math.floor(Number(wrapupTurns) || 0));
       await api.saveAgentWrapup(agentKey, wrapup, turns);
       toast.success(wrapup.trim() || turns > 0 ? tr("toast.wrapupSaved") : tr("toast.wrapupCleared"));
-      reload();
+      reload("wrapup");
     } catch (e) {
       toast.error(tr("toast.saveFailed", { error: (e as Error).message }));
     }
@@ -191,7 +204,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     try {
       await api.resetAgentWrapup(agentKey);
       toast.success(tr("toast.resetToDefault"));
-      reload();
+      reload("wrapup");
     } catch (e) {
       toast.error(tr("toast.resetFailed", { error: (e as Error).message }));
     }
@@ -201,7 +214,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       const turns = Math.max(0, Math.floor(Number(ttTurns) || 0));
       await api.saveAgentTaskTimeoutWrapup(agentKey, ttWrapup, turns);
       toast.success(tr("toast.taskTimeoutWrapupSaved"));
-      reload();
+      reload("taskTimeout");
     } catch (e) {
       toast.error(tr("toast.saveFailed", { error: (e as Error).message }));
     }
@@ -210,7 +223,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     try {
       await api.resetAgentTaskTimeoutWrapup(agentKey);
       toast.success(tr("toast.resetToDefault"));
-      reload();
+      reload("taskTimeout");
     } catch (e) {
       toast.error(tr("toast.resetFailed", { error: (e as Error).message }));
     }
@@ -229,7 +242,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       if (showInteractiveShell) patch.interactive_shell = interactiveShell;
       await api.saveAgentConfig(agentKey, patch);
       toast.success(tr("toast.configSaved"));
-      reload();
+      reload("config");
     } catch (e) {
       toast.error(tr("toast.saveFailed", { error: (e as Error).message }));
     }
@@ -284,7 +297,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       onSaved?.(); // refresh the list so the card's 工具 count stays in sync
     } catch (e) {
       toast.error(tr("toast.toolBindFailed", { error: (e as Error).message }));
-      reload();
+      reload("none");
       api
         .tools()
         .then(setTools)
@@ -511,11 +524,25 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                       })}
                     </span>
                   )}
-                  <Button variant="ghost" size="icon-sm" className="size-6 shrink-0" onClick={() => setViewVer(ver)}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-6 shrink-0"
+                    aria-label={tr("version.view")}
+                    title={tr("version.view")}
+                    onClick={() => setViewVer(ver)}
+                  >
                     <EyeIcon className="size-3" />
                   </Button>
                   {i > 0 && versions[0] && (
-                    <Button variant="ghost" size="icon-sm" className="size-6 shrink-0" onClick={() => setDiffVer(ver)}>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-6 shrink-0"
+                      aria-label={tr("version.compareCurrent")}
+                      title={tr("version.compareCurrent")}
+                      onClick={() => setDiffVer(ver)}
+                    >
                       <GitCompareIcon className="size-3" />
                     </Button>
                   )}
@@ -599,10 +626,10 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                 </DialogTitle>
                 <DialogDescription>
                   <span className="inline-flex items-center gap-3 text-xs">
-                    <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-red-600 dark:text-red-400">
+                    <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-red-700 dark:text-red-400">
                       {tr("diff.removed")}
                     </span>
-                    <span className="rounded bg-green-500/15 px-1.5 py-0.5 text-green-600 dark:text-green-400">
+                    <span className="rounded bg-green-500/15 px-1.5 py-0.5 text-green-700 dark:text-green-400">
                       {tr("diff.added")}
                     </span>
                   </span>
@@ -1044,6 +1071,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
     }
   }
   async function del(id: number) {
+    if (!window.confirm(tr("triggers.deleteConfirm"))) return;
     try {
       await api.deleteTrigger(id);
       if (editingId === id) resetForm();

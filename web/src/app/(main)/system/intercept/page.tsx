@@ -77,7 +77,7 @@ function ActionBadge({ action, label }: { action: InterceptAction; label: string
   if (action === "allow") return <Badge variant="secondary">{label}</Badge>;
   if (action === "deny") return <Badge variant="destructive">{label}</Badge>;
   return (
-    <Badge variant="outline" className="border-amber-400 text-amber-600">
+    <Badge variant="outline" className="border-amber-400 text-amber-700 dark:text-amber-600">
       {label}
     </Badge>
   );
@@ -191,7 +191,7 @@ function JudgeCard() {
       </div>
 
       {cfg.enabled && (
-        <div className="grid gap-4 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
           {/* 왼쪽: 프롬프트 편집기(바로 펼침, 주 영역) */}
           <Card className="lg:col-span-3">
             <CardContent className="flex h-full flex-col gap-2 p-4">
@@ -317,6 +317,7 @@ function JudgeCard() {
 
 export default function InterceptPage() {
   const t = useTranslations("interceptPage");
+  const tc = useTranslations("common");
   const [rules, setRules] = React.useState<InterceptRule[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [open, setOpen] = React.useState(false);
@@ -442,9 +443,10 @@ export default function InterceptPage() {
     }
   }
 
-  async function handleDelete(id: number) {
+  async function handleDelete(rule: InterceptRule) {
+    if (!window.confirm(t("toast.ruleDeleteConfirm", { name: rule.name }))) return;
     try {
-      await api.deleteInterceptRule(id);
+      await api.deleteInterceptRule(rule.id);
       toast.success(t("toast.ruleDeleted"));
       void load();
     } catch (e) {
@@ -642,18 +644,31 @@ export default function InterceptPage() {
                           <ActionBadge action={rule.action} label={t(`action.${rule.action}`)} />
                         </TableCell>
                         <TableCell className="text-center">
-                          <Switch checked={rule.enabled} onCheckedChange={() => handleToggle(rule)} />
+                          <Switch
+                            checked={rule.enabled}
+                            aria-label={t("rules.colEnabled")}
+                            onCheckedChange={() => handleToggle(rule)}
+                          />
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center justify-end gap-0.5">
-                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEdit(rule)}>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7"
+                              aria-label={tc("edit")}
+                              title={tc("edit")}
+                              onClick={() => openEdit(rule)}
+                            >
                               <PencilIcon className="h-3.5 w-3.5" />
                             </Button>
                             <Button
                               size="icon"
                               variant="ghost"
                               className="h-7 w-7 text-destructive hover:text-destructive"
-                              onClick={() => handleDelete(rule.id)}
+                              aria-label={tc("delete")}
+                              title={tc("delete")}
+                              onClick={() => handleDelete(rule)}
                             >
                               <Trash2Icon className="h-3.5 w-3.5" />
                             </Button>
@@ -737,7 +752,7 @@ export default function InterceptPage() {
               />
               {regexErr && <p className="text-xs text-destructive mt-1">{regexErr}</p>}
               {regexWarn && (
-                <p className="text-xs text-amber-600 mt-1">
+                <p className="text-xs text-amber-700 dark:text-amber-600 mt-1">
                   {t.rich("editor.regexWarn", { code: (c) => <code className="font-mono">{c}</code> })}
                 </p>
               )}

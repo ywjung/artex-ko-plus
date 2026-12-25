@@ -84,6 +84,17 @@ test("another profile is made active, and the active one cannot be deleted", asy
   await card("예비 모델").getByRole("button", { name: "설정 삭제" }).click();
   await expect(page.getByText("현재 활성 설정은 삭제할 수 없습니다")).toBeVisible();
   expect(calls.filter((call) => call.method === "DELETE")).toEqual([]);
+
+  // Deleting asks first, by name: the profile's key goes with it.
+  const asked: string[] = [];
+  page.once("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.dismiss();
+  });
+  await card("기본 모델").getByRole("button", { name: "설정 삭제" }).click();
+  expect(asked).toEqual(["LLM 설정 「기본 모델」을(를) 삭제할까요? 저장해 둔 API Key도 함께 지워집니다."]);
+  expect(calls.filter((call) => call.method === "DELETE")).toEqual([]);
+  page.once("dialog", (dialog) => void dialog.accept());
   await card("기본 모델").getByRole("button", { name: "설정 삭제" }).click();
   await expect(page.getByText("삭제함: 기본 모델")).toBeVisible();
   await expect(card("기본 모델")).toHaveCount(0);
@@ -92,6 +103,29 @@ test("another profile is made active, and the active one cannot be deleted", asy
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
+});
+
+test("the keyboard works the buttons on a card, not the card under them", async ({ page }) => {
+  let profiles = seed();
+  const pool: LLMPoolStatus = { enabled: false, bind_fallback: false, chain: profiles.map((p) => member(p)) };
+  const { card, sent } = await open(page, profiles, pool, (call) => {
+    if (call.method === "GET" && call.path === "/llm/profiles") return { json: { profiles } };
+    if (call.method === "POST" && call.path === "/llm/profiles/active") {
+      profiles = profiles.map((p) => ({ ...p, is_default: p.id === "2" }));
+      return { json: { ok: true } };
+    }
+    return undefined;
+  });
+  await card("예비 모델").getByRole("button", { name: "활성으로 설정" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("활성화함: 예비 모델")).toBeVisible();
+  expect(sent("POST", "/llm/profiles/active")).toEqual([{ id: 2 }]);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // On the card itself, Enter still opens its editor.
+  await card("키 없는 모델").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
 });
 
 test("a profile is tested and saved without retyping its key", async ({ page }) => {

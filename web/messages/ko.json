@@ -130,15 +130,15 @@
     "title": "전체 개요",
     "tokenConsumption": "LLM Token 소비",
     "tokenUsage": "Token 사용량",
-    "tooltipNew": "신버전: llm_usage 계량 원장에서 가져와 호출마다 정확하고 중단된 소비까지 포함합니다. 기능을 켠 이후의 데이터만 집계합니다.",
-    "tooltipOld": "구버전: activity 통계에서 가져와 과거 작업까지 포함하지만, 중단된 소비는 빠지고 모델 단위까지 정확하지는 않습니다.",
+    "tooltipNew": "모델을 부를 때마다 적어 둔 사용량으로 셉니다. 중간에 멈춘 호출까지 들어가 더 정확하지만, 이 기록을 남기기 시작한 뒤의 사용량만 있습니다.",
+    "tooltipOld": "활동 기록으로 셉니다. 지난 작업까지 모두 들어가지만, 중간에 멈춘 호출의 사용량은 빠지고 모델별로 나누지는 못합니다.",
     "totalInOut": "합계 (입력+출력)",
     "totalNodes": "총 {count}개 노드",
     "trafficCapture": "트래픽 캡처",
     "trafficExchanges": "트래픽 교환",
     "trafficStatusCodes": "트래픽 상태 코드",
-    "verNew": "신버전",
-    "verOld": "구버전",
+    "verNew": "호출별 계량",
+    "verOld": "활동 기록",
     "viewTasks": "작업 보기"
   },
   "loadFailure": {
@@ -764,6 +764,7 @@
         "block": "가로채기",
         "allow": "허용",
         "notePlaceholder": "비고(선택)",
+        "enabled": "규칙 사용",
         "empty": "작업 단위 규칙이 없습니다. 「가로채기」에 걸리면 테스트를 금지하고 그 대상으로 가는 명령과 요청도 막습니다. 「허용」은 화이트리스트입니다. 설정하면 현재 작업은 허용 규칙에 걸리는 자산만 등록하고 테스트합니다(설정하지 않으면 화이트리스트를 적용하지 않습니다).",
         "kind": {
           "exact_domain": "도메인(완전 일치)",
@@ -1206,6 +1207,7 @@
       "noNote": "(메모 없음)",
       "empty": "(비어 있음)",
       "compareCurrent": "현재 버전과 비교",
+      "view": "이 버전 보기",
       "loadToEditor": "편집기에 불러오기"
     },
     "diff": {
@@ -1312,6 +1314,7 @@
       "addFailed": "추가 실패: {error}",
       "savePolicyFailed": "정책 저장 실패: {error}",
       "deleteFailed": "삭제 실패: {error}",
+      "deleteConfirm": "이 트리거를 삭제할까요?",
       "cond": {
         "everyN": "매 {sec}초",
         "finding": "취약점 발견",
@@ -2092,6 +2095,7 @@
       "ruleUpdated": "규칙을 수정했습니다",
       "ruleCreated": "규칙을 만들었습니다",
       "ruleDeleted": "규칙을 삭제했습니다",
+      "ruleDeleteConfirm": "가로채기 규칙 「{name}」을(를) 삭제할까요?",
       "loadRulesFailed": "가로채기 규칙을 불러오지 못했습니다",
       "nameRequired": "이름을 입력하세요",
       "patternRequired": "패턴을 입력하세요",
@@ -2322,6 +2326,7 @@
     "foundTools": "도구 {count}개를 발견했습니다",
     "refreshFailed": "새로 고침 실패: {msg}",
     "removed": "삭제했습니다: {name}",
+    "deleteConfirm": "MCP 서버 「{name}」을(를) 삭제할까요?",
     "deleteFailed": "삭제 실패: {msg}",
     "actionFailed": "작업 실패: {msg}",
     "visibilityGranted": "「{name}」 노출을 허용했습니다",
@@ -2378,6 +2383,7 @@
     "saved": "저장했습니다",
     "deleted": "삭제했습니다",
     "deleteFailed": "삭제 실패: {msg}",
+    "deleteConfirm": "도구 「{name}」을(를) 삭제할까요? 스크립트와 설정도 함께 지워집니다.",
     "testParamsError": "테스트 파라미터 JSON 형식이 잘못되었습니다",
     "editCustom": "{key} 편집",
     "customSheetDesc": "shell=bash 환경 선언(이름과 설명만 있으면 됩니다. 모델에 bash 로 호출할 수 있다고 알립니다). command/script/http 는 실행 규격을 작성해야 합니다.",
@@ -2447,6 +2453,7 @@
     "neverCalled": "호출된 적 없음",
     "installed": "스킬을 설치했습니다: {name}(파일 {files}개)",
     "overwriteConfirm": "{msg}\n\n같은 이름의 스킬을 덮어쓸까요?",
+    "discardConfirm": "저장하지 않은 수정이 있습니다. 버리고 다른 것을 열까요?",
     "uploadFailed": "업로드 실패: {msg}",
     "readFileFailed": "파일 읽기 실패",
     "folderCreated": "폴더를 만들었습니다: {path}",
@@ -2583,6 +2590,7 @@
     "downloadFailed": "다운로드 실패: {msg}"
   },
   "llmRecords": {
+    "modelFilter": "모델 이름으로 거르기",
     "title": "LLM 기록",
     "searchPlaceholder": "Session ID 검색…",
     "taskPlaceholder": "작업 선택…",
@@ -3128,6 +3136,7 @@
     }
   },
   "traffic": {
+    "hostFilter": "호스트로 거르기",
     "title": "트래픽",
     "subtitle": "전역 녹화 프록시 · 모든 HTTP 왕래",
     "recording": "녹화 중",
@@ -3637,6 +3646,7 @@
         "activated": "활성화함: {name}",
         "activateFailed": "활성화 실패: {msg}",
         "cannotDeleteActive": "현재 활성 설정은 삭제할 수 없습니다",
+        "deleteConfirm": "LLM 설정 「{name}」을(를) 삭제할까요? 저장해 둔 API Key도 함께 지워집니다.",
         "deleted": "삭제함: {name}",
         "deleteFailed": "삭제 실패: {msg}"
       }
@@ -5590,6 +5600,13 @@
   "common": {
     "toggleSidebar": "사이드바 접기·펼치기",
     "close": "닫기",
+    "actionFailed": "처리하지 못했습니다: {msg}",
+    "back": "목록으로 돌아가기",
+    "edit": "수정",
+    "delete": "삭제",
+    "save": "저장",
+    "cancel": "취소",
+    "refresh": "새로 고침",
     "themeCycle": "현재 테마: {mode} · 눌러서 전환",
     "theme": {
       "light": "밝게",

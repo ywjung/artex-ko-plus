@@ -399,9 +399,9 @@ function ExploreNode({ data, selected }: NodeProps<ExploreRFNode>) {
               className="px-1.5 py-0 text-[10px]"
             />
           ) : (
-            <span className="text-[10px] text-neutral-600 dark:text-neutral-500">{label}</span>
+            <span className="text-[10px] text-neutral-600 dark:text-neutral-400">{label}</span>
           )}
-          <span className="shrink-0 font-mono text-[10px] text-neutral-600 dark:text-neutral-500">#{n.id}</span>
+          <span className="shrink-0 font-mono text-[10px] text-neutral-600 dark:text-neutral-400">#{n.id}</span>
         </div>
         <Handle
           type="source"

@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { Edge, TaskNode } from "../src/lib/types";
+import { AA, textContrast } from "./contrast";
 import { fakeApi, test } from "./fake-api";
 
 // A task's graph tab against a fake API. React Flow draws the graph, so this is
@@ -125,6 +126,23 @@ for (const theme of ["light", "dark"] as const) {
     expect(await colours()).toEqual(before);
     // The library's own background would cover the colour the app gives the canvas.
     await expect(page.getByTestId("rf__background")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test(`in the ${theme} theme the small print at the foot of a card is readable`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    const { card } = await open(page);
+
+    // A card without a state shows its kind there instead, after the same word in its heading.
+    const kind = card("8").getByText("사실", { exact: true }).last();
+    await expect(kind).toBeVisible();
+    expect(await textContrast(kind), "the kind").toBeGreaterThanOrEqual(AA);
+    expect(await textContrast(card("8").getByText("#8", { exact: true })), "the number").toBeGreaterThanOrEqual(AA);
   });
 }
 

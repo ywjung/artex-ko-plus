@@ -476,7 +476,7 @@ export default function LLMRecordsPage() {
                       </TableCell>
                       <TableCell>
                         {rec.status === "ok" ? (
-                          <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-600">
+                          <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-500">
                             OK
                           </Badge>
                         ) : (
@@ -517,7 +517,7 @@ export default function LLMRecordsPage() {
                 {fmtLatency(selected.latency_ms)}
               </span>
               {selected.status === "ok" ? (
-                <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-600">
+                <Badge variant="secondary" className="text-xs text-emerald-700 dark:text-emerald-500">
                   OK
                 </Badge>
               ) : (

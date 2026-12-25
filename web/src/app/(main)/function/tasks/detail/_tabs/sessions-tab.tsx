@@ -1915,7 +1915,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                     {t("transcript.loadingActivity")}
                   </div>
                 ) : activeState?.error ? (
-                  <div className="flex items-center gap-2 pl-9 text-xs text-red-600 dark:text-red-500">
+                  <div className="flex items-center gap-2 pl-9 text-xs text-red-600 dark:text-red-400">
                     <CircleXIcon className="size-3.5" />
                     {t("transcript.loadError", { error: activeState.error })}
                     <Button

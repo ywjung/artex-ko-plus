@@ -829,7 +829,7 @@ function FindingsList() {
     { label: t("stat.total"), value: stats.total, icon: BugIcon },
     { label: t("stat.pending"), value: stats.pending, tone: "text-amber-700 dark:text-amber-500", icon: ClockIcon },
     { label: t("severity.critical"), value: stats.critical, tone: "text-rose-600", icon: ShieldAlertIcon },
-    { label: t("severity.high"), value: stats.high, tone: "text-red-600 dark:text-red-500", icon: TriangleAlertIcon },
+    { label: t("severity.high"), value: stats.high, tone: "text-red-600 dark:text-red-400", icon: TriangleAlertIcon },
     {
       label: t("severity.medium"),
       value: stats.medium,
@@ -840,7 +840,7 @@ function FindingsList() {
     {
       label: t("stat.observed"),
       value: stats.observed,
-      tone: "text-emerald-700 dark:text-emerald-600",
+      tone: "text-emerald-700 dark:text-emerald-500",
       icon: CircleCheckIcon,
     },
     {

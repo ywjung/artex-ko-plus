@@ -501,7 +501,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <Button size="sm" variant="outline" disabled={goalBusy || !goalText.trim()} onClick={() => void addGoal()}>
               <PlusIcon className="size-3.5" /> {t("add")}
             </Button>
-            {goalErr && <span className="text-xs text-red-600 dark:text-red-500">{goalErr}</span>}
+            {goalErr && <span className="text-xs text-red-600 dark:text-red-400">{goalErr}</span>}
           </div>
           {/* 목표 목록 */}
           {goals.length > 0 ? (
@@ -632,7 +632,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             >
               <PlusIcon className="size-3.5" /> {t("add")}
             </Button>
-            {conErr && <span className="text-xs text-red-600 dark:text-red-500">{conErr}</span>}
+            {conErr && <span className="text-xs text-red-600 dark:text-red-400">{conErr}</span>}
           </div>
           {/* 제약 목록 */}
           {constraints.length > 0 ? (
@@ -882,7 +882,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             >
               <PlusIcon className="size-3.5" /> {t("add")}
             </Button>
-            {scopeErr && <span className="text-xs text-red-600 dark:text-red-500">{scopeErr}</span>}
+            {scopeErr && <span className="text-xs text-red-600 dark:text-red-400">{scopeErr}</span>}
           </div>
           {/* 범위 목록 */}
           {scope.length > 0 ? (
@@ -1278,7 +1278,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
           <Button size="sm" variant="outline" disabled={busy || !newPattern.trim()} onClick={() => void add()}>
             <PlusIcon className="size-3.5" /> {t("add")}
           </Button>
-          {err && <span className="text-xs text-red-600 dark:text-red-500">{err}</span>}
+          {err && <span className="text-xs text-red-600 dark:text-red-400">{err}</span>}
         </div>
         {/* 규칙 목록 */}
         {rules.length > 0 ? (

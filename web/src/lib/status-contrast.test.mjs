@@ -5,8 +5,8 @@
 
 import { toneClasses } from "./status.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -44,9 +44,10 @@ const contrast = (a, b) => {
 
 // --- reading colours from the source files ---
 const parseOklch = (text, where) => {
-  const m = /oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)/.exec(text);
+  // A grey has no hue: the palette writes `none` for it.
+  const m = /oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+|none)/.exec(text);
   assert.ok(m, `${where} is not an oklch colour: ${text}`);
-  return [Number(m[1]) / (m[2] ? 100 : 1), Number(m[3]), Number(m[4])];
+  return [Number(m[1]) / (m[2] ? 100 : 1), Number(m[3]), m[4] === "none" ? 0 : Number(m[4])];
 };
 const declared = (css, name, where) => {
   const m = new RegExp(`--${name}:\\s*([^;]+);`).exec(css);
@@ -115,4 +116,34 @@ test("the red badge is readable on a card and on a hovered or selected row", () 
     const text = linear(red.map((v, i) => v * share + token(theme, "foreground")[i] * (1 - share)));
     checkBadge("the red badge", theme, text, fill(theme, classFor(classes, "bg", theme)));
   }
+});
+
+// The screens' own source files, where a colour for the dark theme is written as `dark:text-…`.
+const screens = (dir) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return screens(path);
+    return /\.tsx?$/.test(entry.name) ? [path] : [];
+  });
+
+test("every text colour written for the dark theme is readable on a card and on a hovered or selected row", () => {
+  const src = join(here, "..");
+  const written = new Map(); // colour → the first file that writes it
+  for (const file of screens(src)) {
+    // A colour written with an opacity (`…/60`) is faint on purpose: the dots of a canvas, not text.
+    for (const [, colour] of readFileSync(file, "utf8").matchAll(/dark:text-([a-z]+-\d+)(?![\d/])/g)) {
+      if (!written.has(colour)) written.set(colour, relative(src, file));
+    }
+  }
+  assert.ok(written.size > 0, "the screens write colours for the dark theme");
+
+  const dim = [];
+  for (const [colour, file] of written) {
+    const text = linear(named("dark", colour));
+    for (const [where, backdrop] of Object.entries(backdrops("dark"))) {
+      const ratio = contrast(text, backdrop);
+      if (ratio < AA) dim.push(`dark:text-${colour} (first in ${file}) on ${where}: ${ratio.toFixed(2)}:1`);
+    }
+  }
+  assert.deepEqual(dim, [], `below ${AA}:1 in the dark theme`);
 });

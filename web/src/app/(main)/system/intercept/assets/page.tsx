@@ -45,10 +45,10 @@ function KindBadge({ kind, label }: { kind: AssetInterceptKind; label: string })
       variant="outline"
       className={
         cidr
-          ? "border-sky-400 text-sky-700 dark:text-sky-600"
+          ? "border-sky-400 text-sky-700 dark:text-sky-500"
           : fuzzy
             ? "border-amber-400 text-amber-700 dark:text-amber-600"
-            : "border-emerald-400 text-emerald-700 dark:text-emerald-600"
+            : "border-emerald-400 text-emerald-700 dark:text-emerald-500"
       }
     >
       {label}

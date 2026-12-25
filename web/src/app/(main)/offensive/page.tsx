@@ -528,7 +528,7 @@ export default function OffensivePage() {
             <div className="text-2xl font-semibold tabular-nums">{findingStats?.total ?? 0}</div>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
-            <span className="text-rose-600 dark:text-rose-500">
+            <span className="text-rose-600 dark:text-rose-400">
               {tStatus("severity.critical")} {findingsBySev.critical}
             </span>
             <span className="text-red-600 dark:text-red-400">

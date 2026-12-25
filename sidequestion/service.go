@@ -46,7 +46,7 @@ func (s SideQuestionService) Answer(ctx context.Context, req llm.CompletionReque
 			case llm.SEToolUseStart:
 				out.ToolUse = true
 			case llm.SEMessageStart, llm.SEMessageDelta:
-				out.Usage.Add(ev.Usage)
+				out.Usage.MergeEcho(ev.Usage) // Claude repeats the input tokens at the end
 			case llm.SEMessageStop:
 				complete = true
 			}

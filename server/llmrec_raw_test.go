@@ -11,6 +11,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/llmrec"
+	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -129,5 +130,54 @@ func TestRecorderPersistsRawWireBodies(t *testing.T) {
 	// The normalized request keeps tool names only, so the schema is unique to raw.
 	if strings.Contains(got.RequestBody, "input_schema") {
 		t.Error("normalized request unexpectedly carries schemas; test no longer proves the gap")
+	}
+}
+
+// Claude reports the input tokens when a message starts and again when it ends. They are
+// one and the same, both in the usage of the call and in the answer to a side question.
+func TestRepeatedInputTokensAreCountedOnce(t *testing.T) {
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer m.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("content-type", "text/event-stream")
+		_, _ = io.WriteString(w, strings.Join([]string{
+			`data: {"type":"message_start","message":{"id":"msg","usage":{"input_tokens":500,"cache_read_input_tokens":200,"output_tokens":1}}}`,
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"answer"}}`,
+			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":500,"cache_read_input_tokens":200,"output_tokens":9}}`,
+			`data: {"type":"message_stop"}`,
+			``,
+		}, "\n\n"))
+	}))
+	defer srv.Close()
+	cfg := agent.Config{Format: llm.FormatAnthropic, BaseURL: srv.URL, APIKey: "k", Model: "claude-usage-test"}
+	inner, err := cfg.NewProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const profile = "usage-test-profile"
+	defer func() { _, _ = m.PG().Exec(`DELETE FROM llm_usage WHERE profile_name=$1`, profile) }()
+	recorder := llmrec.Wrap(inner, m.PG(), cfg.Model, profile, "", "", func() bool { return false })
+	out, err := sidequestion.SideQuestionService{Provider: recorder}.Answer(t.Context(), llm.CompletionRequest{
+		Messages:  []llm.Message{{Role: llm.RoleUser, Content: []llm.ContentBlock{llm.TextBlock("question")}}},
+		MaxTokens: 64,
+	}, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The input counts what was read from the cache too.
+	want := llm.Usage{InputTokens: 700, CacheReadTokens: 200, OutputTokens: 9}
+	if out.Usage != want {
+		t.Errorf("the answer used %+v, want %+v", out.Usage, want)
+	}
+	var got llm.Usage
+	if err := m.PG().QueryRow(`SELECT input_tokens,cache_read,output_tokens FROM llm_usage WHERE profile_name=$1`, profile).
+		Scan(&got.InputTokens, &got.CacheReadTokens, &got.OutputTokens); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("the call is recorded with %+v, want %+v", got, want)
 	}
 }

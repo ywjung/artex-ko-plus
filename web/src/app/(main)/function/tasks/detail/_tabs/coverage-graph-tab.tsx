@@ -351,7 +351,7 @@ function AssetSheet({
                       node.tested ? (
                         <span className="text-emerald-700 dark:text-emerald-400">{t("sheet.tested")}</span>
                       ) : (
-                        <span className="text-neutral-500">{t("sheet.untested")}</span>
+                        <span className="text-neutral-500 dark:text-neutral-400">{t("sheet.untested")}</span>
                       )
                     ) : (
                       <span className="text-neutral-600 dark:text-neutral-400">{t("sheet.outOfScope")}</span>

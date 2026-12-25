@@ -171,7 +171,9 @@ function JudgeCard() {
         }`}
       >
         <div className="flex items-center gap-2.5">
-          <BotIcon className={`h-5 w-5 shrink-0 ${cfg.enabled ? "text-violet-600" : "text-muted-foreground"}`} />
+          <BotIcon
+            className={`h-5 w-5 shrink-0 ${cfg.enabled ? "text-violet-600 dark:text-violet-400" : "text-muted-foreground"}`}
+          />
           <div>
             <p className="text-sm font-semibold leading-tight">{t("judge.title")}</p>
             <p className="text-xs text-muted-foreground mt-0.5">

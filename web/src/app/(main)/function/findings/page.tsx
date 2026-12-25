@@ -828,7 +828,12 @@ function FindingsList() {
   const statCards = [
     { label: t("stat.total"), value: stats.total, icon: BugIcon },
     { label: t("stat.pending"), value: stats.pending, tone: "text-amber-700 dark:text-amber-500", icon: ClockIcon },
-    { label: t("severity.critical"), value: stats.critical, tone: "text-rose-600", icon: ShieldAlertIcon },
+    {
+      label: t("severity.critical"),
+      value: stats.critical,
+      tone: "text-rose-600 dark:text-rose-400",
+      icon: ShieldAlertIcon,
+    },
     { label: t("severity.high"), value: stats.high, tone: "text-red-600 dark:text-red-400", icon: TriangleAlertIcon },
     {
       label: t("severity.medium"),
@@ -836,7 +841,7 @@ function FindingsList() {
       tone: "text-amber-700 dark:text-amber-500",
       icon: TriangleAlertIcon,
     },
-    { label: t("severity.low"), value: stats.low, tone: "text-slate-500", icon: InfoIcon },
+    { label: t("severity.low"), value: stats.low, tone: "text-slate-500 dark:text-slate-400", icon: InfoIcon },
     {
       label: t("stat.observed"),
       value: stats.observed,
@@ -849,7 +854,12 @@ function FindingsList() {
       tone: "text-amber-700 dark:text-amber-600",
       icon: FlaskConicalIcon,
     },
-    { label: t("due.overdueStat"), value: stats.overdue, tone: "text-rose-600", icon: CalendarX2Icon },
+    {
+      label: t("due.overdueStat"),
+      value: stats.overdue,
+      tone: "text-rose-600 dark:text-rose-400",
+      icon: CalendarX2Icon,
+    },
   ];
 
   // 导出弹窗里「当前筛选」的条数:两个视图的筛选一致,只是统计口径来源不同。

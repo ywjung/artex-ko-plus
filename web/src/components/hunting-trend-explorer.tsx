@@ -108,10 +108,12 @@ export function HuntingTrendExplorer({
           {collection?.busy ? <span>{t("collecting")}</span> : null}
         </div>
         {collection?.last_error ? (
-          <p className="text-amber-700 text-xs">{t("collectionError", { error: collection.last_error })}</p>
+          <p className="text-amber-700 text-xs dark:text-amber-500">
+            {t("collectionError", { error: collection.last_error })}
+          </p>
         ) : null}
         {inventory && !inventory.available ? (
-          <p className="text-amber-700 text-xs">{t("inventoryUnavailable")}</p>
+          <p className="text-amber-700 text-xs dark:text-amber-500">{t("inventoryUnavailable")}</p>
         ) : null}
         {error ? (
           <Alert variant="destructive">
@@ -180,7 +182,7 @@ export function HuntingTrendExplorer({
                       </Badge>
                       <span>{new Date(report.published_at).toLocaleDateString()}</span>
                       {(report.asset_match_count ?? 0) > 0 ? (
-                        <span className="ml-auto text-amber-700">
+                        <span className="ml-auto text-amber-700 dark:text-amber-500">
                           {t("assetClue", { count: report.asset_match_count ?? 0 })}
                         </span>
                       ) : null}

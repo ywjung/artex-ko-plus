@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 
 import type { NotificationChannel, Settings } from "../src/lib/types";
+import { AA, textContrast } from "./contrast";
 import { type ApiCall, fakeApi, test } from "./fake-api";
 
 // Settings of what is done about findings: how long they may stay open, and who is told.
@@ -77,3 +78,37 @@ test("알림 채널이 기한 지난 취약점과 탐지 약화를 받게 하고
     filter: { on_finding_overdue: true, on_defense_regressed: true },
   });
 });
+
+for (const [theme, name] of [
+  ["light", "밝은"],
+  ["dark", "어두운"],
+] as const) {
+  test(`${name} 테마에서 실패한 알림 수와 발송이 멈췄다는 안내가 읽힌다`, async ({ page, context, baseURL }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    await fakeApi(page, (call: ApiCall) => {
+      if (call.path === "/notify/meta")
+        return {
+          json: {
+            enabled: true,
+            kinds: [{ kind: "webhook", label: "Webhook" }],
+            public_base_url: "",
+            digest_interval_min: "30",
+            defaults: { digest_interval_min: 30 },
+            stats: { channels: 1, channels_on: 1, pending: 4, failed: 3, sent_today: 0, backlog_age_ms: 10 * 60_000 },
+          },
+        };
+      if (call.path === "/notify/channels") return { json: { channels: [] } };
+      if (call.path.startsWith("/notify/")) return { json: {} };
+      return undefined;
+    });
+    await page.goto("/system/notify/");
+
+    const failed = page
+      .locator("[data-slot=card]")
+      .filter({ has: page.getByText("실패", { exact: true }) })
+      .getByText("3", { exact: true });
+    await expect(failed).toBeVisible();
+    expect(await textContrast(failed), "실패한 알림 수").toBeGreaterThanOrEqual(AA);
+    expect(await textContrast(page.getByText("발송이 멈췄을 수 있습니다")), "안내").toBeGreaterThanOrEqual(AA);
+  });
+}

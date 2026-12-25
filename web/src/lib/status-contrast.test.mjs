@@ -118,32 +118,62 @@ test("the red badge is readable on a card and on a hovered or selected row", () 
   }
 });
 
-// The screens' own source files, where a colour for the dark theme is written as `dark:text-…`.
+// The screens' own source files.
 const screens = (dir) =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return screens(path);
     return /\.tsx?$/.test(entry.name) ? [path] : [];
   });
+// Class names as they are written together in one class string: `text-xs text-amber-700 dark:text-amber-500`.
+const classStrings = (source) => source.match(/[\w!./:[\]#%-]+(?: [\w!./:[\]#%-]+)*/g) ?? [];
+const inPalette = (name) => palette.includes(`--color-${name}:`);
+const sized = (names, lead) => names.some((name) => new RegExp(`^${lead}-[\\d.]+$`).test(name));
+// WCAG asks 3:1 of an icon and of large text (24px and up), 4.5:1 of other text.
+const AA_LARGE = 3;
 
-test("every text colour written for the dark theme is readable on a card and on a hovered or selected row", () => {
+test("every text colour the screens write is readable in the dark theme, on a card and on a hovered or selected row", () => {
   const src = join(here, "..");
-  const written = new Map(); // colour → the first file that writes it
+  const rows = Object.values(backdrops("dark"));
+  const dim = new Set();
+  let checked = 0;
   for (const file of screens(src)) {
-    // A colour written with an opacity (`…/60`) is faint on purpose: the dots of a canvas, not text.
-    for (const [, colour] of readFileSync(file, "utf8").matchAll(/dark:text-([a-z]+-\d+)(?![\d/])/g)) {
-      if (!written.has(colour)) written.set(colour, relative(src, file));
-    }
-  }
-  assert.ok(written.size > 0, "the screens write colours for the dark theme");
+    for (const classes of classStrings(readFileSync(file, "utf8"))) {
+      const names = classes.split(" ");
+      // The dark theme shows the colour written for it (`dark:text-…`), or else the one written for both themes.
+      // A colour with an opacity (`…/60`) is faint on purpose: the dots of a canvas, not text.
+      const colours = (lead) => {
+        const written = new RegExp(`^${lead}text-[a-z]+-\\d+$`);
+        const colour = (name) => name.slice(lead.length + "text-".length);
+        return names
+          .filter((name) => written.test(name))
+          .map(colour)
+          .filter(inPalette);
+      };
+      const shown = colours("dark:").length > 0 ? colours("dark:") : colours("");
+      if (shown.length === 0) continue;
 
-  const dim = [];
-  for (const [colour, file] of written) {
-    const text = linear(named("dark", colour));
-    for (const [where, backdrop] of Object.entries(backdrops("dark"))) {
-      const ratio = contrast(text, backdrop);
-      if (ratio < AA) dim.push(`dark:text-${colour} (first in ${file}) on ${where}: ${ratio.toFixed(2)}:1`);
+      // A fill written in the same string lies between the text and the row. One this test
+      // cannot work out (a gradient, a colour of its own) leaves the string unjudged.
+      const filled = names.find((name) => name.startsWith("dark:bg-")) ?? names.find((name) => name.startsWith("bg-"));
+      const value = filled?.slice(filled.indexOf("bg-") + 3);
+      const base = value?.split("/")[0];
+      if (base && !(base === "white" || inPalette(base) || themes.dark.includes(`--${base}:`))) continue;
+      const paint = value ? fill("dark", value) : undefined;
+
+      const graphic = sized(names, "size") || (sized(names, "h") && sized(names, "w"));
+      const need = graphic || names.some((name) => /^text-[2-9]xl$/.test(name)) ? AA_LARGE : AA;
+      checked += 1;
+      for (const colour of shown) {
+        const text = linear(named("dark", colour));
+        const ratios = rows.map((row) => contrast(text, paint ? over(paint.colour, paint.alpha, row) : row));
+        const worst = Math.min(...ratios);
+        if (worst < need) {
+          dim.add(`${relative(src, file)}: "${classes}" shows ${colour} at ${worst.toFixed(2)}:1, below ${need}:1`);
+        }
+      }
     }
   }
-  assert.deepEqual(dim, [], `below ${AA}:1 in the dark theme`);
+  assert.ok(checked > 0, "the screens write text colours");
+  assert.deepEqual([...dim], [], "too dim in the dark theme: write a lighter `dark:text-…` in the same class string");
 });

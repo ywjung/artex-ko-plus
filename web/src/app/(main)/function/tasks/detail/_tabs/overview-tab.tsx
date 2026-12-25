@@ -990,11 +990,15 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           </CardHeader>
           <CardContent className="grid grid-cols-2 gap-3 text-sm">
             <div>
-              <div className="text-2xl font-semibold tabular-nums text-red-600">{taskFindings.length}</div>
+              <div className="text-2xl font-semibold tabular-nums text-red-600 dark:text-red-400">
+                {taskFindings.length}
+              </div>
               <div className="text-xs text-muted-foreground">{t("attention.confirmedVuln")}</div>
             </div>
             <div>
-              <div className="text-2xl font-semibold tabular-nums text-blue-600">{running.length}</div>
+              <div className="text-2xl font-semibold tabular-nums text-blue-600 dark:text-blue-400">
+                {running.length}
+              </div>
               <div className="text-xs text-muted-foreground">{t("attention.executing")}</div>
             </div>
             <div>
@@ -1002,7 +1006,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               <div className="text-xs text-muted-foreground">{t("attention.frontierPending")}</div>
             </div>
             <div>
-              <div className="text-2xl font-semibold tabular-nums text-red-600">{blocked.length}</div>
+              <div className="text-2xl font-semibold tabular-nums text-red-600 dark:text-red-400">{blocked.length}</div>
               <div className="text-xs text-muted-foreground">{t("attention.blockedIntent")}</div>
             </div>
           </CardContent>

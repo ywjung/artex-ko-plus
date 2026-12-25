@@ -2,6 +2,9 @@ module github.com/Autumn-27/artex
 
 go 1.26.12
 
+// 시험을 앱 이미지(Dockerfile.local)와 같은 Go 로 돌린다. 이미지의 Go 를 올리면 함께 올린다.
+toolchain go1.27.5
+
 require (
 	github.com/Autumn-27/norma v0.4.4
 	github.com/golang-jwt/jwt/v5 v5.4.0

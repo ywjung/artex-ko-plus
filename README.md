@@ -280,7 +280,7 @@ curl -fsSL https://raw.githubusercontent.com/ywjung/artex-ko-plus/main/install.s
 | CI 워크플로 | 도는 때 | 하는 일 |
 |---|---|---|
 | `ci.yml` | `main`에 푸시할 때와 모든 PR | Go 시험, 화면 검사와 화면 시험, 문서 링크·스크립트·compose·실습 규칙 검사, Go·npm의 알려진 취약점 조회 |
-| `publish-image.yml` | `main`에서 `ci.yml`을 통과한 커밋마다, 매주 월요일 09:20 | 앱 이미지를 만들어 새 기기에 설치해 보고, 스택 시험까지 통과했으면 공개 저장소의 `latest`로 삼음. 월요일에는 새 커밋이 없어도 OS 패키지(에이전트가 쓰는 Chromium 등)의 보안 수정을 받아 다시 만듦 |
+| `publish-image.yml` | `main`에서 `ci.yml`을 통과한 커밋마다, 매주 월요일 09:20(그날 못 했으면 다음 날) | 앱 이미지를 만들어 새 기기에 설치해 보고, 스택 시험까지 통과했으면 공개 저장소의 `latest`로 삼음. 월요일에는 새 커밋이 없어도 OS 패키지(에이전트가 쓰는 Chromium 등)의 보안 수정을 받아 다시 만듦 |
 | `stack.yml` | 스택, 설치 스크립트, SIEM에 관련된 파일이 바뀔 때 | 스택을 처음부터 띄워 로그 수집, 탐지, 알림, 차단, 백업·복원까지 확인 |
 | `detections.yml` | `detections/`가 바뀔 때 | 탐지 규칙과 로그 분류 스크립트 검사 |
 | `image-scan.yml` | 매주 월요일 06:30, 컨테이너 구성이 바뀔 때 | 앱이 쓰는 컨테이너 이미지의 알려진 취약점 점검 |

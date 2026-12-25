@@ -531,4 +531,23 @@ for (const theme of ["light", "dark"] as const) {
     await expect(status).toBeFocused();
     expect(await focusMarkContrast(status)).toBeGreaterThanOrEqual(AA_MARK);
   });
+
+  test(`in the ${theme} theme the open status list shows which choice the keyboard is on`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    await open(page);
+
+    await page.locator("tr").filter({ hasText: NAMES[2] }).getByRole("combobox").focus();
+    await page.keyboard.press("Enter");
+    // The list opens on the status the finding has; the arrow moves on to the next.
+    const choice = page.getByRole("option").and(page.locator(":focus"));
+    await expect(choice).toHaveCount(1);
+    const first = (await choice.textContent()) ?? "";
+    await page.keyboard.press("ArrowDown");
+    await expect(choice).not.toHaveText(first);
+    expect(await focusMarkContrast(choice)).toBeGreaterThanOrEqual(AA_MARK);
+  });
 }

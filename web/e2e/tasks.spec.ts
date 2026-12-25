@@ -481,6 +481,71 @@ for (const theme of ["light", "dark"] as const) {
     expect(await focusMarkContrast(categories)).toBeGreaterThanOrEqual(AA_MARK);
   });
 
+  test(`in the ${theme} theme the account menu shows which entry the keyboard is on`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    await open(page, seed());
+
+    // Opened from the keyboard, the menu puts the focus on its first entry; the arrow moves it on.
+    await page.locator("button[data-slot=dropdown-menu-trigger]").focus();
+    await page.keyboard.press("Enter");
+    const entry = page.getByRole("menuitem").and(page.locator(":focus"));
+    await expect(entry).toHaveCount(1);
+    const first = (await entry.textContent()) ?? "";
+    await page.keyboard.press("ArrowDown");
+    await expect(entry).not.toHaveText(first);
+    expect(await focusMarkContrast(entry)).toBeGreaterThanOrEqual(AA_MARK);
+  });
+
+  test(`in the ${theme} theme the search list shows which page the keyboard is on`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    await open(page, seed());
+
+    // The focus stays in the search box; the list names the entry the arrows are on.
+    await page.keyboard.press("Control+j");
+    const search = page.getByRole("dialog");
+    await expect(search.getByRole("combobox")).toBeFocused();
+    const entry = search.getByRole("option", { selected: true });
+    await expect(entry).toHaveCount(1);
+    const first = (await entry.textContent()) ?? "";
+    await page.keyboard.press("ArrowDown");
+    await expect(entry).not.toHaveText(first);
+    expect(await focusMarkContrast(entry)).toBeGreaterThanOrEqual(AA_MARK);
+  });
+
+  test(`in the ${theme} theme the list of LLM settings shows which one the keyboard is on`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    const profiles = [1, 2, 3].map((id) => ({
+      id,
+      name: `설정 ${id}`,
+      provider: "anthropic",
+      model: "m",
+      is_default: id === 1,
+      enabled: true,
+    }));
+    await open(page, seed(), (call) =>
+      call.method === "GET" && call.path === "/llm/profiles" ? { json: { profiles } } : undefined,
+    );
+
+    await page.getByRole("button", { name: "새 작업" }).click();
+    await page.getByPlaceholder("LLM 설정을 검색해 추가").click();
+    await page.keyboard.press("ArrowDown");
+    const entry = page.getByRole("option").and(page.locator("[data-highlighted]"));
+    await expect(entry).toHaveCount(1);
+    expect(await focusMarkContrast(entry)).toBeGreaterThanOrEqual(AA_MARK);
+  });
+
   test(`in the ${theme} theme the warning sign on a task's overview stands out`, async ({ page, context, baseURL }) => {
     await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
     const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };

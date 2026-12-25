@@ -375,7 +375,9 @@ for (const theme of ["light", "dark"]) {
 const AA_MARK = 3;
 const focusOn = (condition) =>
   /^(group-|peer-)?focus(-visible|-within)?(\/[\w-]+)?$/.test(condition) ||
-  /^has-\[.*:focus(-visible|-within)?\]$/.test(condition);
+  /^has-\[.*:focus(-visible|-within)?\]$/.test(condition) ||
+  // The date grid marks the day the keyboard is on through its cell.
+  /^group-data-\[focused=true\](\/[\w-]+)?$/.test(condition);
 // Every outline starts from the colour globals.css gives all elements.
 const outlineOfAll = /@apply[^;]*\boutline-([a-z][\w-]*(?:\/\d+)?)/.exec(globals)?.[1];
 // What a name does to the things a focus mark is made of: a ring, an outline, a border.
@@ -485,10 +487,90 @@ for (const theme of ["light", "dark"]) {
   });
 }
 
+// --- the item a list points at ---
+// A menu, a list of choices and a search list show where the keyboard is on one of their items. The
+// item takes the focus itself (`focus:`), or the list names it (`data-highlighted`, and
+// `data-selected` in the command list). A tint of the row does not show that by itself.
+const pointsAt = (condition) => /^(focus|data-highlighted|data-selected)$/.test(condition);
+// What a run of class names shows at each moment a list points at its element: the fill, and the
+// marks (ring, outline, border) that pointing at it draws.
+const pointedAt = (names, theme) => {
+  const rules = names.flatMap((name, at) => {
+    const { when, sets } = parts(name);
+    if (when.map(stateOf).includes("elsewhere")) return [];
+    const part = markPart(sets);
+    if (part) return [{ part: part[0], value: part[1], when, at }];
+    const fill = /^bg-(.+)$/.exec(sets)?.[1];
+    return fill && !notColour.bg.test(fill) ? [{ part: "fill", value: fill, when, at }] : [];
+  });
+  // A moment is the conditions of one rule that tints the element when the list points at it.
+  const moments = new Map();
+  for (const rule of rules) {
+    if (rule.part !== "fill" || !rule.when.some(pointsAt)) continue;
+    const held = rule.when.filter((one) => one !== "dark");
+    moments.set([...held].sort().join(" "), held);
+  }
+  return [...moments.values()].map((moment) => {
+    // An item that holds the focus is under keyboard focus too.
+    const held = moment.includes("focus") ? [...moment, "focus-visible"] : moment;
+    const applying = rules.filter((rule) =>
+      rule.when.every((one) => (one === "dark" ? theme === "dark" : held.includes(one))),
+    );
+    const top = (part) =>
+      applying
+        .filter((rule) => rule.part === part)
+        .reduce((best, rule) => (!best || outweighs(rule, best) ? rule : best), undefined);
+    const byPointing = (...found) => found.some((rule) => rule?.when.some((one) => pointsAt(one) || focusOn(one)));
+    const marks = [];
+    if (top("ring")?.value && byPointing(top("ring"), top("ring colour"))) marks.push(top("ring colour")?.value);
+    if (top("outline")?.value && !top("no outline") && byPointing(top("outline"), top("outline colour"))) {
+      marks.push(top("outline colour")?.value ?? outlineOfAll);
+    }
+    if (top("border")?.value && byPointing(top("border colour"))) marks.push(top("border colour").value);
+    return { moment, fill: top("fill").value, marks };
+  });
+};
+
+for (const theme of ["light", "dark"]) {
+  test(`the item a list points at is marked in the ${theme} theme, not only tinted`, () => {
+    const src = join(here, "..");
+    const rows = Object.values(backdrops(theme));
+    const tintedOnly = new Set();
+    let checked = 0;
+    // How far a colour laid on a row stands out from that row, on the row where it shows least.
+    const shows = (value) => {
+      const [name, share] = (value ?? "").split("/");
+      const colour = /^[a-z][a-z0-9-]*$/.test(name) ? colourOf(theme, name) : undefined;
+      if (!colour) return undefined;
+      const alpha = colour.alpha * (share ? Number(share) / 100 : 1);
+      return Math.min(...rows.map((row) => contrast(over(colour.colour, alpha, row), row)));
+    };
+    for (const file of screens(src)) {
+      for (const classes of classStrings(readFileSync(file, "utf8"))) {
+        for (const { moment, fill, marks } of pointedAt(namesOf(classes), theme)) {
+          const seen = [fill, ...marks].map(shows);
+          if (seen.includes(undefined)) continue;
+
+          checked += 1;
+          const best = Math.max(...seen);
+          if (best < AA_MARK) {
+            const drawn = marks.length > 0 ? `${fill} and ${marks.join(", ")}` : `${fill} alone`;
+            tintedOnly.add(
+              `${relative(src, file)}: "${classes}" shows ${moment.join(" and ")} with ${drawn} at ${best.toFixed(2)}:1, below ${AA_MARK}:1`,
+            );
+          }
+        }
+      }
+    }
+    assert.ok(checked > 0, "the screens have lists that point at an item");
+    assert.deepEqual([...tintedOnly], [], `only a tint in the ${theme} theme`);
+  });
+}
+
 test("no screen switches the mark of keyboard focus off without drawing another", () => {
   const src = join(here, "..");
   // The kit (components/ui, and the calendar that came with it) may leave the mark to a wrapper,
-  // to a part inside, or to the item a list points at.
+  // to a part inside, or to the item a list points at. A tint of the background is not a mark.
   const kit = [join("components", "ui"), join("components", "calendar")];
   const bare = [];
   let redrawn = 0;
@@ -506,9 +588,7 @@ test("no screen switches the mark of keyboard focus off without drawing another"
       const drawn = forFocus.some(({ sets }) => {
         const [part, value] = markPart(sets) ?? [];
         return (
-          ((part === "ring" || part === "outline") && value) ||
-          part === "border colour" ||
-          /^(underline|bg-.+)$/.test(sets)
+          ((part === "ring" || part === "outline") && value) || part === "border colour" || /^underline$/.test(sets)
         );
       });
       if (drawn) redrawn += 1;

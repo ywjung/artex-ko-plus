@@ -71,7 +71,7 @@ services:
     restart: unless-stopped
 
   crapi-identity:
-    image: crapi/crapi-identity@sha256:51b4cdd1a88f24e00e66c4c37735e7f8adbb98071252f3cf4f6dda9e00671aed
+    image: crapi/crapi-identity@sha256:5d1db5b3ba8e02bc68711ec6fc4e35ed7cd8b87e63785ece9e7ff5b5e36c5260
     environment:
       <<: *crapi-db
       SERVER_PORT: "8080"

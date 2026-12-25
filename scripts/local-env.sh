@@ -69,6 +69,45 @@ local_env_version() {
 # 바뀌면 새로 받는다(Dockerfile.local).
 local_env_os_week() { printf '%s' "${ARTEX_OS_WEEK-$(date -u +%G-%V)}"; }
 
+# ── Docker ────────────────────────────────────────────────────────────────────────────────
+# Docker 에 닿는지 본다. 닿지 않으면 까닭과 할 일을 docker_why 에 적고 1 로 끝난다. 꺼져 있으면 docker_off 가 true 다.
+# 컨테이너를 찾기 전에 본다. 꺼진 Docker 는 "컨테이너가 없다"와 똑같이 보여서, 보지 않으면 소용없는 local-start.sh 를
+# 권하거나 내리지 못한 것을 내렸다고 말하게 된다.
+docker_ready() {
+  docker_off=false
+  if ! command -v docker >/dev/null 2>&1; then
+    docker_why='docker 를 찾을 수 없습니다. 먼저 Docker 를 설치하세요(설치 도우미: ./install.sh).'
+    return 1
+  fi
+  docker_why=$(docker version 2>&1 >/dev/null) && return 0
+  case "$docker_why" in
+    *'permission denied'*)
+      docker_why="이 사용자에게 Docker 를 쓸 권한이 없습니다. Linux 에서는 docker 그룹에 넣고(sudo usermod -aG docker $(id -un)) 다시 로그인하세요."
+      ;;
+    *'annot connect to the Docker daemon'* | *'failed to connect to the docker API'*)
+      docker_off=true
+      case "$(uname -sr) $(docker context show 2>/dev/null)" in
+        Darwin* | *icrosoft* | *desktop*)
+          docker_why='Docker 가 꺼져 있습니다. Docker Desktop(또는 쓰고 있는 Docker 프로그램)을 켠 뒤 다시 실행하세요.
+    로그인할 때 저절로 켜지게 하려면: Docker Desktop 의 Settings → General → Start Docker Desktop when you sign in to your computer'
+          ;;
+        *) docker_why='Docker 가 꺼져 있습니다. sudo systemctl enable --now docker 로 켠 뒤 다시 실행하세요.' ;;
+      esac
+      ;;
+    *)
+      docker_says=$(printf '%s\n' "$docker_why" | tail -n 1)
+      docker_why="Docker 가 답하지 않습니다. 방금 켰으면 잠시 뒤에 다시 실행하세요.${docker_says:+ Docker 의 답: $docker_says}"
+      ;;
+  esac
+  return 1
+}
+need_docker() {
+  docker_ready || {
+    printf '%s\n' "$docker_why" >&2
+    exit 1
+  }
+}
+
 # ── 포트 ──────────────────────────────────────────────────────────────────────────────────
 # 이 스택이 이 기기에 여는 포트: 변수 이름, 기본값, 쓰는 곳, 뜨는 조건.
 local_env_ports='ARTEX_LOCAL_PORT|8787|앱 화면과 API|always

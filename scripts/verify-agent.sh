@@ -7,11 +7,13 @@
 # 다른 서버에 올린 뒤나 이미지를 바꾼 뒤, 환경이 완전한지 한 번 돌려 보는 용도다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+. scripts/local-env.sh
 
 if [ ! -s .env.local ]; then
   printf '설치된 적이 없습니다(.env.local 없음). 먼저 ./scripts/local-start.sh 로 시작하세요.\n' >&2
   exit 1
 fi
+need_docker
 
 compose() { docker compose --env-file .env.local -f docker-compose.local.yml "$@"; }
 

@@ -20,6 +20,13 @@ problem() {
   problems=$((problems + 1))
 }
 
+docker=true
+if ! docker_ready; then
+  docker=false
+  title 'Docker'
+  problem "$docker_why"
+fi
+
 title '앱'
 port=${ARTEX_LOCAL_PORT:-8787}
 if health=$(curl --noproxy '*' --silent --max-time 5 "http://127.0.0.1:$port/api/health" 2>/dev/null) && [ -n "$health" ]; then
@@ -31,49 +38,54 @@ if health=$(curl --noproxy '*' --silent --max-time 5 "http://127.0.0.1:$port/api
     down) problem 'DB 에 닿지 못합니다. postgres 컨테이너를 확인하세요.' ;;
     *) printf '  DB     (이 버전은 DB 상태를 알려 주지 않습니다)\n' ;;
   esac
+elif [ "$docker" = false ]; then
+  printf '  Docker 를 쓸 수 없어 응답하지 않습니다. local-stop.sh 로 멈춰 둔 것이 아니면 Docker 를 켤 때 함께 올라옵니다.\n'
 else
   problem "앱이 응답하지 않습니다(http://127.0.0.1:$port). ./scripts/local-start.sh 로 띄우세요."
 fi
 
-title '컨테이너'
-compose ps -a --format '{{.Service}}|{{.Status}}' 2>/dev/null | awk -F '|' '{ printf "  %-21s %s\n", $1, $2 }'
-for service in postgres artex; do
-  id=$(compose ps -q "$service" 2>/dev/null || true)
-  if [ -z "$id" ] || ! running "$id"; then
-    problem "$service 컨테이너가 떠 있지 않습니다."
-  fi
-done
-
-# 시험 대상(일부러 취약하게 만든 앱)은 밖으로 나가지 못하는 네트워크 하나에만 붙어 있어야 한다.
-# 다른 네트워크에 붙거나 그 네트워크가 internal 이 아니면, 대상이 뚫렸을 때 DB 와 앱에 닿을 수 있다.
-target_id=$(compose ps -q test-juice-shop 2>/dev/null || true)
-if [ -n "$target_id" ] && running "$target_id"; then
-  target_nets=$(docker inspect --format '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{end}}' "$target_id" 2>/dev/null || true)
-  target_open=false
-  for net in $target_nets; do
-    [ "$(docker network inspect --format '{{.Internal}}' "$net" 2>/dev/null || true)" = true ] || target_open=true
+containers() {
+  title '컨테이너'
+  compose ps -a --format '{{.Service}}|{{.Status}}' 2>/dev/null | awk -F '|' '{ printf "  %-21s %s\n", $1, $2 }'
+  for service in postgres artex; do
+    id=$(compose ps -q "$service" 2>/dev/null || true)
+    if [ -z "$id" ] || ! running "$id"; then
+      problem "$service 컨테이너가 떠 있지 않습니다."
+    fi
   done
-  if [ "$target_open" = true ] || [ "$(printf '%s' "$target_nets" | wc -w | tr -d ' ')" != 1 ]; then
-    problem "시험 대상(test-juice-shop)이 격리되어 있지 않습니다(붙은 네트워크: $target_nets). ./scripts/local-start.sh 로 다시 띄우세요."
-  fi
-fi
 
-# 에이전트가 시킨 명령은 앱과 다른 사용자로 돌고, 로그인 서명 키와 앱의 환경 변수를 읽지 못해야 한다.
-app_id=$(compose ps -q artex 2>/dev/null || true)
-if [ -n "$app_id" ] && running "$app_id"; then
-  # docker exec 는 컨테이너의 환경 변수를 이 점검에도 넣어 준다. 그것을 앱의 것으로 잘못 보지 않게 비우고 시작한다.
-  # shellcheck disable=SC2016 # 컨테이너 안에서 풀린다.
-  agent_view=$(docker exec "$app_id" env -i PATH=/usr/bin:/bin /usr/local/lib/artex/as-agent sh -c '
-    id -un
-    { cat /app/private/jwt.key || cat /app/jwt.key; } >/dev/null 2>&1 && echo key
-    cat /proc/[0-9]*/environ 2>/dev/null | tr "\0" "\n" | grep -q "^ARTEX_PG_DSN=" && echo env
-    true' 2>/dev/null | sort -u | tr '\n' ' ')
-  if [ "$agent_view" = 'agent ' ]; then
-    printf '  에이전트 명령은 별도 사용자로 실행되고 앱의 비밀값을 읽지 못합니다.\n'
-  else
-    problem '에이전트가 시킨 명령이 앱의 비밀값과 분리되어 있지 않습니다. ./scripts/local-start.sh 로 이미지를 다시 만들어 띄우세요.'
+  # 시험 대상(일부러 취약하게 만든 앱)은 밖으로 나가지 못하는 네트워크 하나에만 붙어 있어야 한다.
+  # 다른 네트워크에 붙거나 그 네트워크가 internal 이 아니면, 대상이 뚫렸을 때 DB 와 앱에 닿을 수 있다.
+  target_id=$(compose ps -q test-juice-shop 2>/dev/null || true)
+  if [ -n "$target_id" ] && running "$target_id"; then
+    target_nets=$(docker inspect --format '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{end}}' "$target_id" 2>/dev/null || true)
+    target_open=false
+    for net in $target_nets; do
+      [ "$(docker network inspect --format '{{.Internal}}' "$net" 2>/dev/null || true)" = true ] || target_open=true
+    done
+    if [ "$target_open" = true ] || [ "$(printf '%s' "$target_nets" | wc -w | tr -d ' ')" != 1 ]; then
+      problem "시험 대상(test-juice-shop)이 격리되어 있지 않습니다(붙은 네트워크: $target_nets). ./scripts/local-start.sh 로 다시 띄우세요."
+    fi
   fi
-fi
+
+  # 에이전트가 시킨 명령은 앱과 다른 사용자로 돌고, 로그인 서명 키와 앱의 환경 변수를 읽지 못해야 한다.
+  app_id=$(compose ps -q artex 2>/dev/null || true)
+  if [ -n "$app_id" ] && running "$app_id"; then
+    # docker exec 는 컨테이너의 환경 변수를 이 점검에도 넣어 준다. 그것을 앱의 것으로 잘못 보지 않게 비우고 시작한다.
+    # shellcheck disable=SC2016 # 컨테이너 안에서 풀린다.
+    agent_view=$(docker exec "$app_id" env -i PATH=/usr/bin:/bin /usr/local/lib/artex/as-agent sh -c '
+      id -un
+      { cat /app/private/jwt.key || cat /app/jwt.key; } >/dev/null 2>&1 && echo key
+      cat /proc/[0-9]*/environ 2>/dev/null | tr "\0" "\n" | grep -q "^ARTEX_PG_DSN=" && echo env
+      true' 2>/dev/null | sort -u | tr '\n' ' ')
+    if [ "$agent_view" = 'agent ' ]; then
+      printf '  에이전트 명령은 별도 사용자로 실행되고 앱의 비밀값을 읽지 못합니다.\n'
+    else
+      problem '에이전트가 시킨 명령이 앱의 비밀값과 분리되어 있지 않습니다. ./scripts/local-start.sh 로 이미지를 다시 만들어 띄우세요.'
+    fi
+  fi
+}
+[ "$docker" = false ] || containers
 
 . scripts/practice-env.sh
 
@@ -116,7 +128,7 @@ SQL
   fi
 }
 
-if practice_opensearch_enabled; then
+if [ "$docker" = true ] && practice_opensearch_enabled; then
   for service in opensearch log-shipper dashboards; do
     id=$(compose ps -q "$service" 2>/dev/null || true)
     if [ -z "$id" ] || ! running "$id"; then
@@ -142,7 +154,7 @@ else
   scheme=https
   [ "$(remote_access_saved tls)" = 1 ] || scheme=http
   printf '  포워더  %s 방식, %s, 포트 %s\n' "$mode" "$scheme" "$(remote_access_saved port)"
-  if remote_access_container_enabled; then
+  if [ "$docker" = true ] && remote_access_container_enabled; then
     id=$(compose ps -q remote-access 2>/dev/null || true)
     if [ -z "$id" ] || ! running "$id"; then
       problem '포워더 컨테이너가 떠 있지 않습니다. ./scripts/remote-access-start.sh 로 띄우세요.'

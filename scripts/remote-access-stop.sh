@@ -4,8 +4,15 @@
 # 멈춘 뒤에는 Docker 나 local-start.sh 가 포워더를 다시 띄우지 않는다. 다시 쓰려면 remote-access-start.sh 를 실행한다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+. scripts/local-env.sh
 . scripts/remote-access-env.sh
 pid_file=.local-runtime/remote-access.pid
+# 컨테이너로 켜 둔 포워더는 Docker 가 꺼져 있으면 내릴 수 없고, Docker 를 켤 때 다시 뜬다. 껐다고 말하지 않는다.
+if remote_access_container_enabled && ! docker_ready; then
+  printf '%s\n' "$docker_why" >&2
+  printf '원격 접속 포워더를 끄지 못했습니다. 이대로 두면 Docker 를 켤 때 포워더도 다시 떠서, 허용한 기기가 접속할 수 있습니다.\n' >&2
+  exit 1
+fi
 rm -f "$remote_access_state"
 stopped=false
 

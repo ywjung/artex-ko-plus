@@ -10,11 +10,13 @@
 # 명령줄 인자나 프로세스 목록에 남지 않는다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+. scripts/local-env.sh
 
 if [ ! -s .env.local ]; then
   printf '설치된 적이 없습니다(.env.local 없음).\n' >&2
   exit 1
 fi
+need_docker
 compose() { docker compose --env-file .env.local -f docker-compose.local.yml "$@"; }
 app=$(compose ps -q artex 2>/dev/null || true)
 if [ -z "$app" ] || [ "$(docker inspect --format '{{.State.Running}}' "$app" 2>/dev/null || true)" != true ]; then

@@ -11,6 +11,7 @@
 # 남는다. 앱이 떠 있어야 한다. 앱 컨테이너 안의 명령줄 도구가 서버에 요청한다(cmd/artex/cli.go).
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+. scripts/local-env.sh
 
 usage() {
   sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -55,6 +56,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
+need_docker
 compose() { docker compose --env-file .env.local -f docker-compose.local.yml "$@"; }
 app=$(compose ps -q artex 2>/dev/null || true)
 if [ -z "$app" ] || [ "$(docker inspect --format '{{.State.Running}}' "$app" 2>/dev/null || true)" != true ]; then

@@ -15,6 +15,7 @@
 # 커밋한 소스만 담는다. 비밀값, 데이터, 백업은 들어가지 않는다. 이 기기에서 쓰는 설치와 이미지는 건드리지 않는다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+. scripts/local-env.sh
 umask 022
 
 platform=
@@ -37,6 +38,7 @@ done
 for tool in docker git python3 gzip tar; do
   command -v "$tool" >/dev/null 2>&1 || { printf '%s 이(가) 필요합니다.\n' "$tool" >&2; exit 1; }
 done
+need_docker
 [ -n "$platform" ] || platform=linux/$(docker version --format '{{.Server.Arch}}')
 case "$platform" in
   linux/amd64 | linux/arm64) ;;
@@ -75,7 +77,6 @@ fetch() {
   docker pull --quiet --platform "$platform" "$2@$digest" >/dev/null
   docker tag "$2@$digest" "$3"
 }
-. scripts/local-env.sh
 . scripts/prebuilt-image.sh
 local_env_load
 if prebuilt_wanted && prebuilt_published; then

@@ -144,6 +144,8 @@ if [ "$yes" != true ]; then
   printf '실제로 되돌리려면 끝에 --yes 를 붙여 다시 실행하세요.\n'
   exit 2
 fi
+# 비밀값을 풀거나 폴더를 옮기기 전에 본다. 도중에 멈추면 어중간한 설치가 남는다.
+need_docker
 
 stamp=$(date +%Y%m%d-%H%M%S)
 compose() { docker compose --env-file .env.local -f docker-compose.local.yml "$@"; }

@@ -42,6 +42,7 @@ if [ "$source_only" = 0 ] && [ ! -s .env.local ]; then
   printf '설치된 적이 없습니다(.env.local 없음). ./scripts/local-start.sh 로 시작하세요.\n' >&2
   exit 1
 fi
+[ "$source_only" = 1 ] || need_docker
 if ! git rev-parse --git-dir >/dev/null 2>&1; then
   printf 'git 저장소가 아닙니다. 새 소스를 이 폴더에 풀고 ./scripts/local-start.sh 를 실행하세요.\n' >&2
   exit 1

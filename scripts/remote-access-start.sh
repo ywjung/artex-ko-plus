@@ -220,6 +220,7 @@ mkdir -p .local-runtime
 
 if [ "$mode" = container ]; then
   command -v docker >/dev/null 2>&1 || { printf 'docker 가 없습니다. ARTEX_REMOTE_MODE=host 로 실행하세요.\n' >&2; exit 1; }
+  need_docker
   if [ ! -s .env.local ] || [ -z "$(compose ps -q artex 2>/dev/null || true)" ]; then
     printf '앱이 떠 있지 않습니다. 먼저 ./scripts/local-start.sh 를 실행하세요.\n' >&2
     exit 1

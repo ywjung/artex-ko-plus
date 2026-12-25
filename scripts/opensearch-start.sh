@@ -39,6 +39,7 @@ if [ -f offline/images.txt ] && ! grep -q 'opensearchproject/opensearch:' offlin
   printf '이 설치 묶음에는 OpenSearch 이미지가 없습니다. make-offline-bundle.sh --with-opensearch 로 만든 묶음을 쓰세요.\n' >&2
   exit 1
 fi
+need_docker
 practice_prepare
 mkdir -p "$secrets"
 chmod 700 "$secrets"

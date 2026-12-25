@@ -47,9 +47,13 @@ fi
 if ! docker compose version >/dev/null 2>&1; then
   bad 'docker compose(v2)가 없습니다. Docker 를 최신으로 올리거나 compose 플러그인을 설치하세요.'
 fi
+if ! docker_ready; then
+  bad "$docker_why"
+  finish
+fi
 if ! info=$(docker info --format '{{.MemTotal}}|{{.NCPU}}|{{.Architecture}}|{{.DockerRootDir}}|{{.ServerVersion}}' 2>/dev/null) ||
   [ -z "${info%%|*}" ] || [ "${info%%|*}" = 0 ]; then
-  bad 'Docker 가 돌고 있지 않거나 이 사용자에게 권한이 없습니다. Docker 를 켜거나, Linux 에서는 docker 그룹에 이 사용자를 넣고 다시 로그인하세요.'
+  bad 'Docker 에서 이 기기의 정보를 읽지 못했습니다. docker info 의 오류를 확인하세요.'
   finish
 fi
 IFS='|' read -r memory cpus arch docker_root server <<END

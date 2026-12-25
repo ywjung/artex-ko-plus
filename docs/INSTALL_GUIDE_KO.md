@@ -31,7 +31,7 @@ flowchart TD
 
 디스크는 이미지를 받아 쓰면 5 GB쯤 덜 듭니다([이미지를 받는 경우와 빌드하는 경우](#이미지를-받는-경우와-빌드하는-경우)).
 
-- **Docker와 Compose v2**: Linux 서버에 Docker가 없으면 `install.sh`가 물어본 뒤 공식 스크립트로 설치합니다. macOS와 Windows는 Docker Desktop을 먼저 설치합니다. Windows에서는 WSL2의 Linux 터미널에서 실행합니다.
+- **Docker와 Compose v2**: Linux 서버에 Docker가 없으면 `install.sh`가 물어본 뒤 공식 스크립트로 설치합니다. macOS와 Windows는 Docker Desktop을 먼저 설치합니다. Windows에서는 WSL2의 Linux 터미널에서 실행합니다. Docker Desktop은 처음에 저절로 켜지지 않게 되어 있습니다. **Settings → General → Start Docker Desktop when you sign in to your computer**를 켜 두면, 기기를 다시 켜도 로그인할 때 앱이 함께 올라옵니다.
 - **git**: 소스를 받습니다. 오프라인 묶음으로 설치하면 필요 없습니다.
 - **openssl, python3**: 원격 접속 인증서와 OpenSearch 준비에 씁니다. 서버로 쓸 때 필요합니다.
 
@@ -245,7 +245,8 @@ echo 'ARTEX_MEM_LIMIT=8g' >> .env.local
 
 | 증상 | 원인과 해결 |
 | --- | --- |
-| `Docker가 돌고 있지 않거나 권한이 없습니다` | Docker Desktop을 켭니다. Linux에서는 `install.sh`가 사용자를 `docker` 그룹에 넣습니다. 새로 여는 터미널에서는 다시 로그인해야 적용됩니다 |
+| 기기를 다시 켠 뒤 화면이 열리지 않음, `Docker 가 꺼져 있습니다` | Docker를 켭니다. `local-stop.sh`로 멈춰 둔 것이 아니면 앱도 함께 올라옵니다. 매번 켜지 않으려면 Docker Desktop은 [로그인할 때 켜지게](#준비물) 해 두고, Linux에서는 `sudo systemctl enable --now docker`를 한 번 실행합니다 |
+| `이 사용자에게 Docker 를 쓸 권한이 없습니다` | Linux에서는 `install.sh`가 사용자를 `docker` 그룹에 넣습니다. 새로 여는 터미널에서는 다시 로그인해야 적용됩니다 |
 | `포트 …: 이미 쓰고 있는 곳이 있습니다` | 처음 설치는 저절로 피합니다. 이미 설치한 뒤라면 `.env.local`의 포트를 바꾸거나 그 프로그램을 끕니다 |
 | 빌드가 중간에 끊김 | 메모리가 모자란 경우가 많습니다. 고친 파일이 없으면 [빌드하지 않고 받아 쓸 수 있습니다](#이미지를-받는-경우와-빌드하는-경우). 고친 소스를 써야 하면 Docker에 6 GB 이상을 줍니다 |
 | 이미지를 받지 못함 | 회사 프록시 뒤라면 Docker에도 프록시를 설정합니다. `ghcr.io`와 `docker.io`가 막혀 있으면 오프라인 묶음을 씁니다 |

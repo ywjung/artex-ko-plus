@@ -30,6 +30,7 @@ esac
 
 DOCKER = """#!/bin/sh
 case "$1 $2 $4" in
+  'version '*) [ ! -e "$STATE/docker off" ] || { echo 'Cannot connect to the Docker daemon at x.' >&2; exit 1; } ;;
   'image inspect '*image.revision*) sed -n 1p "$STATE/image" 2>/dev/null ;;
   'image inspect '*artex.os-packages*) sed -n 2p "$STATE/image" 2>/dev/null ;;
   *) exit 9 ;;
@@ -243,7 +244,11 @@ class LocalUpdateTest(unittest.TestCase):
         good = self.commit("passed the checks")
         self.commit("still being checked")
         self.verify(good)
-        (self.app / ".env.local").unlink()  # Docker 없이 컴파일해 쓰는 설치에는 없다
+        (self.state / "docker off").touch()  # Docker 없이 컴파일해 쓰는 설치
+        run = self.update()
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertIn("Docker 가 꺼져 있습니다", run.stderr)
+        (self.app / ".env.local").unlink()
         self.assertEqual(self.update().returncode, 1)
         run = self.update("--source-only")
         self.assertEqual((run.returncode, run.stderr), (0, ""))

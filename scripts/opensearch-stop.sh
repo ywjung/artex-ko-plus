@@ -22,6 +22,8 @@ if [ ! -s .env.local ]; then
   printf '설치된 적이 없습니다(.env.local 없음). 끌 것이 없습니다.\n' >&2
   exit 1
 fi
+# Docker 가 꺼져 있으면 컨테이너도 데이터도 지울 수 없고, 켤 때 다시 떠오른다. 껐다고 말하지 않는다.
+need_docker
 compose() { docker compose --env-file .env.local -f docker-compose.local.yml --profile opensearch "$@"; }
 
 rm -f "$practice_secrets/enabled"

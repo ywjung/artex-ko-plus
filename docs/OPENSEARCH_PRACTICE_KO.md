@@ -45,21 +45,21 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 
 ## ARTEX에 연결 등록
 
-`./scripts/opensearch-start.sh`가 아래 값으로 **실습 OpenSearch** 연결을 자동으로 등록하므로 보통은 할 일이 없습니다. **Defensive → 로그 연결**의 **저장된 연결**에 있는지 확인하고 **연결 테스트**를 누르세요.
+`./scripts/opensearch-start.sh`가 **실습 OpenSearch** 연결을 자동으로 등록하므로 보통은 할 일이 없습니다. 자동으로 등록되는 연결에는 실제 요청 로그의 감사로그 스트림(`practice-juice-shop-*` · `juice_shop.audit`)과 탐지 결과 스트림(탐지 로그 유형 `artex_web`) 두 개만 있고, 샘플 인덱스와 Dashboards 주소는 들어 있지 않습니다. **Defensive → 로그 연결**의 **저장된 연결**에 있는지 확인하고 **연결 테스트**를 누르세요.
 
-연결을 지웠거나 다른 이름으로 하나 더 만들려면 **연결 추가** 양식에 다음과 같이 입력합니다.
+샘플 데이터까지 조회하거나 **Discover에서 열기**를 쓰려면 저장된 연결을 고쳐 아래 값을 더합니다. 연결을 지웠거나 다른 이름으로 하나 더 만들 때도 **연결 추가** 양식에 같은 값을 입력합니다.
 
 | 항목 | 값 |
 | --- | --- |
 | 연결 종류 | OpenSearch |
-| OpenSearch API 주소 | `https://practice-opensearch:9200` |
-| 인증서 SHA-256 | 스크립트가 출력한 값 (`connection.txt`) |
-| 계정 / 비밀번호 | `artex_reader` / `cat .local-runtime/practice-opensearch/reader.password` 출력값 |
+| OpenSearch API 주소 (HTTPS) | `https://practice-opensearch:9200` |
+| 인증서 SHA-256 지문 | 스크립트가 출력한 값 (`connection.txt`) |
+| 인증 방식 | **사용자 이름 · 비밀번호**를 고르고 `artex_reader` / `cat .local-runtime/practice-opensearch/reader.password` 출력값 |
 | 시각 필드 · 데이터셋 필드 | 기본값 `@timestamp` · `event.dataset` |
 | 검증 ID 필드 · 차단·허용 결과 필드 | 기본값 `artex_verification_id` · `action` |
 | Dashboards 주소 (선택) | `http://127.0.0.1:5602` — SIEM 상세 추적의 **Discover에서 열기**에 씁니다 |
 
-로그 스트림은 다음 다섯 개를 등록합니다. 마지막 스트림은 **경보 추가**를 누른 뒤 **탐지 로그 유형 (선택)**에 `artex_web`을 입력합니다.
+직접 등록할 때는 로그 스트림을 다음 다섯 개로 넣습니다. 자동으로 등록된 연결에는 셋째와 다섯째만 있습니다. 마지막 스트림은 **경보 추가**를 누른 뒤 **탐지 로그 유형 (선택)**에 `artex_web`을 입력합니다.
 
 | 인덱스·패턴 | 데이터셋 | 종류 | 내용 |
 | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 | `practice-juice-shop-*` | `juice_shop.alert` | 경보 | 감사 프록시 실제 `/ftp` 경보 |
 | `practice-juice-shop-*` | (비움) · 탐지 로그 유형 `artex_web` | 경보 | Security Analytics 탐지기의 탐지 결과 |
 
-저장한 뒤 **연결 테스트**, **인덱스 찾기**, 각 스트림의 **스트림 확인**을 눌러 봅니다. 실제 로그를 아직 쌓지 않았다면 `practice-juice-shop-*` 스트림은 "일치하는 인덱스가 없습니다"로 나옵니다. 이는 정상입니다.
+저장한 뒤 **연결 테스트**, **인덱스 찾기**, 각 스트림의 **스트림 확인**을 눌러 봅니다. 실제 로그를 아직 쌓지 않았다면 `practice-juice-shop-*` 스트림은 **검색 가능 · 최근 15분 내 이벤트 없음 (인덱스가 없다는 뜻은 아님)**으로 나옵니다. 시작 스크립트가 쓰기 인덱스를 미리 만들어 두기 때문이며 정상입니다. "인덱스 패턴과 일치하는 인덱스가 없습니다"가 나오면 인덱스·패턴을 잘못 적은 것입니다.
 
 ## 조사로 확인
 
@@ -78,7 +78,7 @@ ARTEX 앱(`./scripts/local-start.sh`)이 실행 중인 상태에서 다음을 �
 - 대상 `juice-shop:3000`, 경로 범위 `/ftp`, 기간은 최근 3시간으로 지정합니다.
 - **로그 연결 조회 조건 미리보기**에서 실제로 실행될 OpenSearch 검색식(JSON)을 확인한 뒤 **연결 로그 근거 조회·저장**을 누릅니다.
 - **데이터셋 범위**는 비워 둡니다. 비어 있으면 연결의 모든 스트림을 조회하고, 값을 넣으면 그 데이터셋의 스트림만 조회하므로 데이터셋이 없는 탐지 결과 스트림은 빠집니다. 탐지 결과가 포함되면 미리보기에 `findings` 항목이 나옵니다.
-- 샘플만 있다면 `/ftp` 요청 8건과 경보 8건이 근거로 저장됩니다. `/ftp` 밖의 요청은 경로 범위로 제외됩니다.
+- 샘플 스트림(`practice-sample-web`)을 등록했고 실제 로그가 아직 없다면 `/ftp` 요청 8건과 경보 8건이 근거로 저장됩니다. 자동으로 등록된 연결에는 샘플 스트림이 없으므로 샘플은 조회되지 않습니다. `/ftp` 밖의 요청은 경로 범위로 제외됩니다.
 - 샘플 시각은 스크립트를 실행한 때를 기준으로 최근 3시간 안에 흩어져 있습니다. 시간이 꽤 지났다면 `./scripts/opensearch-start.sh`를 다시 실행해 샘플을 새로 만들거나 조사 기간을 넓히세요.
 
 필드 매핑은 기본값(`id`, `target`, `path`, `source_ip`, `user`, `session`, `action`, `status`, `event_kind`, `artex_verification_id`)과 실습 로그 필드가 같아 바꿀 필요가 없습니다.
@@ -245,7 +245,7 @@ lab/practice-opensearch/tests/run.sh
 감사 로그 스트림과 경보 스트림이 모두 있는 OpenSearch 연결은 Splunk 연결과 같은 자리에서 쓸 수 있습니다.
 
 - **진단 실행 검증**: 취약점 상세의 방어 검증은 이 연결을 근거 연결로 미리 골라 둡니다. ARTEX가 재진단 요청에 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를 붙이고, 수집할 때 검증 ID 필드가 그 UUID인 감사 로그·경보와 그 문서에 대한 탐지 결과만 근거로 삼습니다. 감사 로그의 `action` 값으로 차단 여부를, 경보·탐지 결과 유무로 탐지 여부를 판정합니다.
-- 탐지기는 1분 주기로 실행되므로 탐지 결과가 늦게 생깁니다. 마지막 감사 로그 뒤 2분이 지나지 않았는데 경보가 없으면 ARTEX는 미탐으로 판정하지 않고 "탐지기가 아직 평가하지 않았을 수 있습니다" 경고와 함께 보류합니다. ARTEX가 진단 종료 3분 뒤 자동으로 조회하므로 보통은 기다리면 됩니다.
+- 탐지기는 1분 주기로 실행되므로 탐지 결과가 늦게 생깁니다. 마지막 감사 로그 뒤 2분이 지나지 않았는데 경보가 없으면 ARTEX는 미탐으로 판정하지 않고 "Security Analytics 탐지기가 아직 이 실행의 로그를 평가하지 않았을 수 있습니다" 경고와 함께 보류합니다. ARTEX가 진단 종료 3분 뒤 자동으로 조회하므로 보통은 기다리면 됩니다.
 - **폐루프 규칙 평가**: 실행 UUID와 조사 범위로 감사 로그를 OpenSearch에서 읽어 온 뒤, 기준 규칙과 후보 규칙을 ARTEX가 직접 평가합니다(엔진 `opensearch-local-exact-contains-v1`). OpenSearch에 규칙을 배포하거나 탐지기를 바꾸지 않으며, 규칙 일치는 실제 경보 발생과 별개의 결과로 기록됩니다.
 - ARTEX는 OpenSearch에 아무것도 쓰지 않습니다. 탐지기·규칙 변경은 스크립트나 Dashboards의 Security Analytics 화면에서 합니다.
 
@@ -292,7 +292,7 @@ ARTEX에서도 **Defensive → SIEM 개요**로 같은 연결의 로그와 탐�
 
   끈 뒤로는 `local-start.sh`가 OpenSearch를 띄우지 않습니다. 다시 켜려면 `./scripts/opensearch-start.sh`를 실행합니다.
 
-- 초기화: OpenSearch 데이터, 수집 위치 기록, `.local-runtime/practice-opensearch/`의 비밀번호·인증서·연결 정보 파일을 지웁니다. 되돌릴 수 없습니다. 다시 켜면 비밀번호와 인증서를 새로 만들므로, **로그 연결**에 저장한 연결의 비밀번호와 인증서 SHA-256을 새 `connection.txt`의 값으로 고쳐야 합니다.
+- 초기화: OpenSearch 데이터, 수집 위치 기록, `.local-runtime/practice-opensearch/`의 비밀번호·인증서·연결 정보 파일을 지웁니다. 되돌릴 수 없습니다. 다시 켜면 비밀번호와 인증서를 새로 만들므로, **로그 연결**에 저장한 연결의 비밀번호와 인증서 SHA-256 지문을 새 `connection.txt`의 값으로 고쳐야 합니다.
 
   ```bash
   ./scripts/opensearch-stop.sh --delete-data
@@ -302,10 +302,10 @@ ARTEX에서도 **Defensive → SIEM 개요**로 같은 연결의 로그와 탐�
 
 - 스크립트 이름이 `practice-opensearch-start.sh`·`practice-opensearch-stop.sh`에서 `opensearch-start.sh`·`opensearch-stop.sh`로 바뀌었습니다. 예전 이름으로 실행해도 새 스크립트로 넘어갑니다. 비밀값 폴더(`.local-runtime/practice-opensearch/`), 볼륨, 주소(`practice-opensearch`), 인덱스 이름은 쓰던 데이터와 저장된 연결이 가리키고 있어 그대로입니다.
 
-- 인증서는 이 기기에서 만든 사설 인증서입니다. 공인 인증 기관이 서명한 것이 아니므로 ARTEX 연결에는 인증서 SHA-256 고정이 필요합니다. Dashboards와 수집기는 이 기기의 루트 CA로 노드 인증서의 서명과 이름을 검증합니다.
+- 인증서는 이 기기에서 만든 사설 인증서입니다. 공인 인증 기관이 서명한 것이 아니므로 ARTEX 연결에는 인증서 SHA-256 지문 고정이 필요합니다. Dashboards와 수집기는 이 기기의 루트 CA로 노드 인증서의 서명과 이름을 검증합니다.
 - 계정은 `admin`, `kibanaserver`, `artex_reader`, `practice_writer` 네 개뿐이고 비밀번호는 모두 이 기기에서 만든 값입니다. 계정 설정을 제한 없이 바꾸는 관리용 클라이언트 인증서의 키는 호스트의 `.local-runtime/practice-opensearch/tls/`에만 있고 컨테이너에는 넣지 않습니다.
 - 노드는 `127.0.0.1`에만 열려 있습니다. 실습용 구성이므로 다른 곳에 열거나 운영에 쓰지 마세요.
-- 인증서를 다시 만들려면 `ARTEX_PRACTICE_OS_RENEW_CERT=1 ./scripts/opensearch-start.sh`를 실행합니다. 인증서가 바뀌면 지문도 바뀌므로, **Defensive → 로그 연결**에서 연결을 열어 **인증서 SHA-256**을 새 값(`connection.txt`)으로 고쳐 저장해야 다시 연결됩니다. 인증서는 10년 동안 유효하고, 끝나기 30일 전부터 `./scripts/local-status.sh`가 알립니다.
+- 인증서를 다시 만들려면 `ARTEX_PRACTICE_OS_RENEW_CERT=1 ./scripts/opensearch-start.sh`를 실행합니다. 인증서가 바뀌면 지문도 바뀌므로, **Defensive → 로그 연결**에서 연결을 열어 **인증서 SHA-256 지문**을 새 값(`connection.txt`)으로 고쳐 저장해야 다시 연결됩니다. 인증서는 10년 동안 유효하고, 끝나기 30일 전부터 `./scripts/local-status.sh`가 알립니다.
 - 예전 버전에서 만든 노드·관리 인증서에는 키 식별자(SKI·AKI)가 없습니다. OpenSearch·Dashboards·로그 수집기·ARTEX 앱은 그대로 쓸 수 있지만, Python 3.13 이상의 기본 TLS 검사(`ssl.create_default_context()`, 예: `scripts/stack-smoke.sh`)는 이런 인증서를 거부합니다. 그런 도구를 이 설치에 쓰려면 위 명령으로 인증서를 새로 만들고 지문을 고칩니다.
 - **데모 인증서로 쓰던 설치에서 올라온 경우**: 예전에는 OpenSearch 이미지의 데모 인증서와 데모 계정(`kibanaro`, `logstash`, `readall`, `snapshotrestore`, `anomalyadmin`, 비밀번호는 계정 이름과 같음)을 그대로 썼습니다. 데모 인증서는 개인 키가 공개되어 있어, 포트에 닿기만 하면 누구나 최고 관리자가 될 수 있습니다. 새 버전의 `./scripts/local-start.sh`는 이런 설치의 OpenSearch를 건드리지 않고 알리기만 합니다. `./scripts/opensearch-start.sh`를 한 번 실행하면 데이터는 그대로 두고 인증서를 바꾸며 데모 계정을 지웁니다. 그다음 위와 같이 로그 연결의 지문을 고칩니다.
 - `artex_reader`는 `practice-*` 인덱스와 Security Analytics 탐지 결과만 읽을 수 있습니다. **인덱스 찾기**를 위해 모든 인덱스의 이름 조회만 허용했으므로 목록에 `security-auditlog-*` 같은 이름이 보일 수 있지만 내용은 읽을 수 없습니다.

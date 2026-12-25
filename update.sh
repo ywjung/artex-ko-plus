@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ARTEX 업데이트 스크립트: ① Docker 업데이트(백업 후 소스로 이미지를 다시 빌드)  ② 로컬 컴파일 업데이트(바이너리 재빌드)
+# ARTEX 업데이트 스크립트: ① Docker 업데이트(백업 후 새 버전의 이미지를 받거나 소스로 빌드)  ② 로컬 컴파일 업데이트(바이너리 재빌드)
 # install.sh 와 짝을 이룹니다. install 은 최초 설치를, update 는 새 버전으로의 업그레이드를 담당합니다.
 # DB 마이그레이션은 직접 실행할 필요가 없습니다. artex 는 기동할 때마다 schema.sql 을 멱등하게 다시 돌리므로(ADD COLUMN/CREATE
 # INDEX IF NOT EXISTS 포함) "재시작이 곧 마이그레이션"입니다. 데이터(pgdata 볼륨, ./data, ./skills)는 영향을 받지 않습니다.
@@ -28,7 +28,7 @@ sync_repo(){
 update_docker(){
   command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 \
     || die "docker / docker compose 를 찾을 수 없습니다. 먼저 ./install.sh 로 설치·배포하세요"
-  info "백업한 뒤 새 소스로 이미지를 다시 빌드합니다. scripts/local-update.sh 로 넘깁니다…"
+  info "백업한 뒤 새 버전의 이미지를 받거나 소스로 빌드합니다. scripts/local-update.sh 로 넘깁니다…"
   exec ./scripts/local-update.sh
 }
 
@@ -54,7 +54,7 @@ update_local(){
 
 echo "=============================="
 echo "  ARTEX 업데이트"
-echo "  1) Docker 업데이트(백업 후 소스로 이미지를 다시 빌드)"
+echo "  1) Docker 업데이트(백업 후 새 버전의 이미지를 받거나 소스로 빌드)"
 echo "  2) 로컬 업데이트(go 로 다시 컴파일)"
 echo "=============================="
 case "$(ask '선택' 1)" in

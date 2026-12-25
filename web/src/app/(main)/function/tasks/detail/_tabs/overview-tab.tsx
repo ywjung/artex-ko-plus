@@ -501,7 +501,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <Button size="sm" variant="outline" disabled={goalBusy || !goalText.trim()} onClick={() => void addGoal()}>
               <PlusIcon className="size-3.5" /> {t("add")}
             </Button>
-            {goalErr && <span className="text-xs text-red-600 dark:text-red-400">{goalErr}</span>}
+            {goalErr && <span className="text-xs text-red-700 dark:text-red-400">{goalErr}</span>}
           </div>
           {/* 목표 목록 */}
           {goals.length > 0 ? (
@@ -539,7 +539,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       disabled={goalBusy || !editText.trim()}
                       onClick={() => void saveEditGoal(g)}
                     >
-                      <CheckIcon className="size-3.5 text-emerald-500" />
+                      <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-500" />
                     </Button>
                     <Button
                       size="sm"
@@ -596,7 +596,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <ShieldAlertIcon className="size-4 text-amber-500" /> {t("constraints.title")}
+            <ShieldAlertIcon className="size-4 text-amber-700 dark:text-amber-500" /> {t("constraints.title")}
             <span className="text-muted-foreground text-xs font-normal">
               {t("constraints.hint", { count: constraints.length })}
             </span>
@@ -632,7 +632,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             >
               <PlusIcon className="size-3.5" /> {t("add")}
             </Button>
-            {conErr && <span className="text-xs text-red-600 dark:text-red-400">{conErr}</span>}
+            {conErr && <span className="text-xs text-red-700 dark:text-red-400">{conErr}</span>}
           </div>
           {/* 제약 목록 */}
           {constraints.length > 0 ? (
@@ -668,7 +668,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       disabled={conBusy || !editConText.trim()}
                       onClick={() => void saveEditConstraint(c)}
                     >
-                      <CheckIcon className="size-3.5 text-emerald-500" />
+                      <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-500" />
                     </Button>
                     <Button
                       size="sm"
@@ -686,7 +686,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     <span
                       className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
                         c.kind === "allow"
-                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                          ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400"
                           : "bg-red-500/15 text-red-700 dark:text-red-400"
                       }`}
                     >
@@ -728,7 +728,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <TargetIcon className="size-4 text-emerald-500" /> {t("coverage.title")}
+              <TargetIcon className="size-4 text-emerald-600 dark:text-emerald-500" /> {t("coverage.title")}
               <span className="text-muted-foreground text-xs font-normal">{t("coverage.rough")}</span>
             </CardTitle>
           </CardHeader>
@@ -761,7 +761,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <CoinsIcon className="size-4 text-amber-500" /> {t("tokens.title")}
+            <CoinsIcon className="size-4 text-amber-700 dark:text-amber-500" /> {t("tokens.title")}
             <span className="text-muted-foreground text-xs font-normal">
               {t("tokens.hint", { calls: tokenTotals.calls })}
             </span>
@@ -832,7 +832,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <ShieldCheckIcon className="size-4 text-emerald-500" /> {t("scope.title")}
+            <ShieldCheckIcon className="size-4 text-emerald-600 dark:text-emerald-500" /> {t("scope.title")}
             <span className="text-muted-foreground text-xs font-normal">
               {t("scope.hint", { count: scope.length })}
             </span>
@@ -882,7 +882,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             >
               <PlusIcon className="size-3.5" /> {t("add")}
             </Button>
-            {scopeErr && <span className="text-xs text-red-600 dark:text-red-400">{scopeErr}</span>}
+            {scopeErr && <span className="text-xs text-red-700 dark:text-red-400">{scopeErr}</span>}
           </div>
           {/* 범위 목록 */}
           {scope.length > 0 ? (
@@ -985,7 +985,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-sm">
-              <AlertTriangleIcon className="size-4 text-amber-500" /> {t("attention.title")}
+              <AlertTriangleIcon className="size-4 text-amber-700 dark:text-amber-500" /> {t("attention.title")}
             </CardTitle>
           </CardHeader>
           <CardContent className="grid grid-cols-2 gap-3 text-sm">
@@ -1244,7 +1244,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <ShieldCheckIcon className="size-4 text-sky-500" /> {t("rule.title")}
+          <ShieldCheckIcon className="size-4 text-sky-600 dark:text-sky-500" /> {t("rule.title")}
           <span className="text-muted-foreground text-xs font-normal">{t("rule.hint", { count: rules.length })}</span>
         </CardTitle>
       </CardHeader>
@@ -1282,7 +1282,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
           <Button size="sm" variant="outline" disabled={busy || !newPattern.trim()} onClick={() => void add()}>
             <PlusIcon className="size-3.5" /> {t("add")}
           </Button>
-          {err && <span className="text-xs text-red-600 dark:text-red-400">{err}</span>}
+          {err && <span className="text-xs text-red-700 dark:text-red-400">{err}</span>}
         </div>
         {/* 규칙 목록 */}
         {rules.length > 0 ? (
@@ -1335,7 +1335,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                     disabled={busy || !editPattern.trim()}
                     onClick={() => void saveEdit(r)}
                   >
-                    <CheckIcon className="size-3.5 text-emerald-500" />
+                    <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-500" />
                   </Button>
                   <Button
                     size="sm"
@@ -1353,7 +1353,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   <span
                     className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
                       r.action === "allow"
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                        ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400"
                         : "bg-red-500/15 text-red-700 dark:text-red-400"
                     }`}
                   >

@@ -267,7 +267,7 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
     <div className="my-2 rounded-lg border border-amber-400/50 bg-amber-50/40 dark:bg-amber-950/15 p-3 text-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2 min-w-0">
-          <ShieldAlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+          <ShieldAlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-500" />
           <div className="min-w-0 space-y-0.5">
             <div className="flex items-center gap-1.5 font-medium">
               <span className="text-amber-700 dark:text-amber-400">{t("approval.request")}</span>
@@ -390,7 +390,7 @@ function ToolBlock({
     ? "text-muted-foreground"
     : ok
       ? "text-emerald-700 dark:text-emerald-400"
-      : "text-red-600 dark:text-red-400";
+      : "text-red-700 dark:text-red-400";
   const rawCmd = use?.summary.startsWith(toolName)
     ? use.summary.slice(toolName.length).trimStart()
     : (use?.summary ?? "");
@@ -512,7 +512,7 @@ function MessageBlock({
   const isError = group.steps.some((s) => s.is_error);
   const body = (speak.length ? speak : group.steps).map((s) => s.summary).join("  ") || "…";
   const Icon = isError ? Flag : MessageSquare;
-  const tone = isError ? "text-red-600 dark:text-red-400" : "text-foreground";
+  const tone = isError ? "text-red-700 dark:text-red-400" : "text-foreground";
 
   const detailKey = group.steps.map((s) => s.seq).join(",");
   React.useEffect(() => {
@@ -678,7 +678,7 @@ function AnswerBlock({ step, getDetail }: { step: Activity; getDetail: (seq: num
       <div
         className={
           "min-w-0 flex-1 break-words rounded-lg bg-muted px-3 py-2 " +
-          (step.is_error ? "text-sm text-red-600 dark:text-red-400" : "")
+          (step.is_error ? "text-sm text-red-700 dark:text-red-400" : "")
         }
       >
         {step.is_error ? (

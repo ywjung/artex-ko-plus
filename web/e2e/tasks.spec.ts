@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { Task, TaskAccount, TaskAccountInput } from "../src/lib/types";
+import { AA, AA_LARGE, textContrast } from "./contrast";
 import { type ApiHandler, fakeApi, test } from "./fake-api";
 
 // The task list: finding a task, pausing and resuming, creating and deleting.
@@ -380,3 +381,35 @@ test("the kind of a new rule for the agents is a named choice", async ({ page })
   await kind.selectOption("allow");
   await expect(kind).toHaveValue("allow");
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`in the ${theme} theme the finding counts of a ticked task are readable`, async ({ page, context, baseURL }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    const { row } = await open(page, seed());
+
+    await row("9").getByRole("checkbox", { name: "작업 9 선택" }).click();
+    await expect(row("9")).toHaveAttribute("data-state", "selected");
+    // A ticked row is filled more than one the pointer is on, and its fill fades in.
+    await page.mouse.move(0, 0);
+    await row("9").evaluate((el) => Promise.all(el.getAnimations().map((fade) => fade.finished)));
+
+    const counts = row("9").getByTitle("심각 / 높음 / 중간 / 낮음");
+    expect(await textContrast(counts.getByText("1", { exact: true })), "critical").toBeGreaterThanOrEqual(AA);
+    expect(await textContrast(counts.getByText("2", { exact: true })), "high").toBeGreaterThanOrEqual(AA);
+  });
+
+  test(`in the ${theme} theme the warning sign on a task's overview stands out`, async ({ page, context, baseURL }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
+    await fakeApi(page, (call) => {
+      if (call.path === "/tasks") return { json: { tasks: [detail] } };
+      if (call.path === "/tasks/7") return { json: detail };
+      return undefined;
+    });
+    await page.goto("/function/tasks/detail/?id=7&tab=overview");
+
+    const sign = page.locator("[data-slot=card-title]").filter({ hasText: "주의 필요" }).locator("svg");
+    await expect(sign).toBeVisible();
+    expect(await textContrast(sign), "the sign").toBeGreaterThanOrEqual(AA_LARGE);
+  });
+}

@@ -629,7 +629,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                     <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-red-700 dark:text-red-400">
                       {tr("diff.removed")}
                     </span>
-                    <span className="rounded bg-green-500/15 px-1.5 py-0.5 text-green-700 dark:text-green-400">
+                    <span className="rounded bg-green-500/15 px-1.5 py-0.5 text-green-800 dark:text-green-400">
                       {tr("diff.added")}
                     </span>
                   </span>
@@ -884,7 +884,7 @@ function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
           className={cn(
             "whitespace-pre-wrap px-1",
             l.type === "del" && "bg-red-500/15 text-red-700 dark:text-red-400",
-            l.type === "add" && "bg-green-500/15 text-green-700 dark:text-green-400",
+            l.type === "add" && "bg-green-500/15 text-green-800 dark:text-green-400",
             l.type === "same" && "text-muted-foreground",
           )}
         >

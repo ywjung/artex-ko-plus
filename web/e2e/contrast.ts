@@ -2,6 +2,8 @@ import type { Locator } from "@playwright/test";
 
 // WCAG AA for text of ordinary size.
 export const AA = 4.5;
+// WCAG AA for an icon, and for text of 24px and up.
+export const AA_LARGE = 3;
 
 // The contrast ratio of an element's text against what is drawn behind it, as the
 // browser paints it. The colours are read back from a canvas, so any CSS colour

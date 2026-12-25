@@ -297,7 +297,7 @@ export default function CommandsPage() {
                   {statsErrors > 0 && (
                     <>
                       {" · "}
-                      {t("failed")} <span className="tabular-nums text-red-600 dark:text-red-400">{statsErrors}</span>
+                      {t("failed")} <span className="tabular-nums text-red-700 dark:text-red-400">{statsErrors}</span>
                     </>
                   )}
                 </>
@@ -319,7 +319,7 @@ export default function CommandsPage() {
                     <div className="flex items-center gap-2">
                       <span className="truncate font-mono text-xs font-medium">{s.tool}</span>
                       {s.errors > 0 && (
-                        <span className="text-[11px] tabular-nums text-red-600 dark:text-red-400">
+                        <span className="text-[11px] tabular-nums text-red-700 dark:text-red-400">
                           {t("failed")} {s.errors}
                         </span>
                       )}
@@ -387,7 +387,7 @@ export default function CommandsPage() {
                     <pre
                       className={cn(
                         "p-5 font-mono text-xs break-all whitespace-pre-wrap",
-                        selected.is_error && "text-red-600 dark:text-red-400",
+                        selected.is_error && "text-red-700 dark:text-red-400",
                       )}
                     >
                       {selected.output || t("emptyOutput")}

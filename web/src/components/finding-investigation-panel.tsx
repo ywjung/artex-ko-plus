@@ -771,7 +771,7 @@ export function FindingInvestigationPanel({
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5">
             <CardTitle className="flex items-center gap-2">
-              <FileSearchIcon className="size-5 text-sky-500" />
+              <FileSearchIcon className="size-5 text-sky-600 dark:text-sky-500" />
               {t("title")}
             </CardTitle>
             <CardDescription>{t("description")}</CardDescription>

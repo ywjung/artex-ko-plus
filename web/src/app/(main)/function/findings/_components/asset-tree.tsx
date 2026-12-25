@@ -358,14 +358,14 @@ function AssetTreeRow({
       <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums">
         {node.critical > 0 && (
           <span
-            className="text-rose-600 dark:text-rose-400"
+            className="text-rose-700 dark:text-rose-400"
             title={t("assetTree.criticalCount", { count: node.critical })}
           >
             {node.critical}
           </span>
         )}
         {node.high > 0 && (
-          <span className="text-red-600 dark:text-red-400" title={t("assetTree.highCount", { count: node.high })}>
+          <span className="text-red-700 dark:text-red-400" title={t("assetTree.highCount", { count: node.high })}>
             {node.high}
           </span>
         )}

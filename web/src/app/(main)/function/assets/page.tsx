@@ -89,7 +89,7 @@ function MethodBadge({ method }: { method: string }) {
 }
 
 function statusTone(code: number) {
-  if (code >= 500) return "text-red-600 dark:text-red-400";
+  if (code >= 500) return "text-red-700 dark:text-red-400";
   if (code >= 400) return "text-amber-700 dark:text-amber-500";
   if (code >= 300) return "text-blue-600 dark:text-blue-400";
   if (code >= 200) return "text-emerald-700 dark:text-emerald-500";

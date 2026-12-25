@@ -57,7 +57,7 @@ const KIND_META: Record<string, KindMeta> = {
   goal: {
     icon: TargetIcon,
     dot: "bg-emerald-500",
-    chip: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+    chip: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400",
   },
   intent: {
     icon: CompassIcon,
@@ -67,12 +67,12 @@ const KIND_META: Record<string, KindMeta> = {
   fact: {
     icon: FlaskConicalIcon,
     dot: "bg-amber-500",
-    chip: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+    chip: "bg-amber-500/15 text-amber-800 dark:text-amber-400",
   },
   finding: {
     icon: BugIcon,
     dot: "bg-rose-500",
-    chip: "bg-rose-500/15 text-rose-700 dark:text-rose-400",
+    chip: "bg-rose-500/15 text-rose-800 dark:text-rose-400",
   },
   hint: {
     icon: LightbulbIcon,
@@ -82,7 +82,7 @@ const KIND_META: Record<string, KindMeta> = {
   digest: {
     icon: LayersIcon,
     dot: "bg-teal-500",
-    chip: "bg-teal-500/15 text-teal-700 dark:text-teal-400",
+    chip: "bg-teal-500/15 text-teal-800 dark:text-teal-400",
   },
 };
 

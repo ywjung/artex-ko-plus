@@ -77,7 +77,7 @@ function statusColor(code: number): string {
   if (code < 300) return "text-emerald-700 dark:text-emerald-500";
   if (code < 400) return "text-blue-600 dark:text-blue-400";
   if (code < 500) return "text-amber-700 dark:text-amber-400";
-  return "text-red-600 dark:text-red-400";
+  return "text-red-700 dark:text-red-400";
 }
 
 function statusBg(code: number): string {
@@ -470,7 +470,7 @@ export default function OffensivePage() {
 
   function workerBg(w: string): string {
     if (w === "planner") return "bg-violet-500/10 text-violet-700 dark:text-violet-400 border-violet-500/20";
-    if (w === "mainagent") return "bg-cyan-500/10 text-cyan-700 dark:text-cyan-400 border-cyan-500/20";
+    if (w === "mainagent") return "bg-cyan-500/10 text-cyan-800 dark:text-cyan-400 border-cyan-500/20";
     return "bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20";
   }
 
@@ -528,10 +528,10 @@ export default function OffensivePage() {
             <div className="text-2xl font-semibold tabular-nums">{findingStats?.total ?? 0}</div>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
-            <span className="text-rose-600 dark:text-rose-400">
+            <span className="text-rose-700 dark:text-rose-400">
               {tStatus("severity.critical")} {findingsBySev.critical}
             </span>
-            <span className="text-red-600 dark:text-red-400">
+            <span className="text-red-700 dark:text-red-400">
               {tStatus("severity.high")} {findingsBySev.high}
             </span>
             <span className="text-amber-700 dark:text-amber-400">
@@ -667,7 +667,7 @@ export default function OffensivePage() {
                         "rounded px-1 py-0 text-[8px]",
                         tokenTab === resolvedKey
                           ? "bg-background/20 text-background"
-                          : "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400",
+                          : "bg-emerald-500/20 text-emerald-800 dark:text-emerald-400",
                       )}
                     >
                       {t("default")}
@@ -1126,7 +1126,7 @@ export default function OffensivePage() {
                         className={cn(
                           "shrink-0 rounded border px-1 py-0 font-mono text-[9px]",
                           e.method === "GET"
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-400"
                             : "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-400",
                         )}
                       >
@@ -1157,7 +1157,7 @@ export default function OffensivePage() {
                 className={cn(
                   "text-[10px]",
                   stats?.llm_configured
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-400"
                     : "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-400",
                 )}
               >
@@ -1205,7 +1205,7 @@ export default function OffensivePage() {
                       <div className="text-[10px] font-medium">{p.tool_name}</div>
                       <div className="text-[9px] text-muted-foreground">{p.agent_name}</div>
                     </div>
-                    <ArrowUpRightIcon className="size-3 shrink-0 text-amber-400" />
+                    <ArrowUpRightIcon className="size-3 shrink-0 text-amber-700 dark:text-amber-400" />
                   </Link>
                 ))}
                 {pendingCount > 3 && (

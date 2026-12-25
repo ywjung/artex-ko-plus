@@ -78,7 +78,7 @@ const typeMeta: Record<ExploreKind, TypeMeta> = {
     labelKey: "kind.goal",
     icon: Target,
     iconBg: "bg-emerald-500",
-    chip: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+    chip: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400",
     hex: "#10b981",
   },
   hint: {
@@ -99,21 +99,21 @@ const typeMeta: Record<ExploreKind, TypeMeta> = {
     labelKey: "kind.fact",
     icon: FlaskConical,
     iconBg: "bg-amber-500",
-    chip: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+    chip: "bg-amber-500/15 text-amber-800 dark:text-amber-400",
     hex: "#f59e0b",
   },
   finding: {
     labelKey: "kind.finding",
     icon: Bug,
     iconBg: "bg-rose-500",
-    chip: "bg-rose-500/15 text-rose-700 dark:text-rose-400",
+    chip: "bg-rose-500/15 text-rose-800 dark:text-rose-400",
     hex: "#f43f5e",
   },
   digest: {
     labelKey: "kind.digest",
     icon: Layers,
     iconBg: "bg-teal-500",
-    chip: "bg-teal-500/15 text-teal-700 dark:text-teal-400",
+    chip: "bg-teal-500/15 text-teal-800 dark:text-teal-400",
     hex: "#14b8a6",
   },
 };
@@ -379,7 +379,7 @@ function ExploreNode({ data, selected }: NodeProps<ExploreRFNode>) {
             </span>
           )}
         </div>
-        <div className="line-clamp-3 px-3 pb-2 text-[13px] leading-snug text-neutral-500 dark:text-neutral-400">
+        <div className="line-clamp-3 px-3 pb-2 text-[13px] leading-snug text-neutral-600 dark:text-neutral-400">
           {nodeSummary(n) || label}
         </div>
         <div className="flex items-center justify-between gap-2 px-3 pb-2.5">

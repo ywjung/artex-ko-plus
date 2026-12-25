@@ -132,48 +132,58 @@ const sized = (names, lead) => names.some((name) => new RegExp(`^${lead}-[\\d.]+
 // WCAG asks 3:1 of an icon and of large text (24px and up), 4.5:1 of other text.
 const AA_LARGE = 3;
 
-test("every text colour the screens write is readable in the dark theme, on a card and on a hovered or selected row", () => {
-  const src = join(here, "..");
-  const rows = Object.values(backdrops("dark"));
-  const dim = new Set();
-  let checked = 0;
-  for (const file of screens(src)) {
-    for (const classes of classStrings(readFileSync(file, "utf8"))) {
-      const names = classes.split(" ");
-      // The dark theme shows the colour written for it (`dark:text-…`), or else the one written for both themes.
-      // A colour with an opacity (`…/60`) is faint on purpose: the dots of a canvas, not text.
-      const colours = (lead) => {
-        const written = new RegExp(`^${lead}text-[a-z]+-\\d+$`);
-        const colour = (name) => name.slice(lead.length + "text-".length);
-        return names
-          .filter((name) => written.test(name))
-          .map(colour)
-          .filter(inPalette);
-      };
-      const shown = colours("dark:").length > 0 ? colours("dark:") : colours("");
-      if (shown.length === 0) continue;
+// How to mend a colour that is too dim in a theme.
+const mend = {
+  light: "write a darker `text-…`, and keep the dark theme's colour with a `dark:text-…` beside it",
+  dark: "write a lighter `dark:text-…` in the same class string",
+};
 
-      // A fill written in the same string lies between the text and the row. One this test
-      // cannot work out (a gradient, a colour of its own) leaves the string unjudged.
-      const filled = names.find((name) => name.startsWith("dark:bg-")) ?? names.find((name) => name.startsWith("bg-"));
-      const value = filled?.slice(filled.indexOf("bg-") + 3);
-      const base = value?.split("/")[0];
-      if (base && !(base === "white" || inPalette(base) || themes.dark.includes(`--${base}:`))) continue;
-      const paint = value ? fill("dark", value) : undefined;
+for (const theme of ["light", "dark"]) {
+  test(`every text colour the screens write is readable in the ${theme} theme, on a card and on a hovered or selected row`, () => {
+    const src = join(here, "..");
+    const rows = Object.values(backdrops(theme));
+    const dim = new Set();
+    let checked = 0;
+    for (const file of screens(src)) {
+      for (const classes of classStrings(readFileSync(file, "utf8"))) {
+        const names = classes.split(" ");
+        // The dark theme shows what is written for it (`dark:…`) where there is such a name,
+        // and otherwise, like the light theme, the name written for both.
+        const written = (lead) => {
+          const after = (prefix) =>
+            names
+              .filter((name) => name.startsWith(prefix + lead))
+              .map((name) => name.slice(prefix.length + lead.length));
+          return { own: theme === "dark" ? after("dark:") : [], both: after("") };
+        };
+        // A colour with an opacity (`…/60`) is faint on purpose: the dots of a canvas, not text.
+        const colour = (name) => /^[a-z]+-\d+$/.test(name) && inPalette(name);
+        const text = written("text-");
+        const shown = text.own.some(colour) ? text.own.filter(colour) : text.both.filter(colour);
+        if (shown.length === 0) continue;
 
-      const graphic = sized(names, "size") || (sized(names, "h") && sized(names, "w"));
-      const need = graphic || names.some((name) => /^text-[2-9]xl$/.test(name)) ? AA_LARGE : AA;
-      checked += 1;
-      for (const colour of shown) {
-        const text = linear(named("dark", colour));
-        const ratios = rows.map((row) => contrast(text, paint ? over(paint.colour, paint.alpha, row) : row));
-        const worst = Math.min(...ratios);
-        if (worst < need) {
-          dim.add(`${relative(src, file)}: "${classes}" shows ${colour} at ${worst.toFixed(2)}:1, below ${need}:1`);
+        // A fill written in the same string lies between the text and the row. One this test
+        // cannot work out (a gradient, a colour of its own) leaves the string unjudged.
+        const fills = written("bg-");
+        const value = [...fills.own, ...fills.both].find((name) => name !== "transparent");
+        const base = value?.split("/")[0];
+        if (base && !(base === "white" || inPalette(base) || themes[theme].includes(`--${base}:`))) continue;
+        const paint = value ? fill(theme, value) : undefined;
+
+        const graphic = sized(names, "size") || (sized(names, "h") && sized(names, "w"));
+        const need = graphic || names.some((name) => /^text-[2-9]xl$/.test(name)) ? AA_LARGE : AA;
+        checked += 1;
+        for (const name of shown) {
+          const ink = linear(named(theme, name));
+          const ratios = rows.map((row) => contrast(ink, paint ? over(paint.colour, paint.alpha, row) : row));
+          const worst = Math.min(...ratios);
+          if (worst < need) {
+            dim.add(`${relative(src, file)}: "${classes}" shows ${name} at ${worst.toFixed(2)}:1, below ${need}:1`);
+          }
         }
       }
     }
-  }
-  assert.ok(checked > 0, "the screens write text colours");
-  assert.deepEqual([...dim], [], "too dim in the dark theme: write a lighter `dark:text-…` in the same class string");
-});
+    assert.ok(checked > 0, "the screens write text colours");
+    assert.deepEqual([...dim], [], `too dim in the ${theme} theme: ${mend[theme]}`);
+  });
+}

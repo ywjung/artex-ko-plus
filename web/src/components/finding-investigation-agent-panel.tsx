@@ -442,7 +442,7 @@ export function FindingInvestigationAgentPanel({
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5">
           <CardTitle className="flex items-center gap-2">
-            <WorkflowIcon className="size-5 text-sky-500" />
+            <WorkflowIcon className="size-5 text-sky-600 dark:text-sky-500" />
             {standalone ? ta("defensive.aiTitle") : t("title")}
           </CardTitle>
           <CardDescription>{t("description")}</CardDescription>

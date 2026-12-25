@@ -57,6 +57,19 @@ const declared = (css, name, where) => {
 const darkAt = globals.indexOf("\n.dark {");
 assert.ok(darkAt > 0, "globals.css has a .dark block");
 const themes = { light: globals.slice(0, darkAt), dark: globals.slice(darkAt) };
+// A colour preset overrides the theme's tokens: "soft-pop light", "soft-pop dark" and so on. The
+// first declaration found is the one that counts, so what overrides stands before what it overrides.
+const presetDir = join(here, "..", "styles", "presets");
+for (const file of readdirSync(presetDir).filter((name) => name.endsWith(".css"))) {
+  const css = readFileSync(join(presetDir, file), "utf8");
+  const preset = file.replace(/\.css$/, "");
+  const presetDarkAt = css.indexOf("\n.dark:root[");
+  assert.ok(presetDarkAt > 0, `${file} has a dark block`);
+  themes[`${preset} light`] = css.slice(0, presetDarkAt) + themes.light;
+  themes[`${preset} dark`] = css.slice(presetDarkAt) + css.slice(0, presetDarkAt) + themes.dark;
+}
+const looks = Object.keys(themes);
+const isDark = (theme) => theme.endsWith("dark");
 const token = (theme, name) => oklab(parseOklch(declared(themes[theme], name, `the ${theme} theme`), `--${name}`));
 const named = (theme, name) => {
   if (name === "white") return oklab([1, 0, 0]);
@@ -79,7 +92,7 @@ const backdrops = (theme) => {
 const classFor = (classes, prefix, theme) => {
   const list = classes.split(/\s+/);
   const pick = (lead) => list.find((c) => c.startsWith(`${lead}${prefix}-`))?.slice(lead.length + prefix.length + 1);
-  return (theme === "dark" && pick("dark:")) || pick("");
+  return (isDark(theme) && pick("dark:")) || pick("");
 };
 const fill = (theme, value) => {
   const [name, alpha] = value.split("/");
@@ -160,7 +173,7 @@ for (const theme of ["light", "dark"]) {
             names
               .filter((name) => name.startsWith(prefix + lead))
               .map((name) => name.slice(prefix.length + lead.length));
-          return { own: theme === "dark" ? after("dark:") : [], both: after("") };
+          return { own: isDark(theme) ? after("dark:") : [], both: after("") };
         };
         // A colour with an opacity (`…/60`) is faint on purpose: the dots of a canvas, not text.
         const colour = (name) => /^[a-z]+-\d+$/.test(name) && inPalette(name);
@@ -285,7 +298,7 @@ const inState = (names, theme, wanted) => {
     const shown = (kind) =>
       rules
         .filter((rule) => rule.kind === kind)
-        .filter((rule) => rule.when.every((one) => (one === "dark" ? theme === "dark" : held.includes(one))))
+        .filter((rule) => rule.when.every((one) => (one === "dark" ? isDark(theme) : held.includes(one))))
         .reduce((best, rule) => (!best || outweighs(rule, best) ? rule : best), undefined);
     const text = shown("text");
     const bg = shown("bg");
@@ -407,7 +420,7 @@ const focusMarks = (names, theme) => {
   return [[], ...[...alsoChosen].map((one) => [one])].map((extra) => {
     const held = [...focused, ...extra];
     const applying = rules.filter((rule) =>
-      rule.when.every((one) => (one === "dark" ? theme === "dark" : held.includes(one))),
+      rule.when.every((one) => (one === "dark" ? isDark(theme) : held.includes(one))),
     );
     const top = (part) =>
       applying
@@ -442,7 +455,7 @@ const recipes = (source) => {
   return found;
 };
 
-for (const theme of ["light", "dark"]) {
+for (const theme of looks) {
   test(`the mark that keyboard focus draws stands out in the ${theme} theme`, () => {
     const src = join(here, "..");
     const rows = Object.values(backdrops(theme));
@@ -514,7 +527,7 @@ const pointedAt = (names, theme) => {
     // An item that holds the focus is under keyboard focus too.
     const held = moment.includes("focus") ? [...moment, "focus-visible"] : moment;
     const applying = rules.filter((rule) =>
-      rule.when.every((one) => (one === "dark" ? theme === "dark" : held.includes(one))),
+      rule.when.every((one) => (one === "dark" ? isDark(theme) : held.includes(one))),
     );
     const top = (part) =>
       applying
@@ -531,7 +544,7 @@ const pointedAt = (names, theme) => {
   });
 };
 
-for (const theme of ["light", "dark"]) {
+for (const theme of looks) {
   test(`the item a list points at is marked in the ${theme} theme, not only tinted`, () => {
     const src = join(here, "..");
     const rows = Object.values(backdrops(theme));
@@ -564,6 +577,25 @@ for (const theme of ["light", "dark"]) {
     }
     assert.ok(checked > 0, "the screens have lists that point at an item");
     assert.deepEqual([...tintedOnly], [], `only a tint in the ${theme} theme`);
+  });
+}
+
+for (const theme of looks) {
+  test(`the focus colours stand out from every surface of the ${theme} theme`, () => {
+    const of = (name) => linear(token(theme, name));
+    const surfaces = { ...backdrops(theme), "a menu": of("popover"), "the page": of("background") };
+    const faint = [];
+    const judge = (name, places) => {
+      for (const [where, surface] of Object.entries(places)) {
+        const ratio = contrast(of(name), surface);
+        if (ratio < AA_MARK) faint.push(`--${name} on ${where}: ${ratio.toFixed(2)}:1`);
+      }
+    };
+    judge("ring", { ...surfaces, "the sidebar": of("sidebar") });
+    judge("sidebar-ring", { "the sidebar": of("sidebar") });
+    // What a red button and a red menu entry are marked with.
+    judge("destructive", surfaces);
+    assert.deepEqual(faint, [], `below ${AA_MARK}:1`);
   });
 }
 

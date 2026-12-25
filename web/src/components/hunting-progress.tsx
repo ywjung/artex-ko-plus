@@ -65,7 +65,7 @@ export function HuntingProgress({
                 aria-pressed={!!run && activePhase === phase.id}
                 aria-controls={run ? resultTabsId : undefined}
                 className={cn(
-                  "h-full w-full min-w-0 space-y-2 rounded-lg border p-2 text-left transition-colors hover:border-sky-500/60 focus-visible:outline-2 focus-visible:outline-sky-600 focus-visible:outline-offset-4 disabled:cursor-default disabled:opacity-60 motion-reduce:transition-none md:p-3",
+                  "h-full w-full min-w-0 space-y-2 rounded-lg border p-2 text-left transition-colors hover:border-sky-500/60 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4 disabled:cursor-default disabled:opacity-60 motion-reduce:transition-none md:p-3",
                   status === "completed" && "border-emerald-500/25 bg-emerald-500/5",
                   ["insufficient_data", "cancelled", "interrupted"].includes(status) &&
                     "border-amber-500/30 bg-amber-500/5",

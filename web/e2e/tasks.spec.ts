@@ -616,3 +616,39 @@ for (const theme of ["light", "dark"] as const) {
     expect(await textContrast(sign), "the sign").toBeGreaterThanOrEqual(AA_LARGE);
   });
 }
+
+// The colour presets of the layout settings bring a focus colour of their own.
+for (const preset of ["soft-pop", "brutalist", "tangerine"]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`with the ${preset} colours in the ${theme} theme the keyboard's place shows`, async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      await context.addCookies([
+        { name: "theme_mode", value: theme, url: baseURL },
+        { name: "theme_preset", value: preset, url: baseURL },
+      ]);
+      await open(page, seed());
+      await expect(page.locator("html")).toHaveAttribute("data-theme-preset", preset);
+
+      const search = page.getByPlaceholder("설명 / 목표 / ID 검색");
+      await search.focus();
+      expect(await focusMarkContrast(search), "the search box").toBeGreaterThanOrEqual(AA_MARK);
+
+      // Leave it and come back with the keyboard: only then does a link show its mark.
+      const link = page.getByRole("link", { name: "취약점", exact: true }).first();
+      await link.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(link).toBeFocused();
+      expect(await focusMarkContrast(link), "a link in the sidebar").toBeGreaterThanOrEqual(AA_MARK);
+
+      await page.getByRole("button", { name: "계정 메뉴" }).focus();
+      await page.keyboard.press("Enter");
+      const entry = page.getByRole("menuitem").and(page.locator(":focus"));
+      await expect(entry).toHaveCount(1);
+      expect(await focusMarkContrast(entry), "an entry of the account menu").toBeGreaterThanOrEqual(AA_MARK);
+    });
+  }
+}

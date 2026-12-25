@@ -1,5 +1,5 @@
 # Build the Korean UI and backend from source; no upstream ARTEX image required.
-FROM node:22-bookworm-slim AS web-source
+FROM node:26-bookworm-slim AS web-source
 WORKDIR /src/web
 ENV NEXT_TELEMETRY_DISABLED=1 HUSKY=0 NODE_OPTIONS=--max-old-space-size=3072
 COPY web/package.json web/package-lock.json ./
@@ -44,7 +44,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -p 4 -trimpath -tags embedui -ldflags="-s -w -X main.version=${ARTEX_VERSION}" -o /out/artex ./cmd/artex && \
     sh scripts/collect-licenses.sh go /out/THIRD-PARTY-GO.txt
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:26-bookworm-slim AS runtime
 # 브라우저는 Debian 의 Chromium 하나만 넣는다. 두 도구는 따로 정하지 않으면 Google Chrome 을 찾는다.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright PLAYWRIGHT_MCP_BROWSER=chromium
 # 편집기(vim)는 넣지 않는다. 에이전트가 쓰지 않는데 알려진 취약점이 많다.

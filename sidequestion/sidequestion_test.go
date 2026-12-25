@@ -169,9 +169,9 @@ func TestServiceNoToolsAndUsageOnFailure(t *testing.T) {
 			}, stream: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 				return func(y func(llm.StreamEvent, error) bool) {
 					calls++
-					y(llm.StreamEvent{Type: llm.SEMessageStart, Usage: llm.Usage{InputTokens: 11}}, nil)
-					y(llm.StreamEvent{Type: llm.SEToolUseStart, ToolID: "new", ToolName: "run_shell"}, nil)
-					y(llm.StreamEvent{Type: llm.SEMessageStop}, nil)
+					_ = y(llm.StreamEvent{Type: llm.SEMessageStart, Usage: llm.Usage{InputTokens: 11}}, nil) &&
+						y(llm.StreamEvent{Type: llm.SEToolUseStart, ToolID: "new", ToolName: "run_shell"}, nil) &&
+						y(llm.StreamEvent{Type: llm.SEMessageStop}, nil)
 				}
 			}}
 			before := fixture()
@@ -187,9 +187,9 @@ func TestServiceNoToolsAndUsageOnFailure(t *testing.T) {
 	}
 	p := fakeProvider{stream: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 		return func(y func(llm.StreamEvent, error) bool) {
-			y(llm.StreamEvent{Type: llm.SEMessageStart, Usage: llm.Usage{InputTokens: 12}}, nil)
-			y(llm.StreamEvent{Type: llm.SETextDelta, Text: "partial"}, nil)
-			y(llm.StreamEvent{}, errors.New("broken"))
+			_ = y(llm.StreamEvent{Type: llm.SEMessageStart, Usage: llm.Usage{InputTokens: 12}}, nil) &&
+				y(llm.StreamEvent{Type: llm.SETextDelta, Text: "partial"}, nil) &&
+				y(llm.StreamEvent{}, errors.New("broken"))
 		}
 	}}
 	out, err := (SideQuestionService{p}).Answer(t.Context(), fixture(), true, nil)
@@ -205,7 +205,9 @@ func TestMainSideConcurrencyAndIndependentCancellation(t *testing.T) {
 			p := fakeProvider{stream: func(ctx context.Context, _ llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 				return func(y func(llm.StreamEvent, error) bool) {
 					started <- struct{}{}
-					y(llm.StreamEvent{Type: llm.SEMessageStart, Usage: llm.Usage{InputTokens: 7}}, nil)
+					if !y(llm.StreamEvent{Type: llm.SEMessageStart, Usage: llm.Usage{InputTokens: 7}}, nil) {
+						return // cancelled as soon as it had started
+					}
 					<-ctx.Done()
 					y(llm.StreamEvent{}, ctx.Err())
 				}

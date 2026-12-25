@@ -191,8 +191,8 @@ func TestSideOverflowRecoveryOnceAndFailureUsage(t *testing.T) {
 	p := fakeProvider{stream: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 		return func(y func(llm.StreamEvent, error) bool) {
 			count++
-			y(llm.StreamEvent{Type: llm.SETextDelta, Text: "partial"}, nil)
-			y(llm.StreamEvent{}, errors.New("context_length_exceeded"))
+			_ = y(llm.StreamEvent{Type: llm.SETextDelta, Text: "partial"}, nil) &&
+				y(llm.StreamEvent{}, errors.New("context_length_exceeded"))
 		}
 	}}
 	out, _, err := (SideQuestionService{p}).Respond(t.Context(), Snapshot{Request: fixture(), Model: Model{Streaming: true}}, "q", Replay{}, ContextOptions{}, nil)

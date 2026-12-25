@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { ActiveFindingRetest, DuplicateGroup, Finding, FindingChange } from "../src/lib/types";
+import { AA_MARK, focusMarkContrast } from "./contrast";
 import { type ApiCall, type ApiReply, fakeApi, test } from "./fake-api";
 
 // The findings list against a fake API that keeps the state of each finding.
@@ -512,3 +513,22 @@ test("2쪽을 보다가 검색어를 넣으면, 기다리지 않아도 새 결�
   const searched = calls.filter((call) => call.path === "/exploration/findings" && call.query.get("q") === "특별");
   expect(searched.map((call) => call.query.get("page"))).toContain("1");
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`in the ${theme} theme the status box of a finding shows where the keyboard is`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    await open(page);
+
+    const status = page.locator("tr").filter({ hasText: NAMES[2] }).getByRole("combobox");
+    // Leave it and come back with the keyboard: only then does a control show its mark.
+    await status.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(status).toBeFocused();
+    expect(await focusMarkContrast(status)).toBeGreaterThanOrEqual(AA_MARK);
+  });
+}

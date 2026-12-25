@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { Task, TaskAccount, TaskAccountInput } from "../src/lib/types";
-import { AA, AA_LARGE, textContrast } from "./contrast";
+import { AA, AA_LARGE, AA_MARK, focusMarkContrast, textContrast } from "./contrast";
 import { type ApiHandler, fakeApi, test } from "./fake-api";
 
 // The task list: finding a task, pausing and resuming, creating and deleting.
@@ -415,6 +415,70 @@ for (const theme of ["light", "dark"] as const) {
     await confirm.hover();
     await confirm.evaluate((el) => Promise.all(el.getAnimations().map((fade) => fade.finished)));
     expect(await textContrast(confirm), "under the pointer").toBeGreaterThanOrEqual(AA);
+  });
+
+  test(`in the ${theme} theme the search box of the task list shows where the keyboard is`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    await open(page, seed());
+
+    const search = page.getByPlaceholder("설명 / 목표 / ID 검색");
+    await search.focus();
+    expect(await focusMarkContrast(search)).toBeGreaterThanOrEqual(AA_MARK);
+  });
+
+  test(`in the ${theme} theme the button that deletes a task shows where the keyboard is`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    const { row } = await open(page, seed());
+
+    await row("3").getByRole("button", { name: "작업 삭제" }).click();
+    const dialog = page.getByRole("alertdialog");
+    // The dialog opens on "취소", and the button that deletes comes next.
+    await expect(dialog.getByRole("button", { name: "취소" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    const confirm = dialog.getByRole("button", { name: "삭제", exact: true });
+    await expect(confirm).toBeFocused();
+    expect(await focusMarkContrast(confirm)).toBeGreaterThanOrEqual(AA_MARK);
+  });
+
+  test(`in the ${theme} theme the list under the tabs shows where the keyboard is`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    await open(page, seed());
+
+    // Tab leaves the row of tabs for the panel beneath it, which takes the focus itself.
+    await page.getByRole("tab", { name: "현재 작업" }).focus();
+    await page.keyboard.press("Tab");
+    const panel = page.getByRole("tabpanel");
+    await expect(panel).toBeFocused();
+    expect(await focusMarkContrast(panel)).toBeGreaterThanOrEqual(AA_MARK);
+  });
+
+  test(`in the ${theme} theme a button with an outline shows where the keyboard is`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
+    await open(page, seed());
+
+    // Leave it and come back with the keyboard: only then does a control show its mark.
+    const categories = page.getByRole("button", { name: "분류 관리" });
+    await categories.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(categories).toBeFocused();
+    expect(await focusMarkContrast(categories)).toBeGreaterThanOrEqual(AA_MARK);
   });
 
   test(`in the ${theme} theme the warning sign on a task's overview stands out`, async ({ page, context, baseURL }) => {

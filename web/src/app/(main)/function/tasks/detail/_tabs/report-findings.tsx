@@ -117,7 +117,7 @@ function Finding({ finding }: { finding: ReportFinding }) {
       )}
       {finding.evidence ? (
         <details className="group/evidence" open={!detail}>
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
             <ChevronRightIcon className="size-4 transition-transform group-open/evidence:rotate-90" />
             {t("evidence")}
           </summary>

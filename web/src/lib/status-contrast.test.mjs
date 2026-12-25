@@ -193,7 +193,13 @@ for (const theme of ["light", "dark"]) {
   });
 }
 
-// --- under the pointer ---
+// --- in another state: under the pointer, under keyboard focus, pressed, chosen ---
+// The names of a class string. One written in single quotes keeps a quote on its first and last name.
+const namesOf = (classes) =>
+  classes
+    .split(" ")
+    .map((name) => name.replace(/^'+|[',]+$/g, ""))
+    .filter(Boolean);
 // A class name's conditions and what it sets: `dark:hover:bg-muted/50` is ["dark", "hover"] and `bg-muted/50`.
 const parts = (name) => {
   const when = [];
@@ -209,11 +215,84 @@ const parts = (name) => {
   }
   return { when, sets: name.slice(from) };
 };
-const pointerOn = (condition) => /^(hover|group-hover(\/[\w-]+)?|peer-hover(\/[\w-]+)?)$/.test(condition);
+// What a condition tells about the element.
+const chosen =
+  /^(aria-(selected|expanded|checked|pressed|current)|data-(active|open|selected|highlighted|checked|pressed|popup-open|on)|data-\[(state=(active|open|on|checked|selected)|selected(-single)?=true|range-(start|middle|end)=true|active=true)\])$/;
+const stateOf = (condition) => {
+  if (condition === "dark") return "dark";
+  // Written for another element (a child, a part such as the placeholder), or for one that cannot be used.
+  if (/^(\*\*?|\[.*|placeholder|file|selection|marker|before|after|backdrop)$/.test(condition)) return "elsewhere";
+  const bare = condition.replace(/^(group|peer)-/, "").replace(/\/[\w-]+$/, "");
+  if (/^(disabled|data-disabled|data-\[disabled.*|aria-disabled)$/.test(bare)) return "elsewhere";
+  if (bare === "hover") return "pointer";
+  if (/^focus(-visible|-within)?$/.test(bare)) return "focus";
+  if (bare === "active") return "pressed";
+  return chosen.test(bare) ? "chosen" : "other";
+};
+// Where two rules apply, the one with more conditions outweighs the other, and of two with as many
+// the one later in the built stylesheet wins. The stylesheet orders rules by their conditions, like this:
+const stylesheetOrder = [
+  /^not-/,
+  /^group-/,
+  /^peer-/,
+  /^focus-within$/,
+  /^hover$/,
+  /^focus$/,
+  /^focus-visible$/,
+  /^active$/,
+  /^in-/,
+  /^has-/,
+  /^aria-/,
+  /^data-/,
+  /^(sm|md|lg|xl|2xl|max-|min-|@)/,
+  /^dark$/,
+];
+const place = (condition) => stylesheetOrder.findIndex((one) => one.test(condition));
+// A screen width and `in-…` add nothing to a rule's weight.
+const weight = (rule) => rule.when.filter((condition) => !/^(sm|md|lg|xl|2xl|max-|min-|@|in-)/.test(condition)).length;
+const outweighs = (a, b) => {
+  if (weight(a) !== weight(b)) return weight(a) > weight(b);
+  const [mine, theirs] = [a, b].map((rule) => rule.when.map(place).sort((x, y) => y - x));
+  const at = mine.findIndex((value, index) => value !== theirs[index]);
+  return at < 0 ? a.at > b.at : mine[at] > (theirs[at] ?? -1);
+};
 // `text-…` and `bg-…` names that set something other than a colour.
 const notColour = {
   text: /^(xs|sm|base|lg|xl|[2-9]xl|left|center|right|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|current|inherit|shadow.*)$/,
   bg: /^(clip-.*|gradient-.*|linear-.*|radial.*|conic.*|none|cover|contain|center|no-repeat|repeat.*|fixed|local|scroll|origin-.*|blend-.*|size-.*|position-.*|auto|top|bottom|left|right|current|inherit)$/,
+};
+// The text colour and the fill a class string shows in each state it writes a colour for. A state is
+// taken on its own: the conditions of one rule, with every rule that asks no more than those.
+const inState = (names, theme, wanted) => {
+  const rules = [];
+  names.forEach((name, at) => {
+    const { when, sets } = parts(name);
+    const kind = ["text", "bg"].find((lead) => sets.startsWith(`${lead}-`));
+    if (!kind) return;
+    const value = sets.slice(kind.length + 1);
+    const states = when.map(stateOf);
+    if (notColour[kind].test(value) || states.includes("elsewhere")) return;
+    rules.push({ kind, value, when, states, at });
+  });
+  const moments = new Map();
+  for (const rule of rules) {
+    if (!rule.states.some((state) => wanted.includes(state))) continue;
+    const held = rule.when.filter((condition) => condition !== "dark");
+    moments.set([...held].sort().join(" "), held);
+  }
+  const moved = (rule) => rule.states.some((state) => state !== "dark" && state !== "other");
+  return [...moments.values()].flatMap((held) => {
+    const shown = (kind) =>
+      rules
+        .filter((rule) => rule.kind === kind)
+        .filter((rule) => rule.when.every((one) => (one === "dark" ? theme === "dark" : held.includes(one))))
+        .reduce((best, rule) => (!best || outweighs(rule, best) ? rule : best), undefined);
+    const text = shown("text");
+    const bg = shown("bg");
+    // A string that leaves the text colour to its surroundings cannot be judged alone.
+    if (!text || !(moved(text) || (bg && moved(bg)))) return [];
+    return [{ held, text: text.value, bg: bg?.value }];
+  });
 };
 // The red of a label on a red tint: the theme's red pulled toward the main text colour.
 const strongRed = (theme) => {
@@ -228,51 +307,30 @@ const strongRed = (theme) => {
 // (`oklch(1 0 0 / 15%)`), or nothing when the theme has no colour of that name.
 const colourOf = (theme, name) => {
   if (name === "destructive-strong") return { colour: linear(strongRed(theme)), alpha: 1 };
+  if (name === "black") return { colour: [0, 0, 0], alpha: 1 };
   if (name === "white" || inPalette(name)) return { colour: linear(named(theme, name)), alpha: 1 };
   if (!themes[theme].includes(`--${name}:`)) return undefined;
   const share = /\/\s*([\d.]+)(%?)\s*\)/.exec(declared(themes[theme], name, `the ${theme} theme`));
   return { colour: linear(token(theme, name)), alpha: share ? Number(share[1]) / (share[2] ? 100 : 1) : 1 };
 };
-
-for (const theme of ["light", "dark"]) {
-  test(`every text colour the screens write stays readable in the ${theme} theme while the pointer is on it`, () => {
-    const src = join(here, "..");
-    const rows = Object.values(backdrops(theme));
-    const wrong = new Set();
-    let checked = 0;
-    for (const file of screens(src)) {
-      for (const classes of classStrings(readFileSync(file, "utf8"))) {
-        const names = classes.split(" ");
-        // What the string writes for each state: plain, for the dark theme, under the pointer, and for both.
-        const written = { text: {}, bg: {} };
-        for (const name of names) {
-          const { when, sets } = parts(name);
-          const kind = ["text", "bg"].find((lead) => sets.startsWith(`${lead}-`));
-          if (!kind || when.some((condition) => condition !== "dark" && !pointerOn(condition))) continue;
-          const value = sets.slice(kind.length + 1);
-          if (notColour[kind].test(value)) continue;
-          written[kind][`${when.includes("dark") ? "dark " : ""}${when.some(pointerOn) ? "hover" : "plain"}`] = value;
-        }
-        // Where two rules apply the later one wins. The built stylesheet has a colour for the dark theme
-        // after one for the pointer, and one for both (`dark:hover:`) outweighs either.
-        const order = theme === "dark" ? ["dark hover", "dark plain", "hover", "plain"] : ["hover", "plain"];
-        const shown = (kind) => {
-          const state = order.find((one) => written[kind][one] !== undefined);
-          return state ? { hover: state.endsWith("hover"), value: written[kind][state] } : undefined;
-        };
-        const text = shown("text");
-        const bg = shown("bg");
-        // A string that leaves the text colour to its surroundings cannot be judged alone.
-        if (!text || !(text.hover || bg?.hover)) continue;
-
+// The class strings whose text is too dim in one of the states asked for, and how many were judged.
+const dimInState = (theme, wanted) => {
+  const src = join(here, "..");
+  const rows = Object.values(backdrops(theme));
+  const wrong = new Set();
+  let checked = 0;
+  for (const file of screens(src)) {
+    for (const classes of classStrings(readFileSync(file, "utf8"))) {
+      const names = namesOf(classes);
+      for (const { held, text, bg } of inState(names, theme, wanted)) {
         // A value in brackets is a colour of its own, and a text colour with an opacity is faint on purpose.
         const worked = (value) => /^[a-z][a-z0-9-]*(\/\d+)?$/.test(value);
-        if (!worked(text.value) || text.value.includes("/") || (bg && !worked(bg.value))) continue;
-        const ink = colourOf(theme, text.value);
-        const [fillName, share] = bg?.value.split("/") ?? [];
+        if (!worked(text) || text.includes("/") || (bg && !worked(bg))) continue;
+        const ink = colourOf(theme, text);
+        const [fillName, share] = bg?.split("/") ?? [];
         const paint = fillName && fillName !== "transparent" ? colourOf(theme, fillName) : undefined;
         const missing = [
-          ...(ink ? [] : [`text-${text.value}`]),
+          ...(ink ? [] : [`text-${text}`]),
           ...(fillName && fillName !== "transparent" && !paint ? [`bg-${fillName}`] : []),
         ];
         for (const name of missing) {
@@ -287,14 +345,176 @@ for (const theme of ["light", "dark"]) {
           ...rows.map((row) => contrast(ink.colour, paint ? over(paint.colour, alpha, row) : row)),
         );
         if (worst < need) {
-          const on = bg ? `bg-${bg.value}` : "the row";
+          const on = bg ? `bg-${bg}` : "the row";
           wrong.add(
-            `${relative(src, file)}: "${classes}" shows ${text.value} on ${on} at ${worst.toFixed(2)}:1, below ${need}:1`,
+            `${relative(src, file)}: "${classes}" shows ${text} on ${on} at ${worst.toFixed(2)}:1, below ${need}:1 (${held.join(" and ")})`,
           );
         }
       }
     }
+  }
+  return { checked, wrong: [...wrong] };
+};
+
+for (const theme of ["light", "dark"]) {
+  test(`every text colour the screens write stays readable in the ${theme} theme while the pointer is on it`, () => {
+    const { checked, wrong } = dimInState(theme, ["pointer"]);
     assert.ok(checked > 0, "the screens write colours for the pointer");
-    assert.deepEqual([...wrong], [], `in the ${theme} theme while the pointer is on it`);
+    assert.deepEqual(wrong, [], `in the ${theme} theme while the pointer is on it`);
+  });
+
+  test(`every text colour the screens write stays readable in the ${theme} theme under keyboard focus, while pressed and when chosen`, () => {
+    const { checked, wrong } = dimInState(theme, ["focus", "pressed", "chosen"]);
+    assert.ok(checked > 0, "the screens write colours for those states");
+    assert.deepEqual(wrong, [], `in the ${theme} theme under keyboard focus, while pressed or when chosen`);
   });
 }
+
+// --- where the keyboard is ---
+// WCAG asks 3:1 of the mark that shows which control the keyboard is on.
+const AA_MARK = 3;
+const focusOn = (condition) =>
+  /^(group-|peer-)?focus(-visible|-within)?(\/[\w-]+)?$/.test(condition) ||
+  /^has-\[.*:focus(-visible|-within)?\]$/.test(condition);
+// Every outline starts from the colour globals.css gives all elements.
+const outlineOfAll = /@apply[^;]*\boutline-([a-z][\w-]*(?:\/\d+)?)/.exec(globals)?.[1];
+// What a name does to the things a focus mark is made of: a ring, an outline, a border.
+const markPart = (sets) => {
+  if (/^outline-(none|hidden)$/.test(sets)) return ["no outline", true];
+  if (/^border-(none|0)$/.test(sets)) return ["border", false];
+  const width = /^(ring|outline)(?:-(\d+|\[\d+px\]))?$/.exec(sets);
+  if (width) return [width[1], !/^(0|\[0px\])$/.test(width[2] ?? "1")];
+  const colour = /^(ring|outline|border)-([a-z][a-z0-9-]*(?:\/\d+)?)$/.exec(sets);
+  const notAColour =
+    /^(inset|offset-.*|solid|dashed|dotted|double|none|hidden|collapse|separate|[xytrblse](-.*)?|spacing-.*)$/;
+  if (colour && !notAColour.test(colour[2])) return [`${colour[1]} colour`, colour[2]];
+  return /^border(-[xytrblse])?(-[1-9]\d*)?$/.test(sets) ? ["border", true] : undefined;
+};
+// The marks a run of class names draws while the keyboard is on the element: under focus alone, and
+// under focus while the element is also chosen (ticked, open), where that changes a mark. A mark
+// counts when focus is what draws it; a ring without a colour of its own takes the text's (undefined).
+const focusMarks = (names, theme) => {
+  const rules = names.flatMap((name, at) => {
+    const { when, sets } = parts(name);
+    const part = markPart(sets);
+    return part && !when.map(stateOf).includes("elsewhere") ? [{ part: part[0], value: part[1], when, at }] : [];
+  });
+  const focused = [...new Set(rules.flatMap((rule) => rule.when.filter(focusOn)))];
+  if (focused.length === 0) return [];
+  const alsoChosen = new Set(rules.flatMap((rule) => rule.when.filter((one) => stateOf(one) === "chosen")));
+  return [[], ...[...alsoChosen].map((one) => [one])].map((extra) => {
+    const held = [...focused, ...extra];
+    const applying = rules.filter((rule) =>
+      rule.when.every((one) => (one === "dark" ? theme === "dark" : held.includes(one))),
+    );
+    const top = (part) =>
+      applying
+        .filter((rule) => rule.part === part)
+        .reduce((best, rule) => (!best || outweighs(rule, best) ? rule : best), undefined);
+    const byFocus = (rule) => Boolean(rule?.value) && rule.when.some(focusOn);
+    const marks = [];
+    if (byFocus(top("ring"))) marks.push(top("ring colour")?.value);
+    // `outline-none` clears the style every outline width draws with, on the same element too.
+    if (byFocus(top("outline")) && !top("no outline")) marks.push(top("outline colour")?.value ?? outlineOfAll);
+    // A border colour shows where there is a border.
+    if (byFocus(top("border colour")) && top("border")?.value) marks.push(top("border colour").value);
+    return { extra, marks };
+  });
+};
+// The class strings of each `cva(…)` call: the base, and the variants that are laid on it.
+const recipes = (source) => {
+  const found = [];
+  for (let at = source.indexOf("cva("); at >= 0; at = source.indexOf("cva(", at + 1)) {
+    let depth = 0;
+    let end = at + 3;
+    for (; end < source.length; end += 1) {
+      if (source[end] === "(") depth += 1;
+      else if (source[end] === ")") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    const [base, ...variants] = [...source.slice(at, end).matchAll(/"([^"\n]*)"/g)].map((match) => match[1]);
+    if (base) found.push({ base, variants });
+  }
+  return found;
+};
+
+for (const theme of ["light", "dark"]) {
+  test(`the mark that keyboard focus draws stands out in the ${theme} theme`, () => {
+    const src = join(here, "..");
+    const rows = Object.values(backdrops(theme));
+    const faint = new Set();
+    let checked = 0;
+    const judge = (where, shown, names) => {
+      for (const { extra, marks } of focusMarks(names, theme)) {
+        if (marks.length === 0) continue;
+        const colours = marks.map((value) => {
+          const [name, share] = (value ?? "").split("/");
+          const colour = colourOf(theme, name);
+          return colour && { colour: colour.colour, alpha: colour.alpha * (share ? Number(share) / 100 : 1) };
+        });
+        if (colours.includes(undefined)) continue;
+
+        checked += 1;
+        // The strongest of its marks is the one that has to show.
+        const best = Math.max(
+          ...colours.map(({ colour, alpha }) =>
+            Math.min(...rows.map((row) => contrast(over(colour, alpha, row), row))),
+          ),
+        );
+        if (best < AA_MARK) {
+          const state = extra.length > 0 ? ` when ${extra.join(" and ")}` : "";
+          faint.add(
+            `${where}: ${shown} marks focus with ${marks.join(", ")} at ${best.toFixed(2)}:1, below ${AA_MARK}:1${state}`,
+          );
+        }
+      }
+    };
+    for (const file of screens(src)) {
+      const source = readFileSync(file, "utf8");
+      const where = relative(src, file);
+      for (const classes of classStrings(source)) judge(where, `"${classes}"`, namesOf(classes));
+      // A variant can outweigh what its base writes for focus, so each is judged on its base too.
+      for (const { base, variants } of recipes(source)) {
+        for (const variant of variants) judge(where, `"${variant}" on its base`, namesOf(`${base} ${variant}`));
+      }
+    }
+    assert.ok(checked > 0, "the screens draw marks for keyboard focus");
+    assert.deepEqual([...faint], [], `too faint in the ${theme} theme`);
+  });
+}
+
+test("no screen switches the mark of keyboard focus off without drawing another", () => {
+  const src = join(here, "..");
+  // The kit (components/ui, and the calendar that came with it) may leave the mark to a wrapper,
+  // to a part inside, or to the item a list points at.
+  const kit = [join("components", "ui"), join("components", "calendar")];
+  const bare = [];
+  let redrawn = 0;
+  for (const file of screens(src).filter((path) => !kit.some((folder) => relative(src, path).startsWith(folder)))) {
+    for (const classes of classStrings(readFileSync(file, "utf8"))) {
+      const names = namesOf(classes).map(parts);
+      const forFocus = names.filter(({ when }) => when.some(focusOn));
+      const off =
+        forFocus.some(({ sets }) => sets === "ring-0") ||
+        names.some(
+          ({ when, sets }) =>
+            /^outline-(none|hidden)$/.test(sets) && when.every((one) => one === "dark" || focusOn(one)),
+        );
+      if (!off) continue;
+      const drawn = forFocus.some(({ sets }) => {
+        const [part, value] = markPart(sets) ?? [];
+        return (
+          ((part === "ring" || part === "outline") && value) ||
+          part === "border colour" ||
+          /^(underline|bg-.+)$/.test(sets)
+        );
+      });
+      if (drawn) redrawn += 1;
+      else bare.push(`${relative(src, file)}: "${classes}"`);
+    }
+  }
+  assert.ok(redrawn > 0, "some screens replace the outline with a mark of their own");
+  assert.deepEqual(bare, [], "these switch the focus ring or outline off and draw nothing in its place");
+});

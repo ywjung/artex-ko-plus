@@ -16,3 +16,4 @@ client-only|MIT|(no copyright line published) https://www.npmjs.com/package/clie
 embla-carousel|MIT|Copyright (c) David Jerleke.
 embla-carousel-react|MIT|Copyright (c) David Jerleke.
 embla-carousel-reactive-utils|MIT|Copyright (c) David Jerleke.
+react-compiler-runtime|MIT|Copyright (c) Meta Platforms, Inc. and affiliates.

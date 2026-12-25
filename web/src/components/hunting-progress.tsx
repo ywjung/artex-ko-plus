@@ -91,7 +91,7 @@ export function HuntingProgress({
                   {status === "running" ? (
                     <span
                       aria-hidden="true"
-                      className="inline-flex items-center gap-1 rounded bg-sky-600 px-1 py-0.5 font-semibold text-[8px] text-white leading-none"
+                      className="inline-flex items-center gap-1 rounded bg-sky-700 px-1 py-0.5 font-semibold text-[8px] text-white leading-none"
                     >
                       <span className="size-1 rounded-full bg-white motion-safe:animate-pulse" />
                       LIVE

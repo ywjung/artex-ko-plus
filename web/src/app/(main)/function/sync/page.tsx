@@ -195,7 +195,7 @@ function StatusBadge({ status, loading }: { status: SSStatus | null; loading: bo
   if (!status.enabled) return <Badge variant="outline">{t("badgeNotEnabled")}</Badge>;
   if (status.reachable)
     return (
-      <Badge className="bg-emerald-600 hover:bg-emerald-600">
+      <Badge variant="secondary" className="bg-muted text-emerald-700 dark:text-emerald-500">
         <CheckCircle2Icon className="mr-1 size-3" /> {t("badgeConnected")}
       </Badge>
     );

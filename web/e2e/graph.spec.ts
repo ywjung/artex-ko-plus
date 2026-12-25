@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { Edge, TaskNode } from "../src/lib/types";
-import { AA, textContrast } from "./contrast";
+import { AA, dimTexts, LOOKS, textContrast, wear } from "./contrast";
 import { fakeApi, test } from "./fake-api";
 
 // A task's graph tab against a fake API. React Flow draws the graph, so this is
@@ -214,3 +214,16 @@ test("a card that was moved stays where it was put when the graph grows", async 
   await expect(card("13")).toBeVisible();
   expect(await lowered()).toBeGreaterThan(40);
 });
+
+for (const look of LOOKS) {
+  test(`with the ${look.preset} colours in the ${look.theme} theme every text of the graph is readable`, async ({
+    page,
+    baseURL,
+  }) => {
+    await wear(page, baseURL, look);
+    const { canvas } = await open(page);
+    // What a line stands for is written on it, in the line's own colour.
+    await expect(canvas.locator(".react-flow__edge-text")).toHaveCount(7);
+    expect(await dimTexts(page)).toEqual([]);
+  });
+}

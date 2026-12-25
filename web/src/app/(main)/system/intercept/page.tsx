@@ -622,7 +622,7 @@ export default function InterceptPage() {
                   </TableHeader>
                   <TableBody>
                     {rules.map((rule) => (
-                      <TableRow key={rule.id} className={!rule.enabled ? "opacity-40" : ""}>
+                      <TableRow key={rule.id} className={!rule.enabled ? "text-muted-foreground" : ""}>
                         <TableCell>
                           <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
                         </TableCell>

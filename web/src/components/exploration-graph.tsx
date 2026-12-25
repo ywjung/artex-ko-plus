@@ -49,6 +49,16 @@ export const relColor: Record<string, string> = {
   proves: "#ef4444",
 };
 
+// The name written on a line is in the line's hue, in a shade that can be read on the canvas.
+const relText: Record<string, string> = {
+  spawns: "[--xy-edge-label-color:var(--color-emerald-800)] dark:[--xy-edge-label-color:var(--color-emerald-400)]",
+  derived_from: "[--xy-edge-label-color:var(--color-indigo-700)] dark:[--xy-edge-label-color:var(--color-indigo-400)]",
+  yields: "[--xy-edge-label-color:var(--color-amber-800)] dark:[--xy-edge-label-color:var(--color-amber-400)]",
+  proves: "[--xy-edge-label-color:var(--color-red-700)] dark:[--xy-edge-label-color:var(--color-red-400)]",
+};
+const otherRelText =
+  "[--xy-edge-label-color:var(--color-slate-600)] dark:[--xy-edge-label-color:var(--color-slate-400)]";
+
 type TypeMeta = {
   labelKey: string;
   icon: LucideIcon;
@@ -632,7 +642,8 @@ function ExplorationGraphInner({ nodes, edges, emptyHint }: { nodes: TaskNode[];
           type: "default",
           animated,
           labelShowBg: false,
-          labelStyle: { fontSize: 10, fontWeight: 600, fill: color },
+          labelStyle: { fontSize: 10, fontWeight: 600 },
+          className: relText[e.rel] ?? otherRelText,
           style: { stroke: color, strokeWidth: 2, strokeOpacity: animated ? 0.9 : 0.55 },
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
         } satisfies RFEdge;

@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { CveChecks, CveRound, CveTracked } from "../src/lib/cve-api";
+import { dimTexts, LOOKS, wear } from "./contrast";
 import { type ApiCall, fakeApi, test } from "./fake-api";
 
 // A task's CVE tab against a fake API: the way down to none, round by round.
@@ -214,3 +215,20 @@ test("a round is added from a file and deleted after asking", async ({ page }) =
   await expect(page.getByTestId("cve-round")).toHaveCount(2);
   expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual(["/tasks/7/cve-checks/3"]);
 });
+
+for (const look of LOOKS) {
+  test(`with the ${look.preset} colours in the ${look.theme} theme every text of the CVE tab and its chart is readable`, async ({
+    page,
+    baseURL,
+  }) => {
+    await wear(page, baseURL, look);
+    await open(page, () => ({ json: checks(3) }));
+    await expect(
+      page
+        .getByRole("img", { name: /회차별/ })
+        .locator("svg text")
+        .first(),
+    ).toBeVisible();
+    expect(await dimTexts(page)).toEqual([]);
+  });
+}

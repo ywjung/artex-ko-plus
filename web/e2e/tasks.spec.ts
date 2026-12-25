@@ -702,5 +702,10 @@ for (const look of LOOKS) {
 
     await page.getByRole("menuitem", { name: "로그아웃", exact: true }).hover();
     expect(await dimTexts(page), "with the pointer on the way out").toEqual([]);
+
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: /^검색/ }).click();
+    await expect(page.getByRole("dialog").getByRole("combobox")).toBeFocused();
+    expect(await dimTexts(page), "with the search open").toEqual([]);
   });
 }

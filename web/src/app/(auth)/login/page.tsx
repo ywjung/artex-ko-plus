@@ -205,7 +205,7 @@ export default function LoginPage() {
                 <AlertTriangle className="size-4" />
                 {t("terms.a3Title")}
               </h4>
-              <ul className="ml-7 list-decimal space-y-1.5 rounded-lg border border-destructive/20 bg-destructive/5 p-3 pl-8 text-foreground/80 marker:text-destructive/70">
+              <ul className="ml-7 list-decimal space-y-1.5 rounded-lg border border-destructive/20 bg-destructive/5 p-3 pl-8 text-foreground/80 marker:text-destructive">
                 <li>{t("terms.a3Item1")}</li>
                 <li>{t("terms.a3Item2")}</li>
                 <li>{t("terms.a3Item3")}</li>

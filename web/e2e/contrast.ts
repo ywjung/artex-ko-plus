@@ -85,7 +85,8 @@ export const wear = (page: Page, url: string | undefined, { preset, theme }: (ty
   ]);
 
 // The texts on the page that are too dim to read, each with its contrast: 4.5:1 is asked of ordinary
-// text, 3:1 of large text. A control that cannot be used is left out: it is faint on purpose.
+// text, 3:1 of large text. The labels of a chart or a graph count, and so does the hint in an empty
+// field. A control that cannot be used is left out: it is faint on purpose.
 export const dimTexts = (page: Page): Promise<string[]> =>
   page.evaluate(async () => {
     const passing = document.getAnimations().filter((one) => one.effect?.getComputedTiming().iterations !== Infinity);
@@ -111,17 +112,13 @@ export const dimTexts = (page: Page): Promise<string[]> =>
     };
 
     const dim = new Set<string>();
-    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let node = texts.nextNode(); node; node = texts.nextNode()) {
-      const text = node.textContent?.trim();
-      const el = node.parentElement;
-      if (!text || !el) continue;
-      if (el.closest("script, style, svg, .sr-only, :disabled, [aria-disabled=true], [data-disabled]")) continue;
+    const judge = (text: string, el: Element, colour: string) => {
+      if (el.closest("script, style, .sr-only, :disabled, [aria-disabled=true], [data-disabled]")) return;
       const style = getComputedStyle(el);
       const { width, height } = el.getBoundingClientRect();
-      if (width < 2 || height < 2 || style.visibility !== "visible") continue;
+      if (width < 2 || height < 2 || style.visibility !== "visible") return;
 
-      const ink = painted(style.color);
+      const ink = painted(colour);
       const layers: ReturnType<typeof painted>[] = [];
       let opacity = 1;
       for (let at: Element | null = el; at; at = at.parentElement) {
@@ -131,7 +128,7 @@ export const dimTexts = (page: Page): Promise<string[]> =>
         const layer = painted(around.backgroundColor);
         if (layer.alpha > 0) layers.push(layer);
       }
-      if (opacity === 0) continue; // not shown: a message behind a newer one
+      if (opacity === 0) return; // not shown: a message behind a newer one
       const under = layers.reduceRight(
         (below, layer) => below.map((v, i) => layer.rgb[i] * layer.alpha + v * (1 - layer.alpha)),
         [255, 255, 255],
@@ -142,6 +139,18 @@ export const dimTexts = (page: Page): Promise<string[]> =>
       const size = Number.parseFloat(style.fontSize);
       const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
       if (ratio < (large ? 3 : 4.5)) dim.add(`${text.slice(0, 40)} ${ratio.toFixed(2)}:1`);
+    };
+
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+      const text = node.textContent?.trim();
+      const el = node.parentElement;
+      if (!text || !el) continue;
+      const style = getComputedStyle(el);
+      judge(text, el, el instanceof SVGElement ? style.fill : style.color);
+    }
+    for (const field of document.querySelectorAll<HTMLInputElement>("input[placeholder], textarea[placeholder]")) {
+      if (field.value === "") judge(field.placeholder, field, getComputedStyle(field, "::placeholder").color);
     }
     return [...dim];
   });

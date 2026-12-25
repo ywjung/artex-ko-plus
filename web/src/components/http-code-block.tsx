@@ -17,6 +17,12 @@ function statusTone(status: number) {
   return "text-muted-foreground";
 }
 
+// The kinds of value in a packet. The theme's chart colours are not for these: a preset may pick a
+// yellow or a pale green for its bars, which no one can read as text.
+const VALUE = "text-emerald-700 dark:text-emerald-400";
+const NUMBER = "text-amber-700 dark:text-amber-400";
+const WORD = "text-violet-700 dark:text-violet-400"; // true, false, null
+
 function StartLine({ line }: { line: string }) {
   const response = /^(HTTP\/\S+)(\s+)(\d{3})(.*)$/.exec(line);
   if (response) {
@@ -36,7 +42,7 @@ function StartLine({ line }: { line: string }) {
       <>
         <span className="font-semibold text-primary">{request[1]}</span>
         {request[2]}
-        <span className="text-chart-2">{request[3]}</span>
+        <span className={VALUE}>{request[3]}</span>
         {request[4]}
         <span className="text-muted-foreground">{request[5]}</span>
       </>
@@ -53,7 +59,7 @@ function HeaderLine({ line }: { line: string }) {
     <>
       <span className="text-primary">{line.slice(0, separator)}</span>
       <span className="text-muted-foreground">:</span>
-      <span className="text-chart-2">{line.slice(separator + 1)}</span>
+      <span className={VALUE}>{line.slice(separator + 1)}</span>
     </>
   );
 }
@@ -65,9 +71,9 @@ function JsonBody({ body }: { body: string }) {
   for (const match of body.matchAll(tokens)) {
     const index = match.index ?? 0;
     if (index > cursor) parts.push(body.slice(cursor, index));
-    let className = "text-chart-4";
-    if (match[1]) className = match[2] ? "text-primary" : "text-chart-2";
-    else if (match[3]) className = "text-chart-3";
+    let className = NUMBER;
+    if (match[1]) className = match[2] ? "text-primary" : VALUE;
+    else if (match[3]) className = WORD;
     parts.push(
       <span key={`${index}-${match[0].length}`} className={className}>
         {match[0]}
@@ -200,7 +206,7 @@ export function HttpCodeBlock({ raw }: { raw: string }) {
           <div
             key={`${index}-${line}`}
             data-line={index + 1}
-            className="grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] leading-relaxed before:sticky before:left-0 before:self-stretch before:border-r before:bg-muted/20 before:px-1 before:text-right before:text-muted-foreground/60 before:content-[attr(data-line)]"
+            className="grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] leading-relaxed before:sticky before:left-0 before:self-stretch before:border-r before:bg-muted/20 before:px-1 before:text-right before:text-muted-foreground before:content-[attr(data-line)]"
           >
             <code
               className={cn(

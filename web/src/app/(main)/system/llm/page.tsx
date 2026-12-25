@@ -250,7 +250,7 @@ function PoolSheet({
                       key={m.profile_id}
                       className={cn(
                         "grid gap-1 rounded-lg border p-2.5 text-sm",
-                        excluded && "opacity-55",
+                        excluded && "text-muted-foreground",
                         m.state === "tripped" && "border-destructive/40",
                       )}
                     >

@@ -134,6 +134,8 @@ test("the red badge is readable on a card and on a hovered or selected row", () 
 
 // The theme's own colours that the screens write as text on a card, a row or the page.
 const textTokens = ["primary", "destructive", "destructive-strong", "muted-foreground"];
+// Colours made for the bars and lines of a chart: a preset picks them to be told apart, not to be read.
+const chartTokens = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"];
 
 // The screens' own source files.
 const screens = (dir) =>
@@ -145,6 +147,16 @@ const screens = (dir) =>
 // Class names as they are written together in one class string: `text-xs text-amber-700 dark:text-amber-500`.
 // A name may carry a condition written with other signs: `data-[state=open]:…`, `[&>svg]:…`.
 const classStrings = (source) => source.match(/[\w!./:[\]#%=*&>()~+,'@^|-]+(?: [\w!./:[\]#%=*&>()~+,'@^|-]+)*/g) ?? [];
+// The names of a class string, and those of the texts it draws itself: the number before a line of code
+// (`before:content-[…]`), the number of a list item (`marker:…`).
+const withDrawnTexts = (classes) => {
+  // `text-amber-950!` is the same colour, said with more weight.
+  const names = classes.split(" ").map((name) => name.replace(/!$/, ""));
+  const drawn = ["before:", "after:", "marker:"].map((lead) =>
+    names.filter((name) => name.startsWith(lead)).map((name) => name.slice(lead.length)),
+  );
+  return [names, ...drawn].filter((some) => some.length > 0).map((some) => [classes, some]);
+};
 const inPalette = (name) => palette.includes(`--color-${name}:`);
 const sized = (names, lead) => names.some((name) => new RegExp(`^${lead}-[\\d.]+$`).test(name));
 // WCAG asks 3:1 of an icon and of large text (24px and up), 4.5:1 of other text.
@@ -168,8 +180,7 @@ for (const theme of looks) {
     const dim = new Set();
     let checked = 0;
     for (const file of screens(src)) {
-      for (const classes of classStrings(readFileSync(file, "utf8"))) {
-        const names = classes.split(" ");
+      for (const [classes, names] of classStrings(readFileSync(file, "utf8")).flatMap(withDrawnTexts)) {
         // The dark theme shows what is written for it (`dark:…`) where there is such a name,
         // and otherwise, like the light theme, the name written for both.
         const written = (lead) => {
@@ -182,15 +193,19 @@ for (const theme of looks) {
         // A palette colour with an opacity (`…/60`) is faint on purpose: the dots of a canvas, not text.
         // So is a grey icon beside a text; a text in a fainter grey is still to be read.
         const token = (name) =>
-          textTokens.includes(sized(names, "size") || sized(names, "h") ? name : name.split("/")[0]);
-        const colour = (name) => (/^[a-z]+-\d+$/.test(name) && inPalette(name)) || token(name);
+          [...textTokens, ...chartTokens].includes(
+            sized(names, "size") || sized(names, "h") ? name : name.split("/")[0],
+          );
+        const fills = written("bg-");
+        // White or black is only ever written over a fill, and is judged where the fill stands beside it.
+        const plain = (name) => /^(white|black)$/.test(name) && [...fills.own, ...fills.both].length > 0;
+        const colour = (name) => (/^[a-z]+-\d+$/.test(name) && inPalette(name)) || token(name) || plain(name);
         const text = written("text-");
         const shown = text.own.some(colour) ? text.own.filter(colour) : text.both.filter(colour);
         if (shown.length === 0) continue;
 
         // A fill written in the same string lies between the text and the row. One this test
         // cannot work out (a gradient, a colour of its own) leaves the string unjudged.
-        const fills = written("bg-");
         const value = [...fills.own, ...fills.both].find((name) => name !== "transparent");
         const base = value?.split("/")[0];
         if (base && !(base === "white" || inPalette(base) || themes[theme].includes(`--${base}:`))) continue;

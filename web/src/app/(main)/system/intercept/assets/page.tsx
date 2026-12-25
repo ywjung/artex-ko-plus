@@ -223,7 +223,7 @@ export default function AssetInterceptPage() {
               </TableHeader>
               <TableBody>
                 {rules.map((rule) => (
-                  <TableRow key={rule.id} className={!rule.enabled ? "opacity-40" : ""}>
+                  <TableRow key={rule.id} className={!rule.enabled ? "text-muted-foreground" : ""}>
                     <TableCell>
                       <KindBadge kind={rule.kind} label={tr(`kind.${rule.kind}`)} />
                     </TableCell>

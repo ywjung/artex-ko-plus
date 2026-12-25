@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile } from "../src/lib/types";
-import { dimTexts, wear } from "./contrast";
+import { dimTexts, LOOKS, wear } from "./contrast";
 import { type ApiHandler, fakeApi, test } from "./fake-api";
 
 // LLM settings: which profile is in use, editing one, and the failover pool.
@@ -258,3 +258,20 @@ test("the failover pool is switched on and a tripped profile recovered", async (
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
+
+for (const look of LOOKS) {
+  test(`with the ${look.preset} colours in the ${look.theme} theme a profile left out of the failover pool can still be read`, async ({
+    page,
+    baseURL,
+  }) => {
+    await wear(page, baseURL, look);
+    const profiles = seed().slice(0, 2);
+    const chain = [member(profiles[0]), member(profiles[1], { excluded: true })];
+    const { unexpected } = await open(page, profiles, { enabled: true, bind_fallback: false, chain });
+    await page.getByRole("button", { name: "순환 설정" }).click();
+    const sheet = page.getByRole("dialog", { name: "LLM 순환 · 장애 전환" });
+    await expect(sheet.getByText("예비 모델")).toBeVisible();
+    expect(await dimTexts(page)).toEqual([]);
+    expect(unexpected).toEqual([]);
+  });
+}

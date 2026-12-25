@@ -152,6 +152,12 @@ These serve as the fallback; there is no separate default.css file. */
   html {
     @apply font-sans;
   }
+
+  /* The hint in an empty field, also in one that names no colour for it: the default is half of the
+     text's own colour, which is too faint to read. */
+  ::placeholder {
+    color: var(--muted-foreground);
+  }
 }
 
 @layer utilities {

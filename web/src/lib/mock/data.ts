@@ -3,6 +3,7 @@
 // self-consistent (one company "Acme", a few tasks, findings, exploration graph,
 // sessions/activity, traffic, agents, etc.) so every page looks populated.
 
+import type { DefensePlanFields, DefenseValidation, FindingDefense } from "@/lib/purple-api";
 import type {
   Activity,
   Agent,
@@ -26,6 +27,7 @@ import type {
   MCPServer,
   MCPTool,
   MissingSkill,
+  NotificationMeta,
   PromptVar,
   PromptVersion,
   SessionTokenUsage,
@@ -831,6 +833,108 @@ export const findings: Finding[] = [
     ts: T("2026-07-26T00:20:00Z"),
   },
 ];
+
+// ── Defense checks ───────────────────────────────────────────────────────────
+// All written down by hand: the demo has no log connection to compare a run with.
+function defense(
+  findingId: string,
+  at: string,
+  fields: DefensePlanFields,
+  seen?: Pick<DefenseValidation, "detection" | "prevention" | "evidence">,
+): FindingDefense {
+  const plan = { finding_id: findingId, revision: 1, updated_at: at, ...fields };
+  const validation = {
+    id: `v-${findingId}`,
+    finding_id: findingId,
+    plan_revision: 1,
+    evidence_version: 1,
+    source_fingerprint: `demo-${findingId}`,
+    plan_snapshot: plan,
+    observed_at: at,
+    notes: "",
+    created_at: at,
+  };
+  return {
+    ...unplanned(findingId),
+    plan,
+    validations: seen ? [{ ...validation, ...seen }] : [],
+    state: seen ? "current" : "untested",
+  };
+}
+
+function unplanned(findingId: string): FindingDefense {
+  return {
+    source_fingerprint: `demo-${findingId}`,
+    plan: null,
+    suggested_hypothesis: "",
+    scenario: null,
+    suggested_rule_format: "sigma",
+    evidence_version: 1,
+    validations: [],
+    state: "unplanned",
+    schedule: null,
+  };
+}
+
+const defenses: Record<string, FindingDefense> = {
+  "f-1": defense(
+    "f-1",
+    T("2026-07-27T02:10:00Z"),
+    {
+      hypothesis: "/search 의 q 파라미터에 SQL 구문이 들어오면 WAF 감사 로그와 경보에 함께 남는다.",
+      log_source: "WAF 감사 로그",
+      rule_format: "query",
+      rule_text: 'path:"/search" AND query:(*CONVERT* OR *UNION* OR *@@version*)',
+      remediation: "쿼리를 파라미터화하고 상세 오류 응답을 끈다.",
+    },
+    {
+      detection: "detected",
+      prevention: "not_blocked",
+      evidence: "WAF 경보 1건을 확인했다. 탐지 모드라 요청은 차단되지 않고 응답이 나갔다.",
+    },
+  ),
+  "f-2": defense(
+    "f-2",
+    T("2026-07-27T02:40:00Z"),
+    {
+      hypothesis: "한 계정이 다른 사용자의 주문 번호를 잇달아 조회하면 API 게이트웨이 로그로 알 수 있다.",
+      log_source: "API 게이트웨이 접근 로그",
+      rule_format: "other",
+      rule_text: "같은 계정이 5분 안에 서로 다른 주문 id 20개 이상을 조회",
+      remediation: "주문을 조회할 때 소유자를 확인한다.",
+    },
+    {
+      detection: "missed",
+      prevention: "not_blocked",
+      evidence: "접근 로그에는 요청이 있으나 응답이 모두 200이라 경보가 발생하지 않았다.",
+    },
+  ),
+  "f-12": defense(
+    "f-12",
+    T("2026-07-27T03:05:00Z"),
+    {
+      hypothesis: "요청 본문에 @type 과 JNDI 주소가 함께 있으면 WAF 가 막고 경보를 남긴다.",
+      log_source: "WAF 감사 로그",
+      rule_format: "query",
+      rule_text: "body:(*@type* AND (*ldap\\:* OR *rmi\\:*))",
+      remediation: "Fastjson 을 최신 버전으로 올리고 autoType 을 끈다.",
+    },
+    {
+      detection: "detected",
+      prevention: "blocked",
+      evidence: "규칙을 적용한 뒤 같은 요청을 다시 보내 403 응답과 경보 1건을 확인했다.",
+    },
+  ),
+  "f-15": defense("f-15", T("2026-07-27T03:20:00Z"), {
+    hypothesis: "인증하지 않은 /scriptText 요청은 Jenkins 접근 로그에 남는다.",
+    log_source: "Jenkins 접근 로그",
+    rule_format: "query",
+    rule_text: 'path:"/scriptText" AND method:POST',
+    remediation: "Script Console 에 인증을 걸고 내부망 접근을 제한한다.",
+  }),
+};
+
+export const defenseOf = (findingId: string) => defenses[findingId] ?? unplanned(findingId);
 
 // ── Exploration graph (active task) ──────────────────────────────────────────
 // 现行模型：根是 fact/state=origin（渲染为「起点」）；payload 为 JSON 字符串，
@@ -3420,6 +3524,23 @@ export const settings: Settings = {
   llm_pool_bind_fallback: false,
   noa_compaction: false,
   finding_due_days: { critical: 7, high: 30, medium: 90, low: 120 },
+};
+
+// ── Notifications ────────────────────────────────────────────────────────────
+export const notifyMeta: NotificationMeta = {
+  kinds: [
+    { kind: "dingtalk", default_rate_per_min: 20, secret_keys: ["webhook", "secret"] },
+    { kind: "email", default_rate_per_min: 60, secret_keys: ["password"] },
+    { kind: "feishu", default_rate_per_min: 100, secret_keys: ["webhook", "secret"] },
+    { kind: "telegram", default_rate_per_min: 20, secret_keys: ["bot_token"] },
+    { kind: "webhook", default_rate_per_min: 0, secret_keys: ["url", "headers"] },
+    { kind: "wecom", default_rate_per_min: 20, secret_keys: ["webhook"] },
+  ],
+  enabled: true,
+  public_base_url: "",
+  digest_interval_min: "",
+  defaults: { digest_interval_min: 30 },
+  stats: { channels: 0, channels_on: 0, pending: 0, failed: 0, sent_today: 0, backlog_age_ms: 0 },
 };
 
 // ── LLM 轮询（故障转移）──────────────────────────────────────────────────────

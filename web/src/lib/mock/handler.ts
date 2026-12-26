@@ -2,6 +2,8 @@
 // 未命中的一律返回安全默认（[] / {} / {ok:true}），保证任何页面都不崩。
 // 只在 NEXT_PUBLIC_MOCK=1 时经由 api.ts 的 http() 短路进入这里。
 
+import type { AegisOverview } from "@/lib/defensive-api";
+import type { PurpleFilter, PurpleOverview } from "@/lib/purple-api";
 import type { TaskReport } from "@/lib/task-report";
 
 import {
@@ -24,6 +26,8 @@ import type {
   FindingTraffic,
   FindingTrafficBinding,
   IntentAsset,
+  RemoteAccess,
+  RemoteAccessEntry,
   ScopeRow,
   Task,
   TaskArchive,
@@ -53,6 +57,14 @@ const mockTaskCategories = structuredClone(D.taskCategories);
 const mockConversations = structuredClone(D.conversations);
 const mockRetests: FindingRetest[] = [];
 const mockRetestMessages: Record<number, Activity[]> = {};
+// Replaced, never changed: the screen shows only an answer that is a new object.
+let mockRemoteAccess: RemoteAccess = {
+  listener: true,
+  entries: [{ cidr: "192.0.2.0/24", note: "사무실" }],
+  denied: [],
+  client_ip: "",
+  alerts: { enabled: false, channels: 0 },
+};
 
 // ── 关联流量证据(finding traffic) ─────────────────────────────────────────────
 // 后端把请求/响应快照独立存到 evidence 表,前端详情页用 FindingTrafficPanel 展示。
@@ -478,6 +490,8 @@ function mockAssetMatchesDSL(asset: Asset, dsl: string): boolean {
   return query.split(/\s+/).every((term) => haystack.includes(term));
 }
 
+const OPEN_STATUSES = ["pending", "in_progress", "confirmed"];
+
 // mockFilterFindings 应用发现页的公共筛选(严重度/状态/类型/任务/关键词),资产
 // 子树筛选另走 mockApplyAssetScope —— 与后端 FindingFilter.where() 的分工一致。
 function mockFilterFindings(q: URLSearchParams): (typeof mockFindings)[number][] {
@@ -488,9 +502,10 @@ function mockFilterFindings(q: URLSearchParams): (typeof mockFindings)[number][]
   const cwe = q.get("cwe");
   const taskID = q.get("task_id");
   if (severity) list = list.filter((finding) => finding.severity === severity);
-  const open = ["pending", "in_progress", "confirmed"];
   if (status)
-    list = list.filter((finding) => (status === "open" ? open.includes(finding.status) : finding.status === status));
+    list = list.filter((finding) =>
+      status === "open" ? OPEN_STATUSES.includes(finding.status) : finding.status === status,
+    );
   const confidence = q.get("confidence");
   if (confidence === "unproven") list = list.filter((finding) => finding.confidence !== "observed");
   else if (confidence) list = list.filter((finding) => finding.confidence === confidence);
@@ -501,6 +516,102 @@ function mockFilterFindings(q: URLSearchParams): (typeof mockFindings)[number][]
   if (taskID === "__unassigned__") list = list.filter((finding) => !finding.task_id);
   else if (taskID) list = list.filter((finding) => finding.task_id === taskID);
   return list;
+}
+
+// The defense board and the dashboard count the findings and the records of their
+// defense tabs, as db/purple.go and db/aegis.go do, so that a count is its list's total.
+type PurpleItem = PurpleOverview["items"][number];
+
+const isOpen = (item: PurpleItem) => OPEN_STATUSES.includes(item.finding_status);
+const MOCK_PURPLE_FILTERS: Record<PurpleFilter, (item: PurpleItem) => boolean> = {
+  all: () => true,
+  unchecked: (item) => isOpen(item) && !item.basis,
+  checked: (item) => isOpen(item) && item.basis === "run",
+  manual: (item) => isOpen(item) && item.basis === "manual",
+  missed: (item) => isOpen(item) && item.result === "missed",
+  regressed: (item) => isOpen(item) && !!item.regression,
+};
+
+function mockPurpleItems(): PurpleItem[] {
+  return mockFindings
+    .map((finding): PurpleItem => {
+      const { state, plan, validations } = D.defenseOf(finding.id);
+      const detection = validations[0]?.detection ?? "not_tested";
+      const result = state === "current" && detection !== "not_tested" ? detection : "";
+      return {
+        finding_id: finding.id,
+        name: finding.name ?? "",
+        vulnclass: finding.vulnclass,
+        severity: finding.severity,
+        finding_status: finding.status,
+        state,
+        plan_revision: plan?.revision ?? 0,
+        detection,
+        prevention: validations[0]?.prevention ?? "not_tested",
+        updated_at: plan?.updated_at ?? finding.ts,
+        execution_state: "none",
+        basis: result ? "manual" : "",
+        result,
+      };
+    })
+    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+}
+
+function mockPurpleOverview(q: URLSearchParams): PurpleOverview {
+  const all = mockPurpleItems();
+  const count = (test: (item: PurpleItem) => boolean) => all.filter(test).length;
+  const current = (item: PurpleItem) => item.state === "current";
+  const list = all.filter(MOCK_PURPLE_FILTERS[(q.get("filter") ?? "all") as PurpleFilter]);
+  const page = Number(q.get("page") ?? 1);
+  const limit = Number(q.get("limit") ?? 20);
+  return {
+    stats: {
+      total_findings: all.length,
+      planned: count((item) => item.plan_revision > 0),
+      validated: count(current),
+      needs_revalidation: count((item) => item.state === "stale"),
+      detected: count((item) => current(item) && item.detection === "detected"),
+      missed: count((item) => current(item) && item.detection === "missed"),
+      blocked: count((item) => current(item) && item.prevention === "blocked"),
+      execution_total: 0,
+      execution_detected: 0,
+      execution_missed: 0,
+      execution_blocked: 0,
+      execution_inconclusive: 0,
+    },
+    items: list.slice((page - 1) * limit, page * limit),
+    total: list.length,
+    page,
+    limit,
+  };
+}
+
+function mockAegisOverview(): AegisOverview {
+  const items = mockPurpleItems();
+  const listed = (filter: PurpleFilter) => items.filter(MOCK_PURPLE_FILTERS[filter]).length;
+  const open = mockFindings.filter((finding) => OPEN_STATUSES.includes(finding.status));
+  return {
+    offensive: {
+      tasks: mockTasks.length,
+      active_tasks: mockTasks.filter((item) => item.status === "running" && !item.paused).length,
+      findings: mockFindings.length,
+      assets: D.assets.length,
+    },
+    defensive: { cases: 0, active_runs: 0, sources: 0, observed_events: 0 },
+    closed_loop: { cycles: 0 },
+    flow: {
+      open: open.length,
+      reproduced: open.filter((finding) => finding.confidence === "observed").length,
+      checked: listed("checked"),
+      manual: listed("manual"),
+      missed: listed("missed"),
+      recurred: mockFindings.filter((finding) => finding.retest_flag === "recurred").length,
+      conflict: mockFindings.filter((finding) => finding.retest_flag === "conflict").length,
+      overdue: open.filter((finding) => finding.due_at && Date.parse(finding.due_at) < Date.now()).length,
+      regressed: listed("regressed"),
+    },
+    generated_at: new Date().toISOString(),
+  };
 }
 
 function mockCweCounts() {
@@ -2581,6 +2692,33 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     if (m === "GET") return { items: [], current: null, next_cursor: 0, snapshot: null };
     if (m === "POST") throw new Error("데모 모드에서는 사이드 질문을 지원하지 않습니다");
   }
+
+  // ── Dashboard, defense checks, remote access, notifications ──
+  // Named for the same reason: the fallbacks below answer [] or {}, and these screens
+  // read into what they get.
+  if (path === "/aegis/overview") return mockAegisOverview();
+  if (path === "/purple/overview") return mockPurpleOverview(q);
+  if (path === "/purple/executions" || (seg[1] === "findings" && seg[3] === "defense")) {
+    if (m !== "GET") throw new Error("데모 모드에서는 방어 계획 저장과 검증 실행을 지원하지 않습니다");
+    return seg[4] === "executions" ? { executions: [] } : D.defenseOf(seg[2]);
+  }
+  if (seg[0] === "remote-access") {
+    if (path === "/remote-access/alerts/test") return { sent: 0, results: [] };
+    if (path === "/remote-access/denied") mockRemoteAccess = { ...mockRemoteAccess, denied: [] };
+    else if (path === "/remote-access/alerts")
+      mockRemoteAccess = { ...mockRemoteAccess, alerts: { enabled: b.enabled === true, channels: 0 } };
+    else if (m === "PUT") {
+      const entries = (b.entries as RemoteAccessEntry[]).map(({ expires_in, ...entry }) =>
+        expires_in ? { ...entry, expires: new Date(Date.now() + expires_in * 1000).toISOString() } : entry,
+      );
+      mockRemoteAccess = { ...mockRemoteAccess, entries };
+    }
+    return mockRemoteAccess;
+  }
+  if (path === "/access-log") return { events: [], more: false, keep: 5000 };
+  if (path === "/notify/meta") return D.notifyMeta;
+  if (path === "/notify/channels" && m === "GET") return { channels: [] };
+  if (path === "/notify/deliveries") return { deliveries: [], total: 0, page: 1, page_size: 50 };
 
   // ── 写操作兜底：成功但不落库 ──
   if (["POST", "PUT", "PATCH", "DELETE"].includes(m)) return { ok: true };

@@ -595,3 +595,19 @@ test('without a block list nothing is blocked and health says nothing of one', a
   assert.equal(status.blocklist, undefined);
   assert.equal(status.gateway, undefined);
 });
+
+test('the request target host is recorded on audit and alert, and bounded', async (t) => {
+  const f = await fixture(t);
+  // /ftp creates both an audit and an alert record for the same request.
+  await request(f.port, '/ftp', { headers: { host: 'host.docker.internal:3000', 'X-ARTEX-Verification-ID': UUID } });
+  const long = `${'a'.repeat(300)}.example:8443`;
+  await request(f.port, '/', { headers: { host: long } });
+  const audit = rows(f.dir, 'audit.jsonl');
+  const alerts = rows(f.dir, 'alerts.jsonl');
+  // The destination the client addressed is what a finding-scoped investigation filters on.
+  assert.equal(audit[0].target, 'host.docker.internal:3000');
+  assert.equal(alerts[0].target, 'host.docker.internal:3000');
+  // Attacker-controlled, so bounded like the User-Agent.
+  assert.equal(audit[1].target.length, 256);
+  assert.equal(audit[1].target_truncated, true);
+});

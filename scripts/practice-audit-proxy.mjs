@@ -147,6 +147,16 @@ function requester(req, trusted) {
     result.user_agent = text;
     if (truncated) result.user_agent_truncated = true;
   }
+  // The destination host the client addressed (the request's Host header). A
+  // finding-scoped investigation filters on this field to find traffic aimed at
+  // a target, so without it the proxy's records are invisible to that search.
+  // Attacker-controlled, so bounded and printable like the User-Agent.
+  const host = req.headers['host'];
+  if (typeof host === 'string' && host !== '') {
+    const [text, truncated] = printable(host, 256);
+    result.target = text;
+    if (truncated) result.target_truncated = true;
+  }
   return result;
 }
 

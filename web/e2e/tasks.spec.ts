@@ -561,7 +561,8 @@ for (const theme of ["light", "dark"] as const) {
     baseURL,
   }) => {
     await context.addCookies([{ name: "theme_mode", value: theme, url: baseURL }]);
-    await open(page, seed());
+    const { row } = await open(page, seed());
+    await expect(row("12")).toBeVisible(); // the screen listens for the shortcut only once it is up
 
     // The focus stays in the search box; the list names the entry the arrows are on.
     await page.keyboard.press("Control+j");

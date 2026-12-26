@@ -310,6 +310,8 @@ ARTEX에서도 **Defensive → SIEM 개요**로 같은 연결의 로그와 탐�
 
 ## 정지·초기화
 
+시연에 쓸 데이터를 넣고 되돌리는 순서는 [시연 데이터 준비와 초기화](DEMO_DATA_KO.md)에 따로 정리했습니다.
+
 - 실습 환경은 앱과 같은 compose 스택의 서비스입니다. `./scripts/local-start.sh`와 `./scripts/local-stop.sh`가 함께 띄우고 멈추며, `./scripts/local-status.sh`의 컨테이너 목록에 함께 보입니다.
 - OpenSearch만 끄기(데이터 유지):
 

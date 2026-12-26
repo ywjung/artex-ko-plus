@@ -484,6 +484,7 @@ flowchart LR
 - [자율 위협 헌팅 실행 가이드](docs/AUTONOMOUS_HUNTING_KO.md): 취약점 입력부터 로그 조회·근거 판정까지의 절차.
 - [OpenSearch SIEM 사용 가이드](docs/OPENSEARCH_SIEM_GUIDE_KO.md): 연결 등록부터 대시보드 모니터링, 탐지 결과 확인, 침해 조사, 방어 검증, 규칙 개선까지 업무 흐름도와 화면 그림으로 설명.
 - [OpenSearch 로그 연결 실습](docs/OPENSEARCH_PRACTICE_KO.md): 로컬 OpenSearch 컨테이너로 로그 연결·조사 검색, 탐지 규칙·탐지 결과·진단 실행 검증(SIEM), SIEM 대시보드 시험.
+- [시연 데이터 준비와 초기화](docs/DEMO_DATA_KO.md): 시연에 쓸 로그·트래픽·진단 결과를 만들어 넣는 방법과 끝난 뒤 되돌리는 방법.
 - [OrcaRouter Cyber Inference 프로필](docs/ORCAROUTER_PROVIDER_KO.md): OrcaRouter Cyber Inference 연결과 모델 선택.
 - [자율 AI 공격 방어·탐지 가이드](docs/defense-ko.md): 방어자 관점의 관측 지점과 탐지 자료.
 - [Defense & Detection Guide](docs/defense-en.md): 영문 방어·탐지 자료.

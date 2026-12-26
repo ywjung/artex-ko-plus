@@ -59,6 +59,13 @@
     "summary": "취약점·공격 기법 입력부터 로그 조회와 근거 판정까지"
   },
   {
+    "id": "demo-data",
+    "file": "DEMO_DATA_KO.md",
+    "group": "workflow",
+    "title": "시연 데이터 준비와 초기화",
+    "summary": "시연에 쓸 로그와 트래픽을 만들어 넣고, 끝난 뒤 되돌리는 방법"
+  },
+  {
     "id": "opensearch-siem",
     "file": "OPENSEARCH_SIEM_GUIDE_KO.md",
     "group": "siem",

@@ -1,18 +1,25 @@
 package server
 
 import (
+	"context"
 	"log"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/targetgate"
 )
 
-const ownApp, ownLLM = "ARTEX 앱", "ARTEX가 쓰는 LLM 서버"
+const ownApp, ownLLM, ownSIEM = "ARTEX 앱", "ARTEX가 쓰는 LLM 서버", "연결한 로그 시스템"
+
+// practiceSIEMEnv lists, as host:port with commas, where else the practice OpenSearch of
+// docker-compose.local.yml is reached: Dashboards and the ports published on the host.
+const practiceSIEMEnv = "ARTEX_PRACTICE_SIEM"
 
 // The forwarder as a service of docker-compose.local.yml. The port is the one inside;
 // the one other devices use may differ.
@@ -29,7 +36,8 @@ func (s *Server) SetListenAddr(addr string) {
 }
 
 // ownServices lists what ARTEX itself runs on: the app, the model servers of every
-// profile and the database. targetgate keeps agents from testing them.
+// profile, the database and the connected log systems. targetgate keeps agents from
+// testing them.
 func (s *Server) ownServices() []targetgate.Endpoint {
 	s.remote.mu.RLock()
 	remoteAddr, forwarder := s.remote.listen, s.remote.forwarder
@@ -76,18 +84,60 @@ func (s *Server) ownServices() []targetgate.Endpoint {
 		}
 	}
 	for _, raw := range urls {
-		if e, ok := urlEndpoint(raw); ok {
+		if e, ok := urlEndpoint(ownLLM, raw); ok {
 			out = append(out, e)
+		}
+	}
+	return append(out, s.logSystems()...)
+}
+
+// logSystems lists the saved log connections. Defense validation judges by what these
+// systems recorded, so an agent must not be able to change them.
+func (s *Server) logSystems() (out []targetgate.Endpoint) {
+	if s.m.pg == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	sources, err := s.m.pg.ListSecuritySources(ctx)
+	if err != nil {
+		log.Printf("[targetgate] 로그 연결을 읽지 못해 로그 시스템을 보호하지 못합니다: %v", err)
+		return nil
+	}
+	practice := false
+	for _, src := range sources {
+		if e, ok := urlEndpoint(ownSIEM, src.Config.BaseURL); ok {
+			out = append(out, e)
+			practice = practice || e.Host == "practice-opensearch" || e.Host == "opensearch"
+		}
+		// The address of Dashboards is the one for the user's browser. What the browser
+		// calls this machine is host.docker.internal from inside the container.
+		if e, ok := urlEndpoint(ownSIEM, src.Config.DashboardsURL); ok {
+			out = append(out, e)
+			if a, err := netip.ParseAddr(e.Host); e.Host == "localhost" || err == nil && a.IsLoopback() {
+				e.Host = "host.docker.internal"
+				out = append(out, e)
+			}
+		}
+	}
+	if !practice {
+		return out
+	}
+	for _, at := range strings.Split(os.Getenv(practiceSIEMEnv), ",") {
+		if host, p, err := net.SplitHostPort(strings.TrimSpace(at)); err == nil {
+			if port, _ := strconv.Atoi(p); host != "" && port > 0 {
+				out = append(out, targetgate.Endpoint{Name: ownSIEM, Host: host, Port: port})
+			}
 		}
 	}
 	return out
 }
 
-func urlEndpoint(raw string) (targetgate.Endpoint, bool) {
+func urlEndpoint(name, raw string) (targetgate.Endpoint, bool) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" {
 		return targetgate.Endpoint{}, false
 	}
 	port := portOr(u.Port(), defaultPort(u.Scheme))
-	return targetgate.Endpoint{Name: ownLLM, Host: u.Hostname(), Port: port}, true
+	return targetgate.Endpoint{Name: name, Host: u.Hostname(), Port: port}, true
 }

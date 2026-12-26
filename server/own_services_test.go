@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/securitysource"
 	"github.com/Autumn-27/artex/targetgate"
 )
 
@@ -71,5 +72,56 @@ func TestForwarderIsAnOwnService(t *testing.T) {
 	now = now.Add(2 * remoteForwarderAlive)
 	if has("host.docker.internal", 9443) {
 		t.Error("a forwarder that stopped still takes the port")
+	}
+}
+
+// 방어 검증은 SIEM 의 기록으로 판정한다. 에이전트가 그 SIEM 을 건드리면 판정이 흔들리므로 저장한 로그 연결도
+// 규칙 없이 막는다.
+func TestLogConnectionsAreOwnServices(t *testing.T) {
+	m := diagnosticManagerFixture(t)
+	s := &Server{m: m}
+	s.SetListenAddr(":8787")
+	t.Setenv(practiceSIEMEnv, "dashboards:5601,host.docker.internal:19201")
+	blocked := func(command string) bool {
+		s.targets().ProtectOwn(s.ownServices) // read the list again
+		v := m.targets.CheckCommand(context.Background(), 0, command, "")
+		return v.Blocked && strings.Contains(v.Reason, ownSIEM)
+	}
+	save := func(name, base, dashboards string) {
+		t.Helper()
+		src, err := m.pg.SaveSecuritySource(t.Context(), 0, 0, name, securitysource.Config{Type: "opensearch", BaseURL: base, DashboardsURL: dashboards, TimestampField: "@timestamp", Streams: []securitysource.LogStream{{Kind: "audit", Index: "logs"}}}, false, []byte("placeholder"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = m.pg.DeleteSecuritySource(context.Background(), src.ID, src.Revision) })
+	}
+	if blocked("curl -k https://logs.example.test:9200/") || blocked("curl http://host.docker.internal:19201/") {
+		t.Error("nothing is connected yet")
+	}
+
+	save("own service: remote", "https://logs.example.test:9200", "https://logs-ui.example.test:5601/app")
+	for command, want := range map[string]bool{
+		"curl -k https://logs.example.test:9200/_cat/indices": true,
+		"curl https://logs-ui.example.test:5601/app/home":     true,
+		"curl https://logs.example.test:3000/":                false,
+		// The practice SIEM is not the one connected.
+		"curl http://host.docker.internal:19201/": false,
+	} {
+		if got := blocked(command); got != want {
+			t.Errorf("%s: blocked=%v, want %v", command, got, want)
+		}
+	}
+
+	// The practice SIEM is also reached through the ports it publishes and by the names Compose gives it.
+	save("own service: practice", "https://practice-opensearch:9200", "http://127.0.0.1:15602")
+	for _, command := range []string{
+		"curl -k https://practice-opensearch:9200/",
+		"nmap -p 19201 host.docker.internal",
+		"curl http://dashboards:5601/api/status",
+		"curl http://host.docker.internal:15602/", // the address a browser on the host uses, seen from the container
+	} {
+		if !blocked(command) {
+			t.Errorf("not blocked: %s", command)
+		}
 	}
 }

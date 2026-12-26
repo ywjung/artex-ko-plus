@@ -58,6 +58,8 @@ services:
       ARTEX_REMOTE_ADDR: ":8789"
       # 호스트에 게시한 포트. 에이전트가 host.docker.internal 로 돌아와 이 앱을 건드리지 못하게 막는 데 쓴다.
       ARTEX_PUBLISHED_PORTS: "${ARTEX_LOCAL_PORT:-8787},${ARTEX_LOCAL_REMOTE_PORT:-8789}"
+      # 실습 OpenSearch 에 닿는 다른 주소. 그 OpenSearch 를 로그 연결로 저장하면 에이전트가 이 길로도 건드리지 못한다.
+      ARTEX_PRACTICE_SIEM: "opensearch:9200,dashboards:5601,host.docker.internal:${ARTEX_PRACTICE_OS_PORT:-9201},host.docker.internal:${ARTEX_PRACTICE_DASHBOARDS_PORT:-5602}"
       # SIEM 개요에서 승인한 출발지 차단을 감사 프록시(test-observer)가 읽을 파일로 쓰고, 프록시의 상태로
       # 적용됐는지 확인한다(server/practice_block.go). 폴더는 practice_prepare 가 만든다.
       ARTEX_PRACTICE_BLOCKLIST: /app/data/practice-blocklist/blocklist.json

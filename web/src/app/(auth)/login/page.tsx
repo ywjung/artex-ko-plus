@@ -44,14 +44,11 @@ export default function LoginPage() {
 
   useEffect(() => {
     // 已登录直接进主界面（静态导出下无 middleware 代劳这层跳转）。
-    const token = auth.getToken();
-    if (token) {
-      // localStorage 可能仍有凭据但 cookie 已丢失。先同步，再发起全新请求，
-      // 避免服务端守卫或路由缓存把跳转送回仍处于 checking 状态的登录页。
-      auth.setToken(token);
+    if (auth.signedIn()) {
       window.location.replace("/dashboard");
       return;
     }
+    auth.forget();
     api
       .authStatus()
       .then(({ initialized }) => {
@@ -70,8 +67,8 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.login("ARTEX", password);
-      auth.setToken(token);
+      await api.login("ARTEX", password);
+      auth.remember("ARTEX");
       window.location.replace("/dashboard");
     } catch (e) {
       // 401 만 입력이 틀렸다는 뜻이다. 실패가 이어져 막혔거나 서버에 문제가 있으면 그 이유를 그대로 보여 준다.

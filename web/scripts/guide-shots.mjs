@@ -394,8 +394,16 @@ const options = {
   reducedMotion: "reduce",
 };
 const member = await browser.newContext(options);
-await member.addCookies([{ name: "artex_token", value: token, url: base }]);
-await member.addInitScript((value) => localStorage.setItem("artex_token", value), token);
+await member.addCookies([
+  {
+    name: `artex_session${new URL(base).port && `_${new URL(base).port}`}`,
+    value: token,
+    url: new URL("/api", base).href,
+    httpOnly: true,
+    sameSite: "Strict",
+  },
+]);
+await member.addInitScript(() => localStorage.setItem("artex_signed_in", "ARTEX"));
 const guest = await browser.newContext(options);
 
 // Boxes are drawn over the page rather than on the picture, so they follow the

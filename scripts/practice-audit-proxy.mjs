@@ -13,6 +13,15 @@ const RULE_ID = 'ftp-access-v1';
 const CONTROL_SCOPE = 'practice-forwarding-proxy';
 const HEALTH_PATH = '/__artex_health';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// ARTEX 의 로그인 쿠키. 쿠키는 포트를 가리지 않아, 같은 호스트에서 ARTEX 에 로그인한 브라우저가 실습 대상에도
+// 보낸다. 대상은 일부러 취약하게 만든 앱이므로 넘기기 전에 지운다(server/session_cookie.go).
+const OWN_COOKIE = /^\s*artex_(session(_\d+)?|token)\s*(=|$)/;
+
+function withoutOwnCookies(header) {
+  const kept = header.split(';').filter((part) => !OWN_COOKIE.test(part));
+  return kept.join(';').trim();
+}
+
 const HOP_HEADERS = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'te', 'trailer', 'transfer-encoding', 'upgrade', 'proxy-connection'];
 
@@ -521,6 +530,8 @@ export function createPracticeProxy({
 
     const headers = endToEndHeaders(req.headers);
     headers.host = target.host;
+    if (headers.cookie) headers.cookie = withoutOwnCookies(headers.cookie);
+    if (!headers.cookie) delete headers.cookie;
     // Explicit origin fields keep all traffic on the configured local upstream.
     outgoing = http.request({
       hostname: target.hostname, port: target.port || 80, method: req.method,

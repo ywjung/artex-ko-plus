@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -145,5 +147,37 @@ func TestStaticSiteGzip(t *testing.T) {
 	ranged := staticGet(t, site, "/_next/static/chunks/a.js", map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-9"})
 	if body, _ := io.ReadAll(ranged.Body); ranged.StatusCode != http.StatusPartialContent || string(body) != "console.lo" {
 		t.Fatalf("range: status %d body %q", ranged.StatusCode, body)
+	}
+}
+
+// 화면은 빌드에 든 스크립트만 실행하고, 다른 사이트에서는 아무것도 불러오지 않는다. 진단 대상이 보낸 글이
+// 화면에 스크립트나 외부 그림을 끼워 넣어도 브라우저가 막는다.
+func TestStaticSiteAllowsOnlyItsOwnScripts(t *testing.T) {
+	const inline = "self.x=[1];\nself.y=2"
+	site := newStaticSite(fstest.MapFS{
+		"index.html": {Data: []byte(`<html><script src="/_next/a.js" async=""></script><script id="_R_">` + inline + `</script></html>`)},
+		"a.js":       {Data: []byte("1")},
+	})
+	sum := sha256.Sum256([]byte(inline))
+	csp := staticGet(t, site, "/any/route/", nil).Header.Get("Content-Security-Policy")
+	directives := map[string]string{}
+	for _, d := range strings.Split(csp, ";") {
+		name, value, _ := strings.Cut(strings.TrimSpace(d), " ")
+		directives[name] = value
+	}
+	for name, want := range map[string]string{
+		"default-src": "'self'",
+		"script-src":  "'self' 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'",
+		"img-src":     "'self' data: blob:",
+		"connect-src": "'self'",
+		"object-src":  "'none'",
+		"base-uri":    "'none'",
+	} {
+		if directives[name] != want {
+			t.Errorf("%s = %q, want %q", name, directives[name], want)
+		}
+	}
+	if got := staticGet(t, site, "/a.js", nil).Header.Get("Content-Security-Policy"); got != "" {
+		t.Errorf("a script file carries a policy: %q", got)
 	}
 }

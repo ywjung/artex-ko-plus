@@ -126,16 +126,16 @@ func parseJWT(tokenStr string, key []byte) (*tokenClaims, bool) {
 	return claims, true
 }
 
-// extractToken reads the JWT from Authorization: Bearer header,
-// artex_token cookie, or ?token= query param (for SSE connections).
+// extractToken reads the JWT from the Authorization: Bearer header (command-line tools)
+// or from the session cookie (the screens, see session_cookie.go).
 func extractToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimPrefix(h, "Bearer ")
 	}
-	if c, err := r.Cookie("artex_token"); err == nil && c.Value != "" {
+	if c, err := r.Cookie(sessionCookie(r)); err == nil {
 		return c.Value
 	}
-	return r.URL.Query().Get("token")
+	return ""
 }
 
 // requireAuth wraps h with JWT validation.
@@ -224,6 +224,7 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, authErrTokenGen)
 		return
 	}
+	setSession(w, r, tok)
 	writeJSON(w, 200, map[string]any{"token": tok})
 }
 
@@ -306,6 +307,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	} else {
 		out["sessions_revoked"] = true
 		if tok, err := s.issueToken(); err == nil {
+			setSession(w, r, tok)
 			out["token"] = tok
 		}
 	}
@@ -327,10 +329,12 @@ func (s *Server) authLogoutAll(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[auth] 모든 기기에서 로그아웃했습니다 (%s)", loginClientKey(r))
 	s.recordAccess(r, "auth.logout_all", "", 200)
+	clearSession(w, r)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// POST /api/auth/login — validates username/password and returns a JWT.
+// POST /api/auth/login — validates username/password and leaves the JWT in the session cookie.
+// The token is also in the answer, for command-line tools; the screens do not read it.
 func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -375,5 +379,6 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[auth] 로그인 성공 (%s)", client)
 	s.recordAccess(r, "auth.login.ok", "", 200)
+	setSession(w, r, tok)
 	writeJSON(w, 200, map[string]any{"token": tok})
 }

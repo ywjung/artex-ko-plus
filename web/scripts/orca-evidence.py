@@ -125,10 +125,7 @@ def main() -> int:
                 executable_path="/usr/bin/chromium", args=["--no-sandbox"]
             )
             page = browser.new_page(viewport={"width": 1280, "height": 900})
-            page.add_init_script(
-                "localStorage.setItem('artex_token','orca-evidence-token');"
-                "document.cookie='artex_token=orca-evidence-token; path=/';"
-            )
+            page.add_init_script("localStorage.setItem('artex_signed_in','ARTEX');")
 
             def api_route(route, request):
                 path = request.url.split("/api/", 1)[-1].split("?")[0]

@@ -9,7 +9,7 @@ export interface ApiCall {
   path: string; // without /api
   query: URLSearchParams;
   body: unknown;
-  token?: string; // the bearer token it carried
+  authorization?: string; // the screens send none: the login is in a cookie no script can read
 }
 
 export interface ApiReply {
@@ -39,8 +39,20 @@ async function unusable(page: Page): Promise<string[]> {
 
 // The tests' own `test`: one in which a screen asks for a label that is in no message
 // file fails. The app only logs that, and shows the label's key. So does one that ends on a
-// screen that cannot be used without seeing it.
-export const test = base.extend<{ labels: undefined; usable: undefined }>({
+// screen that cannot be used without seeing it, and one whose screen loads or runs something
+// the content security policy refuses (server/webui_csp.txt, sent by serve.mjs too).
+export const test = base.extend<{ labels: undefined; policy: undefined; usable: undefined }>({
+  policy: [
+    async ({ page }, use) => {
+      const refused: string[] = [];
+      page.on("console", (message) => {
+        if (message.text().includes("Content Security Policy")) refused.push(message.text());
+      });
+      await use(undefined);
+      expect(refused).toEqual([]);
+    },
+    { auto: true },
+  ],
   labels: [
     async ({ page }, use) => {
       const missing: string[] = [];
@@ -62,8 +74,8 @@ export const test = base.extend<{ labels: undefined; usable: undefined }>({
   ],
 });
 
-// A token shaped like the server's JWT; the app only reads its subject.
-export const TOKEN = `e2e.${Buffer.from(JSON.stringify({ sub: "e2e" })).toString("base64url")}.e2e`;
+// What the app itself remembers of a login: whose it is.
+export const SIGNED_IN = { key: "artex_signed_in", name: "e2e" };
 
 function shell(call: ApiCall): ApiReply | undefined {
   if (call.method !== "GET") return undefined;
@@ -78,11 +90,11 @@ function shell(call: ApiCall): ApiReply | undefined {
   return undefined;
 }
 
-// signedIn: false leaves the browser without a token, for the sign-in tests.
+// signedIn: false leaves the browser without a login, for the sign-in tests.
 export async function fakeApi(page: Page, handle: ApiHandler, { signedIn = true } = {}) {
   const calls: ApiCall[] = [];
   const unexpected: string[] = [];
-  if (signedIn) await page.addInitScript((token) => window.localStorage.setItem("artex_token", token), TOKEN);
+  if (signedIn) await page.addInitScript(({ key, name }) => window.localStorage.setItem(key, name), SIGNED_IN);
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -98,7 +110,7 @@ export async function fakeApi(page: Page, handle: ApiHandler, { signedIn = true 
       path: url.pathname.replace(/^\/api/, ""),
       query: url.searchParams,
       body,
-      token: request.headers().authorization?.replace(/^Bearer /, ""),
+      authorization: request.headers().authorization,
     };
     calls.push(call);
     const reply = handle(call) ?? shell(call);

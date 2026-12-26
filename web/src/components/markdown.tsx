@@ -19,6 +19,13 @@ const components: Components = {
   a: ({ node, ...p }) => (
     <a className="text-primary underline underline-offset-2" target="_blank" rel="noreferrer" {...p} />
   ),
+  // A picture would be fetched from wherever the text says, and this text quotes what the
+  // target answered: only opening the page would tell that address someone read it.
+  img: ({ src, alt }) => (
+    <span className="break-all">
+      [{alt || "그림"}: {typeof src === "string" ? src : ""}]
+    </span>
+  ),
   hr: () => <hr className="my-2 border-border" />,
   blockquote: ({ node, ...p }) => (
     <blockquote className="my-1 border-l-2 border-border pl-2.5 text-muted-foreground" {...p} />

@@ -275,7 +275,7 @@
     "logout": "로그아웃",
     "logoutAll": "모든 기기에서 로그아웃",
     "logoutAllConfirm": "이 계정으로 로그인한 모든 기기와 브라우저의 로그인을 끊습니다. 이 브라우저도 로그아웃됩니다. 계속할까요?",
-    "logoutAllFailed": "로그아웃하지 못했습니다: {msg}"
+    "logoutFailed": "로그아웃하지 못했습니다: {msg}"
   },
   "taskDetail": {
     "report": {

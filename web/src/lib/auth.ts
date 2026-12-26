@@ -1,5 +1,8 @@
-const TOKEN_KEY = "artex_token";
-const COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 天（秒）
+// The login itself is in a cookie that no script can read (server/session_cookie.go), so
+// text that slips a script into a page cannot take it. What the app keeps is only that this
+// browser signed in, and as whom, to choose between the login page and the screens. The
+// server decides on every call: a 401 leads back to the login page (lib/api.ts).
+const SIGNED_IN = "artex_signed_in";
 
 export interface CurrentUser {
   id: string;
@@ -10,39 +13,32 @@ export interface CurrentUser {
   role: string;
 }
 
+// Earlier versions kept the token itself where scripts could read it.
+function dropOldToken() {
+  localStorage.removeItem("artex_token");
+  // biome-ignore lint/suspicious/noDocumentCookie: the earlier version set it this way
+  document.cookie = "artex_token=; path=/; max-age=0";
+}
+
 export const auth = {
-  getToken(): string | null {
-    if (typeof window === "undefined") return null;
-    // Mock demo：无真实登录，返回一个假 token 让路由守卫放行、直接进主界面。
-    return localStorage.getItem(TOKEN_KEY) ?? (process.env.NEXT_PUBLIC_MOCK === "1" ? "mock-demo" : null);
+  signedIn(): boolean {
+    if (typeof window === "undefined") return false;
+    // The demo has no login: open the screens at once.
+    return process.env.NEXT_PUBLIC_MOCK === "1" || localStorage.getItem(SIGNED_IN) !== null;
   },
 
-  setToken(token: string): void {
-    localStorage.setItem(TOKEN_KEY, token);
-    // 同步写 cookie，供 Next.js middleware 服务端读取
-    // HTTPS 로 접속했으면(원격 접속) 암호화된 연결로만 보내게 한다.
-    const secure = window.location.protocol === "https:" ? "; Secure" : "";
-    document.cookie = `${TOKEN_KEY}=${encodeURIComponent(token)}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax${secure}`;
+  remember(name: string): void {
+    dropOldToken();
+    localStorage.setItem(SIGNED_IN, name);
   },
 
-  clearToken(): void {
-    localStorage.removeItem(TOKEN_KEY);
-    document.cookie = `${TOKEN_KEY}=; path=/; max-age=0`;
+  forget(): void {
+    dropOldToken();
+    localStorage.removeItem(SIGNED_IN);
   },
 
-  // 从 JWT payload 的 sub 字段解析当前用户，仅用于展示，不做签名验证。
   getCurrentUser(): CurrentUser | null {
-    const token = this.getToken();
-    if (!token) return null;
-    try {
-      const parts = token.split(".");
-      if (parts.length !== 3) return null;
-      // base64url → base64
-      const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
-      const username: string = payload.sub ?? "ARTEX";
-      return { id: "1", name: username, username, email: "", avatar: "", role: "operator" };
-    } catch {
-      return null;
-    }
+    const name = typeof window === "undefined" ? null : localStorage.getItem(SIGNED_IN);
+    return name ? { id: "1", name, username: name, email: "", avatar: "", role: "operator" } : null;
   },
 };

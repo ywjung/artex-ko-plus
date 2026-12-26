@@ -29,6 +29,7 @@ type staticSite struct {
 type staticMeta struct {
 	etag string
 	gz   []byte // nil when the file is not worth compressing
+	csp  string // pages only
 }
 
 // Smaller files do not repay the gzip header and the extra cache entry.
@@ -86,6 +87,9 @@ func (s *staticSite) serve(w http.ResponseWriter, r *http.Request, name string) 
 		h.Set("Content-Type", ctype)
 	}
 	h.Set("Cache-Control", staticCachePolicy(name))
+	if meta.csp != "" {
+		h.Set("Content-Security-Policy", meta.csp)
+	}
 	if staticCompressible[ext] {
 		h.Add("Vary", "Accept-Encoding")
 	}
@@ -121,7 +125,11 @@ func (s *staticSite) metaFor(name string) (*staticMeta, error) {
 	}
 	sum := sha256.Sum256(body)
 	meta := &staticMeta{etag: hex.EncodeToString(sum[:8])}
-	if staticCompressible[strings.ToLower(path.Ext(name))] && len(body) >= staticGzipMinSize {
+	ext := strings.ToLower(path.Ext(name))
+	if ext == ".html" {
+		meta.csp = pageCSP(body)
+	}
+	if staticCompressible[ext] && len(body) >= staticGzipMinSize {
 		var buf bytes.Buffer
 		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
 		if _, err := zw.Write(body); err == nil && zw.Close() == nil && buf.Len() < len(body) {

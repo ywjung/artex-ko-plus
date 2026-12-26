@@ -44,8 +44,8 @@ export default function SetupPage() {
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.initPassword(password);
-      auth.setToken(token);
+      await api.initPassword(password);
+      auth.remember("ARTEX");
       router.replace("/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : t("setup.errorInit"));

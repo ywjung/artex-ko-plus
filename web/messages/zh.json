@@ -275,7 +275,7 @@
     "logout": "退出登录",
     "logoutAll": "在所有设备上退出登录",
     "logoutAllConfirm": "将使此账户在所有设备和浏览器上的登录失效，当前浏览器也会退出登录。是否继续？",
-    "logoutAllFailed": "退出登录失败：{msg}"
+    "logoutFailed": "退出登录失败：{msg}"
   },
   "taskDetail": {
     "report": {

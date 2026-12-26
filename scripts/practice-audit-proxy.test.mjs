@@ -202,6 +202,17 @@ test('forwards binary request and response streams without recording bodies or c
   assert.equal(rows(f.dir, 'audit.jsonl')[0].response_bytes, payload.length);
 });
 
+// Cookies ignore the port: a browser signed in to ARTEX on localhost sends that login here too.
+test("ARTEX's own login never reaches the practice target", async (t) => {
+  const seen = [];
+  const f = await fixture(t, (req, res) => { seen.push(req.headers.cookie); res.end('origin'); });
+  for (const cookie of [
+    'language=ko; artex_session_8787=aaa.bbb.ccc; token=target-login', 'artex_session=aaa.bbb.ccc', 'artex_token=aaa.bbb.ccc; language=ko',
+    'my_artex_session=kept',
+  ]) await request(f.port, '/api/Products', { headers: { cookie } });
+  assert.deepEqual(seen, ['language=ko; token=target-login', undefined, 'language=ko', 'my_artex_session=kept']);
+});
+
 test('an upstream 403 means this proxy forwarded, never proves a security block', async (t) => {
   const f = await fixture(t, (_req, res) => { res.writeHead(403); res.end('origin refused'); });
   assert.equal((await request(f.port, '/ftp')).status, 403);

@@ -17,7 +17,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
-import { auth } from "@/lib/auth";
 
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -61,8 +60,7 @@ export function ChangePasswordDialog({
     api
       .changePassword(oldPassword, newPassword)
       .then((res) => {
-        // 서버가 예전 로그인을 모두 끊고 이 브라우저에 새 token 을 준다.
-        if (res.token) auth.setToken(res.token);
+        // 서버가 예전 로그인을 모두 끊고 이 브라우저의 로그인 쿠키를 새로 바꿔 준다.
         if (res.sessions_revoked === false) toast.warning(t("successKeptSessions"));
         else toast.success(t("success"));
         onOpenChange(false);

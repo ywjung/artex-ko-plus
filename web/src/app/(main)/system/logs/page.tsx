@@ -6,7 +6,7 @@ import { useTranslations } from "next-intl";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { http, sseUrl } from "@/lib/api";
+import { http, openEvents } from "@/lib/api";
 import { followLoad } from "@/lib/load-failures";
 import { LOG_LINES_MAX, mergeLogLine } from "@/lib/log-lines";
 import { MOCK } from "@/lib/mock/enabled";
@@ -106,7 +106,7 @@ export default function LogsPage() {
       setLines(MOCK_LOGS);
       return;
     }
-    const es = new EventSource(sseUrl("/api/logs/stream?since=0"));
+    const es = openEvents("/api/logs/stream?since=0");
     es.onopen = () => followLoad("/logs/stream")();
     es.onerror = () => followLoad("/logs/stream")(t("streamFailed"));
     es.onmessage = (e) => {

@@ -490,6 +490,7 @@ flowchart LR
 - [compose 파일 안내](docs/COMPOSE_FILES_KO.md): 저장소 루트의 `docker-compose*.yml` 파일마다 용도와 띄우는 방법.
 - [배포 검증 증적](docs/RELEASE_EVIDENCE_KO.md): 공개 소스의 빌드·테스트·비밀값 제외 확인 범위.
 - [분석·대응 개선 전후 근거](docs/IMPROVEMENT_EVIDENCE_KO.md): 같은 조건의 두 실제 작업으로 비교한 개선 전후 수치.
+- [진단 품질 점수](docs/DIAGNOSIS_QUALITY_SCORE_KO.md): 실습 대상(Juice Shop)을 진단한 작업의 발견율·중복률·오탐률을 기준 목록과 과제 점수판으로 재는 방법.
 - [보안 정책](SECURITY.md): AegisLoop 자체의 취약점을 비공개로 알리는 방법.
 
 배포 검증 증적, 분석·대응 개선 전후 근거, compose 파일 안내, 보안 정책을 뺀 한국어 가이드는 앱에서도 읽을 수 있습니다. 사이드바 **공통 도구 → 도움말**의 첫 화면은 설치부터 규칙 개선까지를 일곱 단계 흐름으로 보여 주고, 가이드 본문에는 순서와 판단 기준을 그린 흐름 도식이 들어 있습니다. 거기서 문서나 하려는 일을 고르거나, SIEM 개요·로그 연결·방어 검증·침해 조사·자율헌팅 화면과 작업 상세의 CVE 개선·보고서 탭에 있는 **도움말** 버튼으로 해당 단계를 바로 엽니다. 상단 막대의 도움말 아이콘은 지금 보고 있는 화면의 설명을 엽니다. 앱에 싣는 문서 목록은 `web/src/data/help-docs.json`, 첫 화면의 사용 흐름은 `web/src/data/help-flow.json`이며, 빌드할 때 `docs/`의 원문과 그림을 복사합니다.

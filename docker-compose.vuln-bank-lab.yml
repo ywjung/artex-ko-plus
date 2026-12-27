@@ -136,7 +136,7 @@ services:
     restart: unless-stopped
 
   waf-collector:
-    image: python:3.13-alpine@sha256:2d9aefe2fef018a7eb2c13064c89c71929800fd2e5dccdbf52ea5da5bb8d929a
+    image: python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
     init: true
     command: [python, /app/collector.py]
     environment:
@@ -180,7 +180,7 @@ services:
     restart: unless-stopped
 
   logs-collector:
-    image: python:3.13-alpine@sha256:2d9aefe2fef018a7eb2c13064c89c71929800fd2e5dccdbf52ea5da5bb8d929a
+    image: python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
     init: true
     command: [python, /app/collector.py]
     environment:

@@ -1,5 +1,13 @@
 [
   {
+    "id": "basics",
+    "file": "BASICS_KO.md",
+    "group": "start",
+    "title": "한눈에 이해하기",
+    "summary": "이 프로그램이 하는 일과 자주 나오는 낱말을 그림과 쉬운 말로 설명",
+    "image": "basics-three-areas.svg"
+  },
+  {
     "id": "getting-started",
     "file": "GETTING_STARTED_KO.md",
     "group": "start",

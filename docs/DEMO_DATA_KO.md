@@ -2,11 +2,15 @@
 
 시연이나 교육에서 보여 줄 데이터를 만들어 넣고, 끝난 뒤 원래대로 되돌리는 방법입니다. 명령은 모두 설치 폴더에서 실행합니다.
 
+> **쉽게 말하면** 시연 전날 데이터를 채워 저장해 두고, 시연 직전에 시각만 새로 맞춘 뒤, 끝나면 필요한 만큼 지웁니다. 데이터는 네 가지입니다. 만들어 둔 로그(샘플 로그), 실습 대상에 실제로 보내는 공격 요청(공격 트래픽), 직접 쓴 이벤트, 실제 진단 결과입니다. 화면마다 필요한 것이 달라서, 무엇을 보여 줄지부터 정합니다.
+
 처음이라면 [시연 순서](#시연-순서)만 따라 해도 됩니다. 지우는 방법만 필요하면 [초기화](#초기화)로 가세요.
 
 ## 무엇을 보여 줄지 정하기
 
 보여 줄 화면에 따라 넣는 데이터가 다릅니다.
+
+SIEM 개요는 여러 곳의 로그를 모아 공격 흔적을 보여 주는 앱 화면이고, OpenSearch Dashboards는 로그 저장소에 딸린 별도 화면입니다.
 
 | 보여 줄 화면 | 넣을 데이터 | 방법 |
 | --- | --- | --- |
@@ -22,7 +26,7 @@
 
 ### 전날까지
 
-1. 스택과 OpenSearch를 띄웁니다. 이미지를 받거나 빌드할 수 있으므로 시연 당일에 처음 실행하지 마세요. 첫 줄의 값은 트래픽 발생기가 출발지를 여러 곳으로 나타내는 데 필요합니다.
+1. 스택(앱과 함께 뜨는 컨테이너 묶음)과 OpenSearch를 띄웁니다. 이미지를 받거나 빌드할 수 있으므로 시연 당일에 처음 실행하지 마세요. 첫 줄의 `ARTEX_PRACTICE_TRUSTED_PROXIES=gateway`는 요청의 출발지를 여러 곳으로 나타내는 데 필요합니다.
 
    ```bash
    ARTEX_PRACTICE_TRUSTED_PROXIES=gateway ./scripts/local-start.sh
@@ -56,7 +60,7 @@
    python3 -I scripts/practice-traffic.py --minutes 0 --seed 7
    ```
 
-4. **Defensive → SIEM 개요**에서 연결을 고르고 기간을 **1시간**으로 둡니다. 한 시간보다 오래된 연습 기록이 화면에서 빠집니다.
+4. **Defensive → SIEM 개요**에서 연결을 고르고 기간을 **1시간**으로 둡니다. 그러면 한 시간보다 오래된 연습 기록이 화면에서 빠집니다.
 
 ### 시연 중
 
@@ -95,19 +99,22 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 
 ### 샘플 로그 넣기
 
+실제 요청 없이, 미리 짜 둔 로그를 저장소에 바로 넣습니다.
+
 ```bash
 ./scripts/opensearch-start.sh
 ```
 
-- 인덱스 `practice-sample-web`을 지우고 요청 44건과 경보 8건을 새로 넣습니다. 비밀번호와 실제 로그는 그대로입니다.
-- 시각은 실행한 때를 기준으로 최근 3시간 안에 흩어집니다. 8개국의 정상 방문, 로그인 무차별 대입, sqlmap, Nuclei, `/ftp` 열람이 들어 있습니다.
+- 인덱스(로그를 담아 두는 저장 칸) `practice-sample-web`을 지우고 요청 44건과 경보 8건을 새로 넣습니다. 비밀번호와 실제 로그는 그대로입니다.
+- 시각은 실행한 때를 기준으로 최근 3시간 안에 흩어집니다.
+- 8개국의 정상 방문, 로그인 무차별 대입(비밀번호를 계속 바꿔 넣는 공격), 공격 도구 sqlmap과 Nuclei의 요청, `/ftp` 열람이 들어 있습니다.
 - 모든 문서에 `sample: true`가 붙어 실제 로그와 구분됩니다.
 
 앱에서도 샘플을 보려면 **Defensive → 로그 연결**에서 연결을 고쳐 `practice-sample-web` 스트림 두 개를 더합니다. 넣을 값은 [ARTEX에 연결 등록](OPENSEARCH_PRACTICE_KO.md#artex에-연결-등록)의 표에 있습니다.
 
 ### 공격 트래픽 만들기
 
-실습 대상(Juice Shop)에 실제 요청을 보냅니다. 감사 프록시의 기록, OpenSearch 수집, 탐지 규칙까지 전체 경로를 거칩니다.
+실습 대상(Juice Shop)에 실제 요청을 보냅니다. 요청을 기록하는 감사 프록시, 로그를 모으는 OpenSearch, 공격을 골라내는 탐지 규칙까지 전체 경로를 거칩니다. 그래서 탐지 결과와 사건까지 보여 줄 수 있습니다.
 
 ```bash
 python3 -I scripts/practice-traffic.py --minutes 0 --seed 7
@@ -120,11 +127,11 @@ python3 -I scripts/practice-traffic.py --minutes 0 --seed 7
 | `--visitors 30` | 평범한 방문자 수를 늘립니다(기본 10) |
 | `--dry-run` | 보내지 않고 계획만 보여 줍니다 |
 
-종료 코드 3으로 끝나면 대개 프록시가 출발지 헤더를 믿지 않는 상태입니다. `ARTEX_PRACTICE_TRUSTED_PROXIES=gateway ./scripts/local-start.sh`를 먼저 실행하세요. 역할별 요청 내용은 [여러 출발지 트래픽 만들기](OPENSEARCH_PRACTICE_KO.md#여러-출발지-트래픽-만들기)에 있습니다.
+종료 코드 3으로 끝나면 대개 프록시가 출발지 헤더(요청에 적힌 출발지 주소)를 믿지 않는 상태입니다. `ARTEX_PRACTICE_TRUSTED_PROXIES=gateway ./scripts/local-start.sh`를 먼저 실행하세요. 역할별 요청 내용은 [여러 출발지 트래픽 만들기](OPENSEARCH_PRACTICE_KO.md#여러-출발지-트래픽-만들기)에 있습니다.
 
 ### 내 시나리오 넣기
 
-원하는 시각, 지역, 공격 순서로 이벤트를 만들어 샘플 인덱스에 더합니다. 아래 예시는 도쿄의 한 출발지가 로그인을 10번 틀린 뒤 성공하고, 계정 정보를 빼내려 한 상황입니다.
+원하는 시각, 지역, 공격 순서로 이벤트(로그 한 건)를 만들어 샘플 인덱스에 더합니다. 아래 예시는 도쿄의 한 출발지가 로그인을 10번 틀린 뒤 성공하고, 계정 정보를 빼내려 한 상황입니다.
 
 1. 이벤트 파일을 만듭니다. `IP`, `GEO`, `PLAN`을 시나리오에 맞게 고치세요. IP는 실제 호스트를 가리키지 않는 문서용 대역(`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`)에서 고릅니다.
 
@@ -174,7 +181,7 @@ python3 -I scripts/practice-traffic.py --minutes 0 --seed 7
 
 - **초기화하면 사라집니다.** `./scripts/opensearch-start.sh`는 샘플 인덱스를 새로 만들므로 직접 넣은 이벤트도 지워집니다. 샘플을 갱신한 **뒤에** 넣으세요.
 - **탐지 결과와 앱 알림은 생기지 않습니다.** 탐지기는 실제 요청 로그만 검사합니다. 탐지까지 보여 주려면 [공격 트래픽](#공격-트래픽-만들기)을 쓰세요.
-- **늘 쓰는 시나리오라면** `scripts/opensearch-setup.py`의 `sample_events()`에 있는 `plan` 목록에 한 줄씩 더합니다. 그러면 `opensearch-start.sh`를 실행할 때마다 함께 들어갑니다. 소스를 고치는 것이므로 나중에 `local-update.sh`가 겹치는 변경 때문에 멈출 수 있습니다.
+- **늘 쓰는 시나리오라면** `scripts/opensearch-setup.py`의 `sample_events()`에 있는 `plan` 목록에 한 줄씩 더합니다. 그러면 `opensearch-start.sh`를 실행할 때마다 함께 들어갑니다. 다만 소스를 고치는 것이라, 나중에 `local-update.sh`가 겹치는 변경 때문에 멈출 수 있습니다.
 
 ### 진단 결과 준비하기
 
@@ -185,7 +192,7 @@ python3 -I scripts/practice-traffic.py --minutes 0 --seed 7
 
 ### 목업 화면 띄우기
 
-백엔드, DB, 모델 없이 화면만 띄웁니다. 데이터는 `web/src/lib/mock/`에 들어 있는 가상 기업(Acme Corp)의 진단 기록입니다. Node.js가 필요하고, 처음 한 번은 `web` 폴더에서 `npm ci`를 실행해 둡니다.
+서버(백엔드), DB, 모델 없이 화면만 띄웁니다. 데이터는 `web/src/lib/mock/`에 들어 있는 가상 기업(Acme Corp)의 진단 기록입니다. Node.js가 필요하고, 처음 한 번은 `web` 폴더에서 `npm ci`를 실행해 둡니다.
 
 ```bash
 cd web && NEXT_PUBLIC_MOCK=1 npm run dev -- -H 127.0.0.1 -p 3999
@@ -198,7 +205,12 @@ cd web && NEXT_PUBLIC_MOCK=1 npm run dev -- -H 127.0.0.1 -p 3999
 | 데이터가 나옴 | 통합 현황, 진단 현황, 작업, 취약점, 공격·방어 검증, 자산, 트래픽, 대화, 도구 실행, LLM 기록, 에이전트, 스킬, 도구 |
 | 비어 있음 | SIEM 개요, 자율 헌팅, 접속 기록, 알림 발송 |
 
-목업에는 로그 연결이 없습니다. 공격·방어 검증에는 손으로 적은 검증 기록만 있고, 방어 계획 저장과 검증 실행은 지원하지 않는다는 안내가 나옵니다. SIEM까지 보여 주려면 실제 스택에서 [공격 트래픽](#공격-트래픽-만들기)을 쓰세요.
+목업에는 로그 연결이 없어 다음은 보여 줄 수 없습니다.
+
+- 공격·방어 검증에는 손으로 적은 검증 기록만 있습니다.
+- 방어 계획 저장과 검증 실행은 지원하지 않는다는 안내가 나옵니다.
+
+SIEM까지 보여 주려면 실제 스택에서 [공격 트래픽](#공격-트래픽-만들기)을 쓰세요.
 
 ## 초기화
 
@@ -256,7 +268,10 @@ docker compose --env-file .env.local -f docker-compose.local.yml restart test-ju
    ./scripts/local-restore.sh backups/demo/aegisloop-<날짜-시각> --yes
    ```
 
-로그의 시각도 저장한 때 그대로입니다. 되돌린 뒤 [시연 직전](#시연-직전)의 순서로 샘플과 트래픽을 다시 넣으세요. 되돌리기는 감사 프록시도 기본 설정으로 띄우므로, 트래픽을 보내기 전에 `ARTEX_PRACTICE_TRUSTED_PROXIES=gateway ./scripts/local-start.sh`를 다시 실행해야 합니다.
+되돌린 뒤에는 두 가지를 더 합니다.
+
+1. 감사 프록시를 연습용 설정으로 다시 띄웁니다. 되돌리기가 프록시도 기본 설정으로 띄우기 때문입니다. 트래픽을 보내기 전에 `ARTEX_PRACTICE_TRUSTED_PROXIES=gateway ./scripts/local-start.sh`를 실행하세요.
+2. 로그의 시각도 저장한 때 그대로이므로, [시연 직전](#시연-직전)의 순서로 샘플과 트래픽을 다시 넣으세요.
 
 되돌리기 직전의 상태는 `backups/before-restore/`에 남습니다. 연습을 되풀이하면 쌓이므로 필요 없는 것은 지우세요.
 

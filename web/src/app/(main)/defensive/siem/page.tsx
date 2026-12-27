@@ -406,6 +406,13 @@ export default function SiemOverviewPage() {
           setIndex(link.index ?? "");
           if (link.trace) setTrace([link.trace]);
           if (link.report) setReport(Number(link.report));
+          if (link.custom) {
+            setCustom(link.custom);
+            setCustomDraft({
+              start: format(new Date(link.custom.start), "yyyy-MM-dd'T'HH:mm"),
+              end: format(new Date(link.custom.end), "yyyy-MM-dd'T'HH:mm"),
+            });
+          }
         }
         setLinked(true);
       })
@@ -420,12 +427,18 @@ export default function SiemOverviewPage() {
       const { label: _label, ...conditions } = query;
       open = conditions;
     }
-    const search = siemLinkSearch({ source: sourceId || undefined, range, index: index || undefined, trace: open });
+    const search = siemLinkSearch({
+      source: sourceId || undefined,
+      range,
+      custom: custom ?? undefined,
+      index: index || undefined,
+      trace: open,
+    });
     const next = `${window.location.pathname}${search ? `?${search}` : ""}`;
     if (next !== `${window.location.pathname}${window.location.search}`) {
       window.history.replaceState(window.history.state, "", next);
     }
-  }, [linked, sourceId, range, index, trace]);
+  }, [linked, sourceId, range, custom, index, trace]);
 
   // A load that starts by itself leaves the view as it is until the answer is
   // here, and when it fails too: the message then says how old the view is.

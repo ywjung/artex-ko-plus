@@ -110,3 +110,23 @@ test("a notice's report is read, and is not part of the view", () => {
   assert.equal(siemLinkSearch(link), "source=1");
   assert.equal(parseSiemLink("?source=1&report=1e3").report, undefined);
 });
+
+test("a custom window survives the round trip", () => {
+  const link = {
+    source: "1",
+    index: "practice-juice-shop-*",
+    custom: { start: "2026-12-20T00:00:00.000Z", end: "2026-12-26T00:00:00.000Z" },
+  };
+  assert.deepEqual(parseSiemLink(`?${siemLinkSearch(link)}`), link);
+  assert.equal(
+    siemLinkSearch({ source: "1", custom: { start: "2026-12-20T00:00:00.000Z", end: "2026-12-26T00:00:00.000Z" } }),
+    "source=1&range=custom&start=2026-12-20T00%3A00%3A00.000Z&end=2026-12-26T00%3A00%3A00.000Z",
+  );
+});
+
+test("a malformed custom window is dropped, a preset still read", () => {
+  assert.deepEqual(parseSiemLink("?source=1&range=custom&start=2026-12-20T00:00:00Z"), { source: "1" });
+  assert.deepEqual(parseSiemLink("?range=custom&start=2026-12-20T00:00:00Z&end=2026-12-19T00:00:00Z"), {});
+  assert.deepEqual(parseSiemLink("?range=custom&start=2026-11-01T00:00:00Z&end=2026-12-20T00:00:00Z"), {});
+  assert.equal(parseSiemLink("?range=24h").range, "24h");
+});

@@ -2,15 +2,19 @@
 // shared: the connection, range, index and the open trace's conditions.
 
 // Types only, so the node tests can load this file on its own.
-import type { SiemRange, SiemTraceOrigin, SiemTraceRequest, SiemTraceStatus } from "@/lib/siem-api";
+import type { SiemRange, SiemTraceOrigin, SiemTraceRequest, SiemTraceStatus, SiemWindow } from "@/lib/siem-api";
 
 export interface SiemLink {
   source?: string;
   range?: SiemRange;
+  custom?: SiemWindow; // a directly-chosen window (range=custom); excludes range
   index?: string;
   trace?: SiemTraceRequest; // present when a trace is open, even with no condition
   report?: string; // a kept report to show, from its notice; not part of the view
 }
+
+// The longest window the overview reads, matching the server (overviewMaxSpan).
+const CUSTOM_MAX_MS = 31 * 86_400_000;
 
 const VALUE_KEYS = ["source_ip", "user_agent", "user", "path", "rule"] as const;
 const VALUE_MAX = 1024; // the server's limit on one exact value
@@ -52,7 +56,15 @@ export function parseSiemLink(search: string): SiemLink {
   const source = params.get("source");
   if (source && /^\d{1,19}$/.test(source)) link.source = source;
   const range = params.get("range");
-  if (known(RANGE_MS, range)) link.range = range;
+  if (range === "custom") {
+    const start = instant(params.get("start"));
+    const end = instant(params.get("end"));
+    if (start && end && Date.parse(end) > Date.parse(start) && Date.parse(end) - Date.parse(start) <= CUSTOM_MAX_MS) {
+      link.custom = { start, end };
+    }
+  } else if (known(RANGE_MS, range)) {
+    link.range = range;
+  }
   const index = params.get("index");
   if (index && index.length <= 255) link.index = index;
   const report = params.get("report");
@@ -79,7 +91,13 @@ export function parseSiemLink(search: string): SiemLink {
 export function siemLinkSearch(link: SiemLink): string {
   const params = new URLSearchParams();
   if (link.source) params.set("source", link.source);
-  if (link.range) params.set("range", link.range);
+  if (link.custom) {
+    params.set("range", "custom");
+    params.set("start", link.custom.start);
+    params.set("end", link.custom.end);
+  } else if (link.range) {
+    params.set("range", link.range);
+  }
   if (link.index) params.set("index", link.index);
   if (link.trace) {
     params.set("trace", "1");

@@ -44,6 +44,7 @@ import {
   type SiemRange,
   type SiemTriageStatus,
   type SiemVerdict,
+  type SiemWindow,
   siemApi,
 } from "@/lib/siem-api";
 import { SIEM_TACTICS } from "@/lib/siem-coverage";
@@ -349,6 +350,13 @@ export default function SiemOverviewPage() {
   const [sourceError, setSourceError] = React.useState("");
   const [sourceId, setSourceId] = React.useState("");
   const [range, setRange] = React.useState<SiemRange>("24h");
+  // A directly-chosen window, when the viewer sets one; the preset buttons
+  // clear it. customOpen shows the pickers; customDraft holds their raw
+  // datetime-local text until applied.
+  const [custom, setCustom] = React.useState<SiemWindow | null>(null);
+  const [customOpen, setCustomOpen] = React.useState(false);
+  const [customDraft, setCustomDraft] = React.useState({ start: "", end: "" });
+  const [customError, setCustomError] = React.useState("");
   const [index, setIndex] = React.useState("");
   const [data, setData] = React.useState<SiemOverview | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -429,7 +437,7 @@ export default function SiemOverviewPage() {
       setQuiet(auto);
       if (!auto) setError("");
       siemApi
-        .overview(sourceId, range, index)
+        .overview(sourceId, range, index, custom ?? undefined)
         .then((overview) => {
           if (id !== request.current) return;
           setData(overview);
@@ -447,7 +455,7 @@ export default function SiemOverviewPage() {
           if (id === request.current) setLoading(false);
         });
     },
-    [sourceId, range, index],
+    [sourceId, range, index, custom],
   );
 
   React.useEffect(() => load(), [load]);
@@ -576,7 +584,18 @@ export default function SiemOverviewPage() {
   // The previous period of the same length, and the lookback window that
   // "first seen" is measured against.
   const base = logs?.baseline;
-  const period = t(`ranges.${data?.range ?? range}`);
+  // The preceding-period label. A preset names itself; a custom window reports
+  // its own length (data.range is only the closest preset, for tick labels), so
+  // "직전 …" matches the window the viewer actually chose.
+  const period =
+    custom && data
+      ? (() => {
+          const ms = Date.parse(data.end) - Date.parse(data.start);
+          return ms >= 86_400_000
+            ? t("custom.days", { n: Math.round(ms / 86_400_000) })
+            : t("custom.hours", { n: Math.max(1, Math.round(ms / 3_600_000)) });
+        })()
+      : t(`ranges.${data?.range ?? range}`);
   const lookbackDays =
     base && data ? Math.max(1, Math.round((Date.parse(data.start) - Date.parse(base.since)) / 86_400_000)) : 7;
   const compare = (current: number | null | undefined, previous: number | null | undefined) =>
@@ -706,15 +725,17 @@ export default function SiemOverviewPage() {
                 <button
                   key={value}
                   type="button"
-                  aria-pressed={range === value}
+                  aria-pressed={!custom && range === value}
                   onClick={() => {
                     setRange(value);
+                    setCustom(null);
+                    setCustomOpen(false);
                     setTrace([]);
                     window.localStorage.setItem(RANGE_KEY, value);
                   }}
                   className={cn(
                     "rounded-md px-3 py-1 text-xs transition-colors",
-                    range === value
+                    !custom && range === value
                       ? "bg-background text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground",
                   )}
@@ -722,7 +743,93 @@ export default function SiemOverviewPage() {
                   {t(`ranges.${value}`)}
                 </button>
               ))}
+              <button
+                type="button"
+                aria-pressed={!!custom}
+                onClick={() => {
+                  setCustomOpen((open) => {
+                    const next = !open;
+                    if (next && !customDraft.start && !customDraft.end) {
+                      const now = new Date();
+                      setCustomDraft({
+                        start: format(new Date(now.getTime() - 24 * 3_600_000), "yyyy-MM-dd'T'HH:mm"),
+                        end: format(now, "yyyy-MM-dd'T'HH:mm"),
+                      });
+                    }
+                    return next;
+                  });
+                }}
+                className={cn(
+                  "rounded-md px-3 py-1 text-xs transition-colors",
+                  custom ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t("custom.label")}
+              </button>
             </div>
+            {customOpen ? (
+              <div className="mt-1 flex flex-wrap items-end gap-2 rounded-lg border bg-muted/20 p-2">
+                <label className="flex flex-col gap-1">
+                  {t("custom.start")}
+                  <input
+                    type="datetime-local"
+                    value={customDraft.start}
+                    onChange={(e) => setCustomDraft((d) => ({ ...d, start: e.target.value }))}
+                    className="rounded-md border bg-background px-2 py-1 text-foreground text-xs"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  {t("custom.end")}
+                  <input
+                    type="datetime-local"
+                    value={customDraft.end}
+                    onChange={(e) => setCustomDraft((d) => ({ ...d, end: e.target.value }))}
+                    className="rounded-md border bg-background px-2 py-1 text-foreground text-xs"
+                  />
+                </label>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    const { start, end } = customDraft;
+                    const startAt = new Date(start);
+                    const endAt = new Date(end);
+                    if (!start || !end || Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime())) {
+                      setCustomError(t("custom.missing"));
+                      return;
+                    }
+                    if (endAt.getTime() <= startAt.getTime()) {
+                      setCustomError(t("custom.order"));
+                      return;
+                    }
+                    if (endAt.getTime() - startAt.getTime() > 31 * 24 * 3_600_000) {
+                      setCustomError(t("custom.tooLong"));
+                      return;
+                    }
+                    setCustomError("");
+                    setTrace([]);
+                    setCustom({ start: startAt.toISOString(), end: endAt.toISOString() });
+                  }}
+                >
+                  {t("custom.apply")}
+                </Button>
+                {custom ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setCustom(null);
+                      setCustomOpen(false);
+                      setCustomError("");
+                    }}
+                  >
+                    {t("custom.clear")}
+                  </Button>
+                ) : null}
+                <p className={cn("w-full text-xs", customError ? "text-destructive" : "text-muted-foreground")}>
+                  {customError || t("custom.hint")}
+                </p>
+              </div>
+            ) : null}
           </fieldset>
           <label htmlFor="siem-refresh" className="flex flex-col gap-1 text-muted-foreground text-xs">
             {t("auto.label")}

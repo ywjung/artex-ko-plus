@@ -44,6 +44,34 @@ var overviewRanges = map[string]overviewSpan{
 	"30d": {30 * 24 * time.Hour, 12 * time.Hour, "12h"},
 }
 
+// overviewCustomSpan sizes a directly-chosen window's buckets. It returns the
+// bucket step and its label (minutes or hours, so the web client can parse it),
+// and the preset range name whose label granularity reads best for the span —
+// 1h/24h show the hour, 7d/30d show the date — so the chart ticks stay legible
+// whatever window the viewer picks. The step keeps each chart near 30–72 bars.
+func overviewCustomSpan(length time.Duration) (rangeKey string, step time.Duration, fixed string) {
+	for _, tier := range []struct {
+		upTo     time.Duration
+		rangeKey string
+		step     time.Duration
+		fixed    string
+	}{
+		{time.Hour, "1h", time.Minute, "1m"},
+		{3 * time.Hour, "24h", 5 * time.Minute, "5m"},
+		{6 * time.Hour, "24h", 10 * time.Minute, "10m"},
+		{12 * time.Hour, "24h", 15 * time.Minute, "15m"},
+		{24 * time.Hour, "24h", 30 * time.Minute, "30m"},
+		{3 * 24 * time.Hour, "7d", time.Hour, "1h"},
+		{7 * 24 * time.Hour, "7d", 3 * time.Hour, "3h"},
+		{14 * 24 * time.Hour, "30d", 6 * time.Hour, "6h"},
+	} {
+		if length <= tier.upTo {
+			return tier.rangeKey, tier.step, tier.fixed
+		}
+	}
+	return "30d", 12 * time.Hour, "12h"
+}
+
 // Conventional names first (what the ARTEX audit logger and the practice lab
 // write), then the Elastic Common Schema names many shippers use.
 var overviewFieldCandidates = struct{ path, query, method, status, sourceIP, userAgent, user, target []string }{
@@ -460,10 +488,6 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 	if req.Range == "" {
 		req.Range = "24h"
 	}
-	span, ok := overviewRanges[req.Range]
-	if !ok {
-		return nil, fmt.Errorf("%w: 기간은 1h·24h·7d·30d 중에서 골라 주세요", ErrInvalid)
-	}
 	if req.OffsetMinutes < -overviewMaxOffset || req.OffsetMinutes > overviewMaxOffset {
 		return nil, fmt.Errorf("%w: 시간대 오프셋을 확인해 주세요", ErrInvalid)
 	}
@@ -472,14 +496,38 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 		now = time.Now()
 	}
 	end := now.UTC().Truncate(time.Second)
-	out := &Overview{Range: req.Range, Start: end.Add(-span.span), End: end, Interval: span.fixed, Index: req.Index,
-		Fields: OverviewFields{Timestamp: c.TimestampField, Dataset: c.SourcetypeField}, Warnings: []string{}}
-	if !req.Start.IsZero() {
-		out.Start = req.Start.UTC().Truncate(time.Second)
-		if length := out.End.Sub(out.Start); length <= 0 || length > overviewMaxSpan {
-			return nil, fmt.Errorf("%w: 기간은 31일까지 볼 수 있습니다", ErrInvalid)
+
+	// A preset range is a fixed length ending now; "custom" takes the viewer's
+	// own Start and End (Now) instead and sizes the buckets to that span, but
+	// still reports one of the presets as Range so the chart labels its ticks.
+	rangeKey, fixed := req.Range, ""
+	var start, step = time.Time{}, time.Duration(0)
+	if req.Range == "custom" {
+		if req.Start.IsZero() {
+			return nil, fmt.Errorf("%w: 직접 지정한 기간에는 시작 시각이 필요합니다", ErrInvalid)
+		}
+		start = req.Start.UTC().Truncate(time.Second)
+		length := end.Sub(start)
+		if length <= 0 || length > overviewMaxSpan {
+			return nil, fmt.Errorf("%w: 직접 지정한 기간은 종료가 시작보다 뒤여야 하고 31일을 넘을 수 없습니다", ErrInvalid)
+		}
+		rangeKey, step, fixed = overviewCustomSpan(length)
+	} else {
+		span, ok := overviewRanges[req.Range]
+		if !ok {
+			return nil, fmt.Errorf("%w: 기간은 1h·24h·7d·30d 중에서 골라 주세요", ErrInvalid)
+		}
+		step, fixed = span.interval, span.fixed
+		start = end.Add(-span.span)
+		if !req.Start.IsZero() { // a calendar month: the range still sets its buckets
+			start = req.Start.UTC().Truncate(time.Second)
+			if length := end.Sub(start); length <= 0 || length > overviewMaxSpan {
+				return nil, fmt.Errorf("%w: 기간은 31일까지 볼 수 있습니다", ErrInvalid)
+			}
 		}
 	}
+	out := &Overview{Range: rangeKey, Start: start, End: end, Interval: fixed, Index: req.Index,
+		Fields: OverviewFields{Timestamp: c.TimestampField, Dataset: c.SourcetypeField}, Warnings: []string{}}
 	streams := EffectiveStreams(c)
 	for _, s := range streams {
 		if !slices.Contains(out.Indexes, s.Index) {
@@ -489,7 +537,7 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 	if req.Index != "" && !slices.Contains(out.Indexes, req.Index) {
 		return nil, fmt.Errorf("%w: 이 연결에 저장된 인덱스를 골라 주세요", ErrInvalid)
 	}
-	tl := overviewTimeline{start: out.Start, end: out.End, step: span.interval, offset: time.Duration(req.OffsetMinutes) * time.Minute}
+	tl := overviewTimeline{start: out.Start, end: out.End, step: step, offset: time.Duration(req.OffsetMinutes) * time.Minute}
 
 	var audit, alerts []*overviewGroup
 	var auditLabels, alertLabels, findingLabels []string

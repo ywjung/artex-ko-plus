@@ -727,6 +727,26 @@ function siemQuery(range: SiemRange, index: string) {
   return query;
 }
 
+/** A directly-chosen overview window: an explicit start and end, ISO 8601. */
+export interface SiemWindow {
+  start: string;
+  end: string;
+}
+
+// The overview also takes a custom window (range=custom with start and end)
+// instead of a preset length ending now; the server sizes its buckets to it.
+function overviewQuery(range: SiemRange, index: string, custom?: SiemWindow) {
+  if (!custom) return siemQuery(range, index);
+  const query = new URLSearchParams({
+    range: "custom",
+    start: custom.start,
+    end: custom.end,
+    tz: String(-new Date().getTimezoneOffset()),
+  });
+  if (index) query.set("index", index);
+  return query;
+}
+
 /** An open finding whose requests are in the log while no detection rule matches them. */
 export interface DetectionGap {
   finding_id: string;
@@ -757,8 +777,10 @@ export interface DetectionGaps {
 export const siemApi = {
   detectionGaps: (sourceId: string) =>
     http<DetectionGaps>(`/purple/sources/${encodeURIComponent(sourceId)}/detection-gaps`),
-  overview: (sourceId: string, range: SiemRange, index: string) =>
-    http<SiemOverview>(`/purple/sources/${encodeURIComponent(sourceId)}/overview?${siemQuery(range, index)}`),
+  overview: (sourceId: string, range: SiemRange, index: string, custom?: SiemWindow) =>
+    http<SiemOverview>(
+      `/purple/sources/${encodeURIComponent(sourceId)}/overview?${overviewQuery(range, index, custom)}`,
+    ),
   mutes: (sourceId: string) => http<SiemAnomalyMute[]>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes`),
   mute: (sourceId: string, request: SiemAnomalyMuteRequest) =>
     http<SiemAnomalyMute>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes`, {

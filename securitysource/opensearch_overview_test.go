@@ -533,6 +533,9 @@ func TestOpenSearchOverviewInvalid(t *testing.T) {
 		"unsaved index": {c, OverviewRequest{Index: "other"}},
 		"too long":      {c, OverviewRequest{Range: "30d", Now: day(32), Start: day(0)}},
 		"ends first":    {c, OverviewRequest{Range: "30d", Now: day(0), Start: day(1)}},
+		"custom none":   {c, OverviewRequest{Range: "custom", Now: day(1)}},
+		"custom long":   {c, OverviewRequest{Range: "custom", Now: day(32), Start: day(0)}},
+		"custom back":   {c, OverviewRequest{Range: "custom", Now: day(0), Start: day(1)}},
 		"bad config":    {Config{Type: TypeOpenSearch, BaseURL: "https://search.example.test:9200", Streams: []LogStream{{Index: "a,b", Kind: "audit"}}}, OverviewRequest{}},
 	} {
 		if _, err := OpenSearchOverview(t.Context(), tc.c, Credentials{}, tc.req); !errors.Is(err, ErrInvalid) {
@@ -727,5 +730,37 @@ func TestOverviewPassMerging(t *testing.T) {
 	}
 	if p.target() != "web" || p.label() != "web" {
 		t.Fatalf("target %q label %q", p.target(), p.label())
+	}
+}
+
+func TestOverviewCustomSpan(t *testing.T) {
+	min, hour, day := time.Minute, time.Hour, 24*time.Hour
+	for _, tc := range []struct {
+		length   time.Duration
+		rangeKey string
+		step     time.Duration
+		fixed    string
+	}{
+		{30 * min, "1h", min, "1m"},
+		{1 * hour, "1h", min, "1m"},
+		{2 * hour, "24h", 5 * min, "5m"},
+		{6 * hour, "24h", 10 * min, "10m"},
+		{12 * hour, "24h", 15 * min, "15m"},
+		{24 * hour, "24h", 30 * min, "30m"},
+		{3 * day, "7d", hour, "1h"},
+		{7 * day, "7d", 3 * hour, "3h"},
+		{14 * day, "30d", 6 * hour, "6h"},
+		{30 * day, "30d", 12 * hour, "12h"},
+	} {
+		gotRange, gotStep, gotFixed := overviewCustomSpan(tc.length)
+		if gotRange != tc.rangeKey || gotStep != tc.step || gotFixed != tc.fixed {
+			t.Errorf("%s: got (%s, %s, %s), want (%s, %s, %s)", tc.length,
+				gotRange, gotStep, gotFixed, tc.rangeKey, tc.step, tc.fixed)
+		}
+	}
+	// A custom window keeps the viewer's own start and end, and its label
+	// granularity follows the span, so the chart ticks read sensibly.
+	if r, _, f := overviewCustomSpan(90 * min); r != "24h" || f != "5m" {
+		t.Errorf("90m = (%s, %s)", r, f)
 	}
 }

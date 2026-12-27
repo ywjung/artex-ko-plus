@@ -64,6 +64,21 @@ func siemOffset(w http.ResponseWriter, r *http.Request) (int, bool) {
 	return offset, true
 }
 
+// siemTime reads an optional RFC 3339 time from a query parameter. A missing
+// value is the zero time and ok; a malformed one is a 400 and not ok.
+func siemTime(w http.ResponseWriter, r *http.Request, name string) (time.Time, bool) {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return time.Time{}, true
+	}
+	at, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "기간의 시각 형식을 확인해 주세요 (예: 2026-12-20T00:00:00+09:00)")
+		return time.Time{}, false
+	}
+	return at, true
+}
+
 // siemRuns reads ARTEX's own defense verification runs for a SIEM view, so
 // that its requests are told apart from anyone else's that carry the header.
 func (s *Server) siemRuns(ctx context.Context) securitysource.VerificationRuns {
@@ -130,9 +145,12 @@ func writeSIEM(w http.ResponseWriter, out any, err error) {
 // OpenSearch connection: read-only aggregations over its saved streams.
 //
 //	GET /api/purple/sources/{sourceID}/overview?range=24h&tz=540&index=practice-juice-shop-*
+//	GET /api/purple/sources/{sourceID}/overview?range=custom&start=2026-12-20T00:00:00%2B09:00&end=2026-12-25T00:00:00%2B09:00&tz=540
 //
-// range is 1h, 24h, 7d or 30d; tz is the viewer's UTC offset in minutes east;
-// index, when given, must be one of the connection's saved stream indexes.
+// range is 1h, 24h, 7d, 30d or custom; tz is the viewer's UTC offset in minutes
+// east; index, when given, must be one of the connection's saved stream
+// indexes. For custom, start (RFC 3339) is required and end (RFC 3339) defaults
+// to now; the window is at most 31 days and its buckets are sized to its span.
 func (s *Server) securitySourceOverview(w http.ResponseWriter, r *http.Request) {
 	offset, ok := siemOffset(w, r)
 	if !ok {
@@ -145,9 +163,23 @@ func (s *Server) securitySourceOverview(w http.ResponseWriter, r *http.Request) 
 	query := r.URL.Query()
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	out, err := securitysource.OpenSearchOverview(ctx, config, auth, securitysource.OverviewRequest{Range: query.Get("range"),
-		Index: query.Get("index"), OffsetMinutes: offset, Runs: s.siemRuns(ctx), Ingest: true, Coverage: true,
-		Retro: true, Rules: siemRules})
+	req := securitysource.OverviewRequest{Range: query.Get("range"), Index: query.Get("index"), OffsetMinutes: offset,
+		Runs: s.siemRuns(ctx), Ingest: true, Coverage: true, Retro: true, Rules: siemRules}
+	// range=custom reads an explicit window: start (required) and end (the
+	// current time when left out), both RFC 3339.
+	if req.Range == "custom" {
+		start, ok := siemTime(w, r, "start")
+		if !ok {
+			return
+		}
+		req.Start = start
+		end, ok := siemTime(w, r, "end")
+		if !ok {
+			return
+		}
+		req.Now = end
+	}
+	out, err := securitysource.OpenSearchOverview(ctx, config, auth, req)
 	if err == nil {
 		id, _ := pathInt(r, "sourceID")
 		s.joinSIEMDetectors(ctx, id, config.BaseURL, out)

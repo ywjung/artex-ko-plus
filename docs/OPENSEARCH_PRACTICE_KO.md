@@ -185,8 +185,28 @@ ARTEX가 이 로그를 읽게 하려면 무엇을 입력해야 하나?
 요청 하나가 로그가 되는 순서는 다음과 같습니다.
 
 1. 감사 프록시가 ARTEX의 진단·방어 검증 요청을 `evidence-local/juice-shop-defense/logs`에 기록합니다.
-2. 수집기가 몇 초 안에 별칭 `practice-juice-shop`의 쓰기 인덱스(`practice-juice-shop-YYYY.MM.dd-00000N`)로 보냅니다. 프록시가 매긴 이벤트 `id`를 문서 ID로 쓰므로 다시 읽어도 중복되지 않습니다.
+2. 수집기가 몇 초 안에 별칭 `practice-juice-shop`의 쓰기 인덱스(`practice-juice-shop-YYYY.MM.dd-00000N`)로 보냅니다. 같은 로그를 [두 번 저장하지 않게](#같은-로그를-두-번-저장하지-않기) 막습니다.
 3. 인제스트 파이프라인이 `@timestamp`와 `event.dataset`(`juice_shop.audit`·`juice_shop.alert`)을 채웁니다. `target`이 없는 예전 로그에는 `juice-shop:3000`을 넣습니다.
+
+### 같은 로그를 두 번 저장하지 않기
+
+수집기가 지난 로그를 다시 읽으면 요청 수가 부풀지 않나?
+
+세 가지로 막습니다.
+
+| 장치 | 막는 것 |
+| --- | --- |
+| 이벤트 `id`를 문서 ID로 쓰기 | 같은 인덱스 안의 중복. 쓰기 인덱스는 하루마다 바뀌므로 이것만으로는 모자랍니다 |
+| 보낸 시각 기억하기(`lab/practice-opensearch/skip-shipped.lua`) | 다시 시작한 뒤의 중복. Docker Desktop이 다시 켜지면 수집기는 로그 파일을 새 파일로 보고 처음부터 다시 읽습니다. 어느 시각까지 보냈는지를 볼륨 `practice-os-shipper-state`의 `shipped.txt`에 적어 두고, 그 시각까지의 로그는 버립니다 |
+| 응답을 끝까지 읽기(`fluent-bit.conf`의 `Buffer_Size False`) | 끝없는 재전송. 응답이 기본 한도(512KB)를 넘으면 이미 저장된 묶음을 실패로 알고 계속 다시 보냅니다 |
+
+수집기가 멈춰 있는 동안 쌓인 로그는 버리지 않고 이어서 보냅니다. 세 장치가 함께 동작하는지는 다음으로 확인합니다. 가짜 서버를 따로 띄우므로 쓰던 데이터는 건드리지 않습니다.
+
+```bash
+python3 -I lab/practice-opensearch/tests/log_shipper.py
+```
+
+> **2026년 12월 27일 이전 버전을 썼다면** 같은 로그가 여러 벌 쌓였을 수 있습니다. 새 버전으로 올리고 `./scripts/local-start.sh`를 실행하면 더 늘지 않습니다. 이미 쌓인 중복은 그대로 남고, 보존 기간(기본 90일)이 지나면 인덱스와 함께 지워집니다. 기억은 새 요청이 한 번 들어온 뒤부터 쌓입니다.
 
 ### 요청마다 남는 필드
 

@@ -143,6 +143,7 @@ job_repo() {
   check 'compose 파일' compose_file &
   check 'Python 테스트' python_tests &
   check '실습 탐지 규칙' lab/practice-opensearch/tests/run.sh &
+  check '로그 수집기 중복' python3 -I lab/practice-opensearch/tests/log_shipper.py &
   wait
 }
 

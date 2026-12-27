@@ -277,6 +277,7 @@ services:
     volumes:
       - ./lab/practice-opensearch/fluent-bit.conf:/fluent-bit/etc/practice/fluent-bit.conf:ro
       - ./lab/practice-opensearch/parsers.conf:/fluent-bit/etc/practice/parsers.conf:ro
+      - ./lab/practice-opensearch/skip-shipped.lua:/fluent-bit/etc/practice/skip-shipped.lua:ro
       - { type: bind, source: ./.local-runtime/practice-opensearch/tls/root-ca.pem, target: /fluent-bit/etc/practice/root-ca.pem, read_only: true, bind: { create_host_path: false } }
       - ./evidence-local/juice-shop-defense/logs:/logs:ro
       - practice-os-shipper-state:/state

@@ -142,6 +142,9 @@ jobs:
       # pySigma 가 필요해 컨테이너 안에서 돈다. 로컬에서도 같은 스크립트를 쓴다.
       - name: 실습 탐지 규칙
         run: lab/practice-opensearch/tests/run.sh
+      # 가짜 OpenSearch 와 실제 수집기 이미지로 돈다.
+      - name: 로그 수집기 중복
+        run: python3 -I lab/practice-opensearch/tests/log_shipper.py
 
   advisory:
     runs-on: ubuntu-latest

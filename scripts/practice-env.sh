@@ -35,7 +35,7 @@ practice_prepare() {
   PRACTICE_GID=$(id -g)
   PRACTICE_PROXY_SUM=$(practice_sum scripts/practice-audit-proxy.mjs)
   PRACTICE_OS_SUM=$(practice_sum lab/practice-opensearch/opensearch.yml "$practice_tls/node.pem")
-  PRACTICE_SHIPPER_SUM=$(practice_sum lab/practice-opensearch/fluent-bit.conf lab/practice-opensearch/parsers.conf "$practice_tls/root-ca.pem")
+  PRACTICE_SHIPPER_SUM=$(practice_sum lab/practice-opensearch/fluent-bit.conf lab/practice-opensearch/parsers.conf lab/practice-opensearch/skip-shipped.lua "$practice_tls/root-ca.pem")
   PRACTICE_DASHBOARDS_SUM=$(practice_sum lab/practice-opensearch/dashboards.yml "$practice_tls/root-ca.pem")
   export PRACTICE_UID PRACTICE_GID PRACTICE_PROXY_SUM PRACTICE_OS_SUM PRACTICE_SHIPPER_SUM PRACTICE_DASHBOARDS_SUM
 }

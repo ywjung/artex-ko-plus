@@ -151,17 +151,7 @@ export interface ArchiveBatchItem {
 
 // ---- Asset graph (global, shared across tasks) ----
 export type AssetType =
-  | "company"
-  | "domain"
-  | "ip"
-  | "port"
-  | "service"
-  | "site"
-  | "endpoint"
-  | "parameter"
-  | "tech"
-  | "credential"
-  | "data";
+  "company" | "domain" | "ip" | "port" | "service" | "site" | "endpoint" | "parameter" | "tech" | "credential" | "data";
 
 export type NodeState = "observed" | "confirmed" | "tombstoned";
 
@@ -1405,13 +1395,7 @@ export interface InterceptRule {
 
 // ---- Asset Intercept Rules（资产拦截：全局黑名单） ----
 export type AssetInterceptKind =
-  | "exact_domain"
-  | "exact_ip"
-  | "exact_url"
-  | "fuzzy_domain"
-  | "fuzzy_ip"
-  | "fuzzy_url"
-  | "cidr";
+  "exact_domain" | "exact_ip" | "exact_url" | "fuzzy_domain" | "fuzzy_ip" | "fuzzy_url" | "cidr";
 
 // action 仅用于任务级规则：block=拦截(禁止测试) allow=允许(白名单)。
 export type AssetInterceptAction = "block" | "allow";

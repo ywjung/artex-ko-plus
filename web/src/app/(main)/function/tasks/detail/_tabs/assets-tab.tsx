@@ -582,7 +582,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
                 <TableCell className="font-mono text-xs">{asset.root_domain || "—"}</TableCell>
                 <TableCell className="text-xs">{asset.record_type || "—"}</TableCell>
                 <TableCell className="max-w-xs truncate font-mono text-xs">
-                  {(Array.isArray(asset.record_value) ? asset.record_value.join(", ") : asset.record_value) || "—"}
+                  {[asset.record_value].flat().join(", ") || "—"}
                 </TableCell>
                 <TableCell>
                   <SourceCell asset={asset} />

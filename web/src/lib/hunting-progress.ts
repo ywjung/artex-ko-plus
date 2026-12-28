@@ -10,14 +10,7 @@ export const HUNTING_PHASES = [
 
 export type HuntingPhaseId = (typeof HUNTING_PHASES)[number]["id"];
 export type HuntingPhaseStatus =
-  | "idle"
-  | "pending"
-  | "running"
-  | "completed"
-  | "insufficient_data"
-  | "failed"
-  | "cancelled"
-  | "interrupted";
+  "idle" | "pending" | "running" | "completed" | "insufficient_data" | "failed" | "cancelled" | "interrupted";
 
 /** What to call a phase's state (messages: hunting.progress.state.<key>). Usually
  *  the state itself; a stopped phase can name its cause instead. */

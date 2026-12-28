@@ -6,14 +6,7 @@ export const MAX_COMPANY_SCOPE_VALUE_LENGTH = 1024;
 // 직접 번역할 수 없으므로, 노출 지점(scope-text-editor 는 next-intl 의 t(), mock
 // handler 는 companyScopeErrorText())이 코드를 각 언어 문구로 바꾼다.
 export type CompanyScopeErrorCode =
-  | "empty"
-  | "tooLong"
-  | "domainSpace"
-  | "domainInvalid"
-  | "ipInvalid"
-  | "cidrInvalid"
-  | "cidrPrefixV4"
-  | "cidrPrefixV6";
+  "empty" | "tooLong" | "domainSpace" | "domainInvalid" | "ipInvalid" | "cidrInvalid" | "cidrPrefixV4" | "cidrPrefixV6";
 
 export type CompanyScopeTextIssue = {
   line: number;

@@ -2,23 +2,9 @@ import { http } from "@/lib/api";
 
 export type DiagnosticStatus = "queued" | "running" | "completed" | "partial" | "failed" | "cancelled" | "interrupted";
 export type ExecutionStatus =
-  | "queued"
-  | "running"
-  | "completed"
-  | "failed"
-  | "timed_out"
-  | "cancelled"
-  | "interrupted"
-  | "unavailable";
+  "queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled" | "interrupted" | "unavailable";
 export type FollowupStatus =
-  | "pending"
-  | "available"
-  | "launching"
-  | "running"
-  | "completed"
-  | "failed"
-  | "needs_model"
-  | "cancelled";
+  "pending" | "available" | "launching" | "running" | "completed" | "failed" | "needs_model" | "cancelled";
 
 export interface DiagnosticTool {
   id: string;

@@ -1,0 +1,38 @@
+# Adapted from SigmaHQ (release r2026-07-01): the log fields and the patterns were changed to fit
+# this lab's logs, so do not send questions about this version to the original author.
+#   original  https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/webserver_generic/web_source_code_enumeration.yml
+#   license   Detection Rule License (DRL) 1.1, https://github.com/SigmaHQ/Detection-Rule-License
+# The license asks that whoever shows a match also names the author, so the title does: it is what
+# the detections, notices, reports and dashboards show.
+title: ARTEX practice - Source code folder probe (SigmaHQ/James Ahearn)
+id: 2b8e3f0c-6f0e-4a52-9d53-6c1f0f7b1a01
+description: A request asked for a file under a .git folder. A web root that still holds one gives away the source code and its whole history. The original looks for ".git/" anywhere; here the folder must be named exactly .git, so that a Git server's repository addresses (/team/app.git/info/refs) do not match.
+status: experimental
+author: James Ahearn (SigmaHQ), adapted by ARTEX practice lab
+date: 2026/12/28
+references:
+  - https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/webserver_generic/web_source_code_enumeration.yml
+  - https://pentester.land/tutorials/2018/10/25/source-code-disclosure-via-exposed-git-folder.html
+logsource:
+  category: artex_web
+detection:
+  selection_kind:
+    event_kind: audit
+  selection_path:
+    path|contains: '/.git/'
+  selection_path_end:
+    path|endswith: '/.git'
+  selection_path_norm:
+    path_norm|contains: '/.git/'
+  # A file name handed over as a parameter: ?file=.git/config
+  selection_query_norm:
+    query_norm|contains:
+      - '=.git/'
+      - '/.git/'
+  condition: selection_kind and (selection_path or selection_path_end or selection_path_norm or selection_query_norm)
+level: medium
+tags:
+  - attack.discovery
+  - attack.t1083
+falsepositives:
+  - A Git server that serves a repository's .git folder itself on purpose

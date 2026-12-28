@@ -1,0 +1,39 @@
+# Adapted from SigmaHQ (release r2026-07-01): the log fields and the patterns were changed to fit
+# this lab's logs, so do not send questions about this version to the original author.
+#   original  https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/webserver_generic/web_java_payload_in_access_logs.yml
+#   license   Detection Rule License (DRL) 1.1, https://github.com/SigmaHQ/Detection-Rule-License
+# The license asks that whoever shows a match also names the author, so the title does: it is what
+# the detections, notices, reports and dashboards show.
+title: ARTEX practice - Java code injection attempt (SigmaHQ/frack113·Harjot Singh·cyb3rjy0t)
+id: 2b8e3f0c-6f0e-4a52-9d53-6c1f0f7b1a04
+description: A request carried an OGNL expression or Java code that runs a command, as in the Confluence attacks CVE-2021-26084 and CVE-2022-26134 (${@java.lang.Runtime@getRuntime().exec("id")}). Only the normalized copies are read (URL-decoded twice, lowercased), so the original's percent-encoded spellings are not listed again. A ? stands for the space a + is decoded to, which Security Analytics never matches on a keyword field.
+status: experimental
+author: frack113, Harjot Singh, @cyb3rjy0t (SigmaHQ), adapted by ARTEX practice lab
+date: 2026/12/28
+references:
+  - https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/webserver_generic/web_java_payload_in_access_logs.yml
+  - https://www.rapid7.com/blog/post/2022/06/02/active-exploitation-of-confluence-cve-2022-26134/
+logsource:
+  category: artex_web
+detection:
+  selection_kind:
+    event_kind: audit
+  selection_query_norm:
+    query_norm|contains: &java
+      - '${(#a=@'
+      - '${@java'
+      - 'u0022java'
+      - '/${#'
+      - 'new?java.'
+      - 'getruntime().exec('
+  selection_body_norm:
+    body_fields_norm|contains: *java
+  selection_path_norm:
+    path_norm|contains: *java
+  condition: selection_kind and (selection_query_norm or selection_body_norm or selection_path_norm)
+level: high
+tags:
+  - attack.initial_access
+  - attack.t1190
+falsepositives:
+  - Someone searching for or posting Java code

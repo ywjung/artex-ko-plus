@@ -1,0 +1,116 @@
+{
+  "note": "OGNL 식이나 명령을 실행하는 자바 코드(SigmaHQ web_java_payload_in_access_logs). Confluence CVE-2021-26084·CVE-2022-26134 공격이 이 모양이다. new?java. 의 ? 는 공백 자리의 한 글자다.",
+  "live": [
+    {
+      "path": "/${@java.lang.Runtime@getRuntime().exec(\"id\")}/"
+    },
+    {
+      "path": "/",
+      "params": {
+        "q": "new java.lang.ProcessBuilder('id')"
+      }
+    }
+  ],
+  "positive": [
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/${@java.lang.Runtime@getRuntime().exec(\"id\")}/",
+      "status": 404,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/%24%7B%40java.lang.Runtime%40getRuntime%28%29.exec%28%22id%22%29%7D/",
+      "status": 302,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/${(#a=@org.apache.commons.io.IOUtils@toString(@java.lang.Runtime@getRuntime().exec(\"id\").getInputStream(),\"utf-8\"))}/",
+      "status": 302,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/pages/createpage-entervariables.action",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "queryString=aaa\\u0027+{Class.forName(\\u0022java.lang.Runtime\\u0022)}"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=new+java.lang.ProcessBuilder('id')"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=new java.net.URL('http://203.0.113.5/')"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "cmd=Runtime.getRuntime().exec('id')"
+    }
+  ],
+  "negative": [
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=new java book"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/docs/java/runtime",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/docs/java/getRuntime",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/products/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=java.lang.String"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=${price}"
+    },
+    {
+      "event_kind": "alert",
+      "method": "GET",
+      "path": "/${@java.lang.Runtime@getRuntime().exec(\"id\")}/",
+      "status": 404,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    }
+  ]
+}

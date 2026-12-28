@@ -80,15 +80,20 @@ class FakeSecurityAnalytics:
     def named(self, prefix):
         return {i: d for i, d in self.detectors.items() if d["name"].startswith(prefix)}
 
-    def active(self):
-        """지금 탐지기들 {ID: 탐지기}. 규칙이 많으면 여러 개로 나뉜다."""
+    def active(self, alias=None):
+        """지금 탐지기들 {ID: 탐지기}. 별칭마다 한 벌이고, 규칙이 많으면 여러 개로 나뉜다."""
         found = {i: d for i, d in self.detectors.items() if not d["name"].startswith(setup.RETIRED_PREFIX)}
-        names = [d["name"] for d in found.values()]
-        assert names == [setup.detector_name(n) for n in range(len(names))] and names, names
-        return found
+        sets = {a: {i: d for i, d in found.items() if d["inputs"][0]["detector_input"]["indices"] == [a]} for a in setup.WATCHED}
+        assert sum(map(len, sets.values())) == len(found), "보는 별칭이 하나가 아닌 탐지기가 있습니다"
+        for a, own in sets.items():
+            names = [d["name"] for d in own.values()]
+            assert names == [setup.detector_name(n, a) for n in range(len(names))] and names, names
+        rules = [sorted(r for d in own.values() for r in self.rule_ids(d)) for own in sets.values()]
+        assert rules.count(rules[0]) == len(rules), "별칭마다 규칙이 다릅니다"
+        return found if alias is None else sets[alias]
 
     def active_rules(self):
-        return [rule_id for d in self.active().values() for rule_id in self.rule_ids(d)]
+        return [rule_id for d in self.active(setup.LIVE_ALIAS).values() for rule_id in self.rule_ids(d)]
 
 
 class RetireInsteadOfDelete(unittest.TestCase):
@@ -116,7 +121,6 @@ class RetireInsteadOfDelete(unittest.TestCase):
         self.assertEqual(self.run_setup(), self.count)
         for detector in self.sa.active().values():
             self.assertTrue(detector["enabled"])
-            self.assertEqual(detector["inputs"][0]["detector_input"]["indices"], [setup.LIVE_ALIAS])
         self.assertEqual(sorted(self.sa.active_rules()), sorted(self.sa.rules))
         self.assertEqual(self.sa.named(setup.RETIRED_PREFIX), {})
 
@@ -142,23 +146,25 @@ class RetireInsteadOfDelete(unittest.TestCase):
         self.count += count
 
     def sizes(self):
-        return [len(self.sa.rule_ids(d)) for d in self.sa.active().values()]
+        return [len(self.sa.rule_ids(d)) for d in self.sa.active(setup.LIVE_ALIAS).values()]
 
     def test_a_changed_rule_retires_the_detector_with_its_rules(self):
         self.keep_rules(setup.RULES_PER_DETECTOR)
         self.run_setup()
-        (old_id, old), = self.sa.active().items()
+        old_ids = list(self.sa.active())
+        (old_id, old), = self.sa.active(setup.LIVE_ALIAS).items()
         old_rules = self.sa.rule_ids(old)
         self.change("ftp_directory_access.yml")
         self.run_setup()
         retired = self.sa.named(setup.RETIRED_PREFIX)
-        self.assertEqual(list(retired), [old_id])
+        self.assertEqual(list(retired), old_ids)  # 별칭마다 하나씩 함께 물러난다
         self.assertFalse(retired[old_id]["enabled"])
-        self.assertEqual(retired[old_id]["name"], setup.RETIRED_PREFIX + "20261222-060200")
+        self.assertEqual(sorted(d["name"] for d in retired.values()),
+                         [setup.RETIRED_PREFIX + "20261222-060200-1", setup.RETIRED_PREFIX + "20261222-060200-2"])
         # The retired detector keeps every rule it had, so its findings stay readable.
         self.assertEqual(self.sa.rule_ids(retired[old_id]), old_rules)
         self.assertTrue(set(old_rules) <= set(self.sa.rules))
-        (new_id, new), = self.sa.active().items()
+        (new_id, new), = self.sa.active(setup.LIVE_ALIAS).items()
         self.assertNotEqual(new_id, old_id)
         self.assertTrue(new["enabled"])
         # Unchanged rules are shared; only the changed one is a new document.
@@ -175,7 +181,7 @@ class RetireInsteadOfDelete(unittest.TestCase):
         self.assertEqual(self.run_setup(), 21)
         self.assertEqual(self.sizes(), [10, 10, 1])
         self.assertEqual(len(set(self.sa.active_rules())), 21)
-        self.assertEqual([d["name"] for d in self.sa.active().values()],
+        self.assertEqual([d["name"] for d in self.sa.active(setup.LIVE_ALIAS).values()],
                          [setup.DETECTOR, setup.DETECTOR + "-2", setup.DETECTOR + "-3"])
         self.assertEqual(len(setup.current_rules(self.sa)), 21)
         # 그대로 다시 실행하면 바꾸지 않고, 한 탐지기에 규칙이 너무 많으면(예전 스크립트가 만든 것) 나눈다.
@@ -187,6 +193,15 @@ class RetireInsteadOfDelete(unittest.TestCase):
         self.run_setup()
         self.assertEqual(self.sizes(), [10, 10, 1])
         self.assertEqual(list(self.sa.named(setup.RETIRED_PREFIX)), ["wide"])
+
+    def test_detectors_from_before_web_logs_are_replaced(self):
+        # 웹 로그를 보기 전의 설치: 감사 로그의 탐지기만 있다. 규칙이 그대로여도 웹 로그의 탐지기가 생겨야 한다.
+        self.run_setup()
+        for detector_id in self.sa.active(setup.WEB_ALIAS):
+            del self.sa.detectors[detector_id]
+        self.run_setup()
+        self.assertTrue(self.sa.active(setup.WEB_ALIAS))
+        self.assertTrue(self.sa.named(setup.RETIRED_PREFIX))
 
     def test_only_the_latest_retired_detectors_are_kept(self):
         self.run_setup()
@@ -201,7 +216,7 @@ class RetireInsteadOfDelete(unittest.TestCase):
         # No rule is left that no detector uses, and every kept change still has all its rules.
         self.assertEqual(set(self.sa.rules), set(self.sa.active_rules()).union(*changes.values()))
         for rules in changes.values():
-            self.assertEqual(len(rules), self.count)
+            self.assertEqual(len(rules), self.count * len(setup.WATCHED))
 
     def test_a_removed_rule_file_stays_while_a_retired_detector_uses_it(self):
         self.run_setup()

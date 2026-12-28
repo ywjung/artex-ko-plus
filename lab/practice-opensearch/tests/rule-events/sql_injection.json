@@ -1,5 +1,5 @@
 {
-  "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다. 대소문자를 구분하므로 sqlmap 이 쓰는 대문자 구문도 넣었다. 로그인 email 처럼 프록시가 남기는 본문 필드(body_fields)도 본다. 정규화 사본(query_norm·body_fields_norm, 수집 파이프라인이 % 인코딩을 두 번 풀고 소문자로 바꾼 값)에만 걸리는 예도 넣었다. 그런 예는 원래 필드에는 걸리지 않아야 의미가 있다.",
+  "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다. 대소문자를 구분하므로 sqlmap 이 쓰는 대문자 구문도 넣었다. 로그인 email 처럼 프록시가 남기는 본문 필드(body_fields)와, 값이 경로에 실린 요청(path)도 본다. 정규화 사본(path_norm·query_norm·body_fields_norm, 수집 파이프라인이 % 인코딩을 두 번 풀고 소문자로 바꾼 값)에만 걸리는 예도 넣었다. 그런 예는 원래 필드에는 걸리지 않아야 의미가 있다.",
   "live": [
     {
       "path": "/rest/products/search",
@@ -21,6 +21,12 @@
       "params": {
         "q": "')) UnIoN SeLeCt id,email,password,'4','5','6','7','8','9' FrOm Users--"
       }
+    },
+    {
+      "path": "/rest/track-order/1' OR '1'='1"
+    },
+    {
+      "path": "/rest/track-order/1 UnIoN SeLeCt 1,2,3,4,5"
     }
   ],
   "positive": [
@@ -191,6 +197,41 @@
       "status": 401,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "body_fields": "email=x@y.z' Or 1=1--"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/track-order/1 UNION SELECT 1,2,3,4,5",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/track-order/1' OR '1'='1",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/track-order/1%27%20or%201=1--",
+      "status": 500,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item/1%20union%20select%20null--",
+      "status": 404,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item/-1%20UNION%20SELECT%20user,pass%20FROM%20t",
+      "status": 500,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     }
   ],
   "negative": [
@@ -313,6 +354,55 @@
       "status": 200,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "query": "q=100% apple"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/rest/track-order/5267-f73dcd000abcc353",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/blog/credit-union-selection-guide",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/docs/order-by-phone",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/people/o'connor",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/sql/union-select",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/cards/credit-union-select-visa",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item/1/order-by-9",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     }
   ]
 }

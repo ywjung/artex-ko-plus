@@ -280,6 +280,7 @@ services:
       - ./lab/practice-opensearch/skip-shipped.lua:/fluent-bit/etc/practice/skip-shipped.lua:ro
       - { type: bind, source: ./.local-runtime/practice-opensearch/tls/root-ca.pem, target: /fluent-bit/etc/practice/root-ca.pem, read_only: true, bind: { create_host_path: false } }
       - ./evidence-local/juice-shop-defense/logs:/logs:ro
+      - ${ARTEX_WEB_LOGS_DIR:-./evidence-local/web-logs}:/web-logs:ro # 다른 웹 서버의 접속 로그
       - practice-os-shipper-state:/state
     depends_on:
       opensearch:

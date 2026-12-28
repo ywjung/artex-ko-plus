@@ -14,6 +14,7 @@
 practice_secrets=.local-runtime/practice-opensearch
 practice_tls=$practice_secrets/tls
 practice_logs=evidence-local/juice-shop-defense/logs
+practice_web_logs=evidence-local/web-logs
 practice_blocklist=data/practice-blocklist
 practice_rules=data/practice-rules/rules.json
 
@@ -23,8 +24,8 @@ practice_rules=data/practice-rules/rules.json
 # 파일을 고치거나 새로 받아도 컨테이너는 예전 내용을 쥔 채로 계속 돈다.)
 # compose 로 컨테이너를 띄우는 스크립트는 모두 이 함수를 먼저 부른다. 그래야 같은 값으로 띄운다.
 practice_prepare() {
-  mkdir -p "$practice_logs"
-  chmod 700 evidence-local/juice-shop-defense "$practice_logs"
+  mkdir -p "$practice_logs" "$practice_web_logs"
+  chmod 700 evidence-local/juice-shop-defense "$practice_logs" "$practice_web_logs"
   # 앱이 승인한 출발지 차단 목록을 쓰고 감사 프록시가 읽는 폴더. 프록시는 다른 사용자로 돌 수 있어 누구나
   # 읽을 수 있게 두고, 바깥의 data(700)가 이 기기의 다른 사용자를 막는다. 먼저 만들어 두지 않으면 docker 가
   # root 소유로 만든다.

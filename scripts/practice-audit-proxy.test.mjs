@@ -126,7 +126,7 @@ test('an attack in any other JSON field is recorded; what people type and any se
 });
 
 test('every example attack of the injection rules looks suspicious in a body field', () => {
-  for (const rule of ['sql_injection', 'xss_attempt']) {
+  for (const rule of ['sql_injection', 'xss_attempt', 'template_injection', 'jndi_injection', 'java_code_injection']) {
     const events = JSON.parse(readFileSync(new URL(`../lab/practice-opensearch/tests/rule-events/${rule}.json`, import.meta.url), 'utf8'));
     const values = events.positive.map((e) => e.body_fields ?? e.query).filter(Boolean).map((v) => v.slice(v.indexOf('=') + 1));
     assert.ok(values.length > 3, `${rule} has examples`);

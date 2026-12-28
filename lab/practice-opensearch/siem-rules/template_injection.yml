@@ -1,0 +1,46 @@
+# Adapted from SigmaHQ (release r2026-07-01): the log fields and the patterns were changed to fit
+# this lab's logs, so do not send questions about this version to the original author.
+#   original  https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/webserver_generic/web_ssti_in_access_logs.yml
+#   license   Detection Rule License (DRL) 1.1, https://github.com/SigmaHQ/Detection-Rule-License
+# The license asks that whoever shows a match also names the author, so the title does: it is what
+# the detections, notices, reports and dashboards show.
+title: ARTEX practice - Template injection attempt (SigmaHQ/Nasreddine Bencherchali)
+id: 2b8e3f0c-6f0e-4a52-9d53-6c1f0f7b1a02
+description: A request carried a server-side template expression as a value (name={{7*7}}, name=${7*7}, name=<%= 7*7 %>), or a call such payloads use to run a command. The original reads GET requests that were not answered 404; here every method and answer counts, since the practice log also keeps suspicious body fields. Only the normalized copies are read (URL-decoded twice, lowercased).
+status: experimental
+author: Nasreddine Bencherchali (Nextron Systems, SigmaHQ), adapted by ARTEX practice lab
+date: 2026/12/28
+references:
+  - https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/webserver_generic/web_ssti_in_access_logs.yml
+  - https://github.com/payloadbox/ssti-payloads
+logsource:
+  category: artex_web
+detection:
+  selection_kind:
+    event_kind: audit
+  selection_query_norm:
+    query_norm|contains: &template
+      - '={{'
+      - '=${'
+      - '=<%='
+      - '=@('
+      - 'freemarker.template.utility.execute'
+      - ".getclass().forname('javax.script.scriptenginemanager')"
+      - 't(org.apache.commons.io.ioutils)'
+  selection_body_norm:
+    body_fields_norm|contains: *template
+  # In the path a value follows a slash, not an equals sign.
+  selection_path_norm:
+    path_norm|contains:
+      - '/{{'
+      - '/${'
+      - '/<%='
+      - 'freemarker.template.utility.execute'
+  condition: selection_kind and (selection_query_norm or selection_body_norm or selection_path_norm)
+level: high
+tags:
+  - attack.initial_access
+  - attack.t1190
+falsepositives:
+  - Someone searching for or writing about template syntax
+  - A page address whose template was never filled in, sent by a broken link or script

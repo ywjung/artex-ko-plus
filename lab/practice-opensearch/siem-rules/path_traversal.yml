@@ -1,6 +1,6 @@
 title: ARTEX practice - Path traversal attempt
 id: fe7f7000-f4a4-4aeb-b188-c0fd9f3524bd
-description: A request carried path-traversal or local-file-inclusion syntax in its query string (e.g. file=../../etc/passwd). URL path components are normalized by the proxy, so traversal is detected in the query string, not the path. Matching is substring-based. The ingest pipeline's normalized copy (query_norm, URL-decoded twice, lowercased) catches uppercase and double-encoded escapes (..%2F, ..%252f) too.
+description: A request carried path-traversal or local-file-inclusion syntax in its query string (e.g. file=../../etc/passwd) or its path. The practice audit proxy resolves ../ in the path before it writes it down, so there the path shows only escaped forms; the access log of another web server keeps the path as it was sent. Matching is substring-based. The ingest pipeline's normalized copies (path_norm, query_norm, URL-decoded twice, lowercased) catch uppercase and double-encoded escapes (..%2F, ..%252f) and names (/ETC/PASSWD) too.
 status: experimental
 author: ARTEX practice lab
 date: 2026/12/21
@@ -25,7 +25,11 @@ detection:
   # The normalized copy (URL-decoded twice, lowercased): ..%2F, ..%252f, /ETC/PASSWD.
   selection_query_norm:
     query_norm|contains: *traversal
-  condition: selection_kind and (selection_query or selection_query_norm)
+  selection_path:
+    path|contains: *traversal
+  selection_path_norm:
+    path_norm|contains: *traversal
+  condition: selection_kind and (selection_query or selection_path or selection_query_norm or selection_path_norm)
 level: medium
 tags:
   - attack.discovery

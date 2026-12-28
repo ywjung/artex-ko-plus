@@ -40,7 +40,7 @@ var scenarioRuleFormats = map[string]scenarioRuleFormat{
 	},
 	"sigma": {
 		shape: `{"format":"sigma","filter":{"any":[{"all":[{"field":"path","op":"contains","value":"/rest/"},{"field":"method","op":"equals","value":"POST"}]}]},"rationale":"..."}`,
-		rules: `rule_draft.format은 정확히 "sigma"로 쓰고 filter에 이벤트 한 건으로 판정할 조건만 넣으세요. any의 분기 중 하나라도 맞으면 탐지하며, 한 분기의 all 조건은 모두 맞아야 합니다. op는 equals 또는 contains, value는 와일드카드나 정규식이 아닌 실제 로그에 나올 문자열입니다. field는 ` + strings.Join(scenarioLogFields, ", ") + ` 중에서만 고르세요. path는 쿼리를 뺀 경로, query는 쿼리 문자열, body_fields는 기록된 JSON 본문 필드입니다. query_norm과 body_fields_norm은 URL 디코딩 후 소문자로 바꾼 값입니다. 분기는 6개, 분기마다 조건은 4개를 넘기지 마세요. 경로만으로 정상 요청까지 잡히면 공격에만 나타나는 값을 함께 조건으로 넣으세요. 횟수 집계처럼 이벤트 한 건으로 판정할 수 없는 탐지는 한계에 적으세요. YAML은 서버가 만들므로 쓰지 마세요.`,
+		rules: `rule_draft.format은 정확히 "sigma"로 쓰고 filter에 이벤트 한 건으로 판정할 조건만 넣으세요. any의 분기 중 하나라도 맞으면 탐지하며, 한 분기의 all 조건은 모두 맞아야 합니다. op는 equals 또는 contains, value는 와일드카드나 정규식이 아닌 실제 로그에 나올 문자열입니다. field는 ` + strings.Join(scenarioLogFields, ", ") + ` 중에서만 고르세요. path는 쿼리를 뺀 경로, query는 쿼리 문자열, body_fields는 기록된 JSON 본문 필드입니다. path_norm, query_norm, body_fields_norm은 URL 디코딩 후 소문자로 바꾼 값입니다. 분기는 6개, 분기마다 조건은 4개를 넘기지 마세요. 경로만으로 정상 요청까지 잡히면 공격에만 나타나는 값을 함께 조건으로 넣으세요. 횟수 집계처럼 이벤트 한 건으로 판정할 수 없는 탐지는 한계에 적으세요. YAML은 서버가 만들므로 쓰지 마세요.`,
 		retry: `rule_draft는 {"format":"sigma","filter":{"any":[{"all":[{"field":"...","op":"equals 또는 contains","value":"..."}]}]},"rationale":"..."} 형태여야 합니다. field는 ` + strings.Join(scenarioLogFields, ", ") + ` 중에서만 고르고 value를 비우지 마세요. YAML이나 검색식을 쓰지 마세요.`,
 	},
 }

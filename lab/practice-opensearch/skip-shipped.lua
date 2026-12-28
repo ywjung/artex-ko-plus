@@ -9,10 +9,15 @@
 --   * 견주는 시각은 시작할 때 읽은 값으로 고정한다. 도는 동안 들어온 로그는 시각이 앞서도 버리지 않는다.
 --   * 읽고 나서 5초 넘게 지난 로그의 시각만 적는다. 버퍼에 담기기 전에 꺼져도 그 로그는 다시 읽는다.
 --   * 적힌 시각이 지금보다 앞서 있으면(시계가 틀렸던 때) 쓰지 않는다.
+--
+-- 다른 웹 서버의 접속 로그는 시각의 모양이 제각각이라 파일마다 어디까지(바이트 위치) 보냈는지로 견준다.
+-- 로그가 새 파일로 넘어가면 위치도 처음부터 다시 시작하므로 첫 줄의 지문을 함께 적는다. 지문이 다르면
+-- 이름이 같아도 다른 파일이라 아무것도 버리지 않는다.
 
 local STATE = "/state/shipped.txt"
 -- 감사 프록시의 timestamp(UTC, 밀리초, 끝에 Z). 길이가 같아 글자 순서가 곧 시각 순서다.
 local TIME = "%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d%.%d%d%dZ"
+local PLACE = "%d%d%d%d%d%d%d%d%d%d:%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d" -- 지문 10자리:위치 15자리
 
 local function copy(from)
   local to = {}
@@ -28,6 +33,8 @@ local function load_state()
   for line in file:lines() do
     local kind, at = line:match("^(%S+) (" .. TIME .. ")$")
     if kind and at <= now then shipped[kind] = at end
+    local file_key, place = line:match("^(web:%S+) (" .. PLACE .. ")$")
+    if file_key then shipped[file_key] = place end
   end
   file:close()
   return shipped
@@ -58,11 +65,36 @@ local function save_state()
   end
 end
 
+local heads = {} -- 웹 로그 파일마다 첫 줄의 지문
+for key, place in pairs(boundary) do
+  if key:sub(1, 4) == "web:" then heads[key] = place:sub(1, 10) end
+end
+
+local function fingerprint(line)
+  local sum = 5381
+  for i = 1, math.min(#line, 4096) do sum = (sum * 33 + line:byte(i)) % 4294967296 end
+  return string.format("%010.0f", sum)
+end
+
+local function skip_web(record)
+  local file, offset, line = record["log_file"], record["log_offset"], record["log"]
+  if type(file) ~= "string" or type(offset) ~= "number" or type(line) ~= "string" then return 0, 0, 0 end
+  local key = "web:" .. file:gsub("%s", "_")
+  if offset == 0 then heads[key] = fingerprint(line) end
+  if not heads[key] then return 0, 0, 0 end
+  local place = heads[key] .. ":" .. string.format("%015.0f", offset)
+  local function same_file(other) return other and other:sub(1, 10) == heads[key] end
+  if same_file(boundary[key]) and place <= boundary[key] then return -1, 0, 0 end
+  if not same_file(seen[key]) or place > seen[key] then seen[key] = place end
+  return 0, 0, 0
+end
+
 function skip_shipped(tag, _, record)
   if tag == "tick" then
     save_state()
     return -1, 0, 0
   end
+  if tag == "web.access" then return skip_web(record) end
   local kind, at = record["event_kind"], record["timestamp"]
   if type(kind) ~= "string" or not kind:match("^%S+$") or type(at) ~= "string" or not at:match("^" .. TIME .. "$") then
     return 0, 0, 0

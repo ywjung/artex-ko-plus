@@ -9,12 +9,16 @@
                           로그에 탐지기가 그 규칙의 탐지 결과를 남기는지 확인한다. 그래서 정규화 사본
                           (query_norm 등)에만 걸리는 요청을 live 에 넣으면 그 경로가 따로 확인된다.
 
+--web-logs 로 다른 웹 서버의 로그 폴더를 주면, 같은 요청을 nginx 접속 로그 한 줄로도 적어 넣고 웹 로그의 탐지기가
+같은 규칙의 탐지 결과를 남기는지 본다(본문은 접속 로그에 없으므로 본문으로 보내는 요청은 뺀다).
+
 보내기 전에, 규칙 검사가 이벤트에 붙이는 정규화 필드(setup 의 normalized)가 실제 수집 파이프라인이
-만드는 값과 같은지 예시 이벤트(rule-events 의 값 전부)로 확인한다.
+만드는 값과 같은지 예시 이벤트(rule-events 의 값 전부)로 확인하고, 웹 로그의 수집 파이프라인이 서버마다 다른
+모양을 규칙이 읽는 필드로 맞추는지 web-logs.json 으로 확인한다.
 
 live 의 모양(요청 하나, 또는 그 목록):
   method      GET(기본), POST, PUT 등. 대상의 상태를 바꾸지 않는 요청만 적는다(없는 코드를 넣은 PUT처럼).
-  path        요청 경로
+  path        요청 경로. params 처럼 디코딩된 그대로 적는다
   params      쿼리 매개변수 {이름: 값}. 값은 디코딩된 그대로 적는다(프록시가 그렇게 기록한다).
   json        POST 본문(JSON). 프록시는 RECORDED_FIELDS 의 필드와, 값이 공격처럼 보이는(SUSPICIOUS)
               다른 문자열 필드를 body_fields 로 남긴다(이름=값 을 & 로 잇는다). 비밀값 필드는 남기지 않는다.
@@ -39,12 +43,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 RULES_DIR = HERE.parent / "siem-rules"
 EVENTS_DIR = HERE / "rule-events"
+WEB_LOGS = HERE / "web-logs.json"
 LOG_TYPE = "artex_web"
 USER_AGENT = "artex-rule-check/1.0 (practice)"
 PROXY = ROOT / "scripts" / "practice-audit-proxy.mjs"
@@ -114,10 +120,21 @@ def audit_event(live):
     return event
 
 
+def request_target(live):
+    """요청 줄에 적히는 주소. 공백·<·{ 처럼 그대로 쓸 수 없는 글자는 인코딩한다."""
+    target = urllib.parse.quote(live["path"], safe="/:@!$&'()*+,;=~")
+    return target + ("?" + urllib.parse.urlencode(live["params"]) if live.get("params") else "")
+
+
+def web_line(live):
+    """이 요청을 nginx 가 접속 로그(combined)에 적는 한 줄."""
+    at = datetime.now(timezone.utc).strftime("%d/%b/%Y:%H:%M:%S +0000")
+    return (f'203.0.113.9 - - [{at}] "{live.get("method", "GET")} {request_target(live)} HTTP/1.1" '
+            f'{live.get("status", 200)} 10 "-" "{live.get("user_agent", USER_AGENT)}"')
+
+
 def send(audit_port, live):
-    url = f"http://127.0.0.1:{audit_port}" + live["path"]
-    if live.get("params"):
-        url += "?" + urllib.parse.urlencode(live["params"])
+    url = f"http://127.0.0.1:{audit_port}" + request_target(live)
     body = json.dumps(live["json"]).encode() if "json" in live else None
     headers = {"User-Agent": live.get("user_agent", USER_AGENT)}
     if body is not None:
@@ -171,6 +188,24 @@ def check_pipeline(setup, node):
     return wrong
 
 
+def check_web_pipeline(setup, node):
+    """웹 로그의 수집 파이프라인이 web-logs.json 의 기대값을 만드는지. expect 의 null 은 그 필드가 없어야 한다는 뜻이다."""
+    cases = json.loads(WEB_LOGS.read_text(encoding="utf-8"))
+    _, out = node.call("POST", f"/_ingest/pipeline/{setup.WEB_PIPELINE}/_simulate", {"docs": [{"_source": c["source"]} for c in cases]})
+    wrong = []
+    for case, result in zip(cases, out["docs"]):
+        stored = result.get("doc", {}).get("_source", {})
+        wrong += [f"{case['name']}: {field} = {stored.get(field)!r}, 기대값 {value!r}"
+                  for field, value in case["expect"].items() if stored.get(field) != value]
+    return wrong
+
+
+def web_ids(node, setup, line):
+    _, out = node.call("POST", f"/{setup.WEB_ALIAS}/_search", {
+        "size": 20, "_source": ["message"], "query": {"match_phrase": {"message": line}}})
+    return {hit["_id"] for hit in out["hits"]["hits"] if hit["_source"].get("message") == line}
+
+
 def logged_ids(node, setup, event, start_ms):
     """이 요청이 남긴 로그 문서의 _id 들(start_ms 뒤, 같은 메서드·경로·User-Agent·쿼리·본문 필드)."""
     terms = [{"term": {field: event[field]}} for field in ("event_kind", "method", "path", "user_agent", "query", "body_fields")
@@ -217,6 +252,7 @@ def main():
     parser.add_argument("--audit-port", type=int, default=8791, help="감사 프록시 포트 (기본 8791)")
     parser.add_argument("--os-port", type=int, default=9201, help="실습 OpenSearch 포트 (기본 9201)")
     parser.add_argument("--secrets", required=True, type=Path, help="실습 OpenSearch 비밀 정보 폴더")
+    parser.add_argument("--web-logs", type=Path, help="다른 웹 서버의 로그 폴더. 주면 접속 로그로도 확인한다")
     parser.add_argument("--timeout", type=int, default=240, help="탐지 결과를 기다릴 최대 초 (기본 240)")
     args = parser.parse_args()
 
@@ -228,7 +264,9 @@ def main():
         sys.exit(f"live 요청이 없는 규칙: {', '.join(missing)}")
     if wrong := check_pipeline(setup, node):
         sys.exit("수집 파이프라인의 정규화가 규칙 검사(opensearch-setup.py normalized)와 다릅니다:\n  " + "\n  ".join(wrong))
-    print("수집 파이프라인의 정규화가 규칙 검사와 같습니다")
+    if wrong := check_web_pipeline(setup, node):
+        sys.exit("웹 로그의 수집 파이프라인이 기대와 다릅니다:\n  " + "\n  ".join(wrong))
+    print("수집 파이프라인의 정규화가 규칙 검사와 같고, 웹 로그의 모양을 모두 읽습니다")
     # 탐지 결과의 시각은 탐지기가 돈 시각이다. 보내기 조금 전부터 본다.
     start_ms = int(time.time() * 1000) - 5_000
     # 걸리면 안 되는 요청을 먼저 보낸다. 뒤에 보낸 요청이 모두 걸렸으면 탐지기는 앞의 것도 이미 검사했다.
@@ -239,22 +277,29 @@ def main():
             sys.exit(f"{name}: {live['path']} 에 시험 대상이 {live['status']} 대신 {status} 를 돌려줬습니다. "
                      "규칙에 걸리지 않을 수 있습니다")
     # 탐지기는 1분마다 돈다. 요청마다 그 요청의 로그에 그 규칙의 탐지 결과가 있어야 한다.
-    pending = [(name, live) for name, lives in requests.items() for live in lives]
+    pending = [(name, live, None) for name, lives in requests.items() for live in lives]
+    if args.web_logs:
+        lines = [(name, live, web_line(live)) for name, live, _ in pending if "json" not in live]
+        (args.web_logs / f"rule-check-{start_ms}.log").write_text("".join(line + "\n" for *_, line in lines), encoding="utf-8")
+        pending += lines
+    total = len(pending)
     deadline = time.monotonic() + args.timeout
     while True:
         found = findings_since(node, start_ms)
-        pending = [(name, live) for name, live in pending
-                   if not any(titles[name] in rules and docs & logged_ids(node, setup, audit_event(live), start_ms)
-                              for rules, docs in found)]
+        still = []
+        for name, live, line in pending:
+            ids = web_ids(node, setup, line) if line else logged_ids(node, setup, audit_event(live), start_ms)
+            if not any(titles[name] in rules and docs & ids for rules, docs in found):
+                still.append((name, live, line))
+        pending = still
         if not pending:
-            total = sum(len(lives) for lives in requests.values())
-            print(f"규칙 {len(titles)}개, 요청 {total}개 모두 그 요청의 로그에 탐지 결과를 남겼습니다")
+            print(f"규칙 {len(titles)}개, 로그 {total}건 모두 그 규칙의 탐지 결과를 남겼습니다")
             check_quiet(node, setup, quiet, titles, found, start_ms)
             return
         if time.monotonic() >= deadline:
             print(f"{args.timeout}초 안에 탐지 결과가 없는 요청:", file=sys.stderr)
-            for name, live in pending:
-                print(f"  {name}: {describe(live)}", file=sys.stderr)
+            for name, live, line in pending:
+                print(f"  {name}: {line or describe(live)}", file=sys.stderr)
             sys.exit(1)
         time.sleep(10)
 

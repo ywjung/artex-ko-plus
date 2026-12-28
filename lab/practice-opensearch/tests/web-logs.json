@@ -1,0 +1,270 @@
+[
+  {
+    "name": "nginx combined",
+    "source": {
+      "log": "203.0.113.9 - - [28/Dec/2026:10:00:01 +0900] \"GET /item?id=1%27%20UNION%20SELECT%201 HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 \\x22x\\x22\"",
+      "log_file": "/web-logs/a.log",
+      "log_offset": 0
+    },
+    "expect": {
+      "@timestamp": "2026-12-28T01:00:01.000Z",
+      "event_kind": "audit",
+      "event": {
+        "dataset": "web.access"
+      },
+      "method": "GET",
+      "path": "/item",
+      "query": "id=1%27%20UNION%20SELECT%201",
+      "query_norm": "id=1' union select 1",
+      "status": 200,
+      "response_bytes": 512,
+      "source_ip": "203.0.113.9",
+      "log_file": "/web-logs/a.log",
+      "log_offset": 0
+    }
+  },
+  {
+    "name": "Apache combined, 이름에 공백·따옴표 이스케이프",
+    "source": {
+      "log": "203.0.113.9 - kim lee [28/Dec/2026:10:00:01 +0900] \"GET /a\\x22b HTTP/2.0\" 404 -"
+    },
+    "expect": {
+      "@timestamp": "2026-12-28T01:00:01.000Z",
+      "event_kind": "audit",
+      "event": {
+        "dataset": "web.access"
+      },
+      "method": "GET",
+      "path": "/a%22b",
+      "path_norm": "/a\"b",
+      "status": 404,
+      "user": "kim lee",
+      "source_ip": "203.0.113.9"
+    }
+  },
+  {
+    "name": "가상 호스트가 앞에 붙은 Apache, IPv6, Filebeat 가 더한 필드",
+    "source": {
+      "message": "shop.example:443 2001:db8::1 - - [28/Dec/2026:10:00:01 +0000] \"POST /a?q=\\\"x\\\" HTTP/1.1\" 500 12 \"http://r/\" \"curl/8\"",
+      "host": {
+        "name": "web1"
+      },
+      "log": {
+        "file": {
+          "path": "/x"
+        }
+      }
+    },
+    "expect": {
+      "@timestamp": "2026-12-28T10:00:01.000Z",
+      "event_kind": "audit",
+      "event": {
+        "dataset": "web.access"
+      },
+      "method": "POST",
+      "path": "/a",
+      "query": "q=\"x\"",
+      "status": 500,
+      "target": "shop.example:443",
+      "source_ip": "2001:db8::1",
+      "user_agent": "curl/8"
+    }
+  },
+  {
+    "name": "nginx JSON",
+    "source": {
+      "log": "{\"time_iso8601\":\"2026-12-28T10:00:01+09:00\",\"remote_addr\":\"203.0.113.5\",\"request\":\"GET /x?y=1 HTTP/1.1\",\"status\":\"404\",\"body_bytes_sent\":\"3\",\"http_user_agent\":\"sqlmap/1.8\"}"
+    },
+    "expect": {
+      "@timestamp": "2026-12-28T01:00:01.000Z",
+      "event_kind": "audit",
+      "event": {
+        "dataset": "web.access"
+      },
+      "method": "GET",
+      "path": "/x",
+      "query": "y=1",
+      "status": 404,
+      "response_bytes": 3,
+      "source_ip": "203.0.113.5",
+      "user_agent": "sqlmap/1.8"
+    }
+  },
+  {
+    "name": "Caddy",
+    "source": {
+      "log": "{\"level\":\"info\",\"ts\":1798426801.52,\"request\":{\"remote_ip\":\"203.0.113.6\",\"method\":\"GET\",\"host\":\"c.example\",\"uri\":\"/.git/config\",\"headers\":{\"User-Agent\":[\"Go\"]}},\"status\":200,\"size\":5}"
+    },
+    "expect": {
+      "@timestamp": "2026-12-28T03:00:01.520Z",
+      "event_kind": "audit",
+      "event": {
+        "dataset": "web.access"
+      },
+      "method": "GET",
+      "path": "/.git/config",
+      "status": 200,
+      "target": "c.example",
+      "source_ip": "203.0.113.6",
+      "user_agent": "Go"
+    }
+  },
+  {
+    "name": "Traefik",
+    "source": {
+      "log": "{\"ClientHost\":\"203.0.113.7\",\"RequestMethod\":\"GET\",\"RequestPath\":\"/p?a=${jndi:ldap://x}\",\"DownstreamStatus\":200,\"StartUTC\":\"2026-12-28T01:00:01.5Z\",\"request_User-Agent\":\"t\"}"
+    },
+    "expect": {
+      "@timestamp": "2026-12-28T01:00:01.500Z",
+      "event_kind": "audit",
+      "event": {
+        "dataset": "web.access"
+      },
+      "method": "GET",
+      "path": "/p",
+      "query": "a=${jndi:ldap://x}",
+      "status": 200,
+      "source_ip": "203.0.113.7",
+      "user_agent": "t"
+    }
+  },
+  {
+    "name": "ECS",
+    "source": {
+      "@timestamp": "2026-12-28T01:00:01Z",
+      "url": {
+        "original": "https://e.example/a?b=../../etc/passwd",
+        "path": "/a"
+      },
+      "http": {
+        "request": {
+          "method": "GET"
+        },
+        "response": {
+          "status_code": 200,
+          "body": {
+            "bytes": 9
+          }
+        }
+      },
+      "source": {
+        "ip": "203.0.113.8"
+      },
+      "user_agent": {
+        "original": "UA",
+        "name": "x"
+      },
+      "user": {
+        "name": "kim"
+      },
+      "event": {
+        "dataset": "nginx.access",
+        "duration": 3
+      }
+    },
+    "expect": {
+      "@timestamp": "2026-12-28T01:00:01.000Z",
+      "event_kind": "audit",
+      "event": {
+        "dataset": "web.access"
+      },
+      "method": "GET",
+      "path": "/a",
+      "query": "b=../../etc/passwd",
+      "status": 200,
+      "response_bytes": 9,
+      "source_ip": "203.0.113.8",
+      "user_agent": "UA",
+      "user": "kim"
+    }
+  },
+  {
+    "name": "Fluent Bit nginx 파서",
+    "source": {
+      "remote": "203.0.113.10",
+      "host": "-",
+      "user": "-",
+      "method": "GET",
+      "path": "/f?x=1",
+      "code": "200",
+      "size": "77",
+      "agent": "A",
+      "time": "28/Dec/2026:10:00:01 +0900"
+    },
+    "expect": {
+      "@timestamp": "2026-12-28T01:00:01.000Z",
+      "event_kind": "audit",
+      "event": {
+        "dataset": "web.access"
+      },
+      "method": "GET",
+      "path": "/f",
+      "query": "x=1",
+      "status": 200,
+      "response_bytes": 77,
+      "source_ip": "203.0.113.10",
+      "user_agent": "A"
+    }
+  },
+  {
+    "name": "HTTP 가 아닌 접속(TLS 를 평문 포트로)",
+    "source": {
+      "log": "203.0.113.9 - - [28/Dec/2026:10:00:01 +0900] \"\\x16\\x03\\x01\" 400 0 \"-\" \"-\""
+    },
+    "expect": {
+      "@timestamp": "2026-12-28T01:00:01.000Z",
+      "event_kind": "audit",
+      "event": {
+        "dataset": "web.access"
+      },
+      "status": 400,
+      "source_ip": "203.0.113.9",
+      "path": null
+    }
+  },
+  {
+    "name": "웹 로그가 아닌 줄",
+    "source": {
+      "log": "something else entirely"
+    },
+    "expect": {
+      "event_kind": "other",
+      "event": {
+        "dataset": "web.unparsed"
+      },
+      "path": null,
+      "status": null
+    }
+  },
+  {
+    "name": "2048자를 넘는 경로",
+    "source": {
+      "log": "203.0.113.9 - - [28/Dec/2026:10:00:01 +0900] \"GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\" 200 1 \"-\" \"-\""
+    },
+    "expect": {
+      "@timestamp": "2026-12-28T01:00:01.000Z",
+      "event_kind": "audit",
+      "event": {
+        "dataset": "web.access"
+      },
+      "method": "GET",
+      "path": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "path_truncated": true,
+      "status": 200
+    }
+  },
+  {
+    "name": "깨진 JSON",
+    "source": {
+      "log": "{broken json"
+    },
+    "expect": {
+      "event_kind": "other",
+      "event": {
+        "dataset": "web.unparsed"
+      },
+      "path": null,
+      "status": null
+    }
+  }
+]

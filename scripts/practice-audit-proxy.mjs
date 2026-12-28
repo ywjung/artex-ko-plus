@@ -189,9 +189,9 @@ const RECORDED_FIELDS = new Map([
   ['POST /api/Feedbacks', ['comment']],
 ]);
 const SECRET_FIELD = /^(new|repeat|current|old|confirm|pin|cvv|cvc)$|pass|card|answer/i;
-// Every pattern the SQL injection and script rules look for in body_fields has one
+// Every pattern the injection rules look for in body_fields has one
 // of these; the test checks it against the example events of the rules.
-export const SUSPICIOUS = /[<>'"`(=;%\\]|javascript:|document\.cookie|\b(union|information_schema)\b|\border\W+by\b|\bwaitfor\b/i;
+export const SUSPICIOUS = /[<>'"`(=;%\\]|javascript:|document\.cookie|\b(union|information_schema)\b|\border\W+by\b|\bwaitfor\b|\$\{|\{\{|\b(ldaps?|rmi):\/\//i;
 const BODY_LIMIT = 16 * 1024;
 const BODY_FIELD_MAX = 32;
 

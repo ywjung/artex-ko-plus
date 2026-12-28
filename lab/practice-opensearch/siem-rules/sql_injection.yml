@@ -1,6 +1,6 @@
 title: ARTEX practice - SQL injection attempt
 id: 4207a513-2cc9-48bc-a260-e0458cef3bfb
-description: A request carried SQL-injection syntax in its query string or in a recorded body field (the login email). The audit proxy records the query with sensitive parameter values redacted, so payloads in q=/search=/id= stay visible, and of request bodies only the named fields of a few JSON requests (body_fields). Matching is substring-based like the other practice rules. The ingest pipeline also stores a normalized copy of the query and the body fields (query_norm, body_fields_norm, URL-decoded twice, lowercased, /**/ comments and runs of whitespace as one space), so mixed-case, double-encoded and comment-split payloads are caught too. A ? in a pattern stands for any one character where a space would be, because Security Analytics never matches a space on a keyword field.
+description: A request carried SQL-injection syntax in its path, its query string or a recorded body field (the login email). The audit proxy records the query with sensitive parameter values redacted, so payloads in q=/search=/id= stay visible, and of request bodies only the named fields of a few JSON requests (body_fields). Matching is substring-based like the other practice rules. The ingest pipeline also stores a normalized copy of the path, the query and the body fields (path_norm, query_norm, body_fields_norm, URL-decoded twice, lowercased, /**/ comments and runs of whitespace as one space), so mixed-case, double-encoded and comment-split payloads are caught too. A ? in a pattern stands for any one character where a space would be, because Security Analytics never matches a space on a keyword field.
 status: experimental
 author: ARTEX practice lab
 date: 2026/12/21
@@ -41,6 +41,35 @@ detection:
       - "'--"
   selection_body:
     body_fields|contains: *sql_injection
+  # A value may travel in the path too: /rest/track-order/1 UNION SELECT 1,2. Page addresses
+  # join ordinary words with hyphens (/credit-union-selection-guide), which ? matches as well
+  # as a space, so a bare "union?select" is not enough here: columns must follow it.
+  selection_path:
+    path|contains: &sql_injection_path
+      - "'?or?"
+      - "'?OR?"
+      - "'?and?"
+      - "'?AND?"
+      - "or?1=1"
+      - "OR?1=1"
+      - "and?1="
+      - "AND?1="
+      - "union?select?1"
+      - "UNION?SELECT?1"
+      - "union?select?null"
+      - "UNION?SELECT?NULL"
+      - "union?select?*,"
+      - "UNION?SELECT?*,"
+      - "union?all?select?"
+      - "UNION?ALL?SELECT?"
+      - "sleep("
+      - "SLEEP("
+      - "benchmark("
+      - "BENCHMARK("
+      - "information_schema"
+      - "INFORMATION_SCHEMA"
+      - "'?--"
+      - "'--"
   # The same keywords on the normalized copies, lowercase only (Union Select, %2527,
   # UNION/**/SELECT). ORDER BY and (SELECT stay out: case is gone here, and lowercase
   # they read like ordinary search text.
@@ -60,7 +89,9 @@ detection:
       - "'--"
   selection_body_norm:
     body_fields_norm|contains: *sql_injection_norm
-  condition: selection_kind and (selection_query or selection_body or selection_query_norm or selection_body_norm)
+  selection_path_norm:
+    path_norm|contains: *sql_injection_path
+  condition: selection_kind and (selection_query or selection_body or selection_path or selection_query_norm or selection_body_norm or selection_path_norm)
 level: high
 tags:
   - attack.initial_access

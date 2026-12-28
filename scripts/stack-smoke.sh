@@ -472,8 +472,8 @@ phase_opensearch() {
   # 검사와 같은지도 본다. pySigma 로 판정하는 규칙 검사는 SA 가 규칙을 다르게 해석해 실제로는 걸리지 않는
   # 경우(예: 공백이 든 패턴)를 잡지 못한다.
   quiet '규칙마다 실제 탐지' python3 -I lab/practice-opensearch/tests/live_rules.py \
-    --audit-port "$audit_port" --os-port "$os_port" --secrets "$secrets" --timeout 240
-  pass "요청마다 그 규칙의 탐지 결과가 됨 (규칙 $(os_query rules)개, 정규화 사본 포함)"
+    --audit-port "$audit_port" --os-port "$os_port" --secrets "$secrets" --web-logs evidence-local/web-logs --timeout 240
+  pass "요청마다 그 규칙의 탐지 결과가 됨 (규칙 $(os_query rules)개, 정규화 사본과 다른 웹 서버의 접속 로그 포함)"
 }
 
 # SIEM 탐지 결과 알림이 실제로 오는지. 앱에 실습 OpenSearch 를 연결하고, 스택 네트워크에 Webhook 수신기를 띄워

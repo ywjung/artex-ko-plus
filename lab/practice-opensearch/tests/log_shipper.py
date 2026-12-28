@@ -41,7 +41,7 @@ def serve():
     import ssl
 
     lock = threading.Lock()
-    indexes, bulks = [{}], [0]
+    indexes, webs, bulks = [{}], [{}], [0]  # 요청 로그와 웹 서버 로그의 쓰기 인덱스들
 
     class Bulk(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -65,6 +65,12 @@ def serve():
                 name, docs = f"practice-juice-shop-2026.01.01-{len(indexes):06d}", indexes[-1]
                 for action, source in zip(lines[::2], lines[1::2]):
                     (op, meta), = json.loads(action).items()
+                    if meta["_index"] == "practice-web-logs":
+                        # _id 는 인제스트 파이프라인이 정한다. 여기서는 같은 재료(파일·위치·내용)로 대신한다.
+                        line = json.loads(source)
+                        webs[-1][f"{line['log_file']}|{line['log_offset']}|{line['log']}"] = line
+                        items.append({op: {"_index": meta["_index"], "_id": "web", "status": 201}})
+                        continue
                     item = {"_index": name, "_id": meta["_id"], "status": 201}
                     if op == "create" and meta["_id"] in docs:
                         errors = True
@@ -80,11 +86,13 @@ def serve():
     class Control(Bulk):
         def do_GET(self):
             with lock:
-                self.reply({"bulks": bulks[0], "indexes": [sorted(docs) for docs in indexes]})
+                self.reply({"bulks": bulks[0], "indexes": [sorted(docs) for docs in indexes],
+                            "webs": [sorted(docs) for docs in webs]})
 
         def do_POST(self):
             with lock:
                 indexes.append({})
+                webs.append({})
             self.reply({})
 
     server = ThreadingHTTPServer(("", 9200), Bulk)
@@ -130,8 +138,9 @@ class LogShipper(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(prefix="artex-shipper-")
         self.addCleanup(scratch.cleanup)
         root = Path(scratch.name).resolve()
-        self.logs, self.tls = root / "logs", root / "tls"
+        self.logs, self.webs, self.tls = root / "logs", root / "web-logs", root / "tls"
         self.logs.mkdir()
+        self.webs.mkdir()
         self.tls.mkdir()
         for name in ("audit.jsonl", "alerts.jsonl"):
             (self.logs / name).touch()
@@ -159,7 +168,7 @@ class LogShipper(unittest.TestCase):
         mounts = [part for source, target in self.files for part in ("-v", f"{REPO / source}:{target}:ro")]
         shipper = docker("run", "-d", "--network", f"container:{self.server}", "-e", "PRACTICE_OS_WRITER_PASSWORD=test",
                          *mounts, "-v", f"{self.tls / 'cert.pem'}:/fluent-bit/etc/practice/root-ca.pem:ro",
-                         "-v", f"{self.logs}:/logs:ro", "-v", f"{self.state}:/state", self.image, *self.command)
+                         "-v", f"{self.logs}:/logs:ro", "-v", f"{self.webs}:/web-logs:ro", "-v", f"{self.state}:/state", self.image, *self.command)
         self.addCleanup(docker, "rm", "-f", shipper)
         return shipper
 
@@ -219,6 +228,41 @@ class LogShipper(unittest.TestCase):
         self.wait_for(lambda: {r["id"] for r in fresh} <= set(self.call()["indexes"][1]), "새 로그가 저장되지 않았습니다")
         again = set(self.call()["indexes"][1]) - {r["id"] for r in late + fresh}
         self.assertEqual(len(again), 0, "이미 보낸 로그가 새 인덱스에 다시 저장됐습니다")
+
+    def test_web_logs_reread_after_file_number_change(self):
+        def lines(first, count):
+            return [f'203.0.113.9 - - [28/Dec/2026:10:00:00 +0900] "GET /item/{first + n} HTTP/1.1" 200 5 "-" "curl/8"' for n in range(count)]
+
+        def shipped(index):
+            return sorted(entry.split("|", 2)[2] for entry in self.call()["webs"][index])
+
+        def put(name, rows, mode="a"):
+            with open(self.webs / name, mode, encoding="utf-8") as handle:
+                handle.writelines(row + "\n" for row in rows)
+
+        kept, rotated = lines(0, 300), lines(1000, 200)
+        put("kept.log", kept)
+        put("rotated.log", rotated)
+        put("app.jsonl", ['{"request":"GET /json HTTP/1.1"}'])
+        put("notes.txt", ["읽지 않는 파일"])
+        shipper = self.start()
+        self.wait_for(lambda: len(self.call()["webs"][0]) == 501, "웹 로그가 다 저장되지 않았습니다")
+        time.sleep(12)  # 어디까지 보냈는지 적어 둘 시간
+        docker("stop", "-t", "10", shipper)
+
+        self.call("POST")
+        for path in list(self.webs.iterdir()):  # 내용은 같고 파일 번호만 다른 파일로 바꾼다
+            copy = path.with_name(path.name + ".copy")
+            copy.write_bytes(path.read_bytes())
+            copy.replace(path)
+        # 멈춰 있는 동안 한 파일에는 줄이 더 쌓이고, 한 파일은 새 파일로 넘어갔다. 둘 다 빠뜨리지 않아야 한다.
+        late, fresh = lines(300, 5), lines(2000, 7)
+        put("kept.log", late)
+        put("rotated.log", fresh, "w")
+        self.start()
+        self.wait_for(lambda: len(self.call()["webs"][1]) >= 12, "멈춰 있는 동안 쌓인 웹 로그가 저장되지 않았습니다")
+        time.sleep(5)
+        self.assertEqual(shipped(1), sorted(late + fresh), "이미 보낸 웹 로그가 다시 저장됐거나 새 로그가 빠졌습니다")
 
     def test_large_batch_already_stored(self):
         self.write("audit.jsonl", events("audit", 4200, datetime.now(timezone.utc) - timedelta(hours=2)))

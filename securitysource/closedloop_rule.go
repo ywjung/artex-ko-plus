@@ -70,7 +70,7 @@ func ClosedLoopRuleFields(mapping investigation.Mapping) []string {
 		"transaction_complete", "request_target", "query_string",
 		// The audit log of the practice proxy (scripts/practice-audit-proxy.mjs) and
 		// the normalized copies its ingest pipeline adds.
-		"query", "query_norm", "body_fields", "body_fields_norm", "user_agent"} {
+		"path_norm", "query", "query_norm", "body_fields", "body_fields_norm", "user_agent"} {
 		if f != "" && fieldName.MatchString(f) && !closedLoopReservedField(f, mapping) {
 			set[f] = true
 		}
@@ -555,6 +555,8 @@ func closedLoopTruncationField(field string) string {
 	switch field {
 	case "path", "request_target", "query_string", "query", "user_agent":
 		return field + "_truncated"
+	case "path_norm":
+		return "path_truncated"
 	case "query_norm":
 		return "query_truncated"
 	}

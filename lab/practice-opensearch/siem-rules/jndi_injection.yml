@@ -1,0 +1,58 @@
+# Adapted from SigmaHQ (release r2026-07-01): the log fields and the patterns were changed to fit
+# this lab's logs, so do not send questions about this version to the original author.
+#   original  https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/webserver_generic/web_jndi_exploit.yml
+#   license   Detection Rule License (DRL) 1.1, https://github.com/SigmaHQ/Detection-Rule-License
+# The license asks that whoever shows a match also names the author, so the title does: it is what
+# the detections, notices, reports and dashboards show.
+title: ARTEX practice - JNDI injection attempt (SigmaHQ/Florian Roth)
+id: 2b8e3f0c-6f0e-4a52-9d53-6c1f0f7b1a03
+description: A request carried a JNDI lookup (Log4Shell, CVE-2021-44228) or one of the addresses the JNDI-Exploit-Kit serves its payloads from. The original lists the kit's addresses; the lookup itself (${jndi:) and the User-Agent header, where it is often put, were added here. Only the normalized copies of the path, query and body fields are read (URL-decoded twice, lowercased).
+status: experimental
+author: Florian Roth (Nextron Systems, SigmaHQ), adapted by ARTEX practice lab
+date: 2026/12/28
+references:
+  - https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/webserver_generic/web_jndi_exploit.yml
+  - https://github.com/pimps/JNDI-Exploit-Kit
+logsource:
+  category: artex_web
+detection:
+  selection_kind:
+    event_kind: audit
+  selection_query_norm:
+    query_norm|contains: &jndi
+      - '${jndi:'
+      - '/basic/command/base64/'
+      - '/basic/reverseshell/'
+      - '/basic/tomcatmemshell'
+      - '/basic/jettymemshell'
+      - '/basic/weblogicmemshell'
+      - '/basic/jbossmemshell'
+      - '/basic/webspherememshell'
+      - '/basic/springmemshell'
+      - '/deserialization/urldns/'
+      - '/deserialization/commonscollections1/dnslog/'
+      - '/deserialization/commonscollections2/command/base64/'
+      - '/deserialization/commonsbeanutils1/reverseshell/'
+      - '/deserialization/jre8u20/tomcatmemshell'
+      - '/tomcatbypass/dnslog/'
+      - '/tomcatbypass/command/'
+      - '/tomcatbypass/reverseshell/'
+      - '/tomcatbypass/tomcatmemshell'
+      - '/tomcatbypass/springmemshell'
+      - '/groovybypass/command/'
+      - '/webspherebypass/upload/'
+  selection_body_norm:
+    body_fields_norm|contains: *jndi
+  selection_path_norm:
+    path_norm|contains: *jndi
+  selection_user_agent:
+    user_agent|contains:
+      - '${jndi:'
+      - '${JNDI:'
+  condition: selection_kind and (selection_query_norm or selection_body_norm or selection_path_norm or selection_user_agent)
+level: high
+tags:
+  - attack.initial_access
+  - attack.t1190
+falsepositives:
+  - An application that uses one of these paths itself

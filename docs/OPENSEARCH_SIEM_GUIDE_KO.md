@@ -43,7 +43,7 @@ flowchart TB
     P -- "요청 로그 파일" --> F["Fluent Bit<br>수집기"]
     subgraph OS["OpenSearch = SIEM"]
         I[("요청 로그 인덱스<br>practice-juice-shop-*")]
-        D["Security Analytics 탐지기<br>Sigma 규칙 11개 · 1분 주기"]
+        D["Security Analytics 탐지기<br>Sigma 규칙 15개 · 1분 주기"]
         R[("탐지 결과")]
         I --> D --> R
     end
@@ -134,10 +134,14 @@ OpenSearch, 수집기, Dashboards, 탐지기, 대시보드를 만듭니다. ARTE
 
 ARTEX가 어느 OpenSearch의 어떤 로그를 읽을지 알려 주는 단계입니다. 실습 환경은 1단계의 스크립트가 **실습 OpenSearch** 연결을 자동으로 등록하므로 새로 입력할 것이 없습니다. **Defensive → 로그 연결**을 열어 [저장된 연결을 확인](#저장된-연결-확인)하고 3단계로 넘어가세요.
 
-자동으로 등록된 연결에는 스트림이 두 개만 있습니다. 샘플 스트림과 Dashboards 주소는 들어 있지 않습니다.
+자동으로 등록된 연결에는 스트림이 네 개 있습니다. 샘플 스트림과 Dashboards 주소는 들어 있지 않습니다.
 
-- 실제 요청 로그를 읽는 감사로그 스트림: `practice-juice-shop-*` · `juice_shop.audit`
-- 탐지 결과 스트림: 탐지 로그 유형 `artex_web`
+- 실습 대상의 요청 로그: 감사로그 `practice-juice-shop-*` · `juice_shop.audit`
+- 그 로그의 탐지 결과: 경보 `practice-juice-shop-*` · 탐지 로그 유형 `artex_web`
+- [다른 웹 서버의 로그](#다른-웹-서버의-로그도-검사하기): 감사로그 `practice-web-logs-*` · `web.access`
+- 그 로그의 탐지 결과: 경보 `practice-web-logs-*` · 탐지 로그 유형 `artex_web`
+
+> **2026년 12월 28일 이전에 등록된 연결에는 앞의 두 개만 있습니다.** 스크립트는 이미 있는 연결을 고치지 않습니다. 다른 웹 서버의 로그도 ARTEX에서 보려면 연결을 고쳐 뒤의 두 스트림을 더하세요.
 
 아래 양식은 **자기 OpenSearch를 연결하거나 연결을 직접 고칠 때** 봅니다.
 
@@ -156,7 +160,7 @@ ARTEX가 어느 OpenSearch의 어떤 로그를 읽을지 알려 주는 단계입
 | (그림 밖) | 연결 이름 | 목록에서 알아볼 이름. 비우면 저장할 수 없습니다 |
 | ① | 연결 종류 | **OpenSearch** |
 | ② | OpenSearch API 주소 | `https://practice-opensearch:9200` |
-| ③ | 로그 스트림 | 아래 표의 다섯 개(연결 하나에 최대 16개). 연결을 저장한 뒤에는 **인덱스 찾기**로 인덱스 이름을 고를 수 있습니다 |
+| ③ | 로그 스트림 | 아래 표에서 필요한 것(연결 하나에 최대 16개). 연결을 저장한 뒤에는 **인덱스 찾기**로 인덱스 이름을 고를 수 있습니다 |
 | ④ | 감사로그 스트림 | 인덱스·패턴과 데이터셋. **감사로그 추가**로 늘립니다 |
 | ⑤ | 탐지 로그 유형 | 경보 스트림에만 있습니다. `artex_web`을 넣으면 이 스트림은 인덱스를 검색하지 않고 **탐지기의 탐지 결과**를 경보로 읽습니다 |
 | ⑥ | 시각 필드 · 데이터셋 필드 | 기본값 `@timestamp` · `event.dataset` 그대로 |
@@ -167,7 +171,7 @@ ARTEX가 어느 OpenSearch의 어떤 로그를 읽을지 알려 주는 단계입
 | (그림 밖) | 진단 검증에 사용할 연결 활성화 | 켜 둡니다. 끄면 SIEM 개요에 나오지 않고 조사·검증에서도 고를 수 없습니다 |
 | ⑩ | 연결 저장 | 저장하면 아래 **저장된 연결**에 나타납니다 |
 
-데이터셋은 한 인덱스 안에서 로그 종류를 구분하는 이름입니다. 직접 등록하거나 고칠 때 넣는 로그 스트림은 다음과 같습니다. 자동으로 등록된 연결에는 첫째와 다섯째만 있습니다.
+데이터셋은 한 인덱스 안에서 로그 종류를 구분하는 이름입니다. 직접 등록하거나 고칠 때 넣는 로그 스트림은 다음과 같습니다. 자동으로 등록된 연결에는 `practice-juice-shop-*`의 경보 `juice_shop.alert`와 샘플 두 줄을 뺀 넷이 있습니다.
 
 | 종류 | 인덱스·패턴 | 데이터셋 | 탐지 로그 유형 | 내용 |
 | --- | --- | --- | --- | --- |
@@ -176,6 +180,8 @@ ARTEX가 어느 OpenSearch의 어떤 로그를 읽을지 알려 주는 단계입
 | 감사로그 | `practice-sample-web` | `practice.sample.audit` | | 샘플 요청 |
 | 경보 | `practice-sample-web` | `practice.sample.alert` | | 샘플 경보 |
 | 경보 | `practice-juice-shop-*` | (비움) | `artex_web` | Security Analytics 탐지 결과 |
+| 감사로그 | `practice-web-logs-*` | `web.access` | | [다른 웹 서버의 로그](#다른-웹-서버의-로그도-검사하기) |
+| 경보 | `practice-web-logs-*` | (비움) | `artex_web` | 다른 웹 서버 로그의 탐지 결과 |
 
 ### 저장된 연결 확인
 
@@ -183,7 +189,7 @@ ARTEX가 어느 OpenSearch의 어떤 로그를 읽을지 알려 주는 단계입
 
 *그림 3. 저장된 연결에서 스트림마다 조회가 되는지 확인합니다.*
 
-그림은 스트림 다섯 개를 직접 등록한 연결입니다. 자동으로 등록된 **실습 OpenSearch** 연결에는 감사로그 한 줄과 탐지 결과 한 줄만 나옵니다.
+그림은 스트림 다섯 개를 직접 등록한 연결입니다. 자동으로 등록된 **실습 OpenSearch** 연결에는 감사로그 두 줄과 탐지 결과 두 줄이 나옵니다.
 
 | 번호 | 설명 |
 | --- | --- |
@@ -270,6 +276,32 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' --d
 | 로그인의 `email`, 피드백의 `comment` | `body_fields`에 남깁니다 |
 | 그 밖의 JSON 필드 | 값에 공격 구문에 쓰이는 문자나 단어(`<`, `'`, `=`, `union` 등)가 있을 때만 남깁니다. 공격이 어느 필드에 담겨도 규칙이 잡고, 평범한 입력은 기록되지 않습니다 |
 | 비밀번호·토큰·보안 답변·카드 번호 | 값과 상관없이 남기지 않습니다 |
+
+### 다른 웹 서버의 로그도 검사하기
+
+탐지 규칙은 실습 대상의 로그에만 쓰는 것이 아닙니다. nginx나 Apache 같은 **다른 웹 서버의 접속 로그**를 넣으면 같은 규칙으로 검사합니다.
+
+로그 파일을 `evidence-local/web-logs` 폴더에 넣으면 됩니다. 수집기가 5초 안팎으로 새 줄을 읽고, 탐지기가 1분마다 검사합니다.
+
+```bash
+cp /var/log/nginx/access.log evidence-local/web-logs/
+```
+
+- **읽는 파일**: 이름이 `.log`·`.json`·`.jsonl`로 끝나는 파일입니다. 하위 폴더와 압축 파일(`.gz`)은 읽지 않습니다.
+- **자동으로 알아보는 형식**: nginx와 Apache의 기본 접속 로그, 그리고 nginx JSON·Caddy·Traefik·ECS(Elastic 공통 형식)입니다. 형식을 고를 필요는 없습니다. 서버마다 다른 필드 이름은 저장할 때 규칙이 읽는 이름으로 맞춥니다.
+- **다른 폴더를 바로 읽게 하기**: `.env.local`에 `ARTEX_WEB_LOGS_DIR=/var/log/nginx`처럼 적고 `./scripts/local-start.sh`를 다시 실행합니다. 읽기만 하고 파일은 바꾸지 않습니다.
+- **같은 파일을 다시 읽어도** 이미 보낸 줄은 다시 보내지 않습니다.
+
+들어온 로그는 ARTEX의 **SIEM 개요**에 실습 대상의 로그와 함께 나옵니다. 2026년 12월 28일 이전에 등록된 로그 연결이라면 먼저 [스트림 두 개를 더해야](#2단계-artex에-opensearch-연결-등록) 보입니다. 화면 위의 인덱스에서 `practice-web-logs-*`를 고르면 이 로그만 볼 수 있습니다. 시각은 로그에 적힌 시각을 따르므로, 지난 로그를 넣었으면 기간을 그때에 맞추세요.
+
+넣기 전에 알아 둘 점은 다음과 같습니다.
+
+- **모든 규칙이 걸리지는 않습니다.** 15개 가운데 9개는 어느 웹 서버에서나 쓸 수 있고, 6개는 Juice Shop의 주소(`/rest/user/login`, `/ftp` 등)를 봅니다. [규칙의 출처와 쓰임](#규칙의-출처와-쓰임)에 표가 있습니다.
+- **요청 본문은 검사하지 못합니다.** 접속 로그에는 본문이 남지 않습니다. 로그인 양식에 넣은 SQL 인젝션 같은 공격은 이 로그로 찾을 수 없습니다.
+- **비밀값을 가리지 않습니다.** 실습 대상의 감사 프록시와 달리 로그를 적힌 그대로 저장합니다. 주소에 토큰이나 개인정보가 들어 있으면 먼저 지우고 넣으세요.
+- **웹 요청이 아닌 로그는 검사하지 않습니다.** SSH 로그인, 윈도우 이벤트, 데이터베이스 로그 같은 것입니다. IIS와 AWS ALB의 원래 형식도 알아보지 못합니다. 알아보지 못한 줄은 버리지 않고 데이터셋 `web.unparsed`로 저장합니다.
+
+형식마다 어느 필드를 읽는지, 파일 대신 직접 보내는 방법은 [실습 문서](OPENSEARCH_PRACTICE_KO.md#다른-웹-서버의-로그-받기)에 있습니다.
 
 ## 4단계. SIEM 대시보드로 모니터링
 
@@ -1163,7 +1195,7 @@ stateDiagram-v2
 | **막는 방법** | 지금 할 조치와 근본 조치. 출발지 차단은 시간을 버는 조치입니다 |
 | **오탐인 경우** | 같은 규칙에 걸리는 정상 이용. 사건 분류에서 **오탐**을 고를지 판단할 때 씁니다 |
 
-- **실습 규칙 11개에는 안내가 모두 들어 있습니다.** 이 실습 대상에서 실제로 나오는 오탐도 적었습니다. 예를 들어 Juice Shop에서 주문서(`/ftp/order_…`)를 받으면 **FTP directory access** 규칙에 걸립니다.
+- **실습 규칙 15개에는 안내가 모두 들어 있습니다.** 이 실습 대상에서 실제로 나오는 오탐도 적었습니다. 예를 들어 Juice Shop에서 주문서(`/ftp/order_…`)를 받으면 **FTP directory access** 규칙에 걸립니다.
 - **다른 규칙은 작성자가 적어 둔 설명과 오탐 예를 원문 그대로 보입니다.** Sigma 규칙의 `description`과 `falsepositives`입니다. 연결 계정이 [규칙 정의를 읽을 수 있을 때](#지난-로그-다시-검사)만 나오고, 적힌 것이 없으면 그 규칙의 안내는 나오지 않습니다.
 - 실습 환경에 직접 추가한 규칙도 `description`과 `falsepositives`를 적고 `./scripts/opensearch-start.sh`를 다시 실행하면 여기에 나옵니다.
 - **안내는 일반적인 점검 순서이지 판정이 아닙니다.** 이 사건의 로그를 분석해 쓴 것이 아니므로, 판단은 추적에서 본 요청으로 하세요.
@@ -1471,7 +1503,47 @@ flowchart LR
 | ③ | 규칙의 태그(수준, 로그 유형, ATT&CK 분류) |
 | ④ | 탐지된 원본 문서가 있는 인덱스. 아래로 내리면 문서 내용이 보입니다 |
 
-실습 규칙 열한 개의 조건은 [실습 문서의 규칙 표](OPENSEARCH_PRACTICE_KO.md#siem으로-쓰기-탐지-규칙과-탐지-결과)에 있습니다.
+### 규칙의 출처와 쓰임
+
+공격인지 아닌지는 규칙이 정합니다. 요청이 규칙에 적힌 조건과 맞으면 탐지 결과가 됩니다. **OpenSearch에 처음부터 들어 있는 규칙은 쓰지 않습니다.** 이 프로젝트의 `lab/practice-opensearch/siem-rules/` 폴더에 있는 규칙 15개를 씁니다.
+
+| 출처 | 규칙 수 | 설명 |
+| --- | --- | --- |
+| ARTEX 실습 | 11 | 이 프로젝트에서 직접 만들었습니다 |
+| [SigmaHQ](https://github.com/SigmaHQ/sigma) | 4 | 보안 담당자들이 함께 만드는 공개 규칙 모음입니다. `r2026-07-01` 판의 규칙을 이 로그의 필드에 맞게 고쳤습니다. 이름 끝에 `(SigmaHQ/원작자)`가 붙습니다 |
+
+규칙마다 찾는 것은 다음과 같습니다. 화면에는 이름 앞에 `ARTEX practice - `가 붙습니다.
+
+**어느 웹 서버의 로그에나 쓰는 규칙 9개**
+
+| 규칙 | 찾는 것 | 수준 |
+| --- | --- | --- |
+| SQL injection attempt | 주소·쿼리·본문에 넣은 데이터베이스 명령 | high |
+| Cross-site scripting attempt | 주소·쿼리·본문에 넣은 스크립트 | high |
+| Backup or confidential file probe | `.bak`·`.sql`·`.kdbx` 같은 백업·비밀 파일 요청 | high |
+| Template injection attempt (SigmaHQ) | 서버가 계산하게 만드는 템플릿 식. `{{7*7}}`, `${7*7}` | high |
+| JNDI injection attempt (SigmaHQ) | Log4Shell(CVE-2021-44228) 공격 구문. `${jndi:` | high |
+| Java code injection attempt (SigmaHQ) | 명령을 실행하는 자바 코드. Confluence 취약점 공격에 쓰입니다 | high |
+| Path traversal attempt | 폴더를 거슬러 올라가 파일을 읽으려는 요청. `../`, `/etc/passwd` | medium |
+| Source code folder probe (SigmaHQ) | 소스코드가 든 `.git` 폴더를 찾는 요청 | medium |
+| Scanner user agent | sqlmap·Nikto·Nuclei 같은 점검 도구가 보낸 요청 | medium |
+
+**Juice Shop의 주소를 보는 규칙 6개**
+
+| 규칙 | 보는 주소 | 수준 |
+| --- | --- | --- |
+| Administrative API access | `/rest/admin/`, `/api/Users` | medium |
+| Two-factor secret read outside a browser | `/rest/2fa/status` | medium |
+| Continue code used outside a browser | `/rest/continue-code` | medium |
+| Application settings read outside a browser | `/rest/admin/application-configuration`, `application-version` | low |
+| FTP directory access | `/ftp` | low |
+| Login failure | `/rest/user/login`의 응답 401 | low |
+
+- 정확한 조건은 [실습 문서의 규칙 표](OPENSEARCH_PRACTICE_KO.md#siem으로-쓰기-탐지-규칙과-탐지-결과)에 있습니다. 화면에서는 Dashboards의 **Security Analytics → Detection rules**에서 봅니다.
+- 다른 서비스의 로그인 실패나 관리자 주소도 찾으려면 해당 규칙 파일을 복사해 주소를 바꿉니다([8단계](#8단계-규칙-개선)).
+- **걸렸다고 공격이 성공했다는 뜻은 아닙니다.** 규칙은 요청의 모양만 봅니다. 통했는지는 [공격 시도와 성공 응답](#공격-시도와-성공-응답)과 상세 추적에서 확인합니다.
+
+SigmaHQ 규칙은 [Detection Rule License 1.1](https://github.com/SigmaHQ/Detection-Rule-License)을 따릅니다. 이 라이선스는 규칙뿐 아니라 탐지 결과를 보여 줄 때도 원작자를 밝히라고 합니다. 그래서 규칙 이름에 원작자를 넣었습니다. **이름에서 이 부분을 지우지 마세요.** 원본 주소와 라이선스는 각 규칙 파일의 머리말에 있습니다.
 
 규칙에 걸린 요청 하나가 탐지 결과 하나가 되고, 침해 조사와 방어 검증은 이것을 경보 하나로 읽습니다. SIEM 개요는 규칙별로 세므로, 규칙 두 개에 걸린 요청은 두 건입니다([탐지 결과를 세는 방법](#탐지-결과를-세는-방법)).
 
@@ -1585,6 +1657,22 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 5. 3단계처럼 요청을 다시 보내고, 1~2분 뒤 대시보드와 **Findings**에서 새 규칙이 걸리는지 확인합니다.
 6. 7단계를 다시 실행하면서 **개선 전 기준 실행**으로 이전 실행을 고르고 **적용한 개선 조치**에 고친 규칙을 적으면 **개선 전후 비교**가 나옵니다.
 
+#### 규칙은 언제 바뀌는가
+
+**규칙은 자동으로 업데이트되지 않습니다.** 새 규칙이 조용히 들어와 오탐이 늘거나 탐지가 달라지는 일을 막기 위해서입니다. 바뀌는 때는 두 가지입니다.
+
+| 경우 | 하는 일 |
+| --- | --- |
+| 이 프로젝트의 새 버전에 바뀐 규칙이 들어 있을 때 | 앱을 업데이트한 뒤 `./scripts/opensearch-start.sh`를 실행합니다. 규칙 파일이 바뀌었으면 탐지기까지 새로 만듭니다 |
+| 규칙을 직접 고치거나 더할 때 | 위의 1~5번을 따릅니다 |
+
+SigmaHQ에서 규칙을 더 가져오거나 새 판에 맞추려면 다음 순서로 합니다.
+
+1. [SigmaHQ의 웹 규칙 폴더](https://github.com/SigmaHQ/sigma/tree/master/rules/web)에서 규칙을 고릅니다. 이미 넣은 규칙이라면 파일 머리말의 `original` 주소와 새 판의 같은 파일을 비교합니다.
+2. **그대로 복사하면 걸리지 않습니다.** 필드 이름을 바꿉니다. `cs-uri-query`는 `query`와 `query_norm`, `cs-uri-stem`은 `path`와 `path_norm`, `cs-user-agent`는 `user_agent`, `sc-status`는 `status`입니다. 필드 없이 낱말만 적은 규칙(`keywords`)은 볼 필드를 정해 줍니다.
+3. `logsource`와 제목을 아래 조건에 맞춥니다. 제목 끝에는 `(SigmaHQ/원작자)`를 붙이고, 머리말에 원본 주소와 라이선스를 적습니다. 이미 넣은 네 규칙을 본보기로 쓰면 됩니다.
+4. 정상 요청에도 걸리지 않는지 예시(`negative`)로 확인합니다. 예를 들어 SigmaHQ의 SQL 인젝션 규칙은 `Order by phone` 같은 평범한 문장에도 걸려 가져오지 않았습니다.
+
 #### 규칙과 예시의 조건
 
 **규칙 파일**
@@ -1609,7 +1697,7 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 #### 규칙을 바꾼 뒤 알아 둘 점
 
 - **새 탐지기는 만들어진 뒤 들어온 로그만 검사합니다.** 그 전 로그에서 새 규칙에 걸리는 요청은 SIEM 개요에 [소급 탐지](#지난-로그-다시-검사)로 나옵니다.
-- **이전 탐지기는 꺼서 남깁니다.** 이름은 `artex-practice-juice-shop-old-<UTC 시각>`이고, 바꾸기 전 탐지 결과도 ARTEX와 대시보드에 계속 보입니다.
+- **이전 탐지기는 꺼서 남깁니다.** 이름은 `artex-practice-juice-shop-old-<UTC 시각>`이고(다른 웹 서버 로그의 탐지기도 이 이름을 씁니다), 바꾸기 전 탐지 결과도 ARTEX와 대시보드에 계속 보입니다.
 - **최근 3번 바꾼 것까지 남깁니다.** 더 오래된 것의 탐지 결과는 더 이상 조회되지 않습니다(지금 규칙에도 걸리는 요청은 소급 탐지로 보입니다).
 - **배포하기 전에 시험할 수도 있습니다.** **Closed-loop**의 규칙 평가를 쓰면 실행 UUID의 감사로그를 OpenSearch에서 읽어 와 ARTEX가 후보 규칙을 직접 평가합니다. OpenSearch의 탐지기와 규칙은 바꾸지 않습니다. 자세한 내용은 [실습 문서](OPENSEARCH_PRACTICE_KO.md#siem으로-쓰기-진단-실행-검증과-규칙-평가)를 보세요.
 
@@ -1700,6 +1788,7 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 | 방어 검증에서 경보가 없다고 나온다 | 탐지기 주기(1분)보다 빨리 조회했습니다 | 1~2분 뒤 **연결 로그·경보 조회**를 다시 누릅니다 |
 | `UNION SELECT`·`' or '`가 든 요청이나 ffuf 요청이 탐지 결과에 나오지 않는다 | 예전 규칙입니다(아래 [예전 설치에서 생기는 문제](#예전-설치에서-생기는-문제)) | `./scripts/opensearch-start.sh`를 다시 실행해 규칙을 바꿉니다 |
 | 로그인 `email`이나 피드백 `comment`에 넣은 SQL 인젝션·XSS가 탐지되지 않는다 | 감사 프록시나 규칙, 인덱스 매핑이 예전 것입니다(아래 [예전 설치에서 생기는 문제](#예전-설치에서-생기는-문제)) | `./scripts/local-start.sh`, `./scripts/opensearch-start.sh`를 차례로 실행합니다 |
+| `evidence-local/web-logs`에 넣은 로그가 보이지 않는다 | 로그 연결에 `practice-web-logs-*` 스트림이 없거나, 화면의 기간이 로그에 적힌 시각과 다르거나, 알아보지 못한 형식입니다 | [2단계](#2단계-artex에-opensearch-연결-등록)의 스트림을 더하고 기간을 넓힙니다. Dashboards의 **Discover**에서 인덱스 패턴 `practice-web-logs-*`를 골라 `event.dataset:web.unparsed`로 알아보지 못한 줄을 찾습니다 |
 | 규칙 검사(`run.sh`)가 실패한다 | 예시나 규칙이 조건에 맞지 않습니다(아래 [규칙 검사가 실패하는 까닭](#규칙-검사가-실패하는-까닭)) | 실패 메시지의 규칙·이벤트를 보고 규칙이나 `rule-events/` 파일을 고칩니다 |
 
 #### 연결과 화면
@@ -1775,7 +1864,9 @@ ARTEX는 재진단 요청마다 실행 UUID 헤더(`X-ARTEX-Verification-ID`)를
 | 공격 출발지를 실습 대상에서 막기 | ARTEX | **Defensive → SIEM 개요 → 출발지별 위험도**의 **차단** ([실습 프록시 차단](#실습-프록시-차단)) |
 | 탐지 결과 목록·상세 | Dashboards | **Security Analytics → Findings** ([5단계](#5단계-탐지-결과와-규칙-확인)) |
 | 탐지기·규칙 보기 | Dashboards | **Security Analytics → Detectors**, **Detection rules** |
-| 원본 로그 검색 | Dashboards | **Discover**, 인덱스 패턴 `practice-juice-shop-*` |
+| 원본 로그 검색 | Dashboards | **Discover**, 인덱스 패턴 `practice-juice-shop-*`(다른 웹 서버의 로그는 `practice-web-logs-*`) |
+| 어떤 규칙이 있고 어디서 왔는지 보기 | 이 문서 | [규칙의 출처와 쓰임](#규칙의-출처와-쓰임) |
+| 다른 웹 서버의 로그 검사하기 | 폴더 | `evidence-local/web-logs` ([다른 웹 서버의 로그도 검사하기](#다른-웹-서버의-로그도-검사하기)) |
 | 과거 로그로 조사 | ARTEX | **Offensive → 취약점 → 침해 조사** ([6단계](#6단계-artex에서-침해-조사)) |
 | 탐지·차단 판정 | ARTEX | **Offensive → 취약점 → 방어 검증** ([7단계](#7단계-방어-검증)) |
 | 규칙이 놓치는 취약점 찾기 | ARTEX | **Closed-loop → 공격·방어 검증**의 **로그에는 있지만 탐지 규칙에 걸리지 않는 취약점** ([탐지 규칙의 빈틈 찾기](#탐지-규칙의-빈틈-찾기)) |

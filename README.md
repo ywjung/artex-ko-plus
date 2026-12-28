@@ -291,7 +291,7 @@ flowchart LR
 | 침해 조사 | 지정한 자산·기간·경로의 로그를 준비하고 AI 조사 실행 | 관측·추정·자료 부족을 구분하고 원문 확인 |
 | CVE 점검 | 이미지나 소스 폴더의 라이브러리를 알려진 취약점(CVE)과 맞춰 보고, 고칠 때마다 줄어드는 과정을 작업에 회차로 기록 | 0건은 점검한 날의 결과. 직접 쓴 코드의 취약점은 나오지 않음 |
 | 작업 보고서 | 작업 하나의 취약점·검증·CVE 결과를 한 문서로 모아 화면에서 읽고, Markdown이나 웹 문서 파일로 내려받거나 PDF로 인쇄. OWASP WSTG 영역별 시험 범위와, 증거와 재현 단계를 뺀 외부 공유용 포함 | 재현 명령과 응답 원문이 들어 있으므로 밖으로 보낼 때는 공유용을 쓰고 읽어 본 뒤 보냄 |
-| Defensive SIEM 개요 | 저장한 OpenSearch 연결의 감사 로그·탐지 결과를 기간별로 집계. 이어진 탐지를 사건으로 묶고 출발지별 위험도와 이상 징후(요청·5xx 급증, 로그인 공격, 경로 탐색, 공격 도구 등)를 표시. 실제 요청까지 좁혀 가는 상세 추적, 분류와 처리 기록, 기간 보고서, 알림 포함. OpenSearch에는 쓰지 않음 | 이상 징후는 탐지 규칙이 아닌 통계·패턴 신호. 필드가 없는 검사는 건너뛰고, 여러 인덱스를 합친 값은 근사치 |
+| Defensive SIEM 개요 | 저장한 OpenSearch 연결의 감사 로그·탐지 결과를 기간별로 집계. 이어진 탐지를 사건으로 묶고 출발지별 위험도와 이상 징후(요청·5xx 급증, 로그인 공격, 경로 탐색, 공격 도구 등)를 표시. 실제 요청까지 좁혀 가는 상세 추적, 분류와 처리 기록, 기간 보고서, 알림 포함. 실습 대상뿐 아니라 nginx·Apache 같은 다른 웹 서버의 접속 로그도 같은 규칙으로 검사. OpenSearch에는 쓰지 않음 | 이상 징후는 탐지 규칙이 아닌 통계·패턴 신호. 필드가 없는 검사는 건너뛰고, 여러 인덱스를 합친 값은 근사치 |
 | Defensive 자율헌팅 | 취약점·공격 기법과 허용한 로그 조회 범위에서 리서치·설계·조사·판정 | 단계별 근거 참조와 자료 부족 사유를 검토 |
 | 로그 연결 | Splunk·OpenSearch를 로그 근거의 출처로 등록하고 스트림별 인덱스와 필드를 지정 | **연결 테스트**와 **스트림 확인**이 모두 성공하는지 확인 |
 | Closed-loop 평가 | 기준 실행과 개선 후 재실행의 로그·규칙 결과 비교 | 후보 규칙의 일치와 실제 SIEM 경보를 구분 |
@@ -438,7 +438,7 @@ DB 비밀번호와 로그인 서명 키는 실행 스크립트가 이 기기에�
 
 #### 백업에 들어가는 것
 
-- 백업에는 DB, `data/`, 비밀값, 그리고 감사 로그(`evidence-local/`)가 들어갑니다. OpenSearch에 쌓인 로그·탐지 규칙·대시보드는 `--with-opensearch`를 줄 때만 들어갑니다. cron에서는 `ARTEX_BACKUP_OPENSEARCH=1`로도 켤 수 있습니다.
+- 백업에는 DB, `data/`, 비밀값, 그리고 감사 로그(`evidence-local/`)가 들어갑니다. `evidence-local/web-logs`에 넣은 다른 웹 서버의 로그도 함께 들어가고, `ARTEX_WEB_LOGS_DIR`로 따로 지정한 폴더는 들어가지 않습니다. OpenSearch에 쌓인 로그·탐지 규칙·대시보드는 `--with-opensearch`를 줄 때만 들어갑니다. cron에서는 `ARTEX_BACKUP_OPENSEARCH=1`로도 켤 수 있습니다.
 - 백업 폴더에는 DB 비밀번호와 로그인 서명 키가 들어 있습니다. 접근 권한을 제한하고, 서버 밖으로 옮길 때는 암호화하세요.
 - 로그인 서명 키는 저장해 둔 로그 연결의 인증 정보와 시험 계정의 비밀번호를 푸는 데도 씁니다. DB와 함께 보관해야 합니다.
 - `--keep`을 주지 않으면 오래된 백업을 지우지 않습니다.
@@ -517,6 +517,10 @@ DB 비밀번호와 로그인 서명 키는 실행 스크립트가 이 기기에�
 
 OpenSearch의 인증서와 계정 비밀번호는 처음 켤 때 이 기기에서 만듭니다. 이미지에 든 데모 인증서와 데모 계정은 쓰지 않습니다. 예전 버전에서 데모 인증서로 쓰던 설치는 `./scripts/opensearch-start.sh`를 한 번 실행하면 바뀌며, 그 뒤 로그 연결의 인증서 지문을 새 값으로 고쳐야 합니다([자세히](docs/OPENSEARCH_PRACTICE_KO.md#주의)).
 
+**탐지 규칙**은 15개입니다. 11개는 이 프로젝트에서 만들었고, 4개는 공개 규칙 모음 [SigmaHQ](https://github.com/SigmaHQ/sigma)에서 가져와 고쳤습니다([출처와 쓰임](docs/OPENSEARCH_SIEM_GUIDE_KO.md#규칙의-출처와-쓰임)). 규칙은 자동으로 업데이트되지 않습니다. 새 버전을 받거나 규칙을 고친 뒤 `./scripts/opensearch-start.sh`를 다시 실행하면 바뀝니다([자세히](docs/OPENSEARCH_SIEM_GUIDE_KO.md#규칙은-언제-바뀌는가)).
+
+**다른 웹 서버의 로그**도 같은 규칙으로 검사합니다. nginx·Apache·Caddy·Traefik의 접속 로그 파일을 `evidence-local/web-logs`에 넣거나, `.env.local`에 `ARTEX_WEB_LOGS_DIR=/var/log/nginx`처럼 폴더를 적고 `./scripts/local-start.sh`를 다시 실행합니다. 웹 접속 로그만 검사하며, 로그에 든 비밀값은 가리지 않습니다([쓰는 방법과 주의할 점](docs/OPENSEARCH_SIEM_GUIDE_KO.md#다른-웹-서버의-로그도-검사하기)).
+
 VulnBank와 Splunk 같은 다른 실습 대상은 기본 구성에 들어 있지 않습니다.
 
 구성 값과 연결 등록 방법은 [OpenSearch 로그 연결 실습](docs/OPENSEARCH_PRACTICE_KO.md)에 있습니다.
@@ -555,6 +559,7 @@ flowchart LR
     APP -- "진단 요청" --> OBS["test-observer<br/>:3000 · :8791"]
     OBS --> JS["test-juice-shop<br/>(격리된 네트워크)"]
     OBS -- "요청 기록 파일" --> SHIP["log-shipper"]
+    WEB["다른 웹 서버<br/>(선택)"] -. "접속 로그 파일" .-> SHIP
     SHIP --> OS[("opensearch<br/>:9201")]
     APP -- "로그·경보 조회" --> OS
     DASH["dashboards<br/>:5602"] --> OS
@@ -566,7 +571,7 @@ flowchart LR
 | `postgres` | 앱의 DB입니다. 작업, 취약점, 방어 계획, 조사 이력, 설정, 접속 기록을 저장합니다 | 항상 | 열지 않음(스택 안에서만) | 볼륨 `pgdata` |
 | `remote-access` | 원격 접속 포워더입니다. 다른 기기의 접속을 HTTPS로 받아 `artex`의 원격 접속 리스너로 넘깁니다. 허용 목록 확인은 `artex`가 합니다 | `remote-access-start.sh`로 켠 뒤 | `0.0.0.0:8790` | 인증서(`.local-runtime/remote-access-tls/`) |
 | `opensearch` | 로그를 저장하고 검색하며, Security Analytics로 탐지 규칙을 돌립니다. 앱의 「로그 연결 → OpenSearch」가 조회하는 곳입니다 | `opensearch-start.sh`로 켠 뒤 | `127.0.0.1:9201` | 볼륨 `practice-os-data` |
-| `log-shipper` | 로그 수집기(Fluent Bit)입니다. 감사 프록시가 남긴 요청 기록 파일을 읽어 `opensearch`로 보냅니다 | `opensearch`와 함께 | 열지 않음 | 볼륨 `practice-os-shipper-state`(어디까지 보냈는지) |
+| `log-shipper` | 로그 수집기(Fluent Bit)입니다. 감사 프록시가 남긴 요청 기록 파일과 `evidence-local/web-logs`에 넣은 다른 웹 서버의 접속 로그를 읽어 `opensearch`로 보냅니다 | `opensearch`와 함께 | 열지 않음 | 볼륨 `practice-os-shipper-state`(어디까지 보냈는지) |
 | `dashboards` | OpenSearch Dashboards입니다. 로그와 탐지 결과를 화면으로 봅니다 | `opensearch`와 함께 | `127.0.0.1:5602` | 없음(설정은 `opensearch`에 저장) |
 | `test-juice-shop` | 시험 대상인 OWASP Juice Shop입니다. 일부러 취약하게 만든 앱이며 운영 서비스가 아닙니다. 다른 컨테이너에 닿지 못하게 별도 네트워크에 둡니다 | 항상(`ARTEX_PRACTICE=0`이면 뜨지 않음) | 열지 않음(감사 프록시를 거쳐서만) | 없음(다시 뜨면 초기 상태) |
 | `test-observer` | 시험 대상 앞의 감사 프록시입니다. 앱이 부르는 `http://juice-shop:3000`을 받아 요청을 기록한 뒤 `test-juice-shop`으로 넘깁니다. SIEM 개요에서 막기로 승인한 출발지는 넘기지 않고 `403`으로 돌려보냅니다. 이 기록이 방어 검증의 로그 근거입니다 | `test-juice-shop`과 함께 | `127.0.0.1:3000`, `8791`(둘 다 같은 곳) | `evidence-local/juice-shop-defense/logs/` |
@@ -639,7 +644,7 @@ flowchart LR
 | [취약점에서 방어 검증과 침해 조사까지](docs/FINDING_DEFENSE_INVESTIGATION_KO.md) | 화면 순서, 로그 근거 준비, 결과 판독과 캡처 |
 | [자율 위협 헌팅 실행 가이드](docs/AUTONOMOUS_HUNTING_KO.md) | 취약점 입력부터 로그 조회·근거 판정까지의 절차 |
 | [CVE 점검과 개선 과정 보기](docs/CVE_CHECK_KO.md) | 알려진 취약점을 찾고, 고칠 때마다 0건까지 줄어드는 과정을 작업에 남기는 방법 |
-| [OpenSearch SIEM 사용 가이드](docs/OPENSEARCH_SIEM_GUIDE_KO.md) | 연결 등록부터 대시보드 모니터링, 탐지 결과 확인, 침해 조사, 방어 검증, 규칙 개선까지 업무 흐름도와 화면 그림으로 설명 |
+| [OpenSearch SIEM 사용 가이드](docs/OPENSEARCH_SIEM_GUIDE_KO.md) | 연결 등록부터 대시보드 모니터링, 탐지 결과 확인, 침해 조사, 방어 검증, 규칙 개선까지 업무 흐름도와 화면 그림으로 설명. 규칙의 출처와 업데이트 방법, 다른 웹 서버의 로그를 검사하는 방법 포함 |
 | [OpenSearch 로그 연결 실습](docs/OPENSEARCH_PRACTICE_KO.md) | 로컬 OpenSearch 컨테이너로 로그 연결·조사 검색, 탐지 규칙·탐지 결과·진단 실행 검증(SIEM), SIEM 대시보드 시험 |
 | [시연 데이터 준비와 초기화](docs/DEMO_DATA_KO.md) | 시연에 쓸 로그·트래픽·진단 결과를 만들어 넣는 방법과 끝난 뒤 되돌리는 방법 |
 

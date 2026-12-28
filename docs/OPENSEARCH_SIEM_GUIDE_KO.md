@@ -41,8 +41,9 @@ flowchart TB
         P["감사 프록시<br>127.0.0.1:8791"] --> J["Juice Shop"]
     end
     P -- "요청 로그 파일" --> F["Fluent Bit<br>수집기"]
+    W["다른 웹 서버<br>(nginx, Apache 등)"] -- "접속 로그 파일" --> F
     subgraph OS["OpenSearch = SIEM"]
-        I[("요청 로그 인덱스<br>practice-juice-shop-*")]
+        I[("요청 로그 인덱스<br>practice-juice-shop-*<br>practice-web-logs-*")]
         D["Security Analytics 탐지기<br>Sigma 규칙 15개 · 1분 주기"]
         R[("탐지 결과")]
         I --> D --> R
@@ -50,11 +51,12 @@ flowchart TB
     F --> I
     I --> K["Dashboards<br>SIEM 개요 대시보드"]
     R --> K
-    I -. "조회 전용" .-> A
-    R -. "조회 전용" .-> A
+    A -. "조회만" .-> I
+    A -. "조회만" .-> R
 ```
 
 - **요청**은 감사 프록시를 지나 Juice Shop에 도달하고, 프록시가 요청마다 로그를 남깁니다.
+- **다른 웹 서버의 접속 로그**도 폴더에 넣으면 같은 규칙으로 검사합니다([넣는 방법](#다른-웹-서버의-로그도-검사하기)). 넣지 않아도 나머지는 그대로 동작합니다.
 - **수집기**가 로그를 OpenSearch 인덱스로 보내고, **탐지기**가 1분마다 규칙에 맞는 요청을 찾아 **탐지 결과**를 남깁니다.
 - **Dashboards**는 로그와 탐지 결과를 그림으로 보여 주고, **ARTEX**는 같은 데이터를 읽어 조사와 방어 검증의 근거로 씁니다. ARTEX는 OpenSearch에 아무것도 쓰지 않습니다.
 
@@ -78,7 +80,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | 1 | 실습 컨테이너를 띄운다 | 터미널 | 스크립트가 연결 정보를 출력한다 |
 | 2 | ARTEX에 OpenSearch 연결을 등록한다 | ARTEX **Defensive → 로그 연결** | **연결 테스트**와 **스트림 확인**이 초록 글씨로 나온다 |
-| 3 | 감사 프록시로 요청을 보내 로그를 쌓는다 | 터미널 또는 ARTEX 진단 | 대시보드의 **전체 요청** 수가 늘어난다 |
+| 3 | 감사 프록시로 요청을 보내거나 다른 웹 서버의 로그를 넣어 로그를 쌓는다 | 터미널 또는 ARTEX 진단 | 대시보드의 **전체 요청** 수가 늘어난다 |
 | 4 | 요청·오류·의심 요청을 본다 | Dashboards **ARTEX 실습 SIEM 개요** 또는 ARTEX **Defensive → SIEM 개요** | 요약 타일과 차트에 값이 보인다 |
 | 5 | 어떤 규칙이 어떤 요청을 잡았는지 본다 | Dashboards **Security Analytics → Findings** | 탐지 결과에서 규칙과 원본 문서를 확인했다 |
 | 6 | 취약점 기준으로 과거 로그를 근거로 저장한다 | ARTEX **취약점 상세 → 침해 조사** | 조사 이력에 근거가 저장된다 |
@@ -141,7 +143,15 @@ ARTEX가 어느 OpenSearch의 어떤 로그를 읽을지 알려 주는 단계입
 - [다른 웹 서버의 로그](#다른-웹-서버의-로그도-검사하기): 감사로그 `practice-web-logs-*` · `web.access`
 - 그 로그의 탐지 결과: 경보 `practice-web-logs-*` · 탐지 로그 유형 `artex_web`
 
-> **2026년 12월 28일 이전에 등록된 연결에는 앞의 두 개만 있습니다.** 스크립트는 이미 있는 연결을 고치지 않습니다. 다른 웹 서버의 로그도 ARTEX에서 보려면 연결을 고쳐 뒤의 두 스트림을 더하세요.
+> **2026년 12월 28일 이전에 등록된 연결에는 앞의 두 개만 있습니다.** 스크립트는 이미 있는 연결을 고치지 않습니다. 다른 웹 서버의 로그도 ARTEX에서 보려면 아래처럼 뒤의 두 스트림을 더하세요.
+
+**예전 연결에 스트림 두 개 더하기**
+
+1. **Defensive → 로그 연결**의 **저장된 연결**에서 **실습 OpenSearch**의 **수정**을 누릅니다. 위쪽 양식에 지금 설정이 채워집니다.
+2. **감사로그 추가**를 누르고 인덱스·패턴에 `practice-web-logs-*`, 데이터셋에 `web.access`를 넣습니다.
+3. **경보 추가**를 누르고 인덱스·패턴에 `practice-web-logs-*`, 탐지 로그 유형에 `artex_web`을 넣습니다. 데이터셋은 비워 둡니다.
+4. 인증은 **기존 인증 유지**로 두고 **연결 저장**을 누릅니다. 비밀번호를 다시 넣을 필요가 없습니다.
+5. 새로 생긴 두 줄에서 **스트림 확인**을 눌러 **검색 가능**이 나오는지 봅니다. 로그를 아직 넣지 않았으면 "최근 15분 내 이벤트 없음"이 함께 나오며, 이것은 정상입니다.
 
 아래 양식은 **자기 OpenSearch를 연결하거나 연결을 직접 고칠 때** 봅니다.
 
@@ -210,7 +220,7 @@ ARTEX가 어느 OpenSearch의 어떤 로그를 읽을지 알려 주는 단계입
 
 ## 3단계. 로그 쌓기
 
-SIEM은 기록된 것만 볼 수 있습니다. 그래서 먼저 요청을 보내 로그를 만듭니다. 감사 프록시를 지나는 요청이 모두 기록됩니다.
+SIEM은 기록된 것만 볼 수 있습니다. 그래서 먼저 요청을 보내 로그를 만듭니다. 감사 프록시를 지나는 요청이 모두 기록됩니다. 이미 가지고 있는 웹 서버의 로그를 쓰려면 [다른 웹 서버의 로그도 검사하기](#다른-웹-서버의-로그도-검사하기)로 가세요.
 
 호스트의 `http://127.0.0.1:8791`과 `http://127.0.0.1:3000`은 모두 감사 프록시로 들어가므로 둘 다 기록됩니다. Juice Shop은 격리된 네트워크에 있어 프록시를 거치지 않고는 닿을 수 없습니다.
 
@@ -305,7 +315,7 @@ cp /var/log/nginx/access.log evidence-local/web-logs/
 
 ## 4단계. SIEM 대시보드로 모니터링
 
-모니터링 화면은 두 가지입니다. 같은 로그를 보여 주므로 편한 쪽을 쓰면 됩니다.
+모니터링 화면은 두 가지입니다. 실습 대상의 로그는 양쪽에 똑같이 나오므로 편한 쪽을 쓰면 됩니다. **다른 웹 서버의 로그까지 보려면 앱 안의 SIEM 개요를 쓰세요.** Dashboards의 대시보드에서는 이 로그가 탐지 결과 패널에만 나오고, 요청 수·경로·출발지 같은 패널에는 들어가지 않습니다.
 
 | 화면 | 특징 |
 | --- | --- |
@@ -374,9 +384,9 @@ sed -n 's/^PRACTICE_OS_ADMIN_PASSWORD=//p' .local-runtime/practice-opensearch/co
 | 전술 | 실습 규칙 (기법) |
 | --- | --- |
 | 정찰 | Scanner user agent (T1595), Application settings read outside a browser (T1592.002) |
-| 초기 침투 | SQL injection attempt, Cross-site scripting attempt (T1190) |
+| 초기 침투 | SQL injection attempt, Cross-site scripting attempt, Template injection attempt, JNDI injection attempt, Java code injection attempt (T1190) |
 | 자격 증명 접근 | Login failure (T1110), Two-factor secret read outside a browser (T1552) |
-| 탐색 | Administrative API access (T1087), FTP directory access, Path traversal attempt (T1083) |
+| 탐색 | Administrative API access (T1087), FTP directory access, Path traversal attempt, Source code folder probe (T1083) |
 | 수집 | Backup or confidential file probe (T1005) |
 | 영향 | Continue code used outside a browser (T1565) |
 
@@ -472,7 +482,7 @@ ARTEX에서 **Defensive → SIEM 개요**를 엽니다. "지금 무슨 일이 �
 먼저 볼 범위를 고릅니다.
 
 1. **로그 연결**에서 OpenSearch 연결을 고릅니다. 사용 중이고 인증 정보가 저장된 OpenSearch 연결만 나옵니다. Splunk 연결은 지원하지 않아 목록에 나오지 않습니다.
-2. **인덱스**에서 전체 또는 한 인덱스를 고릅니다. 샘플 스트림(`practice-sample-web`)을 직접 더한 연결이라면 `practice-juice-shop-*`를 골라 실제 요청만 봅니다. 자동으로 등록된 실습 연결에는 `practice-juice-shop-*`만 있습니다.
+2. **인덱스**에서 전체 또는 한 인덱스를 고릅니다. 샘플 스트림(`practice-sample-web`)을 직접 더한 연결이라면 `practice-juice-shop-*`를 골라 실제 요청만 봅니다. 자동으로 등록된 실습 연결에서는 `practice-juice-shop-*`(실습 대상)와 `practice-web-logs-*`(다른 웹 서버) 가운데 고릅니다.
 3. **기간**을 1시간·24시간·7일·30일 중에서 고릅니다. 특정 구간을 보려면 **직접 지정**을 눌러 시작·종료 시각을 고르고 **적용**을 누릅니다. 과거의 어느 하루나 사건이 난 몇 시간처럼 지금까지가 아닌 구간도 볼 수 있고, 최대 31일입니다. 막대 간격은 고른 길이에 맞춰 자동으로 정해집니다. 고른 구간은 주소(URL)에 담기므로, 그 링크를 전달하면 받는 사람도 같은 구간을 봅니다. 프리셋 버튼을 누르면 다시 지금까지의 기간으로 돌아갑니다. 화면은 1분마다 스스로 새로고칩니다. 주기는 [바꾸거나 끌 수](#자동-새로고침) 있고, 바로 보려면 **새로고침**을 누릅니다.
 
 ![SIEM 개요의 윗부분: 로그 연결·인덱스·기간·자동 새로고침, 요약 타일 여섯 개, 로그 수집 상태, 이상 징후](guide-images/read-siem-top.jpg)

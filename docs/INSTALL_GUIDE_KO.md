@@ -149,6 +149,15 @@ flowchart TD
 
 `--opensearch`를 주었거나 나중에 `./scripts/opensearch-start.sh`를 실행하면, 로그 연결 「실습 OpenSearch」가 **자동으로 등록됩니다.** 주소, 비밀번호, 인증서 지문을 옮겨 적을 필요가 없습니다. **Defensive → SIEM 개요**를 열면 바로 보입니다. 자동 등록은 처음 한 번만 하므로, 화면에서 고치거나 지운 연결을 되돌려 놓지 않습니다.
 
+실습 대상의 로그 말고 **이미 운영하는 웹 서버의 접속 로그**도 검사할 수 있습니다. nginx·Apache·Caddy·Traefik의 로그 파일을 `evidence-local/web-logs` 폴더에 넣거나, 로그가 쌓이는 폴더를 지정합니다. 읽기만 하고 파일은 바꾸지 않습니다.
+
+```sh
+echo 'ARTEX_WEB_LOGS_DIR=/var/log/nginx' >> .env.local
+./scripts/local-start.sh
+```
+
+넣기 전에 [알아 둘 점](OPENSEARCH_SIEM_GUIDE_KO.md#다른-웹-서버의-로그도-검사하기)을 먼저 읽으세요. 로그에 든 비밀값을 가리지 않고 저장합니다. 2026년 12월 28일 이전에 설치했다면 로그 연결에 [스트림 두 개](OPENSEARCH_SIEM_GUIDE_KO.md#2단계-artex에-opensearch-연결-등록)도 더해야 화면에 나옵니다.
+
 ## 다른 PC에서 접속하기
 
 앱은 설치된 기기 안에서만 열립니다(`127.0.0.1`은 자기 기기를 가리키는 주소입니다). 다른 PC는 **허용한 주소만 통과하는 HTTPS 입구**로 들어옵니다. 이 입구를 포워더라고 부릅니다. `--server`로 설치했으면 이미 켜져 있습니다.

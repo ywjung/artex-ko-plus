@@ -17,6 +17,7 @@ SIEM 개요는 여러 곳의 로그를 모아 공격 흔적을 보여 주는 앱
 | OpenSearch Dashboards(공격 지역, 규칙 조건 일치) | 샘플 로그 56건 | [샘플 로그 넣기](#샘플-로그-넣기) |
 | 앱의 **SIEM 개요**(이상 징후, 사건, 탐지, 차단) | 여러 출발지에서 온 공격 요청 약 200건 | [공격 트래픽 만들기](#공격-트래픽-만들기) |
 | 특정 시나리오(원하는 시각, 지역, 공격) | 직접 만든 이벤트 | [내 시나리오 넣기](#내-시나리오-넣기) |
+| 앱의 **SIEM 개요**에서 다른 웹 서버의 로그 검사 | 가지고 있는 nginx·Apache 등의 접속 로그 파일 | [다른 웹 서버의 로그도 검사하기](OPENSEARCH_SIEM_GUIDE_KO.md#다른-웹-서버의-로그도-검사하기) |
 | 앱의 작업, 취약점, 보고서 | 실습 대상을 실제로 진단한 결과 | [진단 결과 준비하기](#진단-결과-준비하기) |
 | 백엔드 없이 화면 모양만 | 화면에 내장된 목업 데이터 | [목업 화면 띄우기](#목업-화면-띄우기) |
 
@@ -180,7 +181,7 @@ python3 -I scripts/practice-traffic.py --minutes 0 --seed 7
 알아 둘 점:
 
 - **초기화하면 사라집니다.** `./scripts/opensearch-start.sh`는 샘플 인덱스를 새로 만들므로 직접 넣은 이벤트도 지워집니다. 샘플을 갱신한 **뒤에** 넣으세요.
-- **탐지 결과와 앱 알림은 생기지 않습니다.** 탐지기는 실제 요청 로그만 검사합니다. 탐지까지 보여 주려면 [공격 트래픽](#공격-트래픽-만들기)을 쓰세요.
+- **탐지 결과와 앱 알림은 생기지 않습니다.** 탐지기는 실습 대상의 요청 로그와 `evidence-local/web-logs`에 넣은 웹 서버 로그만 검사합니다. 탐지까지 보여 주려면 [공격 트래픽](#공격-트래픽-만들기)을 쓰세요.
 - **늘 쓰는 시나리오라면** `scripts/opensearch-setup.py`의 `sample_events()`에 있는 `plan` 목록에 한 줄씩 더합니다. 그러면 `opensearch-start.sh`를 실행할 때마다 함께 들어갑니다. 다만 소스를 고치는 것이라, 나중에 `local-update.sh`가 겹치는 변경 때문에 멈출 수 있습니다.
 
 ### 진단 결과 준비하기
@@ -285,7 +286,7 @@ docker compose --env-file .env.local -f docker-compose.local.yml restart test-ju
    ./scripts/opensearch-stop.sh --delete-data
    ```
 
-2. 예전 요청 기록을 옮깁니다. 원본이 `evidence-local/`에 남아 있으면 수집기가 처음부터 다시 읽어 **예전 로그가 되살아납니다.** 기록을 다시 넣고 싶다면 이 단계를 건너뜁니다. 방어 검증의 로그 근거이기도 하므로 지우지 말고 옮겨 두세요.
+2. 예전 요청 기록을 옮깁니다. 원본이 `evidence-local/`에 남아 있으면 수집기가 처음부터 다시 읽어 **예전 로그가 되살아납니다.** 기록을 다시 넣고 싶다면 이 단계를 건너뜁니다. 방어 검증의 로그 근거이기도 하므로 지우지 말고 옮겨 두세요. `evidence-local/web-logs`에 넣은 다른 웹 서버의 로그도 함께 옮겨집니다. `.env.local`의 `ARTEX_WEB_LOGS_DIR`로 다른 폴더를 지정했다면 그 폴더의 로그는 다시 읽습니다.
 
    ```bash
    docker compose --env-file .env.local -f docker-compose.local.yml stop test-observer

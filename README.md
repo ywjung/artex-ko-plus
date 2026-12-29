@@ -519,7 +519,7 @@ OpenSearch의 인증서와 계정 비밀번호는 처음 켤 때 이 기기에�
 
 **탐지 규칙**은 15개입니다. 11개는 이 프로젝트에서 만들었고, 4개는 공개 규칙 모음 [SigmaHQ](https://github.com/SigmaHQ/sigma)에서 가져와 고쳤습니다([출처와 쓰임](docs/OPENSEARCH_SIEM_GUIDE_KO.md#규칙의-출처와-쓰임)). 규칙은 자동으로 업데이트되지 않습니다. 새 버전을 받거나 규칙을 고친 뒤 `./scripts/opensearch-start.sh`를 다시 실행하면 바뀝니다([자세히](docs/OPENSEARCH_SIEM_GUIDE_KO.md#규칙은-언제-바뀌는가)).
 
-**다른 웹 서버의 로그**도 같은 규칙으로 검사합니다. nginx·Apache·Caddy·Traefik의 접속 로그 파일을 `evidence-local/web-logs`에 넣거나, `.env.local`에 `ARTEX_WEB_LOGS_DIR=/var/log/nginx`처럼 폴더를 적고 `./scripts/local-start.sh`를 다시 실행합니다. 웹 접속 로그만 검사하며, 로그에 든 비밀값은 가리지 않습니다([쓰는 방법과 주의할 점](docs/OPENSEARCH_SIEM_GUIDE_KO.md#다른-웹-서버의-로그도-검사하기)).
+**다른 웹 서버의 로그**도 같은 규칙으로 검사합니다. nginx·Apache·Caddy·Traefik의 접속 로그 파일을 `evidence-local/web-logs`에 넣거나, `.env.local`에 `ARTEX_WEB_LOGS_DIR=/var/log/nginx`처럼 폴더를 적고 `./scripts/local-start.sh`를 다시 실행합니다. 웹 접속 로그만 검사합니다. 비밀번호와 토큰은 가리고 저장하지만 개인정보는 가리지 않습니다([쓰는 방법과 주의할 점](docs/OPENSEARCH_SIEM_GUIDE_KO.md#다른-웹-서버의-로그도-검사하기)).
 
 VulnBank와 Splunk 같은 다른 실습 대상은 기본 구성에 들어 있지 않습니다.
 

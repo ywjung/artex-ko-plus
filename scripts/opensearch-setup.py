@@ -321,6 +321,186 @@ WEB_KEEP = ["message", "log_file", "log_offset", "body_fields", "session", "acti
 WEB_LINE = (r'^(?:%{NOTSPACE:web_line.target} )?%{IP:web_line.source_ip} %{NOTSPACE} %{WEBUSER:web_line.user} '
             r'\[%{HTTPDATE:web_line.time_local}\] "%{WEBQUOTED:web_line.request}" %{INT:web_line.status} '
             r'(?:%{INT:web_line.response_bytes}|-)(?: "%{WEBQUOTED}" "%{WEBQUOTED:web_line.user_agent}")?')
+# 저장하기 전에 값을 가리는 이름들. 소문자로 바꾸고 user[pw]·user-pw·user.pw 를 user_pw 로 맞춘 뒤 비교한다.
+# 실습 감사 프록시의 SENSITIVE_PARAM 보다 좁게 잡는다. 거기서는 이름에 code 나 auth 만 들어 있어도 가리는데,
+# 다른 사이트에서는 goodsCode·author 같은 흔한 매개변수까지 가려져 그 자리에 든 공격을 규칙이 보지 못한다.
+WEB_SECRETS = {
+    # 이름 어디에 있어도 가린다(_ 는 빼고 비교한다).
+    "anywhere": ["password", "passwd", "passphrase", "passcode", "token", "secret", "apikey", "accesskey", "privatekey",
+                 "credential", "cookie", "sessionid", "sessid", "sessionkey", "signature", "jwt", "saml", "assertion",
+                 "authorization", "authcode", "authkey", "verificationcode", "verifycode", "jumin", "cardno", "cardnum"],
+    # 이름이 이렇게 끝나면 가린다(loginPw, PHPSID, x-goog-sig).
+    "ends": ["pwd", "pw", "pass", "otp", "sid", "sig", "auth", "session", "hmac"],
+    # 이름의 마지막 낱말이 이것이면 가린다.
+    "last": ["pin", "cvv", "cvc", "ssn"],
+    # 상품 코드에도 쓰는 이름이라, 값이 여덟 자 이상의 토큰 모양일 때만 가린다. 공격 구문은 그대로 남는다.
+    "tokens": ["code", "key", "ticket"],
+}
+WEB_MASK_FAILED = "[비밀값을 가리지 못해 원문을 저장하지 않았습니다]"
+# 웹 로그의 비밀값을 *** 로 바꾼다. 필드를 나누기 전에 원문부터 가려야 나뉜 필드와 정규화 사본에도 남지 않는다.
+# 가리는 곳: 주소와 본문의 이름=값, JSON 의 "이름": 값(헤더 포함), 주소의 사용자:비밀번호@.
+# 정규식을 쓰지 않는다. Painless 의 정규식은 긴 줄에서 멈추고, 처리기(gsub)의 정규식은 공격자가 만든 줄 하나로
+# 스택을 넘겨 노드를 세울 수 있다.
+WEB_MASK_SCRIPT = r"""
+String lastWord(String name) {
+  return name.substring(name.lastIndexOf('_') + 1);
+}
+String plain(String name) {
+  return name.toLowerCase().replace('%5b', '_').replace('%5d', '').replace('[', '_').replace(']', '')
+    .replace('-', '_').replace('.', '_');
+}
+boolean secret(String raw, Map names) {
+  String name = plain(raw);
+  String joined = name.replace('_', '');
+  for (word in names.anywhere) { if (joined.contains(word)) { return true; } }
+  for (word in names.ends) { if (name.endsWith(word)) { return true; } }
+  return names.last.contains(lastWord(name));
+}
+boolean tokenLike(String value) {
+  if (value.length() < 8) { return false; }
+  for (int i = 0; i < value.length(); i++) {
+    char c = value.charAt(i);
+    if (Character.isLetterOrDigit(c) || '._~+/=-'.indexOf(value.substring(i, i + 1)) >= 0) { continue; }
+    if (c == (char)'%' && i + 3 <= value.length() && ['2b', '2f', '3d'].contains(value.substring(i + 1, i + 3).toLowerCase())) {
+      i += 2;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+int valueEnd(String text, int from, boolean quoted, boolean matrix) {
+  int i = from;
+  while (i < text.length()) {
+    char c = text.charAt(i);
+    if (c == (char)'&' || c == (char)'#' || c <= (char)' ') { return i; }
+    if (matrix && (c == (char)';' || c == (char)'/' || c == (char)'?')) { return i; }
+    if (quoted && c == (char)'"') { return i; }
+    if (quoted && c == (char)'\\') {
+      if (text.startsWith('\\u0026', i)) { return i; }
+      i++;
+    }
+    i++;
+  }
+  return text.length();
+}
+String maskPairs(String text, boolean quoted, Map names) {
+  StringBuilder out = new StringBuilder();
+  int copied = 0;
+  for (int eq = text.indexOf('='); eq >= 0; eq = text.indexOf('=', eq + 1)) {
+    if (eq < copied) { continue; }
+    int start = eq;
+    while (start > copied && eq - start < 128 && text.charAt(start - 1) > (char)' '
+        && '?&;=",{(/'.indexOf(text.substring(start - 1, start)) < 0) { start--; }
+    int escaped = text.substring(start, eq).lastIndexOf('\\u0026');
+    if (escaped >= 0) { start += escaped + 6; }
+    String name = text.substring(start, eq);
+    boolean sure = secret(name, names);
+    if (!sure && !names.tokens.contains(lastWord(plain(name)))) { continue; }
+    int end = valueEnd(text, eq + 1, quoted, start > 0 && text.charAt(start - 1) == (char)';');
+    if (end == eq + 1 || (!sure && !tokenLike(text.substring(eq + 1, end)))) { continue; }
+    out.append(text.substring(copied, eq + 1)).append('***');
+    copied = end;
+  }
+  return copied == 0 ? text : out.append(text.substring(copied)).toString();
+}
+String maskLogin(String text) {
+  for (int at = text.indexOf('://'); at >= 0; at = text.indexOf('://', at + 3)) {
+    int end = at + 3;
+    while (end < text.length() && text.charAt(end) > (char)' ' && '/?#"'.indexOf(text.substring(end, end + 1)) < 0) { end++; }
+    String host = text.substring(at + 3, end);
+    int mark = host.lastIndexOf('@'), colon = host.indexOf(':');
+    if (colon >= 0 && colon < mark) {
+      text = text.substring(0, at + 4 + colon) + '***' + text.substring(at + 3 + mark);
+    }
+  }
+  return text;
+}
+int jsonEnd(String text, int from) {
+  boolean inside = false;
+  int depth = 0, i = from;
+  while (i < text.length()) {
+    char c = text.charAt(i);
+    if (inside) {
+      if (c == (char)'\\') { i++; }
+      else if (c == (char)'"') {
+        inside = false;
+        if (depth == 0) { return i + 1; }
+      }
+    } else if (c == (char)'"') { inside = true; }
+    else if (c == (char)'[' || c == (char)'{') { depth++; }
+    else if (c == (char)']' || c == (char)'}') {
+      depth--;
+      if (depth < 0) { return i; }
+      if (depth == 0) { return i + 1; }
+    } else if (depth == 0 && (c == (char)',' || c <= (char)' ')) { return i; }
+    i++;
+  }
+  return text.length();
+}
+String maskKeys(String text, Map names) {
+  StringBuilder out = new StringBuilder();
+  int copied = 0;
+  for (int close = text.indexOf('":'); close >= 0; close = text.indexOf('":', close + 2)) {
+    if (close < copied || close == 0) { continue; }
+    boolean nested = text.charAt(close - 1) == (char)'\\';
+    int keyEnd = nested ? close - 1 : close;
+    String key = text.substring(text.lastIndexOf('"', keyEnd - 1) + 1, keyEnd);
+    if (key.length() > 128 || !secret(key, names)) { continue; }
+    int from = close + 2;
+    while (from < text.length() && text.charAt(from) == (char)' ') { from++; }
+    int end;
+    String mask = '"***"';
+    if (nested) {
+      if (!text.startsWith('\\"', from)) { continue; }
+      end = text.indexOf('\\"', from + 2);
+      end = end < 0 ? text.length() : end + 2;
+      mask = '\\"***\\"';
+    } else {
+      end = jsonEnd(text, from);
+      if (['null', 'true', 'false', '""'].contains(text.substring(from, end))) { continue; }
+    }
+    out.append(text.substring(copied, from)).append(mask);
+    copied = end;
+  }
+  return copied == 0 ? text : out.append(text.substring(copied)).toString();
+}
+String maskText(String text, boolean line, Map names) {
+  boolean json = text.startsWith('{');
+  if (json) { text = maskKeys(text, names); }
+  return maskLogin(maskPairs(text, json || line, names));
+}
+def mask(def value, Map names, int depth) {
+  if (value instanceof String) { return maskText(value, false, names); }
+  if (!(value instanceof Map || value instanceof List)) { return value; }
+  if (depth > 20) { return '***'; }
+  if (value instanceof Map) {
+    for (key in new ArrayList(value.keySet())) {
+      def inner = value.get(key);
+      value.put(key, inner != null && secret(key.toString(), names) ? '***' : mask(inner, names, depth + 1));
+    }
+  } else {
+    for (int i = 0; i < value.size(); i++) { value.set(i, mask(value.get(i), names, depth + 1)); }
+  }
+  return value;
+}
+for (key in new ArrayList(ctx.keySet())) {
+  if (key.startsWith('_') || params.keep.contains(key)) { continue; }
+  def value = ctx.get(key);
+  if (value == null) { continue; }
+  if (key == 'message' && value instanceof String) { ctx.message = maskText(value, true, params.names); }
+  else { ctx.put(key, secret(key, params.names) ? '***' : mask(value, params.names, 0)); }
+}
+"""
+# 가리다가 실패하면 원문을 남기지 않는다. 어느 파일의 어느 줄인지만 남긴다.
+WEB_MASK_DROP = """
+for (key in new ArrayList(ctx.keySet())) {
+  if (!key.startsWith('_') && !params.keep.contains(key)) { ctx.remove(key); }
+}
+ctx.message = params.note;
+"""
+# 이름만 보면 비밀값이지만 보내는 쪽이 규칙의 이름으로 일부러 넣은 필드와, 수집기가 붙인 필드.
+WEB_MASK_KEEP = ["@timestamp", "session", "artex_verification_id", "log_file", "log_offset"]
 # 규칙이 읽는 필드만 맨 위에 두고, 나머지는 색인하지 않는 original 에 담는다. 로그마다 같은 이름을 다른
 # 형식으로 쓰므로(user 가 글자이거나 묶음이거나) 그대로 색인하면 먼저 온 형식과 다른 로그가 거절된다.
 WEB_SCRIPT = """
@@ -455,6 +635,9 @@ def web_processors():
     return [
         # 수집기에 따라 한 줄이 log(Fluent Bit)에 있거나 message(Filebeat, Vector)에 있다.
         {"rename": {"if": "ctx.log instanceof String && ctx.message == null", "field": "log", "target_field": "message"}},
+        {"script": {"lang": "painless", "source": WEB_MASK_SCRIPT, "params": {"names": WEB_SECRETS, "keep": WEB_MASK_KEEP},
+                    "on_failure": [{"script": {"lang": "painless", "source": WEB_MASK_DROP,
+                                               "params": {"keep": ["log_file", "log_offset"], "note": WEB_MASK_FAILED}}}]}},
         {"json": {"if": "ctx.message instanceof String && ctx.message.startsWith('{')", "field": "message",
                   "target_field": "web_line", "ignore_failure": True}},
         {"grok": {"if": "ctx.message instanceof String && !ctx.message.startsWith('{')", "field": "message",

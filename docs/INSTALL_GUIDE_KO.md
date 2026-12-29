@@ -156,7 +156,7 @@ echo 'ARTEX_WEB_LOGS_DIR=/var/log/nginx' >> .env.local
 ./scripts/local-start.sh
 ```
 
-넣기 전에 [알아 둘 점](OPENSEARCH_SIEM_GUIDE_KO.md#다른-웹-서버의-로그도-검사하기)을 먼저 읽으세요. 로그에 든 비밀값을 가리지 않고 저장합니다. 2026년 12월 28일 이전에 설치했다면 로그 연결에 [스트림 두 개](OPENSEARCH_SIEM_GUIDE_KO.md#2단계-artex에-opensearch-연결-등록)도 더해야 화면에 나옵니다.
+넣기 전에 [알아 둘 점](OPENSEARCH_SIEM_GUIDE_KO.md#다른-웹-서버의-로그도-검사하기)을 먼저 읽으세요. 비밀번호와 토큰은 가리고 저장하지만 이메일 같은 개인정보는 그대로 남습니다. 2026년 12월 28일 이전에 설치했다면 로그 연결에 [스트림 두 개](OPENSEARCH_SIEM_GUIDE_KO.md#2단계-artex에-opensearch-연결-등록)도 더해야 화면에 나옵니다.
 
 ## 다른 PC에서 접속하기
 

@@ -189,7 +189,8 @@ def check_pipeline(setup, node):
 
 
 def check_web_pipeline(setup, node):
-    """웹 로그의 수집 파이프라인이 web-logs.json 의 기대값을 만드는지. expect 의 null 은 그 필드가 없어야 한다는 뜻이다."""
+    """웹 로그의 수집 파이프라인이 web-logs.json 의 기대값을 만드는지. expect 의 null 은 그 필드가 없어야 한다는 뜻이다.
+    source 에서 비밀값 자리에 넣은 S3CRET 은 저장되는 문서 어디에도 남으면 안 된다."""
     cases = json.loads(WEB_LOGS.read_text(encoding="utf-8"))
     _, out = node.call("POST", f"/_ingest/pipeline/{setup.WEB_PIPELINE}/_simulate", {"docs": [{"_source": c["source"]} for c in cases]})
     wrong = []
@@ -197,6 +198,8 @@ def check_web_pipeline(setup, node):
         stored = result.get("doc", {}).get("_source", {})
         wrong += [f"{case['name']}: {field} = {stored.get(field)!r}, 기대값 {value!r}"
                   for field, value in case["expect"].items() if stored.get(field) != value]
+        if "s3cret" in json.dumps(stored).lower():
+            wrong.append(f"{case['name']}: 비밀값이 남았습니다: {json.dumps(stored, ensure_ascii=False)}")
     return wrong
 
 

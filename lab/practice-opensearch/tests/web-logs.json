@@ -266,5 +266,142 @@
       "path": null,
       "status": null
     }
+  },
+  {
+    "name": "비밀값: 한 줄 로그의 쿼리와 참조 주소",
+    "source": {
+      "log": "203.0.113.9 - - [28/Dec/2026:10:00:01 +0900] \"GET /reset?q=1'%20or%201=1&reset_token=S3CRET&user%5Bpassword%5D=S3CRET%21&loginPw=S3CRET\\x22S3CRET&page=2 HTTP/1.1\" 200 5 \"https://kim:S3CRET@r.example/?access_token=S3CRET&x=1#f\" \"curl/8\""
+    },
+    "expect": {
+      "path": "/reset",
+      "query": "q=1'%20or%201=1&reset_token=***&user%5Bpassword%5D=***&loginPw=***&page=2",
+      "query_norm": "q=1' or 1=1&reset_token=***&user[password]=***&loginpw=***&page=2",
+      "status": 200,
+      "message": "203.0.113.9 - - [28/Dec/2026:10:00:01 +0900] \"GET /reset?q=1'%20or%201=1&reset_token=***&user%5Bpassword%5D=***&loginPw=***&page=2 HTTP/1.1\" 200 5 \"https://kim:***@r.example/?access_token=***&x=1#f\" \"curl/8\""
+    }
+  },
+  {
+    "name": "비밀값: 경로에 붙은 세션 번호",
+    "source": {
+      "log": "203.0.113.9 - - [28/Dec/2026:10:00:01 +0900] \"GET /cart;jsessionid=S3CRET;v=2/view?id=3 HTTP/1.1\" 200 5 \"-\" \"curl/8\""
+    },
+    "expect": {
+      "path": "/cart;jsessionid=***;v=2/view",
+      "query": "id=3"
+    }
+  },
+  {
+    "name": "비밀값이 아닌 이름과, 상품 코드 자리의 공격은 그대로",
+    "source": {
+      "log": "203.0.113.9 - - [28/Dec/2026:10:00:01 +0900] \"GET /goods?goodsCode=A1001&author=1&code=1'%20union%20select%201&key=A100&design=blue HTTP/1.1\" 200 5 \"-\" \"curl/8\""
+    },
+    "expect": {
+      "query": "goodsCode=A1001&author=1&code=1'%20union%20select%201&key=A100&design=blue",
+      "query_norm": "goodscode=a1001&author=1&code=1' union select 1&key=a100&design=blue"
+    }
+  },
+  {
+    "name": "비밀값: 토큰 모양의 code",
+    "source": {
+      "log": "203.0.113.9 - - [28/Dec/2026:10:00:01 +0900] \"GET /callback?code=4%2F0AS3CRET-x_y&state=ab HTTP/1.1\" 200 5 \"-\" \"curl/8\""
+    },
+    "expect": {
+      "query": "code=***&state=ab"
+    }
+  },
+  {
+    "name": "비밀값: JSON 로그의 헤더와 주소",
+    "source": {
+      "log": "{\"ts\":1798426801.52,\"request\":{\"remote_ip\":\"203.0.113.6\",\"method\":\"GET\",\"host\":\"c.example\",\"uri\":\"/a?sid=S3CRET&b=%3Cscript%3E\",\"headers\":{\"Cookie\":[\"a=S3CRET]; b=\\\"S3CRET\\\"\",\"c=S3CRET\"],\"Authorization\":[\"Bearer S3CRET\"],\"X-Api-Key\":[\"S3CRET\"],\"User-Agent\":[\"Go\"]}},\"body\":\"{\\\"password\\\":\\\"S3CRET\\\",\\\"q\\\":\\\"x\\\"}\",\"otp\":123456,\"token\":null,\"status\":200}"
+    },
+    "expect": {
+      "path": "/a",
+      "query": "sid=***&b=%3Cscript%3E",
+      "status": 200,
+      "user_agent": "Go",
+      "target": "c.example",
+      "message": "{\"ts\":1798426801.52,\"request\":{\"remote_ip\":\"203.0.113.6\",\"method\":\"GET\",\"host\":\"c.example\",\"uri\":\"/a?sid=***&b=%3Cscript%3E\",\"headers\":{\"Cookie\":\"***\",\"Authorization\":\"***\",\"X-Api-Key\":\"***\",\"User-Agent\":[\"Go\"]}},\"body\":\"{\\\"password\\\":\\\"***\\\",\\\"q\\\":\\\"x\\\"}\",\"otp\":\"***\",\"token\":null,\"status\":200}"
+    }
+  },
+  {
+    "name": "비밀값: & 를 \\u0026 으로 적는 Traefik",
+    "source": {
+      "log": "{\"ClientHost\":\"203.0.113.7\",\"RequestMethod\":\"GET\",\"RequestPath\":\"/p?id=1\\u0026token=S3CRET\\u0026b=2\",\"DownstreamStatus\":200}"
+    },
+    "expect": {
+      "path": "/p",
+      "query": "id=1&token=***&b=2",
+      "source_ip": "203.0.113.7"
+    }
+  },
+  {
+    "name": "비밀값: 이미 나눠진 필드와 나머지 필드",
+    "source": {
+      "url": {
+        "path": "/a",
+        "query": "token=S3CRET&id=1",
+        "original": "/a?token=S3CRET&id=1"
+      },
+      "http": {
+        "request": {
+          "method": "GET",
+          "referrer": "https://r/?password=S3CRET\"x",
+          "headers": {
+            "cookie": "S3CRET"
+          }
+        },
+        "response": {
+          "status_code": 200
+        }
+      },
+      "event": {
+        "original": "{\"cookie\":\"S3CRET\",\"a\":1}"
+      },
+      "password": "S3CRET",
+      "session": "visit-7",
+      "tags": [
+        "api_key=S3CRET",
+        "web"
+      ],
+      "source": {
+        "ip": "203.0.113.8"
+      }
+    },
+    "expect": {
+      "path": "/a",
+      "query": "token=***&id=1",
+      "session": "visit-7",
+      "status": 200,
+      "original": {
+        "url": {
+          "path": "/a",
+          "query": "token=***&id=1",
+          "original": "/a?token=***&id=1"
+        },
+        "http": {
+          "request": {
+            "method": "GET",
+            "referrer": "https://r/?password=***",
+            "headers": {
+              "cookie": "***"
+            }
+          },
+          "response": {
+            "status_code": 200
+          }
+        },
+        "event": {
+          "original": "{\"cookie\":\"***\",\"a\":1}"
+        },
+        "password": "***",
+        "tags": [
+          "api_key=***",
+          "web"
+        ],
+        "source": {
+          "ip": "203.0.113.8"
+        }
+      }
+    }
   }
 ]

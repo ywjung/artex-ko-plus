@@ -355,6 +355,13 @@ func (s *AssetStore) CoverageEnabled(taskID int64) bool {
 	return enabled
 }
 
+// CoverTests reports whether the task goes through every test of the guide
+// (tasks.cover_tests).
+func (s *AssetStore) CoverTests(taskID int64) bool {
+	var on bool
+	return s.db.QueryRow(`SELECT cover_tests FROM tasks WHERE id=$1`, taskID).Scan(&on) == nil && on
+}
+
 // task_scope→assets match predicate, reused by the count / by-type / untested queries. $1=taskID.
 const covTargetCTE = `
 target AS (

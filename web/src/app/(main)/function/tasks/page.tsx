@@ -3170,6 +3170,7 @@ function CreateTaskSheet({
   const [heartbeatMin, setHeartbeatMin] = React.useState("10"); // planner 心跳(分钟);默认10,下限10(与后端一致)
   const [seedFirstIntent, setSeedFirstIntent] = React.useState(false); // 创建时下发种子意图,worker 免等首轮 planner 直接开跑;默认关闭,走标准先规划再执行
   const [coverageEnabled, setCoverageEnabled] = React.useState(true); // 资产覆盖度功能;默认开。关闭=不计算/展示覆盖度、不累积范围、隐藏范围类工具(company 关联不受影响)
+  const [coverTests, setCoverTests] = React.useState(true);
   const [interceptRules, setInterceptRules] = React.useState<AssetInterceptRuleInput[]>([]); // 任务级资产拦截规则(仅本任务生效,不进全局表)
   const [accounts, setAccounts] = React.useState<TaskAccountInput[]>([]);
   // 方式1 文件上传:建任务前把文件暂存到 drafts/<draftId>/uploads/,拿回绝对路径追加进描述。
@@ -3238,6 +3239,7 @@ function CreateTaskSheet({
         seedFirstIntent,
         planHeartbeatSeconds: heartbeatSec,
         coverageEnabled,
+        coverTests,
         interceptRules: interceptRules
           .map((r) => ({ ...r, pattern: r.pattern.trim() }))
           .filter((r) => r.pattern !== ""),
@@ -3256,6 +3258,7 @@ function CreateTaskSheet({
       setHeartbeatMin("10");
       setSeedFirstIntent(false);
       setCoverageEnabled(true);
+      setCoverTests(true);
       setInterceptRules([]);
       setAccounts([]);
       setUploadCount(0);
@@ -3398,6 +3401,13 @@ function CreateTaskSheet({
               <FieldLabel htmlFor="task-intercept-rules">{t("create.interceptLabel")}</FieldLabel>
               <AssetInterceptRulesEditor value={interceptRules} onChange={setInterceptRules} />
               <FieldDescription>{t("create.interceptHint")}</FieldDescription>
+            </Field>
+            <Field>
+              <label htmlFor="cover-tests" className="flex items-center gap-2 text-sm">
+                <Checkbox id="cover-tests" checked={coverTests} onCheckedChange={(v) => setCoverTests(!!v)} />
+                {t("create.coverTestsLabel")}
+              </label>
+              <FieldDescription>{t("create.coverTestsHint")}</FieldDescription>
             </Field>
             <Field>
               <FieldLabel htmlFor="llm-profiles">{t("create.llmLabel")}</FieldLabel>

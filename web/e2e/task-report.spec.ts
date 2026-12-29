@@ -50,12 +50,13 @@ const report: TaskReport = {
   cve: [{ target: "app", version: "4", rounds: 4, first: 53, now: 0, scanned_at: "2026-12-23T03:00:00Z" }],
   scope: {
     areas: [
-      { code: "ATHN", name: "인증", state: "found", findings: 1, facts: 2, note: "" },
-      { code: "INPV", name: "입력값 검증", state: "tested", findings: 0, facts: 3, note: "" },
-      { code: "CRYP", name: "암호화", state: "none", findings: 0, facts: 0, note: "" },
+      { code: "ATHN", name: "인증", state: "found", findings: 1, facts: 2, tested: 2, tests: 8, note: "" },
+      { code: "INPV", name: "입력값 검증", state: "tested", findings: 0, facts: 3, tested: 5, tests: 13, note: "" },
+      { code: "CRYP", name: "암호화", state: "none", findings: 0, facts: 0, tested: 0, tests: 1, note: "" },
     ],
     unmarked: 4,
     unplaced: 0,
+    by_test: true,
   },
 };
 
@@ -243,6 +244,7 @@ test("시험한 기록이 없는 영역을 알리고, 사람이 근거를 적어
   await expect(card).toContainText("영역을 적지 않은 사실 4건");
   const row = (name: string) => card.getByRole("row").filter({ hasText: name });
   await expect(row("인증")).toContainText("취약점 있음");
+  await expect(row("인증")).toContainText("2/8"); // tested in part
   await expect(row("입력값 검증")).toContainText("시험함");
   await expect(row("암호화")).toContainText("시험 기록 없음");
 

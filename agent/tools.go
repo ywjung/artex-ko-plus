@@ -69,6 +69,7 @@ type ToolSet struct {
 	// auto-scope hook (insertAssets) is skipped, and add_task_scope/list_untested_assets
 	// are filtered out of the agent's tool list. The scope field stays regardless.
 	coverageDisabled bool
+	coverTests       bool // tasks.cover_tests: go through every test of the guide (test_gaps.go)
 	// ownerNode is the exploration node that writes attach to: assets this run
 	// touches get anchored to it as lineage/provenance (NOT visibility — the asset
 	// graph is global and shared). Worker = its claimed intent; planner = begin root.
@@ -482,13 +483,23 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	out := map[string]any{}
 	// goals summary folded in so the planner needn't call list_goals each round.
 	goals, _ := t.ts.ListByKind(db.KindGoal, 100)
+	proven, _ := t.ts.ProvenGoals()
 	gsum := make([]map[string]any, 0, len(goals))
 	for _, g := range goals {
 		var p map[string]any
 		_ = json.Unmarshal(g.Payload, &p)
-		gsum = append(gsum, map[string]any{"id": g.ID, "state": g.State, "text": p["text"]})
+		goal := map[string]any{"id": g.ID, "state": g.State, "text": p["text"]}
+		if by := proven[g.ID]; len(by) > 0 && g.State == "open" {
+			goal["proven_by"] = by // proven, and kept open for the tests left
+		}
+		gsum = append(gsum, goal)
 	}
 	out["goals"] = gsum
+	if t.coverTests {
+		if gaps, err := loadTestGaps(t.ts); err == nil {
+			out["tests"] = gaps.overview()
+		}
+	}
 	// hints: 人类/主 agent 通过 add_hint 挂上图的战略提示；folded in so the
 	// planner reads them every round when generating intents (否则只写不读).
 	hints, _ := t.ts.ListByKind(db.KindHint, 50)
@@ -1151,6 +1162,7 @@ type intentItem struct {
 	AssetIDs  []json.RawMessage `json:"asset_ids"`
 	ParentIDs []json.RawMessage `json:"parent_ids"`
 	Priority  int               `json:"priority"`
+	Tests     json.RawMessage   `json:"tests"` // the tests of the guide it is to try
 }
 
 // addOneIntent 创建一条意图节点并连上游血缘，返回 id。
@@ -1212,6 +1224,9 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
 	}
+	if tests := readTests(it.Tests); len(tests) > 0 {
+		payload["wstg_tests"] = tests
+	}
 	id, err := t.ts.AddIntent(payload, priority, anchors, "planner")
 	if err != nil {
 		return 0, err
@@ -1236,10 +1251,11 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 	return t.writeExpTool("add_intent", "【탐색 방향】을 생성해 frontier 에 기록하고 탐색 경로에 연결합니다. 의도는 열린 탐색 방향이지 고정된 유형이 아닙니다. summary 한 문장으로 무엇을 탐색/검증/악용할지 자유롭게 서술하세요.\n"+
 		"★일괄 처리 우선: 한 라운드에서 골라낸 여러 새 방향은 intents 배열에 담아 한 번에 제출하세요(하나씩 호출하는 것보다 왕복이 줄어듭니다). ids 배열을 반환하며 intents 와 길이·순서가 같습니다(실패 항목은 id=0, 상세는 errors 참조). 한 건만 추가할 때는 intents 를 생략하고 최상위 summary 를 바로 주세요.",
 		obj(map[string]any{
-			"intents":    map[string]any{"type": "array", "description": "【이것을 우선 사용】추가할 탐색 방향 배열이며 순서대로 처리됩니다. 각 원소의 필드는 아래 최상위 필드(summary/asset_ids/parent_ids/priority)와 같습니다. 반환되는 ids 는 이 배열과 길이·순서가 같습니다.", "items": map[string]any{"type": "object"}},
+			"intents":    map[string]any{"type": "array", "description": "【이것을 우선 사용】추가할 탐색 방향 배열이며 순서대로 처리됩니다. 각 원소의 필드는 아래 최상위 필드(summary/asset_ids/parent_ids/tests/priority)와 같습니다. 반환되는 ids 는 이 배열과 길이·순서가 같습니다.", "items": map[string]any{"type": "object"}},
 			"summary":    str("[단건] 이 탐색 방향을 한 문장으로 서술합니다: 무엇을 + 왜. 방향만 명확히 쓰면 되며 자산 id 에 의존하지 않습니다."),
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "이 방향에서 테스트/공격할 【목표 자산 id】(**가능하면 전달**, 0/1/여러 개. list_assets 가 반환한 자산 id 이며 탐색 노드 id 가 아닙니다): 이 탐색 방향이 어떤 자산(사이트/인터페이스/파라미터/호스트 등)을 겨냥하는지 나타냅니다. 방향이 특정 자산을 중심으로 한다면 반드시 전달하세요. 이는 「이 탐색이 어떤 대상을 치는가」를 나타내는 구조화된 표시로, 커버리지 중복 제거와 의도를 자산 경로에 연결하는 데 쓰입니다. 순수한 전역 정찰이라 구체적인 목표 자산이 정말 없을 때만 비워 두세요."},
 			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "상위 앵커 id(선택, 0/1/여러 개): 이 방향이 어떤 【확인된 사실(fact)/취약점(finding)】을 종합해 도출되었는지 나타냅니다. **이미 존재하는 fact/finding 노드 id 만 넣을 수 있으며 의도/목표/힌트는 넣을 수 없습니다**. 의도는 반드시 확인된 지식에 고정되어야 하며, 허공에서 계획하지 말고 발견에 이끌려야 합니다. 여러 사실이 함께 하나의 새 의도를 낳았다면 여러 개를 전달하세요. 최상위의 완전히 새로운 정찰 방향이면 비워 두세요(작업 시작점인 origin fact 에 자동으로 연결됩니다)."},
+			"tests":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "이 방향에서 확인할 시험 항목의 번호(선택). 상황도의 tests.untested 에 있는 번호를 그대로 적습니다(예: [\"BUSL-01\",\"BUSL-03\"]). 함께 확인할 수 있는 항목 3~5개를 묶으세요."},
 			"priority":   intp("우선순위 0-10, 기본 5"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
@@ -1309,7 +1325,7 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			"evidence_id": idp("목표 달성을 증명하는 발견/사실 노드 id"),
 			"reason":      str("이 증거가 해당 목표를 충족하는 이유"),
 		}, "goal_id", "evidence_id"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				GoalID     json.RawMessage `json:"goal_id"`
 				EvidenceID json.RawMessage `json:"evidence_id"`
@@ -1329,6 +1345,11 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 				return actool.Errorf("evidence_id는 이 작업 또는 직접 연결된 작업의 사실/취약점 노드여야 합니다"), nil
 			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
+			if held, err := t.holdLastGoal(ctx, goal); err != nil {
+				return actool.Errorf("목표 상태를 확인하지 못했습니다: " + err.Error()), nil
+			} else if held != "" {
+				return actool.Text(held), nil
+			}
 			_ = t.ts.SetNodeState(goal, "met")
 			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
 			// 任务完成（置 GoalMet），无需再依赖模型显式调 goal_met。
@@ -1353,9 +1374,12 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 func (t *ToolSet) goalMet() actool.CoreTool {
 	return writeTool("goal_met", "【작업 전체를 즉시 종료】합니다. 작업의 【모든 목표가 실제로 달성되어 전체가 마무리】되었다고 확인했을 때만 호출하세요(작업 【전체】 완료를 뜻합니다. 그중 목표 하나/flag 하나/취약점 하나만 달성한 것은 【해당하지 않으며】, 그런 경우에는 prove_goal 로 해당 목표를 표시하면 됩니다). ⚠️이 도구는 “이번 라운드의 계획을 끝내는” 용도가 아닙니다: 이번 라운드에 보낼 새 의도가 없거나 worker 의 결과를 기다리는 중이라면 【이번 라운드를 그냥 끝내면 되며, 이 도구를 호출하지 마세요】(의도 0개는 완전히 정상입니다). 정상적인 판정은 prove_goal 로 목표를 하나씩 증명하는 방식을 우선하세요. goal_met 은 하나씩 증명하는 과정을 건너뛰고 전역에서 바로 마무리하는 수단일 뿐입니다.",
 		obj(map[string]any{"reason": str("달성 이유(반드시 목표가 실제로 달성되었다는 증거여야 하며, “이번 라운드에 새 방향 없음” 같은 라운드 종료 사유여서는 안 됩니다)")}, "reason"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Reason string }
 			_ = json.Unmarshal(in, &a)
+			if gaps, worth := t.gapsWorthTime(ctx); worth {
+				return actool.Errorf(gaps.keepLooking()), nil
+			}
 			t.GoalMet = true
 			t.Reason = a.Reason
 			return actool.Text("acknowledged: goal marked met"), nil
@@ -1569,6 +1593,9 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if areas := testAreas(it.WSTG); len(areas) > 0 {
 		payload["wstg"] = areas
 	}
+	if tests := readTests(it.WSTG); len(tests) > 0 {
+		payload["wstg_tests"] = tests
+	}
 	intent := pid(it.IntentID)
 	if intent <= 0 {
 		intent = defaultIntent
@@ -1591,32 +1618,26 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	return id, nil
 }
 
-func testAreaCodes() []string {
-	codes := make([]string, len(wstg.Areas))
-	for i, area := range wstg.Areas {
-		codes[i] = area.Code
+func testCodes() []string {
+	codes := make([]string, len(wstg.Tests))
+	for i, test := range wstg.Tests {
+		codes[i] = test.Code
 	}
 	return codes
 }
 
 func testAreaGuide() string {
-	names := make([]string, len(wstg.Areas))
-	for i, area := range wstg.Areas {
-		names[i] = area.Code + "=" + area.Name
+	names := make([]string, len(wstg.Tests))
+	for i, test := range wstg.Tests {
+		names[i] = test.Code + "=" + test.Name
 	}
-	return "이 사실이 실제로 시험한 OWASP WSTG 영역. 웹·API 시험이면 취약점이 없었다는 결론에도 반드시 적으세요(보고서가 이 값으로 시험한 영역과 하지 않은 영역을 나눕니다). 시험하지 않은 영역을 적지 마세요. 웹이 아니면 []. " + strings.Join(names, ", ")
+	return "이 사실이 실제로 시험한 OWASP WSTG 시험 항목의 번호. 웹·API 시험이면 취약점이 없었다는 결론에도 반드시 적으세요(보고서와 다음 계획이 이 값으로 시험한 것과 하지 않은 것을 나눕니다). 시험하지 않은 항목을 적지 마세요. 웹이 아니면 []. " + strings.Join(names, ", ")
 }
 
 // testAreas reads the areas of a fact as models write them: a list, or a text with commas.
 func testAreas(raw json.RawMessage) []string {
-	var items []string
-	if json.Unmarshal(raw, &items) != nil {
-		var one string
-		_ = json.Unmarshal(raw, &one)
-		items = strings.Split(one, ",")
-	}
 	var areas []string
-	for _, item := range items {
+	for _, item := range testItems(raw) {
 		if area := wstg.Code(item); area != "" && !slices.Contains(areas, area) {
 			areas = append(areas, area)
 		}
@@ -1640,7 +1661,7 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 			"evidence":   str("【한 줄】 핵심 증거: 명령 + 결론을 가장 잘 증명하는 출력 한두 줄. 반드시 간결하게 쓰고 큰 출력 덩어리를 붙이지 마세요(세부 사항은 detail 에)."),
 			"confidence": str("observed(출력에서 직접 확인) | inferred(현상으로부터 추론). 부정적 결론은 반드시 사실대로 표시하세요."),
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "관련 자산 id(선택, 0/1/여러 개): 이 사실이 어떤 자산과 관련되는지"},
-			"wstg":       map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": testAreaCodes()}, "description": testAreaGuide()},
+			"wstg":       map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": testCodes()}, "description": testAreaGuide()},
 		}),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {

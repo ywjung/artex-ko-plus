@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 
@@ -405,10 +406,22 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	}
 	tsx.SetTaskID(taskID)
 	tsx.SetCoverageEnabled(as == nil || as.CoverageEnabled(taskID))
+	tsx.SetCoverTests(as != nil && diagnosticGuard == nil && as.CoverTests(taskID))
 	tsx.killWork = p.killWork   // enable kill_work tool (nil = unavailable)
 	tsx.steerWork = p.steerWork // enable steer_work tool (nil = unavailable)
 	if origin, _ := ts.OriginFactID(); origin > 0 {
 		tsx.SetOwnerNode(origin) // planner-side anchors default to the task root (origin fact)
+	}
+	// Goals proven earlier and kept open for the tests left: done once those are, or the
+	// time is up. Nothing is left to judge then.
+	if tsx.coverTests {
+		if _, worth := tsx.gapsWorthTime(ctx); !worth {
+			if all, err := tsx.closeProvenGoals(); err != nil {
+				log.Printf("[planner] task %d 증명된 목표를 닫지 못했습니다: %v", taskID, err)
+			} else if all {
+				return true, tsx.Reason, nil
+			}
+		}
 	}
 	// 领域工具 + 基础默认工具集（Read/Write/Edit/MultiEdit/LS/Glob/Grep/Bash）
 	// 资产覆盖度功能关闭时剔除 add_task_scope/list_untested_assets（不入 prompt）。
@@ -462,6 +475,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,框定探索边界
 	}
 	sysBody += testAccountPlanBlock(accounts)
+	if tsx.coverTests {
+		sysBody += coverTestsGuide
+	}
 	if diagnosticGuard != nil {
 		sysBody += "\n\n진단 후속 작업: Planner는 저장된 탐색 근거와 Worker의 결과로만 다음 의도를 계획하세요. 직접 Bash·웹 요청·MCP를 실행하지 마세요. 범위 밖 경로는 의도로 만들지 마세요."
 	}
@@ -547,5 +563,12 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 				emit(r)
 			}
 		})
+	if tsx.coverTests && !tsx.GoalMet && ctx.Err() == nil {
+		if n, gapErr := tsx.addGapIntents(ctx); gapErr != nil {
+			log.Printf("[planner] task %d 안 본 시험 항목의 의도를 만들지 못했습니다: %v", taskID, gapErr)
+		} else if n > 0 {
+			log.Printf("[planner] task %d 안 본 시험 항목으로 의도 %d개를 만들었습니다", taskID, n)
+		}
+	}
 	return tsx.GoalMet, tsx.Reason, err
 }

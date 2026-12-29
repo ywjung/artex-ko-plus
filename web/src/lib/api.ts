@@ -284,6 +284,7 @@ export const api = {
     seedFirstIntent?: boolean;
     planHeartbeatSeconds?: number;
     coverageEnabled?: boolean;
+    coverTests?: boolean;
     interceptRules?: AssetInterceptRuleInput[];
     accounts?: TaskAccountInput[];
   }) =>
@@ -299,6 +300,7 @@ export const api = {
       seed_first_intent: input.seedFirstIntent ?? false,
       plan_heartbeat_seconds: input.planHeartbeatSeconds ?? 0, // 0 = 后端归一到默认 600(10min)
       coverage_enabled: input.coverageEnabled ?? true, // 默认开;false=关闭资产覆盖度功能
+      cover_tests: input.coverTests ?? false,
       intercept_rules: input.interceptRules ?? [], // 任务级资产拦截规则
       accounts: input.accounts ?? [],
     }),

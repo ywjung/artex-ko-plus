@@ -36,7 +36,63 @@ type TestAreaNote struct {
 type TaskTestRecords struct {
 	Facts    map[string]int
 	Unmarked int
+	Tests    map[string]bool // the tests of the guide that facts name, by their code
 	Notes    map[string]TestAreaNote
+}
+
+// TestProgress is which tests of the guide a task has tried (wstg.Tests), by their code.
+type TestProgress struct {
+	Done   map[string]bool // a fact says it was tested
+	Active map[string]bool // in an intent that has not ended
+	Tries  map[string]int  // intents that ended with it
+}
+
+// TestProgress reads what the facts and the intents of the task say of the tests.
+func (s *ExplorationStore) TestProgress() (*TestProgress, error) {
+	rows, err := s.db.Query(`SELECT n.kind, n.state IN ('open','running','paused'), test, count(DISTINCT n.id)
+		FROM exploration_nodes n, LATERAL jsonb_array_elements_text(
+			CASE WHEN jsonb_typeof(n.payload->'wstg_tests')='array' THEN n.payload->'wstg_tests' ELSE '[]' END) test
+		WHERE n.exploration_id=$1 AND n.kind IN ($2,$3) AND n.state NOT IN ('dismissed','deleted') GROUP BY 1,2,3`, s.expID, KindFact, KindIntent)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := &TestProgress{Done: map[string]bool{}, Active: map[string]bool{}, Tries: map[string]int{}}
+	for rows.Next() {
+		var kind, test string
+		var active bool
+		var n int
+		if err := rows.Scan(&kind, &active, &test, &n); err != nil {
+			return nil, err
+		}
+		switch {
+		case kind == KindFact:
+			out.Done[test] = true
+		case active:
+			out.Active[test] = true
+		default:
+			out.Tries[test] = n
+		}
+	}
+	return out, rows.Err()
+}
+
+// ProvenGoals are the goals with a proof, and what proves them.
+func (s *ExplorationStore) ProvenGoals() (map[int64][]int64, error) {
+	rows, err := s.db.Query(`SELECT dst_id, src_id FROM exploration_edges WHERE exploration_id=$1 AND rel=$2 ORDER BY src_id`, s.expID, RelProves)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]int64{}
+	for rows.Next() {
+		var goal, evidence int64
+		if err := rows.Scan(&goal, &evidence); err != nil {
+			return nil, err
+		}
+		out[goal] = append(out[goal], evidence)
+	}
+	return out, rows.Err()
 }
 
 func (d *DB) TaskTestRecords(ctx context.Context, taskID int64) (*TaskTestRecords, error) {
@@ -66,6 +122,15 @@ func (d *DB) TaskTestRecords(ctx context.Context, taskID int64) (*TaskTestRecord
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	var expID int64
+	if err := d.QueryRowContext(ctx, `SELECT exploration_id FROM tasks WHERE id=$1`, taskID).Scan(&expID); err != nil {
+		return nil, err
+	}
+	progress, err := d.Exploration(expID).TestProgress()
+	if err != nil {
+		return nil, err
+	}
+	out.Tests = progress.Done
 	notes, err := d.QueryContext(ctx, `SELECT area,state,note,updated_at FROM task_test_areas WHERE task_id=$1`, taskID)
 	if err != nil {
 		return nil, err

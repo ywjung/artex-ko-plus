@@ -139,6 +139,7 @@ export function ReportScopeCard({
               <TableHead>{t("area")}</TableHead>
               <TableHead>{t("result")}</TableHead>
               <TableHead className="text-right">{t("findings")}</TableHead>
+              <TableHead className="text-right">{t("tests")}</TableHead>
               <TableHead className="text-right">{t("facts")}</TableHead>
               <TableHead>{t("note")}</TableHead>
               <TableHead className="w-10" />
@@ -156,6 +157,9 @@ export function ReportScopeCard({
                   </Badge>
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{area.findings}</TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {scope.by_test ? `${area.tested}/${area.tests}` : "-"}
+                </TableCell>
                 <TableCell className="text-right tabular-nums">{area.facts}</TableCell>
                 <TableCell className="min-w-40 whitespace-normal text-sm [overflow-wrap:anywhere]">
                   {area.note}

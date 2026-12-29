@@ -36,6 +36,8 @@ export interface ScopeArea {
   state: "found" | "tested" | "excluded" | "none"; // none: nothing says that it was tested
   findings: number;
   facts: number;
+  tested: number; // of its tests
+  tests: number;
   note: string; // what someone wrote, with note_state
   note_state?: "tested" | "excluded";
 }
@@ -44,6 +46,7 @@ export interface ReportScope {
   areas: ScopeArea[];
   unmarked: number; // facts that name no area
   unplaced: number; // findings without one
+  by_test: boolean; // whether the facts name single tests; those of older tasks name areas
 }
 
 export interface ReportCve {

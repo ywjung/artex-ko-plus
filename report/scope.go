@@ -14,6 +14,8 @@ type Scope struct {
 	// Unmarked are facts, and Unplaced findings, that name no area.
 	Unmarked int `json:"unmarked"`
 	Unplaced int `json:"unplaced"`
+	// ByTest says that the facts name single tests, not whole areas as those of older tasks.
+	ByTest bool `json:"by_test"`
 }
 
 // ScopeArea is one area. State is found (it has a finding), tested, excluded, or none:
@@ -24,9 +26,12 @@ type ScopeArea struct {
 	State    string `json:"state"`
 	Findings int    `json:"findings"`
 	Facts    int    `json:"facts"`
+	Tested   int    `json:"tested"` // of its tests
+	Tests    int    `json:"tests"`
 	Note     string `json:"note"` // what someone wrote, with NoteState
 	// NoteState is the state someone gave it; the task's own records outweigh it.
 	NoteState string `json:"note_state,omitempty"`
+	untested  []string
 }
 
 const (
@@ -40,7 +45,7 @@ var scopeNames = map[string]string{ScopeFound: "취약점 있음", ScopeTested: 
 
 // SetScope counts the task's findings and records by area. Findings must be set before.
 func (t *Task) SetScope(records *db.TaskTestRecords) {
-	t.Scope = Scope{Unmarked: records.Unmarked}
+	t.Scope = Scope{Unmarked: records.Unmarked, ByTest: len(records.Tests) > 0}
 	found := map[string]int{}
 	for _, f := range t.Findings {
 		if area := wstg.OfCWE(f.CWE); area != "" {
@@ -60,6 +65,17 @@ func (t *Task) SetScope(records *db.TaskTestRecords) {
 		case note.State == db.TestAreaExcluded:
 			a.State = ScopeExcluded
 		}
+		for _, test := range wstg.Tests {
+			if wstg.Code(test.Code) != area.Code {
+				continue
+			}
+			a.Tests++
+			if records.Tests[test.Code] {
+				a.Tested++
+			} else {
+				a.untested = append(a.untested, test.Name)
+			}
+		}
 		t.Scope.Areas = append(t.Scope.Areas, a)
 	}
 }
@@ -71,18 +87,28 @@ func (s Scope) markdown() string {
 		return ""
 	}
 	var b strings.Builder
-	var none []string
+	var none, untested []string
 	b.WriteString("## 시험 범위와 한계\n\nOWASP 웹 보안 시험 가이드(WSTG)의 영역으로 나눠, 이 작업에 기록된 시험만 셌습니다.\n\n")
-	b.WriteString("| 영역 | 결과 | 취약점 | 확인한 사실 | 근거 |\n| --- | --- | ---: | ---: | --- |\n")
+	b.WriteString("| 영역 | 결과 | 취약점 | 시험한 항목 | 확인한 사실 | 근거 |\n| --- | --- | ---: | ---: | ---: | --- |\n")
 	for _, a := range s.Areas {
 		if a.State == ScopeNone {
 			none = append(none, a.Name)
 		}
-		fmt.Fprintf(&b, "| %s (%s) | %s | %d | %d | %s |\n", a.Name, a.Code, scopeNames[a.State], a.Findings, a.Facts, markdownText(oneLine(a.Note)))
+		tests := "-"
+		if s.ByTest {
+			tests = fmt.Sprintf("%d/%d", a.Tested, a.Tests)
+			if a.State != ScopeNone && a.State != ScopeExcluded && len(a.untested) > 0 {
+				untested = append(untested, a.Name+"("+strings.Join(a.untested, ", ")+")")
+			}
+		}
+		fmt.Fprintf(&b, "| %s (%s) | %s | %d | %s | %d | %s |\n", a.Name, a.Code, scopeNames[a.State], a.Findings, tests, a.Facts, markdownText(oneLine(a.Note)))
 	}
 	b.WriteString("\n")
 	if len(none) > 0 {
 		fmt.Fprintf(&b, "- **시험 기록이 없는 영역**: %s. 이 보고서는 이 영역에 취약점이 없다고 말하지 않습니다.\n", strings.Join(none, ", "))
+	}
+	if len(untested) > 0 {
+		fmt.Fprintf(&b, "- **시험한 영역에서 시험 기록이 없는 항목**: %s.\n", strings.Join(untested, ", "))
 	}
 	if s.Unmarked > 0 {
 		fmt.Fprintf(&b, "- **영역을 적지 않은 사실**: %d건. 위 표에 넣지 못했습니다.\n", s.Unmarked)

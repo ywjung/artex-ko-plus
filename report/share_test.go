@@ -45,7 +45,7 @@ func TestShared(t *testing.T) {
 func TestScope(t *testing.T) {
 	task := &Task{}
 	task.SetFindings([]*db.DBFinding{{ID: 1, Name: "a", CWE: "CWE-89"}, {ID: 2, Name: "b"}, {ID: 3, Name: "c", CWE: "CWE-352", Status: db.FindingFalsePositive}}, nil)
-	task.SetScope(&db.TaskTestRecords{Unmarked: 4, Facts: map[string]int{"ATHN": 2}, Notes: map[string]db.TestAreaNote{
+	task.SetScope(&db.TaskTestRecords{Unmarked: 4, Facts: map[string]int{"ATHN": 2}, Tests: map[string]bool{"ATHN-02": true, "ATHN-03": true}, Notes: map[string]db.TestAreaNote{
 		"INPV": {State: db.TestAreaExcluded, Note: "틀린 말"}, "BUSL": {State: db.TestAreaTested, Note: "손으로 | 확인"}, "APIT": {State: db.TestAreaExcluded, Note: "API 없음"}}})
 	want := map[string]string{"INPV": ScopeFound, "ATHN": ScopeTested, "BUSL": ScopeTested, "APIT": ScopeExcluded, "SESS": ScopeNone, "INFO": ScopeNone}
 	for _, a := range task.Scope.Areas {
@@ -57,7 +57,7 @@ func TestScope(t *testing.T) {
 		t.Fatalf("scope %+v", task.Scope)
 	}
 	text := task.Markdown(time.UTC)
-	for _, line := range []string{"| 입력값 검증 (INPV) | 취약점 있음 | 1 | 0 | 틀린 말 |", "| 인증 (ATHN) | 시험함 | 0 | 2 |  |", `| 업무 논리 (BUSL) | 시험함 | 0 | 0 | 손으로 \| 확인 |`, "| API (APIT) | 해당 없음 | 0 | 0 | API 없음 |", "**시험 기록이 없는 영역**: 정보 수집, 설정·배포 관리", "**영역을 적지 않은 사실**: 4건"} {
+	for _, line := range []string{"| 입력값 검증 (INPV) | 취약점 있음 | 1 | 0/13 | 0 | 틀린 말 |", "| 인증 (ATHN) | 시험함 | 0 | 2/8 | 2 |  |", `| 업무 논리 (BUSL) | 시험함 | 0 | 0/8 | 0 | 손으로 \| 확인 |`, "| API (APIT) | 해당 없음 | 0 | 0/1 | 0 | API 없음 |", "인증(인증 우회, 로그인 유지와 캐시, 비밀번호 규칙, 보안 질문,", "**시험 기록이 없는 영역**: 정보 수집, 설정·배포 관리", "**영역을 적지 않은 사실**: 4건"} {
 		if !strings.Contains(text, line) {
 			t.Errorf("no %q in\n%s", line, text)
 		}

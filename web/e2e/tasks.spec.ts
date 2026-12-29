@@ -184,6 +184,7 @@ test("a task is created from a description and a goal", async ({ page }) => {
     timeout_seconds: 1800,
     plan_heartbeat_seconds: 600,
     coverage_enabled: true,
+    cover_tests: true,
     llm_profile_ids: [],
     intercept_rules: [],
   });

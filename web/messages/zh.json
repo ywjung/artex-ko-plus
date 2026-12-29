@@ -5697,8 +5697,11 @@
         "expandLabel": "展开狩猎设置",
         "collapse": "收起",
         "expand": "展开",
-        "term": "漏洞、攻击手法或调查问题",
-        "termPlaceholder": "例如：调查公开目录中敏感文件的访问痕迹",
+        "researchTerm": "漏洞或攻击手法名称（资料检索词）",
+        "researchTermPlaceholder": "例如：SQL injection、CVE-2021-44228",
+        "researchTermHint": "用于查找公开资料的名称。只有原文中原样出现该名称的资料才会作为依据，因此请填写简短名称或 CVE 编号，不要写成句子。资料为英文时需填写英文名称。",
+        "term": "调查问题（可选）",
+        "termPlaceholder": "例如：调查谁下载了公开目录中的敏感文件",
         "urlsSummary": "添加公开参考 URL（可选）",
         "urls": "官方公告、技术资料 URL",
         "urlsPlaceholder": "https://…（每行一个，最多 8 个）",
@@ -5727,7 +5730,7 @@
         "costNote": "执行过程包含 LLM 调用、公开资料查询和日志连接查询。调查主题与所选范围内的日志摘录会发送给已配置的模型，并应用模型、查询、时间上限和停止功能。",
         "submit": "开始自主狩猎",
         "reload": "刷新连接与记录",
-        "fromSiem": "已用 SIEM 详细追踪的条件填写。狩猎范围只限定目标资产、路径和时间，因此来源、User-Agent、响应类型等其余条件写入了调查问题。请确认目标资产和时间后再开始。"
+        "fromSiem": "已用 SIEM 详细追踪的条件填写。狩猎范围只限定目标资产、路径和时间，因此来源、User-Agent、响应类型等其余条件写入了调查问题。资料检索词和参考 URL 根据检测规则填写，没有对应名称时留空。请确认资料检索词、目标资产和时间后再开始。"
       },
       "field": {
         "timestamp": "事件时间",
@@ -5745,8 +5748,8 @@
         "response_complete": "响应是否完整"
       },
       "error": {
-        "required": "请填写要调查的漏洞或攻击手法以及目标资产。",
-        "termTooLong": "调查主题请控制在 200 字以内。",
+        "required": "请填写漏洞或攻击手法名称（资料检索词）以及目标资产。",
+        "termTooLong": "资料检索词和调查问题请分别控制在 200 字以内。",
         "range": "调查时间段须为过去的开始与结束时间，最长 31 天。",
         "source": "请选择可用的日志连接和日志类型，并确认查询范围。",
         "tooManyKinds": "单次执行最多可选择 8 个日志类型，请手动选择所需类型。",
@@ -5834,6 +5837,8 @@
       "connectionInfo": "连接 #{sourceId} v{revision} · 日志类型：{sourcetypes} · 创建于 {created}",
       "noRecord": "无记录",
       "notVerdictNote": "本次执行的结果不代表攻击成功或已确认入侵的判定。",
+      "researchTerm": "资料检索词：{name}",
+      "beforeLogsNote": "在查询日志之前已结束。这不是对是否发生入侵的判断结果。",
       "partialNote": "仍有未确认事项。已保存的部分结果不会被判定为未发生入侵。",
       "tabsLabel": "狩猎结果阶段",
       "research": {

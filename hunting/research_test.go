@@ -291,3 +291,40 @@ func TestResearchInputsAndCancellation(t *testing.T) {
 		t.Fatalf("invalid or cancelled input reached HTTP: %v", *requests)
 	}
 }
+
+// The question a person asks ("was this a real attack?") never appears in a
+// public document, so the name to look for there is given separately.
+func TestResearchLooksForTheNameNotTheQuestion(t *testing.T) {
+	question := "출발지 203.0.113.7의 SIEM 사건(SQL injection attempt)이 실제 공격인지 조사"
+	r, requests := researchFixture(t, `<title>CWE-89</title><p>SQL injection lets an attacker change the query that the application sends to its database.</p>`)
+	urls := []string{"https://advisory.example.com/cwe-89"}
+	result, err := r.Run(context.Background(), Request{Term: question, ResearchTerm: "SQL injection", ResearchURLs: urls})
+	if err != nil || len(result.Sources) != 1 || result.Term != "SQL injection" {
+		t.Fatalf("the name was not used: %+v %v", result, err)
+	}
+
+	*requests = nil
+	result, err = r.Run(context.Background(), Request{Term: question, ResearchURLs: urls})
+	if !errors.Is(err, ErrResearchUnresolved) || len(*requests) != 1 {
+		t.Fatalf("a page that does not name the subject was admitted: %+v %v", result, err)
+	}
+	if !strings.Contains(result.Summary, "1개") || !strings.Contains(result.Summary, question) || !strings.Contains(result.Summary, "자료 검색어") {
+		t.Fatalf("the summary does not say why the page was left out: %s", result.Summary)
+	}
+}
+
+// Three different causes need three different remedies.
+func TestResearchSummaryNamesTheCause(t *testing.T) {
+	r, _ := researchFixture(t, "unused fixture")
+	result, err := r.Run(context.Background(), Request{Term: "ExampleShell"})
+	if !errors.Is(err, ErrResearchUnresolved) || !strings.Contains(result.Summary, "웹 검색") {
+		t.Fatalf("nothing to read: %s %v", result.Summary, err)
+	}
+	r.HTTPClient = &http.Client{Transport: researchRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 503, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+	})}
+	result, err = r.Run(context.Background(), Request{Term: "ExampleShell", ResearchURLs: []string{"https://advisory.example.com/post"}})
+	if !errors.Is(err, ErrResearchUnresolved) || !strings.Contains(result.Summary, "가져오지 못했습니다") {
+		t.Fatalf("nothing fetched: %s %v", result.Summary, err)
+	}
+}

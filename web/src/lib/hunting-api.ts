@@ -3,6 +3,7 @@ import type { InvestigationCollection, InvestigationMapping, InvestigationScope 
 
 export interface HuntingRequest {
   term: string;
+  research_term?: string; // the name looked for in public documents; the term itself without one
   research_urls?: string[];
   source_id: string;
   expected_source_revision: number;

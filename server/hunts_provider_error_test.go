@@ -148,7 +148,7 @@ func TestHuntExecutionFailurePreservesTerminalPrecedence(t *testing.T) {
 		{name: "deadline", initial: "budget_exhausted", wantStatus: "budget_exhausted", wantMessage: "제한시간", runErr: providerErr, contextErr: context.DeadlineExceeded},
 		{name: "cancel", initial: "cancelled", wantStatus: "cancelled", wantMessage: "헌팅을 완료", runErr: providerErr, contextErr: context.Canceled},
 		{name: "shutdown", initial: "failed", wantStatus: "interrupted", wantMessage: "서비스 종료", runErr: providerErr, exhausted: true, contextErr: context.DeadlineExceeded, serviceErr: context.Canceled},
-		{name: "ordinary_validation", initial: "failed", wantStatus: "failed", wantMessage: "헌팅을 완료", runErr: errors.New("invalid design")},
+		{name: "ordinary_validation", initial: "failed", wantStatus: "failed", wantMessage: "보존된 단계 안내", runErr: errors.New("invalid design")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := hunting.Result{Status: tc.initial, Error: "보존된 단계 안내"}
@@ -163,6 +163,10 @@ func TestHuntExecutionFailurePreservesTerminalPrecedence(t *testing.T) {
 				t.Fatal("run and result disagree about the final safe model failure")
 			}
 		})
+	}
+	unexplained := hunting.Result{Status: "failed"}
+	if message := huntExecutionFailure(&unexplained, errors.New("private cause"), nil, false, nil, nil); !strings.Contains(message, "헌팅을 완료") {
+		t.Fatalf("a failure without a stage message must still be reported: %q", message)
 	}
 	result := hunting.Result{Status: "completed"}
 	if message := huntExecutionFailure(&result, nil, nil, false, nil, nil); message != "" || result.Status != "completed" || result.Error != "" {

@@ -22,6 +22,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { huntTopic } from "@/lib/hunt-topics";
 import { downloadSecurityJSON } from "@/lib/security-api";
 import {
   SIEM_TRACE_EXPORT_MAX,
@@ -76,7 +77,15 @@ function huntHref(
   const now = Date.now();
   const end = Math.min(new Date(query.to ?? data.end).getTime(), now);
   const start = Math.min(new Date(query.from ?? data.start).getTime(), end - 60_000);
-  return huntLink({ source: sourceId, term, start, end, target: data.targets[0]?.key, path: query.path });
+  return huntLink({
+    source: sourceId,
+    term,
+    researchTerm: huntTopic(query.rule ? [query.rule] : []),
+    start,
+    end,
+    target: data.targets[0]?.key,
+    path: query.path,
+  });
 }
 
 function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {

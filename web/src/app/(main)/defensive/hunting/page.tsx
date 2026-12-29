@@ -24,6 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useHuntingStatusLabel } from "@/hooks/use-hunting-status-label";
 import { HttpError } from "@/lib/api";
+import { huntTopicURL } from "@/lib/hunt-topics";
 import {
   type HuntingRequest,
   type HuntingRun,
@@ -83,13 +84,14 @@ function mergeHistory(current: HuntingRunSummary[], loaded: HuntingRunSummary[])
 interface SiemPrefill {
   source: string;
   term: string;
+  researchTerm: string;
   target: string;
   path: string;
   start: number;
   end: number;
 }
 
-const SIEM_PREFILL_KEYS = ["from", "source", "term", "target", "path", "start", "end"] as const;
+const SIEM_PREFILL_KEYS = ["from", "source", "term", "research_term", "target", "path", "start", "end"] as const;
 
 function readSiemPrefill(): SiemPrefill | null {
   const params = new URLSearchParams(window.location.search);
@@ -100,6 +102,7 @@ function readSiemPrefill(): SiemPrefill | null {
   return {
     source: params.get("source") ?? "",
     term: params.get("term") ?? "",
+    researchTerm: params.get("research_term") ?? "",
     target: params.get("target") ?? "",
     path: params.get("path") ?? "",
     start: Number.isFinite(start) && start < until ? start : until - 86400000,
@@ -142,6 +145,7 @@ export default function HuntingPage() {
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [busy, setBusy] = React.useState<"start" | "cancel" | "export" | null>(null);
   const [term, setTerm] = React.useState("");
+  const [researchTerm, setResearchTerm] = React.useState("");
   const [researchURLs, setResearchURLs] = React.useState("");
   const [sourceId, setSourceId] = React.useState("");
   const [sourcetypes, setSourcetypes] = React.useState<string[]>([]);
@@ -250,15 +254,16 @@ export default function HuntingPage() {
     setSourceId(source?.id ?? "");
     setSourcetypes(securitySourceDefaultScope(source));
     setTerm(prefill.term);
+    setResearchTerm(prefill.researchTerm);
     setTarget(prefill.target);
     setPathPrefix(prefill.path);
     setStart(localTime(prefill.start));
     setEnd(localTime(prefill.end));
-    setResearchURLs("");
+    setResearchURLs(huntTopicURL(prefill.researchTerm));
     setConfirmedScope(null);
     setFormOpen(true);
     setFromSiem(true);
-    requestAnimationFrame(() => document.getElementById(`${fieldId}-term`)?.focus());
+    requestAnimationFrame(() => document.getElementById(`${fieldId}-research-term`)?.focus());
   }, [loading, sources, fieldId]);
 
   React.useEffect(() => {
@@ -356,7 +361,8 @@ export default function HuntingPage() {
   const startFromReport = (report: HuntingTrendReport, assetTarget = "") => {
     openNewHunt();
     setView("hunt");
-    setTerm(report.term);
+    setTerm("");
+    setResearchTerm(report.term);
     setTarget(assetTarget);
     setPathPrefix("");
     setStart(localTime(Date.now() - 86400000));
@@ -369,7 +375,7 @@ export default function HuntingPage() {
         .join("\n"),
     );
     setConfirmedScope(null);
-    requestAnimationFrame(() => document.getElementById(`${fieldId}-term`)?.focus());
+    requestAnimationFrame(() => document.getElementById(`${fieldId}-research-term`)?.focus());
   };
 
   const selectPhase = (phase: HuntingPhaseId) => {
@@ -404,11 +410,12 @@ export default function HuntingPage() {
     setError("");
     const from = new Date(start);
     const until = new Date(end);
-    if (!term.trim() || !target.trim()) {
+    const name = researchTerm.trim();
+    if (!name || !target.trim()) {
       setError(t("error.required"));
       return;
     }
-    if (Array.from(term.trim()).length > 200) {
+    if (Array.from(term.trim()).length > 200 || Array.from(name).length > 200) {
       setError(t("error.termTooLong"));
       return;
     }
@@ -456,7 +463,8 @@ export default function HuntingPage() {
       return;
     }
     const input: HuntingRequest & { scope_confirmed: true } = {
-      term: term.trim(),
+      term: term.trim() || name,
+      research_term: name,
       research_urls: urls,
       source_id: selectedSource.id,
       expected_source_revision: selectedSource.revision,
@@ -674,12 +682,27 @@ export default function HuntingPage() {
                     >
                       <fieldset disabled={!!busy || loading} className="space-y-5 disabled:opacity-70">
                         <div className="space-y-2">
+                          <Label htmlFor={`${fieldId}-research-term`}>{t("form.researchTerm")}</Label>
+                          <Input
+                            id={`${fieldId}-research-term`}
+                            value={researchTerm}
+                            onChange={(event) => setResearchTerm(event.target.value)}
+                            required
+                            minLength={2}
+                            maxLength={200}
+                            placeholder={t("form.researchTermPlaceholder")}
+                            aria-describedby={`${fieldId}-research-term-hint`}
+                          />
+                          <p id={`${fieldId}-research-term-hint`} className="text-muted-foreground text-xs">
+                            {t("form.researchTermHint")}
+                          </p>
+                        </div>
+                        <div className="space-y-2">
                           <Label htmlFor={`${fieldId}-term`}>{t("form.term")}</Label>
                           <Textarea
                             id={`${fieldId}-term`}
                             value={term}
                             onChange={(event) => setTerm(event.target.value)}
-                            required
                             maxLength={200}
                             rows={2}
                             placeholder={t("form.termPlaceholder")}
@@ -878,7 +901,7 @@ export default function HuntingPage() {
                           <Button
                             type="submit"
                             disabled={
-                              !term.trim() ||
+                              !researchTerm.trim() ||
                               !target.trim() ||
                               !selectedSource?.enabled ||
                               !selectedSource.credential_set ||

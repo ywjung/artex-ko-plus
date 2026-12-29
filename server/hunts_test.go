@@ -309,6 +309,12 @@ func TestHuntAdmissionScopeIdempotencyAndEarlyCancellation(t *testing.T) {
 		t.Fatal("unconfigured stream admitted", w.Code)
 	}
 	in.Sourcetypes = []string{"web"}
+	in.ResearchTerm = "x"
+	raw, _ = json.Marshal(in)
+	if w := request("POST", "/api/defensive/hunts", string(raw)); w.Code != 400 || !strings.Contains(w.Body.String(), "자료 검색어") {
+		t.Fatal("unusable research term admitted", w.Code, w.Body.String())
+	}
+	in.ResearchTerm = "PHP to shell"
 	raw, _ = json.Marshal(in)
 	w := request("POST", "/api/defensive/hunts", string(raw))
 	if w.Code != 202 {
@@ -316,6 +322,9 @@ func TestHuntAdmissionScopeIdempotencyAndEarlyCancellation(t *testing.T) {
 	}
 	var h db.Hunt
 	_ = json.Unmarshal(w.Body.Bytes(), &h)
+	if !strings.Contains(string(h.Request), `"PHP to shell"`) {
+		t.Fatal("the research term is not kept with the run", string(h.Request))
+	}
 	t.Cleanup(func() { s.m.pg.Exec(`DELETE FROM defensive_hunts WHERE id=$1`, h.ID) })
 	select {
 	case <-researchStarted:

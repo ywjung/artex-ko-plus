@@ -102,6 +102,9 @@ test("a hunt link carries its scope and clips a long question", () => {
   assert.equal(params.get("target"), "juice-shop:3000");
   assert.equal(params.get("end"), "2026-12-22T03:01:00.000Z");
   assert.equal(params.has("path"), false);
+  assert.equal(params.has("research_term"), false);
+  const named = new URL(huntLink({ ...hunt, researchTerm: "SQL injection" }), "http://x").searchParams;
+  assert.equal(named.get("research_term"), "SQL injection");
 });
 
 test("a notice's report is read, and is not part of the view", () => {

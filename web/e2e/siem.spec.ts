@@ -832,6 +832,7 @@ test.describe("SIEM 개요", () => {
     expect(hunt.get("start")).toBe(iso(SPIKE));
     expect(hunt.get("end")).toBe(iso(SPIKE + 5 * MIN + 1000));
     expect(hunt.get("term")).toContain("출발지 10.0.0.7의 SIEM 사건(Scanner user agent, SQL injection attempt)");
+    expect(hunt.get("research_term")).toBe("SQL injection");
 
     await flow.nth(1).click();
     const sheet = page.locator("[data-slot=sheet-content]");

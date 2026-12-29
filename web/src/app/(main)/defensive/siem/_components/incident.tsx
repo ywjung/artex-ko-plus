@@ -12,6 +12,7 @@ import { HelpLink } from "@/components/help-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { huntTopic } from "@/lib/hunt-topics";
 import type {
   SiemIncident,
   SiemPracticeBlock,
@@ -242,6 +243,7 @@ export function IncidentCard({
     return huntLink({
       source: sourceId,
       term: t("hunt.term", { ip: i.source_ip, rules: i.rules.map((r) => ruleName(r.rule)).join(", ") }),
+      researchTerm: huntTopic(i.rules.map((r) => r.rule)),
       start: Date.parse(from),
       end: Date.parse(to),
       target: i.target,

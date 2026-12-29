@@ -61,7 +61,7 @@ type researchDocument struct {
 var researchCVE = regexp.MustCompile(`(?i)\bCVE-[0-9]{4}-[0-9]{4,}\b`)
 
 func (r Researcher) Run(ctx context.Context, request Request) (Research, error) {
-	term := strings.TrimSpace(request.Term)
+	term := request.ResearchName()
 	out := Research{Term: term, CVEs: []string{}, Sources: []ResearchSource{}, Claims: []ResearchClaim{}, Warnings: []string{}}
 	if utf8.RuneCountInString(term) < 2 || utf8.RuneCountInString(term) > 300 || strings.ContainsAny(term, "\x00\r\n") || !utf8.ValidString(term) || len(request.ResearchURLs) > MaxResearchSources {
 		return out, fmt.Errorf("%w: 취약점 이름과 공개 자료 URL 수를 확인해 주세요", ErrInvalid)
@@ -201,7 +201,14 @@ func (r Researcher) Run(ctx context.Context, request Request) (Research, error) 
 		return out, ctx.Err()
 	}
 	if len(out.Sources) == 0 {
-		out.Summary = "입력한 취약점과 연결되는 공개 원문을 확보하지 못했습니다. 정확한 CVE 또는 공식 자료 URL이 필요합니다."
+		switch {
+		case len(documents) > 0:
+			out.Summary = fmt.Sprintf("공개 자료 %d개를 읽었지만 “%s”라는 표현이 원문에 없어 모두 제외했습니다. 자료에 그대로 나오는 이름(예: SQL injection)이나 CVE 번호를 자료 검색어로 지정해 주세요.", len(documents), term)
+		case len(seen) > 0:
+			out.Summary = fmt.Sprintf("공개 자료 %d개를 가져오지 못했습니다. 주소와 네트워크 연결을 확인하거나 다른 공개 자료 URL을 지정해 주세요.", len(seen))
+		default:
+			out.Summary = "읽을 공개 자료를 찾지 못했습니다. 웹 검색 설정과 자료 검색어를 확인하거나 공개 자료 URL을 지정해 주세요."
+		}
 		return out, ErrResearchUnresolved
 	}
 	if len(requestedCVEs) == 1 {

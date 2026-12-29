@@ -214,6 +214,10 @@ func (s *Server) createHunt(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "취약점과 허용한 로그 조회 범위를 확인해 주세요")
 		return
 	}
+	if !hunting.ValidResearchTerm(in.ResearchTerm) {
+		writeErr(w, 400, "자료 검색어는 한 줄로 2~200자까지 입력해 주세요")
+		return
+	}
 	if len(in.ResearchURLs) > 8 {
 		writeErr(w, 400, "리서치 출처는 최대 8개입니다")
 		return
@@ -364,6 +368,9 @@ func huntExecutionFailure(result *hunting.Result, runErr, persistErr error, exha
 	message := ""
 	if runErr != nil {
 		message = "헌팅을 완료하지 못했습니다. 보존된 조사 단계와 근거를 확인해 주세요"
+		if result.Status == "failed" && result.Error != "" {
+			message = result.Error // the engine's fixed text for the stage that failed
+		}
 	}
 	var providerErr *huntProviderCallError
 	modelFailure := runContextErr == nil && errors.As(runErr, &providerErr)

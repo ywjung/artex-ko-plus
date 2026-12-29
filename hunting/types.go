@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/investigation"
@@ -32,14 +33,32 @@ var (
 	ErrRunClosed = errors.New("헌팅 실행이 이미 종료되었습니다")
 )
 
+// Term is what the person wants to know. ResearchTerm is the name of the
+// vulnerability or technique as public documents write it; a question does not
+// appear in them word for word. Without one, Term itself is looked for.
 type Request struct {
 	Term                   string                `json:"term"`
+	ResearchTerm           string                `json:"research_term,omitempty"`
 	Scope                  investigation.Scope   `json:"scope"`
 	Mapping                investigation.Mapping `json:"mapping"`
 	SourceID               int64                 `json:"source_id,string"`
 	ExpectedSourceRevision int64                 `json:"expected_source_revision"`
 	Sourcetypes            []string              `json:"sourcetypes"`
 	ResearchURLs           []string              `json:"research_urls,omitempty"`
+}
+
+// ResearchName is what a public document must mention to be used as a source.
+func (r Request) ResearchName() string {
+	if name := strings.TrimSpace(r.ResearchTerm); name != "" {
+		return name
+	}
+	return strings.TrimSpace(r.Term)
+}
+
+// ValidResearchTerm reports whether an optional research term can be used.
+func ValidResearchTerm(name string) bool {
+	name = strings.TrimSpace(name)
+	return name == "" || textValid(name, 2, 200) && !strings.ContainsAny(name, "\r\n")
 }
 
 // SHA256 identifies the exact retained Excerpt bytes, not a signature or proof

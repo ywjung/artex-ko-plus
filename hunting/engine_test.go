@@ -268,3 +268,53 @@ func TestNormalizeRequestRequiresBoundedSourceAndDoesNotMutateInput(t *testing.T
 		t.Fatal("missing source revision accepted")
 	}
 }
+
+func TestNormalizeRequestBoundsTheResearchTerm(t *testing.T) {
+	req := testRequest()
+	req.ResearchTerm = "  SQL injection "
+	normalized, err := NormalizeRequest(req)
+	if err != nil || normalized.ResearchTerm != "SQL injection" || normalized.ResearchName() != "SQL injection" {
+		t.Fatalf("%+v %v", normalized, err)
+	}
+	req.ResearchTerm = " "
+	if normalized, err = NormalizeRequest(req); err != nil || normalized.ResearchName() != req.Term {
+		t.Fatalf("without a name the question is looked for: %+v %v", normalized, err)
+	}
+	for _, name := range []string{"x", "SQL\ninjection", "SQL\x00", strings.Repeat("한", 201)} {
+		req.ResearchTerm = name
+		if _, err = NormalizeRequest(req); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid research term accepted: %q", name)
+		}
+	}
+}
+
+func TestRunKeepsTheQuestionApartFromTheResearchTerm(t *testing.T) {
+	req := testRequest()
+	req.Term, req.ResearchTerm = "이 요청이 실제 공격인지 조사", "php2shell"
+	deps := testDependencies()
+	deps.Research = func(_ context.Context, in Request) (Research, error) {
+		in.Term = in.ResearchName()
+		return testResearch(in), nil
+	}
+	design := deps.Design
+	deps.Design = func(ctx context.Context, in Request, research Research) (Design, error) {
+		if in.Term != req.Term || research.Term != req.ResearchTerm {
+			t.Fatalf("the design lost the question or the name: %q %q", in.Term, research.Term)
+		}
+		return design(ctx, in, research)
+	}
+	if result, err := Run(context.Background(), req, deps); err != nil || result.Status != "completed" {
+		t.Fatalf("%+v %v", result, err)
+	}
+}
+
+func TestRunReportsWhyResearchFoundNothing(t *testing.T) {
+	deps := testDependencies()
+	deps.Research = func(context.Context, Request) (Research, error) {
+		return Research{Summary: "공개 자료 2개를 읽었지만 이름이 없습니다."}, ErrResearchUnresolved
+	}
+	result, err := Run(context.Background(), testRequest(), deps)
+	if !errors.Is(err, ErrResearchUnresolved) || result.Status != "failed" || result.Error != "공개 자료 2개를 읽었지만 이름이 없습니다." {
+		t.Fatalf("%q %v", result.Error, err)
+	}
+}

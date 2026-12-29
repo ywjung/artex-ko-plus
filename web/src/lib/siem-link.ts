@@ -145,6 +145,7 @@ export const HUNT_TERM_MAX = 200; // a hunt's question, in characters (see the h
 export function huntLink(hunt: {
   source: string;
   term: string;
+  researchTerm?: string; // the attack's published name (hunt-topics.ts)
   start: number;
   end: number;
   target?: string;
@@ -158,6 +159,7 @@ export function huntLink(hunt: {
     start: new Date(hunt.start).toISOString(),
     end: new Date(hunt.end).toISOString(),
   });
+  if (hunt.researchTerm) params.set("research_term", hunt.researchTerm);
   if (hunt.target) params.set("target", hunt.target);
   if (hunt.path) params.set("path", hunt.path);
   return `/defensive/hunting?${params}`;

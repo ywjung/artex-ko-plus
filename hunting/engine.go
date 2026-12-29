@@ -54,6 +54,7 @@ func validURL(raw string) bool {
 // Fetch adapters still enforce URL destination/DNS policy; syntax is not trust.
 func NormalizeRequest(in Request) (Request, error) {
 	in.Term = strings.TrimSpace(in.Term)
+	in.ResearchTerm = strings.TrimSpace(in.ResearchTerm)
 	in.Sourcetypes = append([]string{}, in.Sourcetypes...)
 	in.ResearchURLs = append([]string{}, in.ResearchURLs...)
 	if in.Mapping == (investigation.Mapping{}) {
@@ -61,6 +62,9 @@ func NormalizeRequest(in Request) (Request, error) {
 	}
 	if !textValid(in.Term, 1, 200) || in.SourceID <= 0 || in.ExpectedSourceRevision <= 0 || !listValid(in.Sourcetypes, 8, 128) || !listValid(in.ResearchURLs, MaxResearchSources, 2048) {
 		return in, fmt.Errorf("%w: 검색어·로그 연결 버전·소스타입(데이터셋)을 확인해 주세요", ErrInvalid)
+	}
+	if !ValidResearchTerm(in.ResearchTerm) {
+		return in, fmt.Errorf("%w: 자료 검색어를 확인해 주세요", ErrInvalid)
 	}
 	for _, raw := range in.ResearchURLs {
 		if !validURL(raw) {
@@ -82,7 +86,7 @@ func ValidateRequest(in Request) error {
 }
 
 func ValidateResearch(req Request, in Research) error {
-	if !strings.EqualFold(strings.TrimSpace(in.Term), strings.TrimSpace(req.Term)) || !textValid(in.Summary, 1, 4000) || len(in.Sources) < 1 || len(in.Sources) > MaxResearchSources || len(in.Claims) < 1 || len(in.Claims) > 24 || !listValid(in.Warnings, 16, 1000) || !listValid(in.CVEs, 16, 32) {
+	if !strings.EqualFold(strings.TrimSpace(in.Term), req.ResearchName()) || !textValid(in.Summary, 1, 4000) || len(in.Sources) < 1 || len(in.Sources) > MaxResearchSources || len(in.Claims) < 1 || len(in.Claims) > 24 || !listValid(in.Warnings, 16, 1000) || !listValid(in.CVEs, 16, 32) {
 		return fmt.Errorf("%w: 출처를 확인한 리서치 요약과 주장 근거가 필요합니다", ErrInvalid)
 	}
 	for _, cve := range in.CVEs {
@@ -254,7 +258,11 @@ func Run(parent context.Context, req Request, deps Dependencies) (Result, error)
 	}
 	out.Research, err = deps.Research(ctx, req)
 	if err != nil {
-		return finish("failed", "리서치를 완료하지 못했습니다. 보존된 출처와 연결 상태를 확인해 주세요", err)
+		message := "리서치를 완료하지 못했습니다. 보존된 출처와 연결 상태를 확인해 주세요"
+		if errors.Is(err, ErrResearchUnresolved) && out.Research.Summary != "" {
+			message = out.Research.Summary // the adapter's own account of what to change
+		}
+		return finish("failed", message, err)
 	}
 	if err = ValidateResearch(req, out.Research); err != nil {
 		return finish("failed", "리서치의 출처 또는 주장 근거를 검증하지 못했습니다", err)

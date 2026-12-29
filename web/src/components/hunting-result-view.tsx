@@ -275,6 +275,12 @@ export function HuntingResultView({
     "model_error",
     "failed",
   ].includes(run.status);
+  // Research says what to change; older runs kept only a general message.
+  const failure =
+    run.status === "failed" && result?.stage === "research" && research?.summary
+      ? research.summary
+      : run.error || result?.error;
+  const beforeLogs = result?.stage === "research" || result?.stage === "design";
   const investigationSummary =
     investigation?.status === "budget_exhausted" || run.status === "budget_exhausted"
       ? t("budgetExhaustedSummary")
@@ -305,16 +311,21 @@ export function HuntingResultView({
               created: new Date(run.created_at).toLocaleString(),
             })}
           </p>
+          {run.request.research_term && run.request.research_term !== run.request.term ? (
+            <p className="mt-2 break-words">{t("researchTerm", { name: run.request.research_term })}</p>
+          ) : null}
           <p className="mt-2">{t("notVerdictNote")}</p>
         </details>
-        {run.error || result?.error ? (
+        {failure ? (
           <Alert variant="destructive">
-            <AlertDescription className="whitespace-pre-wrap break-words">
-              {run.error || result?.error}
-            </AlertDescription>
+            <AlertDescription className="whitespace-pre-wrap break-words">{failure}</AlertDescription>
           </Alert>
         ) : null}
-        {partial ? <p className="text-amber-700 text-xs dark:text-amber-300">{t("partialNote")}</p> : null}
+        {partial ? (
+          <p className="text-amber-700 text-xs dark:text-amber-300">
+            {t(beforeLogs ? "beforeLogsNote" : "partialNote")}
+          </p>
+        ) : null}
       </div>
       <div ref={tabsRef} id={tabsId} className="scroll-mt-52 md:scroll-mt-60">
         <Tabs

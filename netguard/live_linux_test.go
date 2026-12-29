@@ -67,7 +67,8 @@ func hello(t *testing.T, address string) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-// names answers every lookup with address, like the name server of the system.
+// names is the name server of the system: it knows the names in .example, all at address.
+// A resolver with a search domain asks for "name.example.<domain>" as well after a refusal.
 func names(t *testing.T, server string, address [4]byte) {
 	t.Helper()
 	pc, err := net.ListenPacket("udp4", server+":53")
@@ -88,7 +89,9 @@ func names(t *testing.T, server string, address [4]byte) {
 			}
 			m.Response, m.Additionals = true, nil
 			for _, q := range m.Questions {
-				if q.Type == dnsmessage.TypeA {
+				if !strings.HasSuffix(strings.ToLower(q.Name.String()), ".example.") {
+					m.RCode = dnsmessage.RCodeNameError
+				} else if q.Type == dnsmessage.TypeA {
 					m.Answers = append(m.Answers, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 1}, Body: &dnsmessage.AResource{A: address}})
 				}
 			}

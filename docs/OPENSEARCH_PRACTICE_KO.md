@@ -487,11 +487,11 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 | --- | --- | --- |
 | SQL injection attempt (`sql_injection.yml`) | high | 경로·쿼리 문자열·본문 필드(로그인 `email`)에 `' or `·`union select`·`AND 1=`·`ORDER BY`·`sleep(` 같은 SQL 인젝션 구문. 경로에서는 `union select` 뒤에 `1`·`null`·`*,`가 이어질 때만 봅니다 |
 | Cross-site scripting attempt (`xss_attempt.yml`) | high | 경로·쿼리 문자열·본문 필드(피드백 `comment`)에 `<script`·`onerror=`·`javascript:` 같은 스크립트 삽입 구문 |
-| Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.pyc`·`.sql`로 끝나거나 `%00` 포함 |
+| Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.sql`로 끝나거나 `%00` 포함. `.pyc`는 `/ftp/` 아래만 봅니다. 공개 폴더에 있는 `.pyc`를 검색 로봇이 내려받는 일이 흔하기 때문입니다 |
 | Template injection attempt, SigmaHQ (`template_injection.yml`) | high | 값 자리에 온 `{{`·`${`·`<%=`·`@(`와 FreeMarker 등의 명령 실행 구문. 경로·쿼리 문자열·본문 필드의 정규화 사본만 봅니다 |
 | JNDI injection attempt, SigmaHQ (`jndi_injection.yml`) | high | `${jndi:`(Log4Shell)와 JNDI-Exploit-Kit이 쓰는 주소. 경로·쿼리 문자열·본문 필드의 정규화 사본과 User-Agent |
 | Java code injection attempt, SigmaHQ (`java_code_injection.yml`) | high | `${@java`·`getruntime().exec(`·`new java.`처럼 명령을 실행하는 자바 코드(OGNL). 경로·쿼리 문자열·본문 필드의 정규화 사본만 봅니다 |
-| Path traversal attempt (`path_traversal.yml`) | medium | 경로나 쿼리 문자열에 `../`·`etc/passwd`·`php://` 같은 경로 탐색 구문 |
+| Path traversal attempt (`path_traversal.yml`) | medium | 경로나 쿼리 문자열에 `../`·`etc/passwd`·`php://` 같은 경로 탐색 구문. `file://`은 쿼리 문자열만 봅니다. 검색 로봇이 본문에 적힌 `file://`을 주소로 잘못 읽고 경로로 요청하기 때문입니다 |
 | Source code folder probe, SigmaHQ (`source_code_probe.yml`) | medium | 경로나 쿼리 문자열에서 이름이 정확히 `.git`인 폴더. `/team/app.git/info/refs` 같은 Git 서버 주소는 뺍니다 |
 | Administrative API access (`admin_api_access.yml`) | medium | `/rest/admin/`·`/api/Users` 경로. 화면이 열릴 때마다 스스로 읽는 `/rest/admin/application-configuration`·`application-version`(GET)은 뺍니다 |
 | Two-factor secret read outside a browser (`two_factor_secret.yml`) | medium | 브라우저가 아닌 프로그램이 부른 `/rest/2fa/status`. 응답에 2단계 인증 설정용 비밀값이 들어 있습니다 |

@@ -14,11 +14,14 @@ detection:
       - '.bak'
       - '.kdbx'
       - '.gg'
-      - '.pyc'
       - '.sql'
+  # Compiled Python lies in many public folders, where crawlers fetch it. Not in the shop's /ftp.
+  selection_compiled:
+    path|startswith: '/ftp/'
+    path|endswith: '.pyc'
   selection_nullbyte:
     path|contains: '%00'
-  condition: selection_kind and (selection_extension or selection_nullbyte)
+  condition: selection_kind and (selection_extension or selection_compiled or selection_nullbyte)
 level: high
 tags:
   - attack.collection

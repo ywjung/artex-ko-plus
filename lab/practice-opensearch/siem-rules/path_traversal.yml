@@ -21,7 +21,6 @@ detection:
       - "win.ini"
       - "boot.ini"
       - "php://"
-      - "file://"
   # The normalized copy (URL-decoded twice, lowercased): ..%2F, ..%252f, /ETC/PASSWD.
   selection_query_norm:
     query_norm|contains: *traversal
@@ -29,7 +28,10 @@ detection:
     path|contains: *traversal
   selection_path_norm:
     path_norm|contains: *traversal
-  condition: selection_kind and (selection_query or selection_path or selection_query_norm or selection_path_norm)
+  # Only in the query string. Crawlers read file:// in the text of a page as a link and ask for it as a path.
+  selection_file_url:
+    query_norm|contains: "file://"
+  condition: selection_kind and (selection_query or selection_path or selection_query_norm or selection_path_norm or selection_file_url)
 level: medium
 tags:
   - attack.discovery

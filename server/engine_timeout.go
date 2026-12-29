@@ -118,7 +118,71 @@ func (e *Engine) clockCtx(base context.Context, t *Task, final bool) context.Con
 	if dl <= 0 && !final {
 		return base // no timeout → unchanged behavior
 	}
-	return agent.WithTaskClock(base, agent.TaskClock{DeadlineUnix: dl, Final: final})
+	return agent.WithTaskClock(base, agent.TaskClock{DeadlineUnix: dl, Final: final, WrapUp: wrapUpTime(t.TimeoutSeconds)})
+}
+
+// ---------- the time of one intent ----------
+
+const (
+	// maxWait is how long an intent of a task that goes through every test waits before
+	// it goes ahead of more urgent ones.
+	maxWait = 10 * time.Minute
+	// minShare is the least time that is worth giving to an intent.
+	minShare = 8 * time.Minute
+)
+
+// wrapUpTime is what is kept of a task's time for its workers to write down what they
+// found. The grace after the deadline alone was not enough: a local model took longer for
+// one answer, and what the workers had found was lost.
+func wrapUpTime(timeoutSeconds int) time.Duration {
+	return min(time.Duration(timeoutSeconds)*time.Second/12, 5*time.Minute)
+}
+
+// testTimeLeft is the time until the wrap-up. limited is false for a task without a deadline.
+func (e *Engine) testTimeLeft(t *Task) (left time.Duration, limited bool) {
+	deadline := e.taskDeadline(t)
+	if deadline <= 0 {
+		return 0, false
+	}
+	return time.Until(time.Unix(deadline, 0)) - wrapUpTime(t.TimeoutSeconds), true
+}
+
+// fairShare is how long each intent may take for all of them to get their turn. 0 = no
+// limit, for nobody waits.
+func fairShare(left time.Duration, workers, intents int) time.Duration {
+	if intents <= workers {
+		return 0
+	}
+	return max(left*time.Duration(workers)/time.Duration(intents), minShare)
+}
+
+// intentShare is the share of an intent that was just claimed. Only a task that is to go
+// through every test divides its time; elsewhere one intent may lead to the goal.
+func (e *Engine) intentShare(t *Task, workers int) time.Duration {
+	left, limited := e.testTimeLeft(t)
+	if !limited || !t.CoverTests {
+		return 0
+	}
+	open, err := t.Store.CountOpenIntents()
+	if err != nil {
+		return 0
+	}
+	running, err := t.Store.CountRunningIntents()
+	if err != nil {
+		return 0
+	}
+	return fairShare(left, workers, open+running)
+}
+
+// workerClockCtx is clockCtx for a worker, with the share of its intent.
+func (e *Engine) workerClockCtx(base context.Context, t *Task) context.Context {
+	deadline := e.taskDeadline(t)
+	if deadline <= 0 {
+		return base
+	}
+	return agent.WithTaskClock(base, agent.TaskClock{
+		DeadlineUnix: deadline, WrapUp: wrapUpTime(t.TimeoutSeconds), Share: e.intentShare(t, e.m.Workers()),
+	})
 }
 
 // ---------- 协调器 ----------

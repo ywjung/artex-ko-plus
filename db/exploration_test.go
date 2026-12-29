@@ -2,7 +2,9 @@ package db
 
 import (
 	"fmt"
+	"slices"
 	"testing"
+	"time"
 )
 
 func TestExplorationFlow(t *testing.T) {
@@ -375,5 +377,51 @@ func TestReopenIntentExhausted(t *testing.T) {
 	}
 	if ok {
 		t.Fatal("done 의도는 다시 열리면 안 된다")
+	}
+}
+
+// TestNextIntents: what has waited too long goes before what is more urgent but new, so
+// that a stream of urgent work does not keep the rest waiting for ever.
+func TestNextIntents(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+	expID, err := d.CreateExploration("test", "goal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	es := d.Exploration(expID)
+	add := func(priority, minutesAgo int) int64 {
+		t.Helper()
+		id, err := es.AddIntent(map[string]any{"summary": "x"}, priority, nil, "planner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Exec(`UPDATE exploration_nodes SET created_at=now()-make_interval(mins => $2) WHERE id=$1`, id, minutesAgo); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	low, urgent, waited, longest := add(4, 1), add(8, 2), add(7, 12), add(5, 20)
+	want := []int64{longest, waited, urgent, low}
+	next, err := es.NextIntents(10, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]int64, len(next))
+	for i, n := range next {
+		got[i] = n.ID
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+	if ok, err := es.ClaimIntent(longest, "w"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if n, err := es.CountRunningIntents(); err != nil || n != 1 {
+		t.Fatalf("%d running, %v", n, err)
 	}
 }

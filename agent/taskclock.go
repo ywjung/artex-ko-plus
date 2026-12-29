@@ -12,6 +12,12 @@ import (
 type TaskClock struct {
 	DeadlineUnix int64 // absolute deadline (unix seconds); 0 = no task timeout
 	Final        bool  // coordinator-driven FINAL planner round (task ending now)
+	// WrapUp is the end of the task's time that its workers keep for writing down what
+	// they found. A local model may take minutes for one answer.
+	WrapUp time.Duration
+	// Share is how long one intent may take so that those waiting get their turn. 0 = as
+	// long as the agent's own budget allows.
+	Share time.Duration
 }
 
 type taskClockKey struct{}
@@ -27,6 +33,20 @@ func taskClockFrom(ctx context.Context) TaskClock {
 		return v
 	}
 	return TaskClock{}
+}
+
+// workerBudget is how long a worker may go on testing before it writes down what it found,
+// and whether it is the task's end that stops it. Of a rest shorter than twice the wrap-up
+// it gets half.
+func (c TaskClock) workerBudget(own time.Duration) (time.Duration, bool) {
+	if c.Share > 0 && (own <= 0 || c.Share < own) {
+		own = c.Share
+	}
+	if c.DeadlineUnix <= 0 {
+		return own, false
+	}
+	left := max(time.Until(time.Unix(c.DeadlineUnix, 0)), 0)
+	return clampMaxDuration(c.DeadlineUnix-int64(min(c.WrapUp, left/2).Seconds()), own)
 }
 
 // clampMaxDuration folds a task deadline into a run's own wall-clock budget.

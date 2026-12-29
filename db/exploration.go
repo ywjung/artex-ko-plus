@@ -819,6 +819,14 @@ WHERE exploration_id=$1 AND kind='intent' AND state='open'`, s.expID).Scan(&n)
 	return n, err
 }
 
+// CountRunningIntents is the number of intents a worker is on.
+func (s *ExplorationStore) CountRunningIntents() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='intent' AND state='running'`, s.expID).Scan(&n)
+	return n, err
+}
+
 // GetNode returns one node of this exploration by id (nil, nil if not found).
 func (s *ExplorationStore) GetNode(id int64) (*Node, error) {
 	n, err := scanNode(s.db.QueryRow(`SELECT `+nodeCols+` FROM exploration_nodes WHERE id=$1 AND exploration_id=$2`, id, s.expID))
@@ -1141,6 +1149,21 @@ func (s *ExplorationStore) Frontier(limit int) ([]*Node, error) {
 	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM exploration_nodes
 WHERE exploration_id=$1 AND kind='intent' AND state='open'
 ORDER BY priority DESC, id ASC LIMIT $2`, s.expID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanNodes(rows)
+}
+
+// NextIntents returns open intents in the order they are to be worked on when none may be
+// left out: those that waited longer than maxWait first, the longest waiting before the
+// others, then by priority.
+func (s *ExplorationStore) NextIntents(limit int, maxWait time.Duration) ([]*Node, error) {
+	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='intent' AND state='open'
+ORDER BY CASE WHEN created_at < now()-make_interval(secs => $3) THEN created_at END ASC NULLS LAST, priority DESC, id ASC LIMIT $2`,
+		s.expID, limit, maxWait.Seconds())
 	if err != nil {
 		return nil, err
 	}

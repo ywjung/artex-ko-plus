@@ -153,6 +153,28 @@ func TestCoverTests(t *testing.T) {
 			t.Errorf("starts a test with %+v", clock)
 		}
 	}
+	// Not even with time for a test, when it would run into the time kept for the wrap-up.
+	if _, worth := planner.gapsWorthTime(WithTaskClock(t.Context(), TaskClock{DeadlineUnix: time.Now().Add(8 * time.Minute).Unix(), WrapUp: 5 * time.Minute})); worth {
+		t.Error("starts a test that has no time left")
+	}
+	// The task does not end under a worker that is writing down what it found.
+	running, late := last(db.KindIntent).ID, TaskClock{DeadlineUnix: time.Now().Add(time.Minute).Unix()}
+	if ok, err := store.ClaimIntent(running, "w"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if out := prove(WithTaskClock(t.Context(), late), goals[1]); state(goals[1]) != "open" || planner.GoalMet || !strings.Contains(out, "결과를 기다리세요") {
+		t.Fatalf("ended with a worker running: %s", out)
+	}
+	if n, err := planner.addGapIntents(WithTaskClock(t.Context(), late)); err != nil || n != 0 {
+		t.Fatal("new tests with no time left", n, err)
+	}
+	late.Final = true
+	if _, worth := planner.gapsWorthTime(WithTaskClock(t.Context(), late)); worth {
+		t.Error("the last round waits for a worker")
+	}
+	if err := store.SetNodeState(running, "exhausted"); err != nil {
+		t.Fatal(err)
+	}
 	if all, err := planner.closeProvenGoals(); err != nil || !all || !planner.GoalMet || state(goals[1]) != "met" {
 		t.Fatal(all, err, state(goals[1]))
 	}

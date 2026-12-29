@@ -102,14 +102,20 @@ const coverTestsGuide = "\n\n【시험 항목 고루 보기(이 작업의 설정
 	"- 작업의 범위와 제약은 그대로 지키세요. 허용되지 않은 항목은 시험하지 않습니다.\n" +
 	"- 목표를 증명했으면 prove_goal 을 호출하세요. 안 본 항목과 시간이 남아 있으면 마지막 목표는 열린 채로 두고 근거만 기록됩니다(goals 의 proven_by). 그런 목표를 다시 증명하려 하지 말고 남은 항목의 의도를 만드세요."
 
-// gapsWorthTime says whether tests are left that there is still time for.
+// gapsWorthTime says whether tests are left that there is still time for. Near the end it
+// waits for the workers that still run: they are writing down what they found, and the end
+// of the task would stop them.
 func (t *ToolSet) gapsWorthTime(ctx context.Context) (testGaps, bool) {
 	if !t.coverTests {
 		return testGaps{}, false
 	}
 	clock := taskClockFrom(ctx)
-	if clock.Final || clock.DeadlineUnix > 0 && time.Until(time.Unix(clock.DeadlineUnix, 0)) < gapMinLeft {
+	if clock.Final {
 		return testGaps{}, false
+	}
+	if clock.DeadlineUnix > 0 && time.Until(time.Unix(clock.DeadlineUnix, 0)) < clock.WrapUp+gapMinLeft {
+		running, err := t.ts.CountRunningIntents()
+		return testGaps{}, err == nil && running > 0
 	}
 	gaps, err := loadTestGaps(t.ts)
 	return gaps, err == nil && gaps.left()

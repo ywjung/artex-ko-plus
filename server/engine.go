@@ -1085,7 +1085,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	e.stampFirstRun(t) // 首次真正执行 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
 	e.touch(t.ID)
 	emit := func(r db.Activity) { e.emitActivity(t, r) }
-	ectx := e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; 带任务 deadline
+	ectx := e.workerClockCtx(e.execContextFor(ctx, t.ID), t) // cancellable by Pause; 带任务 deadline
 	if ectx.Err() != nil || e.IsDeleting(t.ID) {
 		if err := transitionIntentState(t.Store, intent.ID, "running", "open"); err != nil {
 			log.Printf("[worker %s] task %s 의도 #%d 할당 후 되돌리기 실패: %v", name, t.ID, intent.ID, err)
@@ -1191,10 +1191,10 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		e.touch(t.ID)
 		return true
 	}
-	// if a pause cancelled this run mid-flight, return the intent to the frontier
-	// so it is re-claimed on resume — the worker will resume the prior LLM
+	// if a pause or the end of the app cancelled this run mid-flight, return the intent
+	// to the frontier so it is re-claimed on resume — the worker will resume the prior LLM
 	// conversation from its transcript instead of restarting from scratch.
-	if ectx.Err() != nil && taskExecutionPaused(context.Cause(ectx)) {
+	if interrupted(ctx, ectx) {
 		if err := transitionIntentState(t.Store, intent.ID, "running", "open"); err != nil {
 			log.Printf("[worker %s] task %s 의도 #%d 작업 일시정지 되돌리기 실패: %v", name, t.ID, intent.ID, err)
 		}
@@ -1316,6 +1316,16 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 	return nil
 }
 
+// interrupted says whether the run was stopped by something after which it goes on: a
+// pause, or the end of the app, which cancels the worker's loop and names no cause.
+func interrupted(loop, run context.Context) bool {
+	if run.Err() == nil {
+		return false
+	}
+	cause := context.Cause(run)
+	return taskExecutionPaused(cause) || loop.Err() != nil && errors.Is(cause, context.Canceled)
+}
+
 func taskExecutionPaused(cause error) bool {
 	var abort *agent.AbortCause
 	if !errors.As(cause, &abort) {
@@ -1340,7 +1350,15 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 }
 
 func (e *Engine) claimNext(t *Task, name string) *db.Node {
-	fr, _ := t.Store.Frontier(20)
+	if left, limited := e.testTimeLeft(t); limited && left <= 0 {
+		return nil // what is left of the task is for writing down what was found
+	}
+	var fr []*db.Node
+	if t.CoverTests {
+		fr, _ = t.Store.NextIntents(20, maxWait)
+	} else {
+		fr, _ = t.Store.Frontier(20)
+	}
 	for _, in := range fr {
 		if ok, _ := t.Store.ClaimIntent(in.ID, name); ok {
 			return in

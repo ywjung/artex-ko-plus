@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/tool"
 )
 
@@ -93,6 +94,9 @@ func find() (*identity, error) {
 // Active reports whether agents run as their own user.
 func Active() bool { return current != nil }
 
+// IDs returns the user and the group agents run as, once Active.
+func IDs() (uid, gid int) { return current.uid, current.gid }
+
 // Command returns the program and arguments that run name as the agent user.
 func Command(name string, args ...string) (string, []string) {
 	if !Active() {
@@ -158,6 +162,10 @@ func (t agentTool) Call(ctx context.Context, in json.RawMessage, tc *tool.ToolCo
 	res, err = t.CoreTool.Call(ctx, in, &full)
 	for i := range res.Content {
 		res.Content[i].Text = Capture(tc, res.Content[i].Text)
+	}
+	// The command only saw a host that does not answer or a name that is not known.
+	if note := refused(ctx); note != "" {
+		res.Content = append(res.Content, llm.TextBlock("\n"+note))
 	}
 	return res, err
 }

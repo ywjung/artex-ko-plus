@@ -353,7 +353,11 @@ const SHOTS = [
     name: "screen-asset-block",
     path: "/system/intercept/assets/",
     size: { width: 1240, height: 560 },
-    marks: [button("규칙 추가"), (page) => page.getByRole("switch").first()],
+    marks: [
+      (page) => page.getByTestId("network-state"),
+      button("규칙 추가"),
+      (page) => page.getByRole("switch").first(),
+    ],
   },
   {
     name: "screen-approvals",

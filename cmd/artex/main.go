@@ -118,6 +118,7 @@ func run() int {
 	defer mgr.Close()
 
 	agentuser.Setup(*dataDir)
+	mgr.GuardNetwork(ctx)
 
 	// Surviving this long means a freshly swapped-in build actually works, so drop
 	// the upgrade marker and stop counting attempts. Until it fires, every boot

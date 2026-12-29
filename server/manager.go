@@ -21,6 +21,7 @@ import (
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/netguard"
 	"github.com/Autumn-27/artex/targetgate"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
@@ -233,6 +234,7 @@ type Manager struct {
 	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
 	interceptor *intercept.Interceptor // user-configured tool-call interception rules
 	targets     *targetgate.Gate       // keeps commands and requests away from blocked assets
+	network     *netguard.Guard        // nil when agents run as the app's own user
 	pgEndpoint  targetgate.Endpoint    // where the database listens, see ownServices
 
 	companyMu sync.Mutex // serializes task/company-scope commits with live handle registration
@@ -439,10 +441,10 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		}
 		if tr != nil {
 			m.traffic = tr
-			// The proxy serves every task at once and cannot tell them apart, so only the
-			// global rules apply here. A task's own rules are checked before the call.
-			tr.SetBlock(func(ctx context.Context, method, address string) string {
-				return m.targets.CheckRequest(ctx, 0, method, address).Reason
+			// The task is known when netguard led the program here. Without it only the global
+			// rules apply, and a task's own rules are checked before the call.
+			tr.SetBlock(func(ctx context.Context, taskID int64, method, address string) string {
+				return m.targets.CheckRequest(ctx, taskID, method, address).Reason
 			})
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())

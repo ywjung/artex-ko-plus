@@ -33,7 +33,11 @@ const (
 func (g *Gate) ProtectOwn(list func() []Endpoint) {
 	g.mu.Lock()
 	g.ownList, g.ownAt = list, time.Time{}
+	changed := g.changed
 	g.mu.Unlock()
+	if changed != nil {
+		changed()
+	}
 }
 
 func (g *Gate) ownEndpoints() []Endpoint {

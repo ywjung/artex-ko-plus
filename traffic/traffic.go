@@ -179,11 +179,14 @@ type Traffic struct {
 	// blockLogged is when a refusal of a host was last logged, to keep a scan from
 	// flooding the log.
 	blockLogged sync.Map // host(string) -> time.Time
+	// tasks are the connections that came in through a Relay.
+	tasks sync.Map // address of the client(string) -> task(int64)
 }
 
 // BlockFunc returns why a request must not be sent, or "". For method CONNECT,
-// address is host:port; otherwise it is the absolute URL.
-type BlockFunc func(ctx context.Context, method, address string) string
+// address is host:port; otherwise it is the absolute URL. taskID is 0 when the request
+// did not come in through a Relay.
+type BlockFunc func(ctx context.Context, taskID int64, method, address string) string
 
 // SetBlock installs the check for blocked targets.
 func (t *Traffic) SetBlock(f BlockFunc) { t.block.Store(&f) }
@@ -194,15 +197,16 @@ func (t *Traffic) blockedConnect(req *http.Request) string {
 	if req.Method != http.MethodConnect && req.URL != nil && req.URL.Host != "" {
 		host = req.URL.Host
 	}
-	return t.blockReason(req.Context(), http.MethodConnect, host)
+	return t.blockReason(req.Context(), req.RemoteAddr, http.MethodConnect, host)
 }
 
-func (t *Traffic) blockReason(ctx context.Context, method, address string) string {
+// blockReason asks the check about a request that came in on the connection from client.
+func (t *Traffic) blockReason(ctx context.Context, client, method, address string) string {
 	f := t.block.Load()
 	if f == nil || *f == nil {
 		return ""
 	}
-	reason := (*f)(ctx, method, address)
+	reason := (*f)(ctx, t.taskOf(client), method, address)
 	if reason != "" {
 		host := address
 		if u, err := url.Parse(address); err == nil && u.Host != "" {
@@ -450,8 +454,12 @@ func (s *sink) Requestheaders(f *mproxy.Flow) {
 		return
 	}
 	var client *mproxy.ClientConn
+	from := ""
 	if f.ConnContext != nil {
 		client = f.ConnContext.ClientConn
+	}
+	if client != nil && client.Conn != nil {
+		from = client.Conn.RemoteAddr().String()
 	}
 	ctx := context.Background()
 	if raw := f.Request.Raw(); raw != nil {
@@ -461,13 +469,13 @@ func (s *sink) Requestheaders(f *mproxy.Flow) {
 		// Accept the tunnel without dialing, so that the reason can be sent as the
 		// answer to the request inside it. An error here would only show as a failed
 		// proxy connection.
-		if reason := s.t.blockReason(ctx, http.MethodConnect, f.Request.URL.Host); reason != "" && client != nil {
+		if reason := s.t.blockReason(ctx, from, http.MethodConnect, f.Request.URL.Host); reason != "" && client != nil {
 			client.UpstreamCert = false
 			s.t.refused.Store(client, reason)
 		}
 		return
 	}
-	reason := s.t.blockReason(ctx, f.Request.Method, f.Request.URL.String())
+	reason := s.t.blockReason(ctx, from, f.Request.Method, f.Request.URL.String())
 	if reason == "" && client != nil {
 		if v, ok := s.t.refused.Load(client); ok {
 			reason = v.(string)

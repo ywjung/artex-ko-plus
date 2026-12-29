@@ -431,7 +431,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	}
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts)})
 	ctx = withKoModel(ctx, p.prov)
-	ctx, end := agentuser.Begin(ctx)
+	ctx, end := agentuser.Begin(ctx, taskID)
 	defer end()
 	tools, def, cleanup := AugmentTools(ctx, "planner", base)
 	defer cleanup()

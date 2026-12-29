@@ -56,8 +56,8 @@ func runBash(t *testing.T, ctx context.Context, work, command string) {
 
 func TestRunEndsWithEverythingItStarted(t *testing.T) {
 	work, _ := setup(t)
-	first, endFirst := Begin(t.Context())
-	second, endSecond := Begin(t.Context())
+	first, endFirst := Begin(t.Context(), 0)
+	second, endSecond := Begin(t.Context(), 0)
 	runBash(t, first, work, `sleep 1001 >/dev/null 2>&1 &
 nohup sleep 1002 >/dev/null 2>&1 &
 setsid sleep 1003 >/dev/null 2>&1 &
@@ -79,11 +79,11 @@ env -i setsid sleep 1006 >/dev/null 2>&1 &
 	}
 
 	// A run that began later cannot own it.
-	third, endThird := Begin(t.Context())
+	third, endThird := Begin(t.Context(), 0)
 	runBash(t, third, work, "env -i setsid sleep 1008 >/dev/null 2>&1 &")
 	appear(t, "sleep 1008")
 	time.Sleep(50 * time.Millisecond)
-	_, endFourth := Begin(t.Context())
+	_, endFourth := Begin(t.Context(), 0)
 	defer endFourth()
 	endThird()
 	if left := running("sleep 1008"); len(left) != 0 {
@@ -94,7 +94,7 @@ env -i setsid sleep 1006 >/dev/null 2>&1 &
 // The app starts again in the same container after a crash, without the runs of before.
 func TestSetupEndsWhatACrashLeftBehind(t *testing.T) {
 	work, _ := setup(t)
-	ctx, end := Begin(t.Context())
+	ctx, end := Begin(t.Context(), 0)
 	defer end()
 	runBash(t, ctx, work, "setsid sleep 1101 >/dev/null 2>&1 &")
 	appear(t, "sleep 1101")
@@ -112,7 +112,7 @@ func TestRunLeavesOtherProgramsOfTheUserAlone(t *testing.T) {
 	if current != nil {
 		t.Fatal("the separation is on")
 	}
-	ctx, end := Begin(t.Context())
+	ctx, end := Begin(t.Context(), 0)
 	other := exec.Command("sleep", "1202")
 	if err := other.Start(); err != nil {
 		t.Fatal(err)

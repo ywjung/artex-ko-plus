@@ -101,7 +101,7 @@ func TestProxyRefusesBlockedTargets(t *testing.T) {
 	plainConns.Store(0)
 	secureConns.Store(0)
 	blocked := []string{strings.TrimPrefix(plain.URL, "http://"), strings.TrimPrefix(secure.URL, "https://")}
-	tr.SetBlock(func(_ context.Context, method, address string) string {
+	tr.SetBlock(func(_ context.Context, _ int64, method, address string) string {
 		for _, host := range blocked {
 			if strings.Contains(address, host) {
 				return "자산 차단 규칙 시험"
@@ -157,5 +157,62 @@ func TestProxyRefusesBlockedTargets(t *testing.T) {
 	var rows int
 	if err := tr.DB().QueryRow(`SELECT count(*) FROM exchanges WHERE status=403`).Scan(&rows); err != nil || rows != 0 {
 		t.Errorf("recorded %d refused requests (%v)", rows, err)
+	}
+}
+
+// TestRelayKnowsTheTask: what comes in through a relay is judged with the rules of its
+// task, on the way to the target as well, and nothing else is.
+func TestRelayKnowsTheTask(t *testing.T) {
+	plain, plainConns := countingServer(t, false)
+	secure, secureConns := countingServer(t, true)
+	tr, addr := startProxy(t)
+	tr.SetBlock(func(_ context.Context, taskID int64, _, _ string) string {
+		if taskID == 7 {
+			return "작업 7의 규칙"
+		}
+		return ""
+	})
+	way := func(taskID int64) (*http.Client, func()) {
+		port, stop, err := tr.Relay(taskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return through(fmt.Sprintf("127.0.0.1:%d", port)), stop
+	}
+	seven, stopSeven := way(7)
+	eight, stopEight := way(8)
+	defer stopSeven()
+	for _, u := range []string{plain.URL, secure.URL} {
+		if code, body := get(t, seven, u); code != http.StatusForbidden || !strings.Contains(body, "작업 7의 규칙") {
+			t.Errorf("task 7 to %s: %d %q", u, code, body)
+		}
+	}
+	if plainConns.Load()+secureConns.Load() != 0 {
+		t.Error("a target saw a connection of task 7")
+	}
+	for name, client := range map[string]*http.Client{"task 8": eight, "no task": through(addr)} {
+		for _, u := range []string{plain.URL, secure.URL} {
+			if code, body := get(t, client, u); code != 200 || body != "from target" {
+				t.Errorf("%s to %s: %d %q", name, u, code, body)
+			}
+		}
+	}
+	stopEight()
+	fresh := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: eight.Transport.(*http.Transport).Proxy}}
+	if res, err := fresh.Get(plain.URL); err == nil {
+		res.Body.Close()
+		t.Error("a relay that was closed still answers")
+	}
+	// Nothing is kept of a connection that has ended: its address goes to another program.
+	left := -1
+	for i := 0; i < 200 && left != 0; i++ {
+		left = 0
+		tr.tasks.Range(func(_, _ any) bool { left++; return true })
+		seven.CloseIdleConnections()
+		eight.CloseIdleConnections()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if left != 0 {
+		t.Errorf("%d connections are still noted", left)
 	}
 }

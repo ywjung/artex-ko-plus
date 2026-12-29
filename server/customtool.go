@@ -187,7 +187,7 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	ctx, end := agentuser.Begin(ctx)
+	ctx, end := agentuser.Begin(ctx, 0)
 	defer end()
 	tc := &actool.ToolContext{WorkingDir: workDir, Env: agentuser.RunEnv(ctx)}
 	var res actool.Result

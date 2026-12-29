@@ -8,7 +8,8 @@
 //
 // It reads destinations out of text, so it is a safety net for an agent that
 // strays, not a network boundary. A destination that is computed while a program
-// runs is only seen by the proxy, and only when it is HTTP.
+// runs is only seen by the proxy, and only when it is HTTP. Where the app may use
+// nftables, package netguard holds the same rules against the connections themselves.
 package targetgate
 
 import (
@@ -70,6 +71,8 @@ type Gate struct {
 	readAt time.Time
 	names  map[string]lookup
 
+	changed func() // see OnChange
+
 	ownList func() []Endpoint // see ProtectOwn
 	own     []Endpoint
 	ownAt   time.Time
@@ -101,6 +104,17 @@ func (g *Gate) Invalidate() {
 	}
 	g.mu.Lock()
 	g.readAt = time.Time{}
+	changed := g.changed
+	g.mu.Unlock()
+	if changed != nil {
+		changed()
+	}
+}
+
+// OnChange sets what is called when the global rules or the services of ARTEX changed.
+func (g *Gate) OnChange(f func()) {
+	g.mu.Lock()
+	g.changed = f
 	g.mu.Unlock()
 }
 

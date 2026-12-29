@@ -124,7 +124,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	base := append(agentuser.Tools(actool.DefaultTools()), testAccountTools(accounts)...)
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
 	ctx = withKoModel(ctx, c.prov)
-	ctx, end := agentuser.Begin(ctx)
+	ctx, end := agentuser.Begin(ctx, 0)
 	defer end()
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()

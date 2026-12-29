@@ -66,6 +66,7 @@ const answers: Record<string, unknown> = {
   "/intercept/rules": { rules: [rule(1, "allow", true), rule(2, "deny", false), rule(3, "ask", false)] },
   "/intercept/tool-config": { enabled_tools: ["bash"] },
   "/intercept/history": { items: [waiting], total: 1 },
+  "/asset-intercept/network": { on: false, frames: false, reason: "nftables 가 설치되어 있지 않습니다" },
   "/asset-intercept/rules": {
     rules: [
       blocked(1, "exact_domain", true),
@@ -118,6 +119,7 @@ for (const look of LOOKS) {
     expect(await dimTexts(page), "commands").toEqual([]);
 
     await page.goto("/system/intercept/assets/");
+    await expect(page.getByTestId("network-state")).toContainText("까닭: nftables 가 설치되어 있지 않습니다");
     await expect(page.getByRole("row").filter({ hasText: "blocked4.test" })).toBeVisible();
     expect(await dimTexts(page), "assets").toEqual([]);
     expect(unexpected).toEqual([]);

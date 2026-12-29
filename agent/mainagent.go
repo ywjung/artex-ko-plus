@@ -142,7 +142,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	base := append(tsx.DropCoverageTools(tsx.MainAgentTools()), agentuser.Tools(actool.DefaultTools())...)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts)})
 	ctx = withKoModel(ctx, m.prov)
-	ctx, end := agentuser.Begin(ctx)
+	ctx, end := agentuser.Begin(ctx, taskID)
 	defer end()
 	tools, def, cleanup := AugmentTools(ctx, "mainagent", base)
 	defer cleanup()

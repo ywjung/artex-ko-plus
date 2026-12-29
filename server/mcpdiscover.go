@@ -49,11 +49,11 @@ func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 		// Agents drive the server, so it runs with their rights and ends with their run.
 		command, args := agentuser.Command(m.Command, jsonStrSlice(m.Args)...)
 		env := map[string]string{}
-		for _, entry := range agentuser.RunEnv(ctx) {
+		maps.Copy(env, jsonStrMap(m.Env))
+		for _, entry := range agentuser.RunEnv(ctx) { // last: they say which run it is
 			name, value, _ := strings.Cut(entry, "=")
 			env[name] = value
 		}
-		maps.Copy(env, jsonStrMap(m.Env))
 		return mcp.NewStdioClient(ctx, m.Name, command, env, args...)
 	case "http":
 		if m.URL == "" {
@@ -74,7 +74,7 @@ func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 // discoverAndCacheMCP connects to one MCP, lists its tools, and persists the tool
 // names to mcp_tools_cache so the UI shows them without a live connection.
 func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error {
-	ctx, end := agentuser.Begin(ctx)
+	ctx, end := agentuser.Begin(ctx, 0)
 	defer end()
 	cl, err := connectMCP(ctx, m)
 	if err != nil {

@@ -39,6 +39,10 @@ services:
     # 진단 중에 뜨는 브라우저와 도구가 메모리를 끝없이 쓰지 못하게 한다. 동시에 돌리는 작업이 많아
     # 메모리 부족으로 작업이 끊기면 .env.local 에 ARTEX_MEM_LIMIT 을 더 크게 적는다(예: 8g).
     mem_limit: ${ARTEX_MEM_LIMIT:-4g}
+    # 이 컨테이너 안의 방화벽(nftables)만 고칠 수 있는 권한이다. 앱이 이것으로 에이전트의 연결 가운데 자산 차단에
+    # 걸린 것을 막는다(netguard 패키지). 에이전트의 명령은 이 권한 없이 실행된다. 빼도 앱은 돌지만, 명령에 적힌
+    # 주소만 검사하게 된다.
+    cap_add: [NET_ADMIN]
     # Allows the container to reach Ollama running on the host, including on
     # Linux engines that do not provide host.docker.internal automatically.
     extra_hosts:

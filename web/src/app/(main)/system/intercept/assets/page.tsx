@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { BanIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { BanIcon, PencilIcon, PlusIcon, ShieldAlertIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { AssetInterceptKind, AssetInterceptRule } from "@/lib/types";
+import type { AssetInterceptKind, AssetInterceptNetwork, AssetInterceptRule } from "@/lib/types";
 
 // ---- kind 메타 정보 ----
 // label 은 assetInterceptRules.kind.* 에서, group 헤더는 assetInterceptPage.group.* 에서 해석한다.
@@ -88,6 +88,28 @@ function frontValidate(form: RuleForm): "contentRequired" | "cidrInvalid" | null
   return null;
 }
 
+// 규칙이 에이전트의 연결 자체에도 적용되는지 알린다. 꺼져 있으면 명령에 적힌 주소만 검사하므로 까닭을 함께 보인다.
+function NetworkState({ state }: { state: AssetInterceptNetwork }) {
+  const t = useTranslations("assetInterceptPage.network");
+  const Icon = state.on ? ShieldCheckIcon : ShieldAlertIcon;
+  return (
+    <p data-testid="network-state" className="flex items-start gap-2 text-sm">
+      <Icon
+        aria-hidden
+        className={
+          state.on
+            ? "mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-500"
+            : "mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-500"
+        }
+      />
+      <span>
+        {state.on ? t("on") : t("off", { reason: state.reason ?? "" })}
+        {state.on && !state.frames ? ` ${t("noFrames")}` : null}
+      </span>
+    </p>
+  );
+}
+
 // ---- page ----
 
 export default function AssetInterceptPage() {
@@ -95,6 +117,7 @@ export default function AssetInterceptPage() {
   const tr = useTranslations("assetInterceptRules");
   const tc = useTranslations("common");
   const [rules, setRules] = React.useState<AssetInterceptRule[]>([]);
+  const [network, setNetwork] = React.useState<AssetInterceptNetwork | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [open, setOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<AssetInterceptRule | null>(null);
@@ -113,6 +136,7 @@ export default function AssetInterceptPage() {
 
   React.useEffect(() => {
     void load();
+    api.assetInterceptNetwork().then(setNetwork, () => setNetwork(null));
   }, [load]);
 
   function set(patch: Partial<RuleForm>) {
@@ -188,6 +212,8 @@ export default function AssetInterceptPage() {
           <p className="text-sm text-muted-foreground mt-0.5">{t("subtitle")}</p>
         </div>
       </div>
+
+      {network ? <NetworkState state={network} /> : null}
 
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">{t("intro")}</p>

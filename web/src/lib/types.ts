@@ -1410,6 +1410,13 @@ export interface AssetInterceptRuleInput {
   enabled: boolean;
 }
 
+// Whether the block rules hold for the connections of agents too (netguard/netguard.go).
+export interface AssetInterceptNetwork {
+  on: boolean;
+  reason?: string; // why it is off
+  frames: boolean; // also for programs that build their own network frames
+}
+
 export interface AssetInterceptRule {
   id: number;
   enabled: boolean;

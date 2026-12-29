@@ -420,7 +420,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// 本次意图的专属工作目录 <workDir>/tasks/<taskID>/i<intentID>，引擎侧先建好。
 	runDir := ensureRunDir(w.workDir, taskID, intent.ID)
 	defer hideTestAccountFiles(runDir, accounts) // once the run below is over, with its commands
-	ctx, end := agentuser.Begin(ctx)
+	ctx, end := agentuser.Begin(ctx, taskID)
 	defer end()
 	tools, def, cleanup := AugmentTools(ctx, "worker", base)
 	defer cleanup()

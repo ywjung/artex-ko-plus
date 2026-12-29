@@ -19,6 +19,7 @@ import type {
   AgentTrigger,
   ArchiveBatchItem,
   Asset,
+  AssetInterceptNetwork,
   AssetInterceptRule,
   AssetInterceptRuleInput,
   Audit,
@@ -1286,6 +1287,7 @@ export const api = {
     post<{ ok: boolean; enabled: boolean }>(`/intercept/rules/${id}/toggle`, { enabled }),
 
   // ---- asset intercept rules（资产拦截：全局黑名单） ----
+  assetInterceptNetwork: () => get<AssetInterceptNetwork>("/asset-intercept/network"),
   assetInterceptRules: () => get<{ rules: AssetInterceptRule[] }>("/asset-intercept/rules").then((r) => arr(r.rules)),
   createAssetInterceptRule: (rule: Pick<AssetInterceptRule, "enabled" | "kind" | "pattern" | "note">) =>
     post<AssetInterceptRule>("/asset-intercept/rules", rule),

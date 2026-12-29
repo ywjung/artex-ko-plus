@@ -56,7 +56,7 @@ LABEL io.github.ywjung.artex.os-packages=${ARTEX_OS_WEEK}
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
       ca-certificates python3 python3-pip python3-venv ripgrep curl wget git jq unzip \
       dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
-      python3-requests xxd chromium chromium-headless-shell \
+      python3-requests xxd nftables chromium chromium-headless-shell \
     && rm -rf /var/lib/apt/lists/*
 # npm 12.2.3 에 든 tar 7.5.22 에는 알려진 취약점이 있지만 이보다 새 npm 이 아직 없다(.trivyignore.yaml).
 # 새 npm 이 나오면 여기를 올리고 그 파일의 항목을 지운다.

@@ -83,6 +83,12 @@ containers() {
     else
       problem '에이전트가 시킨 명령이 앱의 비밀값과 분리되어 있지 않습니다. ./scripts/local-start.sh 로 이미지를 다시 만들어 띄우세요.'
     fi
+    # 앱이 자산 차단 규칙을 방화벽(nftables)에 넣어 두었는지 본다(netguard 패키지).
+    if docker exec "$app_id" nft list table inet artex_guard >/dev/null 2>&1; then
+      printf '  에이전트가 차단된 주소로 보내는 연결을 네트워크에서도 막습니다.\n'
+    else
+      problem '자산 차단이 명령에 적힌 주소만 검사합니다. 네트워크에서도 막으려면 ./scripts/local-start.sh 로 이미지를 다시 만들어 띄우세요. 까닭은 앱 로그의 [netguard] 줄에 있습니다.'
+    fi
   fi
 }
 [ "$docker" = false ] || containers

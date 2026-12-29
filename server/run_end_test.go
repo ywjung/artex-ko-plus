@@ -139,7 +139,7 @@ for line in sys.stdin:
     if "id" in call:
         print(json.dumps({"jsonrpc": "2.0", "id": call["id"], "result": {"protocolVersion": "2024-11-05", "capabilities": {}, "serverInfo": {"name": "x", "version": "1"}}}), flush=True)
 `, file})
-	ctx, end := agentuser.Begin(t.Context())
+	ctx, end := agentuser.Begin(t.Context(), 0)
 	defer end()
 	client, err := connectMCP(ctx, &db.MCPServer{Name: "x", Transport: "stdio", Command: python, Args: args, Env: json.RawMessage(`{"KEY":"kept"}`)})
 	if err != nil {

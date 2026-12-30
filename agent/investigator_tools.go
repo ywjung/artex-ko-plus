@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -312,6 +313,9 @@ func (r *investigatorRun) readTool() actool.CoreTool {
 		for _, ref := range a.Refs {
 			e := r.events[ref]
 			r.rawSeen[ref] = true
+			if len(e.Raw) <= 4096 {
+				r.fullSeen[ref] = true
+			}
 			rows = append(rows, map[string]any{"ref": ref, "file_name": e.FileName, "line": e.Line, "known_artex": e.KnownARTEX, "source_ambiguous": e.SourceAmbiguous, "raw_excerpt": certClip(e.Raw, 4096), "raw_truncated": len(e.Raw) > 4096, "timestamp": e.Timestamp})
 		}
 		return jsonResult(rows)
@@ -319,7 +323,12 @@ func (r *investigatorRun) readTool() actool.CoreTool {
 }
 
 func (r *investigatorRun) observationTool() actool.CoreTool {
-	return writeTool("record_observation", "AI 관측·추론·자료 부족을 기록합니다. observed는 제공된 raw_previews 또는 read_evidence 원문에 직접 기록된 행동에만 사용하세요. inferred는 정상 대안과 검증 방법이 필요합니다. 존재하지 않거나 이번 실행에서 읽지 않은 근거를 인용할 수 없습니다.", certObject(map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"observed", "inferred", "insufficient_data"}}, "summary": str("근거가 직접 말하는 내용과 해석 범위"), "evidence_refs": certArray("실제로 확인한 이벤트 ref"), "alternatives": certArray("정상 행위·다른 해석 및 반증 가능성"), "next_steps": certArray("부족한 로그 및 다음 조사·탐지 개선")}, "kind", "summary"), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+	props, required := map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"observed", "inferred", "insufficient_data"}}, "summary": str("근거가 직접 말하는 내용과 해석 범위"), "evidence_refs": certArray("실제로 확인한 이벤트 ref"), "alternatives": certArray("정상 행위·다른 해석 및 반증 가능성"), "next_steps": certArray("부족한 로그 및 다음 조사·탐지 개선")}, []string{"kind", "summary"}
+	if r.opts.AskMatching {
+		props["matching_refs"] = certArray("evidence_refs 가운데 질문이 묻는 행동을 원문에서 직접 보여 주는 ref. 인용한 기록에 그 행동이 없으면 빈 배열 []")
+		required = append(required, "matching_refs")
+	}
+	return writeTool("record_observation", "AI 관측·추론·자료 부족을 기록합니다. observed는 제공된 raw_previews 또는 read_evidence 원문에 직접 기록된 행동에만 사용하세요. inferred는 정상 대안과 검증 방법이 필요합니다. 존재하지 않거나 이번 실행에서 읽지 않은 근거를 인용할 수 없습니다.", certObject(props, required...), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 		if ctx.Err() != nil {
 			return actool.Errorf("조사가 종료되었습니다"), nil
 		}
@@ -327,6 +336,7 @@ func (r *investigatorRun) observationTool() actool.CoreTool {
 			Kind         string   `json:"kind"`
 			Summary      string   `json:"summary"`
 			EvidenceRefs []string `json:"evidence_refs"`
+			MatchingRefs []string `json:"matching_refs"`
 			Alternatives []string `json:"alternatives"`
 			NextSteps    []string `json:"next_steps"`
 		}
@@ -353,6 +363,14 @@ func (r *investigatorRun) observationTool() actool.CoreTool {
 		if a.Kind == "insufficient_data" && len(a.NextSteps) == 0 {
 			return actool.Errorf("자료 부족에는 필요한 로그 또는 다음 조사 항목을 남겨야 합니다"), nil
 		}
+		if r.opts.AskMatching && a.Kind != "insufficient_data" && a.MatchingRefs == nil {
+			return actool.Errorf("matching_refs가 필요합니다. 인용한 기록 가운데 질문이 묻는 행동을 직접 보여 주는 ref를 넣고, 없으면 빈 배열로 다시 기록하세요"), nil
+		}
+		for _, ref := range a.MatchingRefs {
+			if !slices.Contains(a.EvidenceRefs, ref) {
+				return actool.Errorf("matching_refs에는 evidence_refs에 넣은 ref만 쓸 수 있습니다"), nil
+			}
+		}
 		known := false
 		for _, ref := range a.EvidenceRefs {
 			if a.Kind == "observed" && !r.rawSeen[ref] {
@@ -363,7 +381,7 @@ func (r *investigatorRun) observationTool() actool.CoreTool {
 		if known {
 			a.Alternatives = append(a.Alternatives, "인용한 근거에 ARTEX 재현 트래픽이 포함됩니다. 이 요청 자체를 외부 침해로 분류할 수 없습니다.")
 		}
-		o := InvestigatorObservation{ID: fmt.Sprintf("observation-%d", len(r.report.Observations)+1), IntentID: r.intentID, Kind: a.Kind, Summary: a.Summary, EvidenceRefs: a.EvidenceRefs, Alternatives: a.Alternatives, NextSteps: a.NextSteps, KnownARTEX: known}
+		o := InvestigatorObservation{ID: fmt.Sprintf("observation-%d", len(r.report.Observations)+1), IntentID: r.intentID, Kind: a.Kind, Summary: a.Summary, EvidenceRefs: a.EvidenceRefs, MatchingRefs: a.MatchingRefs, Alternatives: a.Alternatives, NextSteps: a.NextSteps, KnownARTEX: known}
 		r.report.Observations = append(r.report.Observations, o)
 		r.report.NextSteps = certUniqueStrings(append(r.report.NextSteps, a.NextSteps...))
 		if a.Kind == "insufficient_data" {

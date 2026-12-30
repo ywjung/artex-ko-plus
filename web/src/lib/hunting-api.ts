@@ -126,11 +126,20 @@ export interface HuntingResult {
           kind: string;
           summary: string;
           evidence_refs: string[] | null;
+          /** Which cited records show the behaviour in question; absent on older runs. */
+          matching_refs?: string[] | null;
           alternatives: string[] | null;
           next_steps: string[] | null;
         }[]
       | null;
     collections: InvestigationCollection[] | null;
+    /** Records of the same logs and period left out because they name another target. */
+    other_targets?: {
+      events: number;
+      names: { name: string; events: number }[] | null;
+      more: boolean;
+      unnamed: number;
+    } | null;
     usage: {
       rounds: number;
       model_calls: number;
@@ -208,6 +217,7 @@ export const HUNTING_RUN_STATUSES: ReadonlySet<string> = new Set([
   "investigating",
   "verifying",
   "completed",
+  "partial",
   "insufficient_data",
   "budget_exhausted",
   "cancelled",

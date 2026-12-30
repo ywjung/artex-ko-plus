@@ -41,7 +41,13 @@ import {
   investigationApi,
 } from "@/lib/investigation-api";
 import { investigationMappingForSource } from "@/lib/investigation-mapping";
-import { downloadSecurityJSON, type SecuritySource, securityApi, securitySourceDefaultScope } from "@/lib/security-api";
+import {
+  downloadSecurityJSON,
+  type SecuritySource,
+  securityApi,
+  securitySourceDefaultScope,
+  securitySourceType,
+} from "@/lib/security-api";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const PAGE_SIZE = 25;
@@ -762,7 +768,14 @@ export function FindingInvestigationPanel({
     setPreview(null);
     setCoverageConfirmed(false);
     setTargetScopeConfirmed(false);
-    setMapping((current) => investigationMappingForSource(current, sourceKind, next));
+    const backend = securitySourceType(selectedSource?.config);
+    setMapping((current) =>
+      investigationMappingForSource(
+        current,
+        sourceKind === "file" ? "file" : backend,
+        next === "file" ? "file" : backend,
+      ),
+    );
   };
 
   return (
@@ -1026,6 +1039,9 @@ export function FindingInvestigationPanel({
                         setSourceId(id);
                         const source = sources.find((item) => item.id === id);
                         setSourcetypes(securitySourceDefaultScope(source).join(", "));
+                        const previous = securitySourceType(selectedSource?.config);
+                        const next = securitySourceType(source?.config);
+                        setMapping((current) => investigationMappingForSource(current, previous, next));
                       }}
                     >
                       <option value="">{t("chooseSource")}</option>

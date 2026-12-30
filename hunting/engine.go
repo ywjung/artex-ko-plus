@@ -324,10 +324,7 @@ func Run(parent context.Context, req Request, deps Dependencies) (Result, error)
 	if err != nil {
 		return finish("failed", "수집 근거를 검증하지 못했습니다", err)
 	}
-	status := "completed"
-	if out.Verification.Status == "insufficient_data" {
-		status = "insufficient_data"
-	}
+	status := out.Verification.Status
 	switch out.Investigation.Status {
 	case "budget_exhausted", "cancelled", "model_error", "interrupted", "failed":
 		status = out.Investigation.Status

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +38,7 @@ type investigatorRun struct {
 	events             map[string]investigation.Event
 	seen               map[string]bool
 	rawSeen            map[string]bool
+	fullSeen           map[string]bool // originals given whole, not clipped
 	stage              string
 	round              int
 	intentID           string
@@ -65,7 +68,7 @@ func investigatorBudget(b InvestigatorBudget) InvestigatorBudget {
 // constructed, registered, augmented, or made available in these sessions.
 func RunInvestigation(ctx context.Context, opts InvestigatorOptions) (InvestigatorReport, error) {
 	b := investigatorBudget(opts.Budget)
-	r := &investigatorRun{opts: opts, events: map[string]investigation.Event{}, seen: map[string]bool{}, rawSeen: map[string]bool{}, queryKeys: map[string]bool{}, queryTotals: map[string]int{}, report: InvestigatorReport{Version: InvestigatorVersion, Status: "running", StartedAt: time.Now().UTC(), Scope: opts.Collection.Scope, Budget: b}}
+	r := &investigatorRun{opts: opts, events: map[string]investigation.Event{}, seen: map[string]bool{}, rawSeen: map[string]bool{}, fullSeen: map[string]bool{}, queryKeys: map[string]bool{}, queryTotals: map[string]int{}, report: InvestigatorReport{Version: InvestigatorVersion, Status: "running", StartedAt: time.Now().UTC(), Scope: opts.Collection.Scope, Budget: b}}
 	finish := func(status, summary string, err error) (InvestigatorReport, error) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -74,6 +77,9 @@ func RunInvestigation(ctx context.Context, opts InvestigatorOptions) (Investigat
 		r.report.NextSteps = certUniqueStrings(r.report.NextSteps)
 		r.report.Summary = r.resultSummary(status, summary)
 		r.report.FinishedAt = time.Now().UTC()
+		if r.opts.AskMatching {
+			r.report.ReviewedRefs = slices.Sorted(maps.Keys(r.fullSeen))
+		}
 		for i := range r.report.Intents {
 			if r.report.Intents[i].State == "running" {
 				r.report.Intents[i].State = status

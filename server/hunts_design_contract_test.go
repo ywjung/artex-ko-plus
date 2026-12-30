@@ -53,7 +53,7 @@ func huntDesignContractFixture(t *testing.T) (hunting.Request, hunting.Research,
 func TestHuntDesignContractSendsBoundsAndIndependentActivityInstructions(t *testing.T) {
 	request, research, design := huntDesignContractFixture(t)
 	provider := &huntDesignContractProvider{design: design}
-	if _, err := generateHuntDesign(t.Context(), provider, request, research); err != nil {
+	if _, err := generateHuntDesign(t.Context(), provider, request, research, nil); err != nil {
 		t.Fatal(err)
 	}
 	prompt := strings.Join(provider.request.System, "\n")
@@ -75,6 +75,30 @@ func TestHuntDesignContractSendsBoundsAndIndependentActivityInstructions(t *test
 	}
 }
 
+// The designer can only ask what the logs can answer if it knows what they
+// record; without that count it must not read the mapping as such a list.
+func TestHuntDesignContractNamesTheFieldsTheLogsReallyFill(t *testing.T) {
+	request, research, design := huntDesignContractFixture(t)
+	provider := &huntDesignContractProvider{design: design}
+	if _, err := generateHuntDesign(t.Context(), provider, request, research, &investigation.LoggedFields{Records: 15, Fields: map[string]int{"path": 15, "body_fields": 6}}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := provider.request.Messages[0].Content[0].Text; !strings.Contains(sent, `"logged_fields":{"records":15,"fields":{"body_fields":6,"path":15}}`) {
+		t.Fatalf("designer was not told what is logged: %s", sent)
+	}
+	if prompt := strings.Join(provider.request.System, "\n"); !strings.Contains(prompt, "logged_fields") || !strings.Contains(prompt, "적어도 한 질문") {
+		t.Fatal("the contract does not explain logged_fields")
+	}
+	for _, unknown := range []*investigation.LoggedFields{nil, {}} {
+		if _, err := generateHuntDesign(t.Context(), provider, request, research, unknown); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(provider.request.Messages[0].Content[0].Text, "logged_fields") {
+			t.Fatal("an unknown or empty count was presented as the logs' field list")
+		}
+	}
+}
+
 func TestHuntDesignContractRejectsTwentyThreeFieldsWithoutRepairOrDropping(t *testing.T) {
 	request, research, design := huntDesignContractFixture(t)
 	fields := []string{"timestamp", "target", "path", "source_ip", "action", "status", "event_kind", "response_complete", "user", "session", "bytes", "event_id", "http.method", "http.user_agent", "http.content_type", "http.request_length", "http.response_length", "http.headers.content_length", "http.body", "process_command", "parent_process", "php.version", "php.sapi"}
@@ -84,7 +108,7 @@ func TestHuntDesignContractRejectsTwentyThreeFieldsWithoutRepairOrDropping(t *te
 	result, err := hunting.Run(t.Context(), request, hunting.Dependencies{
 		Research: func(context.Context, hunting.Request) (hunting.Research, error) { return research, nil },
 		Design: func(ctx context.Context, req hunting.Request, facts hunting.Research) (hunting.Design, error) {
-			return generateHuntDesign(ctx, provider, req, facts)
+			return generateHuntDesign(ctx, provider, req, facts, nil)
 		},
 		Investigate: func(context.Context, hunting.Request, hunting.Design, func(hunting.Event) error) (hunting.InvestigationResult, error) {
 			investigated = true
@@ -106,7 +130,7 @@ func TestHuntDesignContractEightFieldsReachInvestigationAndVerification(t *testi
 	result, err := hunting.Run(t.Context(), request, hunting.Dependencies{
 		Research: func(context.Context, hunting.Request) (hunting.Research, error) { return research, nil },
 		Design: func(ctx context.Context, req hunting.Request, facts hunting.Research) (hunting.Design, error) {
-			return generateHuntDesign(ctx, provider, req, facts)
+			return generateHuntDesign(ctx, provider, req, facts, nil)
 		},
 		Investigate: func(_ context.Context, _ hunting.Request, received hunting.Design, _ func(hunting.Event) error) (hunting.InvestigationResult, error) {
 			investigated = true

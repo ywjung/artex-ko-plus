@@ -68,6 +68,12 @@ test("a final data gap is not displayed as four green completed phases", () => {
   ]);
 });
 
+test("a hunt that answered only some questions says so in its last phase", () => {
+  const current = run("partial", { result: { stage: "verification", events: [] } });
+  assert.deepEqual(states(current), ["completed", "completed", "completed", "partial"]);
+  assert.equal(getHuntingProgress(current)[3].statusKey, "partial");
+});
+
 test("failure stops only the reached phase and leaves subsequent phases pending", () => {
   for (const [terminal, expected, label] of [
     ["failed", "failed", "failed"],

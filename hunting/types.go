@@ -108,11 +108,15 @@ type Design struct {
 	Stages  []Stage `json:"stages"`
 }
 
+// EvidenceRefs are the records an observation talks about. MatchingRefs are
+// those among them whose original shows the behaviour the stage asks about: an
+// observation that the behaviour is absent cites records but matches none.
 type Observation struct {
 	StageID      string   `json:"stage_id"`
 	Kind         string   `json:"kind"` // observed, inferred, insufficient_data
 	Summary      string   `json:"summary"`
 	EvidenceRefs []string `json:"evidence_refs"`
+	MatchingRefs []string `json:"matching_refs"`
 	Alternatives []string `json:"alternatives"`
 	NextSteps    []string `json:"next_steps"`
 }
@@ -134,10 +138,16 @@ type InvestigationResult struct {
 	// Only the source adapter can attest that a completed, unfiltered bootstrap
 	// search covered the whole requested scope. Missing this flag never permits
 	// an absence conclusion from a narrowed follow-up search.
-	ScopeCoverageConfirmed bool     `json:"scope_coverage_confirmed"`
-	Usage                  Usage    `json:"usage"`
-	Gaps                   []string `json:"gaps"`
-	NextSteps              []string `json:"next_steps"`
+	ScopeCoverageConfirmed bool `json:"scope_coverage_confirmed"`
+	// ReviewedRefs lists, per stage, the records whose whole original the model
+	// was given. "Not seen" is only accepted for records it could have seen.
+	ReviewedRefs map[string][]string `json:"reviewed_refs,omitempty"`
+	// OtherTargets counts records of the same logs and period that this hunt
+	// left out because they name another target.
+	OtherTargets *investigation.OtherTargets `json:"other_targets,omitempty"`
+	Usage        Usage                       `json:"usage"`
+	Gaps         []string                    `json:"gaps"`
+	NextSteps    []string                    `json:"next_steps"`
 }
 
 type StageAssessment struct {
@@ -154,7 +164,7 @@ type StageAssessment struct {
 }
 
 type Verification struct {
-	Status          string            `json:"status"`
+	Status          string            `json:"status"` // completed, partial, insufficient_data
 	Summary         string            `json:"summary"`
 	Stages          []StageAssessment `json:"stages"`
 	Warnings        []string          `json:"warnings"`

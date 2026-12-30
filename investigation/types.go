@@ -147,6 +147,30 @@ type Collection struct {
 	Stats                Stats          `json:"stats"`
 	Query                string         `json:"query,omitempty"`
 }
+
+// TargetCount is how many records name one target.
+type TargetCount struct {
+	Name   string `json:"name"`
+	Events int    `json:"events"`
+}
+
+// OtherTargets describes the records in the searched logs and period that a
+// target-scoped search leaves out. The same server can be logged under several
+// names, and nothing in the logs says which names mean the same server.
+type OtherTargets struct {
+	Events  int           `json:"events"`  // records that name another target
+	Names   []TargetCount `json:"names"`   // the busiest of those names
+	More    bool          `json:"more"`    // names were left out of the list
+	Unnamed int           `json:"unnamed"` // records without a target
+}
+
+// LoggedFields says how many of the records a hunt may read have a value in
+// each field, by the names a hunt design may ask for. An index can define a
+// field that no record ever fills.
+type LoggedFields struct {
+	Records int            `json:"records"`
+	Fields  map[string]int `json:"fields"`
+}
 type HypothesisResult struct {
 	HypothesisID string   `json:"hypothesis_id"`
 	Status       string   `json:"status"`

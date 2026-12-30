@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -132,9 +134,36 @@ func stageMatches(stage Stage, event investigation.Event) bool {
 	return true
 }
 
+// pathLiteral is text a logged path shows as written, never URL-encoded.
+var pathLiteral = regexp.MustCompile(`^[A-Za-z0-9/._~-]+$`)
+
+// conditionUnmet reports whether the stage's own kind and path conditions could
+// have matched these outside records and did not. A kind the logs never use, or
+// text that appears elsewhere in a record, leaves the question open.
+func conditionUnmet(stage Stage, events map[string]investigation.Event) bool {
+	if len(stage.PathContains) == 0 {
+		return false
+	}
+	ofKind := 0
+	for _, event := range events {
+		if event.KnownARTEX || !stageMatches(Stage{EventKinds: stage.EventKinds}, event) {
+			continue
+		}
+		ofKind++
+		for _, path := range stage.PathContains {
+			if !pathLiteral.MatchString(path) || strings.Contains(strings.ToLower(event.Raw), strings.ToLower(path)) {
+				return false
+			}
+		}
+	}
+	return ofKind > 0
+}
+
 // Verify checks actual retained events, bounds and field availability, not just
 // the model's status. evidence_observed means an AI observation has in-scope
 // evidence with required fields; it never means an exploit or impact is proven.
+// Only the records an observation marks as matching count: citing a record to
+// say the behaviour is not in it is not evidence of the behaviour.
 func Verify(req Request, design Design, in InvestigationResult) (Verification, error) {
 	out := Verification{Status: "insufficient_data", Stages: []StageAssessment{}, Warnings: []string{impactLimitation}}
 	var err error
@@ -210,6 +239,12 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 		}
 	}
 	complete = complete && fullScopeCollection && !integrityIssue
+	outside := 0
+	for _, event := range events {
+		if !event.KnownARTEX {
+			outside++
+		}
+	}
 	byStage := map[string][]Observation{}
 	stageIDs := map[string]bool{}
 	for _, stage := range design.Stages {
@@ -225,7 +260,7 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 	}
 	for _, stage := range design.Stages {
 		a := StageAssessment{StageID: stage.ID, Status: "insufficient_data", EvidenceRefs: []string{}, KnownVerificationRefs: []string{}, MissingFields: []string{}, Reasons: []string{}, Alternatives: append([]string{}, stage.BenignAlternatives...), NextSteps: []string{}}
-		observed, inferred := false, false
+		observed, inferred, noMatch, knownMatch, statedGap := false, false, false, false, false
 		observationKeys := map[string]bool{}
 		for _, observation := range byStage[stage.ID] {
 			key, _ := json.Marshal(observation)
@@ -233,11 +268,17 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 				continue
 			}
 			observationKeys[string(key)] = true
-			bad := !textValid(observation.Summary, 1, 4000) || !listValid(observation.EvidenceRefs, 10, 512) || !listValid(observation.Alternatives, 8, 1000) || !listValid(observation.NextSteps, 8, 1000)
+			bad := !textValid(observation.Summary, 1, 4000) || !listValid(observation.EvidenceRefs, 10, 512) || !listValid(observation.MatchingRefs, 10, 512) || !listValid(observation.Alternatives, 8, 1000) || !listValid(observation.NextSteps, 8, 1000)
 			if observation.Kind != "observed" && observation.Kind != "inferred" && observation.Kind != "insufficient_data" || observation.Kind == "inferred" && len(observation.Alternatives) == 0 || observation.Kind != "insufficient_data" && len(observation.EvidenceRefs) == 0 {
 				bad = true
 			}
-			missing, accepted := []string{}, []string{}
+			for _, ref := range observation.MatchingRefs {
+				if !slices.Contains(observation.EvidenceRefs, ref) {
+					bad = true
+					a.Reasons = append(a.Reasons, "AI가 인용하지 않은 원본을 일치하는 기록으로 표시했습니다.")
+				}
+			}
+			missing, accepted, known := []string{}, []string{}, false
 			for _, ref := range observation.EvidenceRefs {
 				event, ok := events[ref]
 				if !ok {
@@ -247,6 +288,10 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 				}
 				if event.KnownARTEX {
 					a.KnownVerificationRefs = append(a.KnownVerificationRefs, ref)
+					known = known || slices.Contains(observation.MatchingRefs, ref)
+					continue
+				}
+				if !slices.Contains(observation.MatchingRefs, ref) {
 					continue
 				}
 				if !stageMatches(stage, event) {
@@ -268,24 +313,35 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 				a.RejectedObservations++
 				continue
 			}
+			if observation.Kind == "insufficient_data" {
+				statedGap = true
+				continue
+			}
 			a.EvidenceRefs = append(a.EvidenceRefs, accepted...)
-			if len(missing) > 0 || len(accepted) == 0 {
+			if len(accepted) == 0 {
+				knownMatch = knownMatch || known
+				noMatch = noMatch || observation.Kind == "observed"
+				continue
+			}
+			if len(missing) > 0 {
 				continue
 			}
 			observed = observed || observation.Kind == "observed"
 			inferred = inferred || observation.Kind == "inferred"
 		}
 		// Availability is checked even when the model never cites a record.
-		candidates, available := 0, map[string]bool{}
+		// What ARTEX's own requests left in the log shows what the log records;
+		// they are never evidence, and evidence must carry the fields itself.
+		candidates, reviewed, available := 0, 0, map[string]bool{}
 		for ref, event := range events {
-			if event.KnownARTEX {
-				continue
-			}
 			for _, field := range stage.RequiredFields {
 				available[field] = available[field] || fieldPresent(event, mappings[ref], field)
 			}
-			if stageMatches(stage, event) {
+			if !event.KnownARTEX && stageMatches(stage, event) {
 				candidates++
+				if slices.Contains(in.ReviewedRefs[stage.ID], ref) {
+					reviewed++
+				}
 			}
 		}
 		for _, field := range stage.RequiredFields {
@@ -304,9 +360,22 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 		case inferred:
 			a.Status = "inferred"
 			a.Summary = "실제 근거를 연결한 AI 가설이 있습니다. 정상 대안과 추가 검증이 필요합니다."
-		case complete && len(events) > 0 && candidates == 0 && (len(stage.EventKinds) > 0 || len(stage.PathContains) > 0):
+		case complete && noMatch && !statedGap && candidates > 0 && reviewed == candidates:
 			a.Status = "not_observed"
-			a.Summary = "완료된 조회 범위에서 이 단계의 명시적 이벤트·경로 조건을 관측하지 못했습니다. 침해 부재를 뜻하지 않습니다."
+			a.Summary = fmt.Sprintf("완료된 조회 범위의 외부 기록 %d건을 AI가 모두 원문으로 읽었지만, 이 질문이 묻는 행동을 보여 주는 기록은 없었습니다. 침해 부재를 뜻하지 않습니다.", candidates)
+			if knownMatch {
+				a.Summary += " 같은 행동은 등록된 ARTEX 검증 요청에서만 보였습니다."
+			}
+		case complete && candidates == 0 && conditionUnmet(stage, events):
+			a.Status = "not_observed"
+			a.Summary = "완료된 조회 범위에서 이 단계의 경로 조건에 맞는 외부 기록을 관측하지 못했습니다. 침해 부재를 뜻하지 않습니다."
+		case outside == 0 && len(events) > 0:
+			a.Reasons = append(a.Reasons, "조회 범위에 등록된 ARTEX 검증 요청만 있고 외부 기록이 없습니다.")
+		case noMatch:
+			a.Reasons = append(a.Reasons, "AI가 인용한 외부 기록 가운데 이 질문이 묻는 행동을 직접 보여 주는 기록이 없습니다.")
+			if reviewed < candidates {
+				a.Reasons = append(a.Reasons, fmt.Sprintf("이 단계에 해당하는 외부 기록 %d건 중 %d건만 원문을 읽어 미관측으로 판정하지 않았습니다.", candidates, reviewed))
+			}
 		default:
 			a.Reasons = append(a.Reasons, "확인한 관측 또는 충분한 수집 범위가 없어 해당 질문의 결론을 내릴 수 없습니다.")
 		}
@@ -328,17 +397,25 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 	for _, assessment := range out.Stages {
 		states[assessment.StageID] = assessment.Status
 	}
-	insufficient := in.Status == "insufficient_data"
+	insufficient, resolved := in.Status == "insufficient_data", 0
 	for i, stage := range design.Stages {
-		insufficient = insufficient || out.Stages[i].Status == "insufficient_data"
+		if out.Stages[i].Status == "insufficient_data" {
+			insufficient = true
+		} else {
+			resolved++
+		}
 		for _, dependency := range stage.DependsOn {
 			if states[dependency] != "evidence_observed" {
 				out.Stages[i].Reasons = append(out.Stages[i].Reasons, "선행 단계 "+dependency+"의 활동 근거가 확인되지 않아 공격 연쇄가 입증된 것은 아닙니다.")
 			}
 		}
 	}
-	if !insufficient {
+	switch {
+	case !insufficient:
 		out.Status = "completed"
+	case resolved > 0:
+		// One question without logs must not hide the answers to the others.
+		out.Status = "partial"
 	}
 	out.Summary = "단계별 원본 참조·조사 범위·필수 필드를 검토했습니다. 개별 활동 관측과 추론을 구분하며 침해 또는 코드 실행 성공을 확정하지 않습니다."
 	out.Warnings = unique(append(out.Warnings, in.Gaps...))

@@ -1956,7 +1956,7 @@ CREATE TABLE IF NOT EXISTS offensive_candidate_reviews (
 -- Independent vulnerability-led Defensive hunting; no scenario/finding FK.
 CREATE TABLE IF NOT EXISTS defensive_hunts (
     id BIGSERIAL PRIMARY KEY,
-    status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','insufficient_data','budget_exhausted','cancelled','interrupted','model_error','research_failed','failed')),
+    status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','partial','insufficient_data','budget_exhausted','cancelled','interrupted','model_error','research_failed','failed')),
     request JSONB NOT NULL CHECK (jsonb_typeof(request)='object'),
     events JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(events)='array'),
     result JSONB NOT NULL DEFAULT '{}',
@@ -1964,6 +1964,10 @@ CREATE TABLE IF NOT EXISTS defensive_hunts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
+-- 'partial' was added later: some questions were answered, others lacked logs.
+ALTER TABLE defensive_hunts DROP CONSTRAINT IF EXISTS defensive_hunts_status_check;
+ALTER TABLE defensive_hunts ADD CONSTRAINT defensive_hunts_status_check
+    CHECK (status IN ('queued','running','completed','partial','insufficient_data','budget_exhausted','cancelled','interrupted','model_error','research_failed','failed'));
 CREATE UNIQUE INDEX IF NOT EXISTS defensive_hunts_one_active
     ON defensive_hunts ((true)) WHERE status IN ('queued','running');
 

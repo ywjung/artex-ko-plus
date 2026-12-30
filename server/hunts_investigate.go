@@ -137,6 +137,58 @@ func huntStageSummary(question string) string {
 	return question
 }
 
+// huntFieldsUnchecked tells the reader of a run that a field reported missing
+// may only have another name.
+const huntFieldsUnchecked = "로그에 있는 필드 이름을 확인하지 못해 입력한 필드 매핑 그대로 조회했습니다. 없다고 나온 필드는 다른 이름으로 기록됐을 수 있습니다."
+
+// prepareHuntFields fits the request's field names to the logs this hunt may
+// read and counts which fields they really fill, before the design chooses what
+// to ask. The events record what was replaced and what could not be checked.
+func (s *Server) prepareHuntFields(ctx context.Context, in hunting.Request) (hunting.Request, *investigation.LoggedFields, []hunting.Event) {
+	unchecked := []hunting.Event{{Stage: "hunting", Kind: "mapping_unchecked", Summary: huntFieldsUnchecked}}
+	source, err := s.huntSource(ctx, in)
+	if err != nil {
+		return in, nil, unchecked
+	}
+	auth, err := s.securitySourceCredentials(source)
+	if err != nil {
+		return in, nil, unchecked
+	}
+	mapping, changed, err := securitysource.ResolveMapping(ctx, source.Config, auth, in.Mapping, in.Sourcetypes)
+	if err != nil {
+		return in, nil, unchecked
+	}
+	in.Mapping = mapping
+	var notes []hunting.Event
+	if len(changed) > 0 {
+		notes = append(notes, hunting.Event{Stage: "hunting", Kind: "mapping_resolved", Summary: "로그에 없는 필드 이름을 실제로 기록된 이름으로 바꿔 조회합니다", Detail: strings.Join(changed, ", ")})
+	}
+	logged, err := securitysource.LoggedFields(ctx, source.Config, auth, in.Scope, in.Mapping, in.Sourcetypes)
+	if err != nil {
+		notes = append(notes, hunting.Event{Stage: "hunting", Kind: "logged_fields_unchecked", Summary: "어떤 필드에 값이 있는지 세지 못해, 이 로그로 답할 수 없는 질문이 섞였을 수 있습니다"})
+	}
+	return in, logged, notes
+}
+
+// huntOtherTargets looks for records the hunt's target name leaves out. It
+// never stops a hunt: what it could not check becomes a stated gap.
+func (s *Server) huntOtherTargets(ctx context.Context, in hunting.Request) (*investigation.OtherTargets, string) {
+	const unknown = "다른 대상 이름으로 기록된 로그가 있는지 확인하지 못했습니다. 같은 서버가 다른 이름으로도 기록된다면 그 이름으로 다시 헌팅하세요."
+	source, err := s.huntSource(ctx, in)
+	if err != nil {
+		return nil, unknown
+	}
+	auth, err := s.securitySourceCredentials(source)
+	if err != nil {
+		return nil, unknown
+	}
+	out, err := securitysource.OtherTargetNames(ctx, source.Config, auth, in.Scope, in.Mapping, in.Sourcetypes)
+	if err != nil || out == nil {
+		return nil, unknown
+	}
+	return out, ""
+}
+
 func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Request, design hunting.Design, provider *huntProvider, cfg agent.Config, emit func(hunting.Event) error) (hunting.InvestigationResult, error) {
 	out := hunting.InvestigationResult{Status: "completed", Summary: "단계별 로그 조사를 진행했습니다. 조사 상태와 근거 판정을 확인하세요", Collections: []investigation.Collection{}, Observations: []hunting.Observation{}}
 	queryCache := map[string]investigation.Collection{}
@@ -196,9 +248,9 @@ func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Reque
 			return empty, err
 		}
 		boundInvestigationMarkers(&collection, runs)
+		// CoverageConfirmed stays as the fetcher set it: the search returned all
+		// it matched. Whether the sensors saw everything is never claimed.
 		collection.TargetScopeConfirmed = true
-		// Successful export alone cannot establish sensor coverage.
-		collection.CoverageConfirmed = false
 		proof, _ := json.Marshal(investigationQueryProof{q, collection})
 		if err = emit(hunting.Event{Stage: "hunting", Kind: "evidence_collection", Summary: fmt.Sprintf("허용 범위에서 원문 %d건 수집", len(collection.Events)), Payload: proof}); err != nil {
 			return empty, err
@@ -212,6 +264,18 @@ func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Reque
 		out.Status = "insufficient_data"
 		out.Gaps = append(out.Gaps, "초기 로그 연결 근거를 수집하지 못했습니다")
 		return out, err
+	}
+	// The first search is the only one without a pivot, so it alone can say the
+	// whole requested scope was read.
+	out.ScopeCoverageConfirmed = initial.Complete && initial.CoverageConfirmed
+	var gap string
+	if out.OtherTargets, gap = s.huntOtherTargets(ctx, in); gap != "" {
+		out.Gaps = append(out.Gaps, gap)
+	} else if out.OtherTargets.Events > 0 || out.OtherTargets.Unnamed > 0 {
+		payload, _ := json.Marshal(out.OtherTargets)
+		if err := emit(hunting.Event{Stage: "hunting", Kind: "other_targets", Summary: fmt.Sprintf("같은 로그·기간에 다른 대상 이름으로 기록된 %d건과 대상 이름이 적히지 않은 %d건은 이 헌팅에서 빠졌습니다", out.OtherTargets.Events, out.OtherTargets.Unnamed), Payload: payload}); err != nil {
+			return out, err
+		}
 	}
 	queries := int64(1) // the bootstrap is part of the same campaign budget
 	out.Usage.Queries = queries
@@ -261,7 +325,7 @@ func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Reque
 			return out, err
 		}
 		var progressErr error
-		opts := agent.InvestigatorOptions{Provider: provider, NonStreaming: !cfg.Stream, MaxTokens: 2048, SessionID: fmt.Sprintf("hunt-%d-%s", id, stage.ID), Title: design.Title, Question: question, Collection: huntSeed(initial, out.Collections), Search: search, Budget: agent.InvestigatorBudget{MaxRounds: 3, MaxModelCalls: int(huntProviderMaxCalls - calls), MaxQueries: int(12 - queries), MaxTokens: 512 << 10, TimeoutSeconds: huntStageTimeoutSeconds}}
+		opts := agent.InvestigatorOptions{Provider: provider, NonStreaming: !cfg.Stream, MaxTokens: 2048, SessionID: fmt.Sprintf("hunt-%d-%s", id, stage.ID), Title: design.Title, Question: question, Collection: huntSeed(initial, out.Collections), Search: search, AskMatching: true, Budget: agent.InvestigatorBudget{MaxRounds: 3, MaxModelCalls: int(huntProviderMaxCalls - calls), MaxQueries: int(12 - queries), MaxTokens: 512 << 10, TimeoutSeconds: huntStageTimeoutSeconds}}
 		opts.Emit = func(p agent.InvestigatorProgress) {
 			if progressErr != nil || p.Kind == "thinking" || p.Kind == "token" {
 				return
@@ -285,7 +349,13 @@ func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Reque
 		out.Gaps = huntUnique(out.Gaps, 32)
 		out.NextSteps = huntUnique(out.NextSteps, 32)
 		for _, o := range report.Observations {
-			out.Observations = append(out.Observations, hunting.Observation{StageID: stage.ID, Kind: o.Kind, Summary: o.Summary, EvidenceRefs: o.EvidenceRefs, Alternatives: o.Alternatives, NextSteps: o.NextSteps})
+			out.Observations = append(out.Observations, hunting.Observation{StageID: stage.ID, Kind: o.Kind, Summary: o.Summary, EvidenceRefs: o.EvidenceRefs, MatchingRefs: o.MatchingRefs, Alternatives: o.Alternatives, NextSteps: o.NextSteps})
+		}
+		if len(report.ReviewedRefs) > 0 {
+			if out.ReviewedRefs == nil {
+				out.ReviewedRefs = map[string][]string{}
+			}
+			out.ReviewedRefs[stage.ID] = report.ReviewedRefs
 		}
 		if len(report.Observations) == 0 {
 			out.Observations = append(out.Observations, hunting.Observation{StageID: stage.ID, Kind: "insufficient_data", Summary: report.Summary})

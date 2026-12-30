@@ -148,3 +148,73 @@ test("자료 조사에서 끝난 실행은 이유와 로그를 조회하지 않�
   await expect(page.getByText("로그를 조회하기 전에 끝났습니다. 침해 여부를 확인한 결과가 아닙니다.")).toBeVisible();
   await expect(page.getByText(/헌팅을 완료하지 못했습니다/)).toHaveCount(0);
 });
+
+test("일부만 확인한 헌팅은 질문별 결과와 다른 이름으로 빠진 로그를 위쪽에 보여 준다", async ({ page }) => {
+  const run = failedRun({
+    term: "SQL 삽입 흔적",
+    source_id: "1",
+    expected_source_revision: 2,
+    scope: {
+      target: "host.docker.internal",
+      path_prefix: "",
+      start: "2026-12-26T01:25:26Z",
+      end: "2026-12-26T03:25:26Z",
+    },
+    mapping: {} as HuntingRequest["mapping"],
+    sourcetypes: [],
+  });
+  const result = run.result;
+  if (!result) throw new Error("fixture has no result");
+  const assessment = (stage_id: string, status: string) => ({
+    stage_id,
+    status,
+    summary: `${stage_id} 요약`,
+    evidence_refs: [],
+    known_verification_refs: [],
+    missing_fields: [],
+    reasons: [],
+    alternatives: [],
+    next_steps: [],
+    rejected_observations: 0,
+  });
+  run.status = "partial";
+  run.error = "";
+  result.status = "partial";
+  result.stage = "verification";
+  result.investigation.other_targets = {
+    events: 71,
+    names: [
+      { name: "juice-shop:3000", events: 64 },
+      { name: "10.0.0.7", events: 5 },
+    ],
+    more: true,
+    unnamed: 12,
+  };
+  result.verification = {
+    status: "partial",
+    summary: "단계별로 검토했습니다",
+    stages: [
+      assessment("web", "not_observed"),
+      assessment("db", "insufficient_data"),
+      assessment("host", "insufficient_data"),
+    ],
+    warnings: [],
+    impact_confirmed: false,
+  };
+  const api = await fakeApi(page, hunting([run]));
+  await page.goto("/defensive/hunting/?run=7");
+
+  await expect(page.getByText("일부만 확인").first()).toBeVisible();
+  await expect(page.getByText("질문 3개: 선택 범위에서 미관측 1 · 자료 부족 2")).toBeVisible();
+  const other = page.getByRole("alert").filter({ hasText: "다른 대상 이름으로 기록된 71건" });
+  await expect(other).toContainText("juice-shop:3000 (64건)");
+  await expect(other).toContainText("다시 헌팅");
+  await expect(other).toContainText("대상 이름이 적히지 않은 12건");
+
+  // The field names start from what an OpenSearch record really has.
+  await page.getByRole("button", { name: "새 헌팅" }).click();
+  await page.getByLabel("로그 연결", { exact: true }).selectOption("1");
+  await page.getByText("원본 로그 필드 매핑").click();
+  await expect(page.getByLabel("원본 이벤트 ID")).toHaveValue("_id");
+  expect(api.unexpected).toEqual([]);
+});

@@ -70,6 +70,11 @@ func (p *investigationSplunkRunProvider) Complete(ctx context.Context, req llm.C
 				return llm.Message{}, "", llm.Usage{}, fmt.Errorf("worker did not read original remote event")
 			}
 			tool, input = "record_observation", fmt.Sprintf(`{"kind":"observed","summary":"지정한 출발지의 파일 요청이 기록되었습니다. 실제 내용 탈취 여부는 확인되지 않습니다.","evidence_refs":[%q],"alternatives":["승인된 정상 접근일 수 있습니다."],"next_steps":["인증 기록을 대조하세요."]}`, p.ref)
+			for _, definition := range req.Tools {
+				if schema, _ := json.Marshal(definition.InputSchema); strings.Contains(string(schema), "matching_refs") {
+					input = strings.Replace(input, `"evidence_refs"`, fmt.Sprintf(`"matching_refs":[%q],"evidence_refs"`, p.ref), 1)
+				}
+			}
 		}
 	case 5:
 		if p.revoked {

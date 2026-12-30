@@ -384,7 +384,7 @@ func TestHuntLargeLiteratureUsesBoundedModelViewWithoutChangingEvidence(t *testi
 	}
 	capture := &huntCaptureProvider{base: &huntScriptProvider{}}
 	p := &huntProvider{base: capture}
-	_, err := generateHuntDesign(t.Context(), p, hunting.Request{Term: "php2shell", Mapping: investigation.DefaultMapping()}, research)
+	_, err := generateHuntDesign(t.Context(), p, hunting.Request{Term: "php2shell", Mapping: investigation.DefaultMapping()}, research, nil)
 	if err != nil || capture.requestBytes > 64000 || capture.requestBytes < 10000 || p.exhausted() {
 		t.Fatal("valid long literature cannot reach designer", capture.requestBytes, err)
 	}

@@ -42,6 +42,7 @@ import { pollWhileVisible } from "@/lib/poll";
 import {
   downloadSecurityJSON,
   type SecuritySource,
+  type SecuritySourceType,
   securityApi,
   securitySourceDefaultScope,
   securitySourceSourcetypes,
@@ -183,6 +184,17 @@ export default function HuntingPage() {
     mapping,
   });
   const scopeConfirmed = confirmedScope === scopeKey;
+  // The backend whose default field names the mapping currently starts from.
+  const mappingSource = React.useRef<SecuritySourceType>("splunk");
+  const chooseSource = React.useCallback((source: SecuritySource | undefined) => {
+    setSourceId(source?.id ?? "");
+    setSourcetypes(securitySourceDefaultScope(source));
+    if (!source) return;
+    const previous = mappingSource.current;
+    const next = securitySourceType(source.config);
+    mappingSource.current = next;
+    setMapping((current) => investigationMappingForSource(current, previous, next));
+  }, []);
 
   const loadTrends = React.useCallback(async () => {
     try {
@@ -251,8 +263,7 @@ export default function HuntingPage() {
     siemPrefill.current = null;
     clearSiemPrefill();
     const source = sources.find((item) => item.id === prefill.source);
-    setSourceId(source?.id ?? "");
-    setSourcetypes(securitySourceDefaultScope(source));
+    chooseSource(source);
     setTerm(prefill.term);
     setResearchTerm(prefill.researchTerm);
     setTarget(prefill.target);
@@ -264,7 +275,7 @@ export default function HuntingPage() {
     setFormOpen(true);
     setFromSiem(true);
     requestAnimationFrame(() => document.getElementById(`${fieldId}-research-term`)?.focus());
-  }, [loading, sources, fieldId]);
+  }, [loading, sources, fieldId, chooseSource]);
 
   React.useEffect(() => {
     if (!trendCollection?.busy) return;
@@ -739,11 +750,9 @@ export default function HuntingPage() {
                             id={`${fieldId}-source`}
                             className={SELECT_CLASS}
                             value={sourceId}
-                            onChange={(event) => {
-                              const id = event.target.value;
-                              setSourceId(id);
-                              setSourcetypes(securitySourceDefaultScope(sources.find((source) => source.id === id)));
-                            }}
+                            onChange={(event) =>
+                              chooseSource(sources.find((source) => source.id === event.target.value))
+                            }
                             required
                           >
                             <option value="">{t("form.chooseSource")}</option>

@@ -45,6 +45,10 @@ type InvestigatorOptions struct {
 	Search       func(context.Context, InvestigationSearch) (investigation.Collection, error)
 	Emit         func(InvestigatorProgress)
 	Budget       InvestigatorBudget // zero values use the bounded defaults
+	// AskMatching makes every observation name which cited records show the
+	// behaviour Question asks about, and reports which originals were read in
+	// full. Without it "I looked and it is not there" reads like a finding.
+	AskMatching bool
 }
 
 type InvestigatorIntent struct {
@@ -63,6 +67,7 @@ type InvestigatorObservation struct {
 	Kind         string   `json:"kind"` // observed, inferred, or insufficient_data
 	Summary      string   `json:"summary"`
 	EvidenceRefs []string `json:"evidence_refs"`
+	MatchingRefs []string `json:"matching_refs,omitempty"` // with AskMatching
 	Alternatives []string `json:"alternatives"`
 	NextSteps    []string `json:"next_steps"`
 	KnownARTEX   bool     `json:"known_artex"`
@@ -115,6 +120,9 @@ type InvestigatorReport struct {
 	NextSteps    []string                  `json:"next_steps"`
 	Trace        []InvestigatorProgress    `json:"trace"`
 	Searches     []InvestigationSearch     `json:"searches"`
+	// ReviewedRefs are the records whose whole original reached the model
+	// (with AskMatching).
+	ReviewedRefs []string `json:"reviewed_refs,omitempty"`
 	// Additional evidence retains original bytes locally for audit/export; it is
 	// never inserted wholesale into the LLM prompt.
 	Collections []investigation.Collection `json:"collections"`

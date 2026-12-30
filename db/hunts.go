@@ -158,7 +158,7 @@ func (d *DB) AppendHuntEvent(ctx context.Context, id int64, kind string, payload
 }
 func (d *DB) FinishHunt(ctx context.Context, id int64, status string, result json.RawMessage, message string) (bool, error) {
 	switch status {
-	case "completed", "insufficient_data", "budget_exhausted", "cancelled", "interrupted", "model_error", "research_failed", "failed":
+	case "completed", "partial", "insufficient_data", "budget_exhausted", "cancelled", "interrupted", "model_error", "research_failed", "failed":
 	default:
 		return false, ErrDefenseInvalid
 	}

@@ -346,11 +346,23 @@ func (s *Server) executeHunt(ctx context.Context, cancel context.CancelFunc, h *
 		}
 		return persistErr
 	}
+	in, logged, fieldNotes := s.prepareHuntFields(ctx, in)
 	researcher := s.huntResearcher()
 	deps := hunting.Dependencies{Research: researcher.Run, Design: func(ctx context.Context, r hunting.Request, research hunting.Research) (hunting.Design, error) {
-		return generateHuntDesign(ctx, provider, r, research)
+		return generateHuntDesign(ctx, provider, r, research, logged)
 	}, Investigate: func(ctx context.Context, r hunting.Request, d hunting.Design, emit func(hunting.Event) error) (hunting.InvestigationResult, error) {
-		return s.investigateHunt(ctx, h.ID, r, d, provider, cfg, emit)
+		for _, note := range fieldNotes {
+			if err := emit(note); err != nil {
+				return hunting.InvestigationResult{Status: "interrupted"}, err
+			}
+		}
+		found, err := s.investigateHunt(ctx, h.ID, r, d, provider, cfg, emit)
+		for _, note := range fieldNotes {
+			if note.Kind == "mapping_unchecked" {
+				found.Gaps = append(found.Gaps, note.Summary)
+			}
+		}
+		return found, err
 	}, Emit: emit}
 	result, runErr := hunting.Run(ctx, in, deps)
 	result.Investigation.Usage.ModelCalls, result.Investigation.Usage.InputTokens, result.Investigation.Usage.OutputTokens = provider.snapshot()

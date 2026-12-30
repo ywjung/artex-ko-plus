@@ -676,7 +676,7 @@ func overviewZone(offset time.Duration) string {
 	return fmt.Sprintf("%s%02d:%02d", sign, minutes/60, minutes%60)
 }
 
-type overviewFieldCap struct{ aggregatable, numeric, ip bool }
+type overviewFieldCap struct{ aggregatable, numeric, ip, object bool }
 
 // overviewFieldCaps reports, for each requested field present in the index,
 // whether every mapping of it can be aggregated and is an integer type, and
@@ -703,6 +703,7 @@ func overviewFieldCaps(ctx context.Context, c Config, auth Credentials, index st
 			fc.aggregatable = fc.aggregatable && info.Aggregatable
 			fc.numeric = fc.numeric && overviewNumericTypes[kind]
 			fc.ip = fc.ip && kind == "ip"
+			fc.object = fc.object || slices.Contains([]string{"object", "nested", "flat_object", "geo_point", "geo_shape"}, kind)
 		}
 		caps[name] = fc
 	}

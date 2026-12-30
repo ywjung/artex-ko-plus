@@ -152,7 +152,7 @@ func certTestRun(t *testing.T) *investigatorRun {
 	t.Helper()
 	o := certFixture()
 	b := investigatorBudget(InvestigatorBudget{})
-	r := &investigatorRun{opts: o, events: map[string]investigation.Event{}, seen: map[string]bool{}, rawSeen: map[string]bool{}, queryKeys: map[string]bool{}, provider: &investigatorProvider{budget: b, maxOutput: 2048}, report: InvestigatorReport{Scope: o.Collection.Scope, Budget: b}, stage: "worker", round: 1, intentID: "intent-1"}
+	r := &investigatorRun{opts: o, events: map[string]investigation.Event{}, seen: map[string]bool{}, rawSeen: map[string]bool{}, fullSeen: map[string]bool{}, queryKeys: map[string]bool{}, provider: &investigatorProvider{budget: b, maxOutput: 2048}, report: InvestigatorReport{Scope: o.Collection.Scope, Budget: b}, stage: "worker", round: 1, intentID: "intent-1"}
 	for _, e := range o.Collection.Events {
 		r.events[e.Ref] = e
 	}

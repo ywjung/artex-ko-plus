@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { ExternalLinkIcon } from "lucide-react";
+import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -268,6 +268,7 @@ export function HuntingResultView({
     return { index, conflicts };
   }, [collections]);
   const partial = [
+    "partial",
     "insufficient_data",
     "budget_exhausted",
     "cancelled",
@@ -280,6 +281,11 @@ export function HuntingResultView({
     run.status === "failed" && result?.stage === "research" && research?.summary
       ? research.summary
       : run.error || result?.error;
+  // How each question ended, so one without logs does not stand for the rest.
+  const answers = Object.keys(ASSESSMENT_LABEL_KEYS)
+    .map((status) => ({ status, count: verification?.stages?.filter((stage) => stage.status === status).length ?? 0 }))
+    .filter(({ count }) => count > 0);
+  const otherTargets = investigation?.other_targets;
   const beforeLogs = result?.stage === "research" || result?.stage === "design";
   const investigationSummary =
     investigation?.status === "budget_exhausted" || run.status === "budget_exhausted"
@@ -319,6 +325,33 @@ export function HuntingResultView({
         {failure ? (
           <Alert variant="destructive">
             <AlertDescription className="whitespace-pre-wrap break-words">{failure}</AlertDescription>
+          </Alert>
+        ) : null}
+        {answers.length ? (
+          <p className="text-sm">
+            {t("answers", {
+              count: verification?.stages?.length ?? 0,
+              list: answers.map(({ status, count }) => `${t(ASSESSMENT_LABEL_KEYS[status])} ${count}`).join(" · "),
+            })}
+          </p>
+        ) : null}
+        {otherTargets && (otherTargets.events > 0 || otherTargets.unnamed > 0) ? (
+          <Alert>
+            <TriangleAlertIcon />
+            <AlertDescription className="break-words">
+              {otherTargets.events > 0 ? (
+                <p>
+                  {t("otherTargets", {
+                    count: otherTargets.events,
+                    names: (otherTargets.names ?? [])
+                      .map((target) => t("otherTargetName", { name: target.name, count: target.events }))
+                      .join(", "),
+                    more: otherTargets.more ? "yes" : "no",
+                  })}
+                </p>
+              ) : null}
+              {otherTargets.unnamed > 0 ? <p>{t("unnamedTargets", { count: otherTargets.unnamed })}</p> : null}
+            </AlertDescription>
           </Alert>
         ) : null}
         {partial ? (
@@ -550,6 +583,11 @@ export function HuntingResultView({
                               </span>
                             </div>
                             <p className="whitespace-pre-wrap text-sm">{observation.summary}</p>
+                            {observation.kind !== "insufficient_data" && observation.matching_refs ? (
+                              <p className="text-muted-foreground text-xs">
+                                {t("investigation.matching", { count: observation.matching_refs.length })}
+                              </p>
+                            ) : null}
                             <StringList values={observation.alternatives} label={t("investigation.alternatives")} />
                             <EvidenceRefs
                               refs={observation.evidence_refs}

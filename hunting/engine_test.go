@@ -33,7 +33,7 @@ func testInvestigation(req Request) InvestigationResult {
 	mapping.Timestamp = "_time"
 	event := investigation.Event{Ref: "sha256:source:1", ID: "event-1", Timestamp: req.Scope.Start.Add(time.Minute), Target: req.Scope.Target, Path: "/index.php", EventKind: "web", FileName: "splunk-events.jsonl", Source: "web-access", Line: 1, Raw: `{"target":"lab.example","path":"/index.php","event_kind":"web","status":200}`}
 	collection := investigation.Collection{SourceKind: "splunk", CollectedAt: time.Now().UTC(), Scope: req.Scope, Mapping: mapping, Complete: true, CoverageConfirmed: true, Events: []investigation.Event{event}, Stats: investigation.Stats{Selected: 1}}
-	return InvestigationResult{Status: "completed", Summary: "실제 저장된 원문으로 관측했습니다.", ScopeCoverageConfirmed: true, Collections: []investigation.Collection{collection}, Observations: []Observation{{StageID: "stage-1", Kind: "observed", Summary: "대상 경로의 웹 요청이 기록됐습니다. 코드 실행을 뜻하지 않습니다.", EvidenceRefs: []string{event.Ref}}}, Usage: Usage{ModelCalls: 2, Queries: 1, RemoteQueries: 1}}
+	return InvestigationResult{Status: "completed", Summary: "실제 저장된 원문으로 관측했습니다.", ScopeCoverageConfirmed: true, Collections: []investigation.Collection{collection}, Observations: []Observation{{StageID: "stage-1", Kind: "observed", Summary: "대상 경로의 웹 요청이 기록됐습니다. 코드 실행을 뜻하지 않습니다.", EvidenceRefs: []string{event.Ref}, MatchingRefs: []string{event.Ref}}}, Usage: Usage{ModelCalls: 2, Queries: 1, RemoteQueries: 1}}
 }
 
 func testDependencies() Dependencies {

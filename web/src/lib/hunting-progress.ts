@@ -10,7 +10,15 @@ export const HUNTING_PHASES = [
 
 export type HuntingPhaseId = (typeof HUNTING_PHASES)[number]["id"];
 export type HuntingPhaseStatus =
-  "idle" | "pending" | "running" | "completed" | "insufficient_data" | "failed" | "cancelled" | "interrupted";
+  | "idle"
+  | "pending"
+  | "running"
+  | "completed"
+  | "partial"
+  | "insufficient_data"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
 
 /** What to call a phase's state (messages: hunting.progress.state.<key>). Usually
  *  the state itself; a stopped phase can name its cause instead. */
@@ -111,8 +119,8 @@ export function getHuntingProgress(run: HuntingRun | null): HuntingPhaseProgress
         states[current] = stopStatus;
         if (run.status === "budget_exhausted") labels[current] = "budget_exhausted";
         if (run.status === "model_error") labels[current] = "model_error";
-      } else if (run.status === "insufficient_data" && current === 3) {
-        states[3] = "insufficient_data";
+      } else if ((run.status === "insufficient_data" || run.status === "partial") && current === 3) {
+        states[3] = run.status;
       } else if (run.status === "completed" && current === 3) {
         states[3] = "completed";
       } else if (ACTIVE.has(run.status) && !completed.has(current)) {

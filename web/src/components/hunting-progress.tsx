@@ -13,6 +13,7 @@ const PHASE_ICONS: Record<HuntingPhaseStatus, typeof CircleIcon> = {
   pending: CircleIcon,
   running: LoaderCircleIcon,
   completed: CheckIcon,
+  partial: TriangleAlertIcon,
   insufficient_data: TriangleAlertIcon,
   failed: CircleXIcon,
   cancelled: CirclePauseIcon,
@@ -67,7 +68,7 @@ export function HuntingProgress({
                 className={cn(
                   "h-full w-full min-w-0 space-y-2 rounded-lg border p-2 text-left transition-colors hover:border-sky-500/60 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4 disabled:cursor-default disabled:opacity-60 motion-reduce:transition-none md:p-3",
                   status === "completed" && "border-emerald-500/25 bg-emerald-500/5",
-                  ["insufficient_data", "cancelled", "interrupted"].includes(status) &&
+                  ["partial", "insufficient_data", "cancelled", "interrupted"].includes(status) &&
                     "border-amber-500/30 bg-amber-500/5",
                   status === "failed" && "border-destructive/30 bg-destructive/5",
                   run && activePhase === phase.id && status !== "running" && "ring-1 ring-foreground/30",

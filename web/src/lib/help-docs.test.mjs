@@ -1,3 +1,9 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
 import {
   headingSlug,
   helpDocUrl,
@@ -11,7 +17,7 @@ import {
   searchHelp,
 } from "./help-docs.ts";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -111,6 +117,23 @@ test("every listed guide exists and its links to other guides and anchors resolv
       }
     }
   }
+});
+
+// Markdown ends bold text after a bracket or a sign only where a space follows, so the
+// asterisks of `**이름(선택)**에` are shown as they are.
+test("no guide shows the asterisks of its bold text", { skip: !existsSync(docsDir) }, () => {
+  const files = [
+    join(docsDir, "..", "README.md"),
+    ...readdirSync(docsDir)
+      .filter((name) => name.endsWith(".md"))
+      .map((name) => join(docsDir, name)),
+  ];
+  const shown = files.flatMap((file) => {
+    const page = createElement(ReactMarkdown, { remarkPlugins: [remarkGfm] }, readFileSync(file, "utf8"));
+    const words = renderToStaticMarkup(page).replace(/<(pre|code)\b[^>]*>.*?<\/\1>/gs, "");
+    return [...words.matchAll(/.{0,30}\*\*.{0,20}/g)].map((match) => `${file}: ${match[0]}`);
+  });
+  assert.deepEqual(shown, []);
 });
 
 test("the first help screen links to sections and pictures that exist", { skip: !existsSync(docsDir) }, () => {

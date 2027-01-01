@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import type { Finding } from "../src/lib/types";
 import { type ApiCall, type ApiReply, fakeApi, test } from "./fake-api";
@@ -109,6 +109,77 @@ test("on a phone a finding's details fit the screen, however long a line of its 
   await expect(page.getByRole("heading", { name: findings[0].name as string })).toBeVisible();
   await expect(page.getByText(LONG).first()).toBeVisible();
   expect(await hidden(page)).toBeLessThanOrEqual(1);
+});
+
+// Everything a person presses in a row, none of it past the right edge of the phone.
+async function onScreen(row: Locator) {
+  const buttons = await row.getByRole("button").or(row.getByRole("switch")).all();
+  expect(buttons.length).toBeGreaterThan(0);
+  for (const button of buttons) {
+    const box = await button.boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? 9999)).toBeLessThanOrEqual(PHONE.width);
+  }
+}
+
+test("on a phone a rule of a task shows what it matches, and its buttons", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const rule = { enabled: true, action: "block", kind: "fuzzy_domain", builtin: false };
+  const rules = [
+    { ...rule, id: 1, pattern: ".internal.example.go.kr", note: "운영 서버라 시험하지 않는다" },
+    { ...rule, id: 2, pattern: ".5.9", kind: "fuzzy_ip", note: "", text_only: true },
+  ];
+  await fakeApi(page, (call) => (call.path === "/tasks/7/intercept-rules" ? { json: { rules } } : handle(call)));
+  await page.goto("/function/tasks/detail/?id=7&tab=overview");
+  for (const { pattern } of rules) {
+    const shown = page.getByText(pattern, { exact: true });
+    await expect(shown).toBeVisible();
+    expect((await shown.boundingBox())?.width).toBeGreaterThan(150);
+    await onScreen(shown.locator("xpath=ancestor::div[.//button][1]"));
+  }
+  expect(await hidden(page)).toBeLessThanOrEqual(1);
+});
+
+test("on a phone a rule for every task shows what it matches, its switch and its buttons", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const rule = { enabled: true, builtin: false, created_at: "", updated_at: "" };
+  const rules = [
+    {
+      ...rule,
+      id: 1,
+      kind: "exact_url",
+      pattern: `https://shop.example/${"orders/".repeat(20)}`,
+      note: "결제 시험 금지",
+    },
+    { ...rule, id: 2, kind: "fuzzy_domain", pattern: ".go.kr", note: "", builtin: true },
+  ];
+  await fakeApi(page, (call) => {
+    if (call.path === "/asset-intercept/network") return { json: { on: true, frames: true } };
+    return call.path === "/asset-intercept/rules" ? { json: { rules } } : handle(call);
+  });
+  await page.goto("/system/intercept/assets/");
+  for (const { pattern, note } of rules) {
+    const row = page.getByRole("row").filter({ hasText: pattern });
+    const shown = row.getByText(pattern, { exact: true });
+    await expect(shown).toBeVisible();
+    expect(await shown.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1); // not cut
+    if (note) await expect(row.getByText(note).filter({ visible: true })).toHaveCount(1);
+    await onScreen(row);
+  }
+  expect(await hidden(page)).toBeLessThanOrEqual(1);
+});
+
+test("on a phone a rule for a new task has room for what it matches", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await fakeApi(page, handle);
+  await page.goto("/function/tasks/");
+  await page.getByRole("button", { name: "새 작업" }).click();
+  const sheet = page.getByRole("dialog", { name: "새 작업" });
+  await sheet.getByRole("button", { name: /고급 설정/ }).click();
+  await sheet.getByRole("button", { name: "규칙 추가" }).click();
+  const pattern = sheet.getByPlaceholder(".go.kr");
+  await pattern.scrollIntoViewIfNeeded();
+  expect((await pattern.boundingBox())?.width).toBeGreaterThan(120);
+  await onScreen(pattern.locator("xpath=.."));
 });
 
 test("on a phone nothing in the bar at the top wraps", async ({ page }) => {

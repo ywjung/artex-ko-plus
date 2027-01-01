@@ -73,6 +73,8 @@ const answers: Record<string, unknown> = {
       blocked(2, "exact_ip", false),
       blocked(3, "fuzzy_url", false),
       blocked(4, "cidr", false),
+      { ...blocked(5, "fuzzy_ip", true), text_only: true },
+      { ...blocked(6, "fuzzy_ip", false), text_only: true },
     ],
   },
   "/sync/scopesentry/status": {

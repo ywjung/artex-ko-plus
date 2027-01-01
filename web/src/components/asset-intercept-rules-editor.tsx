@@ -50,7 +50,7 @@ export function AssetInterceptRulesEditor({
         const ph = ASSET_INTERCEPT_KIND_OPTIONS.find((o) => o.value === r.kind)?.placeholder ?? "";
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: 行无稳定 id，按索引受控即可
-          <div key={i} className="flex items-center gap-2">
+          <div key={i} className="flex flex-wrap items-center gap-2">
             <NativeSelect
               aria-label={t("actionLabel")}
               size="sm"
@@ -75,7 +75,7 @@ export function AssetInterceptRulesEditor({
               ))}
             </NativeSelect>
             <Input
-              className="flex-1"
+              className="min-w-32 flex-1"
               placeholder={ph}
               value={r.pattern}
               onChange={(e) => update(i, { pattern: e.target.value })}

@@ -383,6 +383,96 @@ test("the kind of a new rule for the agents is a named choice", async ({ page })
   await expect(kind).toHaveValue("allow");
 });
 
+test("a rule of a task that the network cannot apply says so", async ({ page }) => {
+  const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
+  const rule = { enabled: true, action: "block", kind: "fuzzy_ip", note: "", builtin: false };
+  const rules = [
+    { ...rule, id: 1, pattern: "203.0.113." },
+    { ...rule, id: 2, pattern: ".5.9", text_only: true },
+  ];
+  await fakeApi(page, (call) => {
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    if (call.path === "/tasks/7/intercept-rules") return { json: { rules } };
+    return undefined;
+  });
+  await page.goto("/function/tasks/detail/?id=7&tab=overview");
+  await expect(page.getByText("203.0.113.", { exact: true })).toBeVisible();
+  await expect(page.getByText("네트워크 차단에는 적용되지 않습니다")).toHaveCount(1);
+});
+
+test("an investigation that stopped is listed by what it was to do", async ({ page }) => {
+  const detail = { id: "7", name: "진단", description: "진단", status: "paused", paused: true, created_at: "" };
+  const intent = (id: string, state: string, payload: string) => ({ id, type: "intent", state, payload, ts: "" });
+  const nodes = [
+    intent("21", "blocked", JSON.stringify({ tests: ["injection"], summary: "검색 입력에 SQL 삽입을 시험한다" })),
+    intent("22", "exhausted", JSON.stringify({ tests: [], summary: "관리자 화면의 권한 검사를 시험한다" })),
+    intent("23", "exhausted", "옛 형식의 조사 방향"),
+    intent("24", "running", JSON.stringify({ tests: [], summary: "로그인 시도 제한을 시험한다" })),
+  ];
+  await fakeApi(page, (call) => {
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    if (call.path === "/exploration/intents") return { json: nodes };
+    if (call.path === "/exploration/findings") return { json: [] };
+    if (call.path === "/stats") return { json: {} };
+    return undefined;
+  });
+  await page.goto("/function/tasks/detail/?id=7&tab=overview");
+  const summaries = [
+    "검색 입력에 SQL 삽입을 시험한다",
+    "관리자 화면의 권한 검사를 시험한다",
+    "옛 형식의 조사 방향",
+    "로그인 시도 제한을 시험한다",
+  ];
+  for (const text of summaries) await expect(page.getByText(text, { exact: true })).toBeVisible();
+  await expect(page.getByText('"tests"')).toHaveCount(0);
+});
+
+test("goals, limits and rules of a task are deleted only after asking", async ({ page }) => {
+  const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
+  const rule = { id: 3, enabled: true, action: "block", kind: "fuzzy_domain", pattern: ".internal", note: "" };
+  const { calls } = await fakeApi(page, (call) => {
+    if (call.method === "DELETE") return { json: {} };
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    if (call.path === "/tasks/7/goals")
+      return { json: { goals: [{ id: 1, text: "관리자 화면 접근", state: "open" }] } };
+    if (call.path === "/tasks/7/constraints") {
+      return { json: { constraints: [{ id: 2, text: "운영 서버를 시험하지 않는다", kind: "deny" }] } };
+    }
+    if (call.path === "/tasks/7/intercept-rules") return { json: { rules: [rule] } };
+    return undefined;
+  });
+  const deleted = () => calls.filter((call) => call.method === "DELETE").map((call) => call.path);
+  const asked: string[] = [];
+  let answer = false;
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    return answer ? dialog.accept() : dialog.dismiss();
+  });
+  await page.goto("/function/tasks/detail/?id=7&tab=overview");
+  const rows = ["관리자 화면 접근", "운영 서버를 시험하지 않는다", ".internal"];
+  const remove = (text: string) =>
+    page
+      .getByText(text, { exact: true })
+      .locator("xpath=ancestor::div[.//button][1]")
+      .getByRole("button", { name: "삭제", exact: true })
+      .click();
+
+  for (const text of rows) await remove(text);
+  expect(deleted()).toEqual([]);
+  for (const text of rows) await expect(page.getByText(text, { exact: true })).toBeVisible();
+  expect(asked.length).toBe(3);
+  rows.forEach((text, i) => {
+    expect(asked[i]).toContain(text);
+  });
+
+  answer = true;
+  for (const text of rows) await remove(text);
+  await expect.poll(deleted).toEqual(["/tasks/7/goals/1", "/tasks/7/constraints/2", "/tasks/7/intercept-rules/3"]);
+});
+
 test("the account picture at the top right shows the initial of who is signed in", async ({ page }) => {
   await open(page, seed());
 

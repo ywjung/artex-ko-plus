@@ -658,6 +658,7 @@
       "add": "添加",
       "addFailed": "添加失败",
       "saveFailed": "保存失败",
+      "deleteConfirm": "确定删除「{text}」吗？",
       "desc": {
         "title": "任务描述与目标",
         "descLabel": "描述",
@@ -3570,10 +3571,10 @@
     },
     "globalProxy": {
       "title": "全局代理",
-      "desc": "所有 Agent 的<b>目标流量</b>经此代理出网（隐藏源 IP / 走跳板）。支持 <b>http / https / socks5</b>，可带 <code>user:pass</code> 认证。留空=直连。<br></br>开启<b>流量捕获</b>时，它作为记录代理的<b>上游</b>（流量仍全量落库，再经此代理出网）；关闭捕获时，直接注入 Agent 的 bash / WebFetch 出网。与网络搜索代理、LLM 代理相互独立。<br></br><b>提示</b>：socks5 在<b>关闭捕获</b>时依赖各命令行工具对 <code>ALL_PROXY</code> 的支持（curl 可用，部分工具可能忽略）； 若主要用 socks5，建议开启流量捕获——此路径由 MITM 亲自拨号，工具无感知、稳定生效。",
+      "desc": "所有 Agent 的<b>目标流量</b>经此代理出网（隐藏源 IP / 走跳板）。支持 <b>http / https / socks5</b>，可带 <code>user:pass</code> 认证。留空=直连。<br></br>开启<b>流量捕获</b>时，它作为记录代理的<b>上游</b>（流量仍全量落库，再经此代理出网）；关闭捕获时，直接注入 Agent 的 bash / WebFetch 出网。与网络搜索代理、LLM 代理相互独立。<br></br><b>提示</b>：socks5 在<b>关闭捕获</b>时依赖各命令行工具对 <code>ALL_PROXY</code> 的支持（curl 可用，部分工具可能忽略）； 若主要用 socks5，建议开启流量捕获——此路径由 MITM 亲自拨号，工具无感知、稳定生效。<br></br><code>nmap</code>、<code>ping</code> 等不读取代理设置的工具不经此代理，直接出网。",
       "addrLabel": "代理地址",
       "placeholder": "socks5://user:pass@host:1080 或 http://host:port（留空=直连）",
-      "configured": "已配置 · 所有目标流量经此代理出网",
+      "configured": "已配置 · 发往目标的 Web 请求经此代理出网",
       "notConfigured": "未配置 · 目标流量直连出网"
     },
     "constraints": {

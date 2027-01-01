@@ -1,8 +1,18 @@
+import type { MouseEvent } from "react";
+
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+// onClickCapture of what opens over the page. While it fades out its buttons work again, and a
+// second press would save once more what was just saved.
+export function ignoreWhileClosing(event: MouseEvent<HTMLElement>) {
+  if (event.currentTarget.dataset.state !== "closed") return;
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 // 抽屉/对话框(Sheet/Dialog)的 onInteractOutside 关闭判定辅助。

@@ -210,6 +210,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   };
 
   const removeGoal = async (g: TaskGoal) => {
+    if (!window.confirm(t("deleteConfirm", { text: g.text }))) return;
     setGoals((prev) => prev.filter((x) => x.id !== g.id));
     try {
       await api.deleteGoal(taskId, g.id);
@@ -273,6 +274,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   };
 
   const removeConstraint = async (c: TaskConstraint) => {
+    if (!window.confirm(t("deleteConfirm", { text: c.text }))) return;
     setConstraints((prev) => prev.filter((x) => x.id !== c.id));
     try {
       await api.deleteConstraint(taskId, c.id);
@@ -1150,10 +1152,11 @@ const TASK_RULE_KIND_OPTIONS: { value: AssetInterceptKind; placeholder: string }
   { value: "cidr", placeholder: "192.168.0.0/16" },
 ];
 
-// TaskInterceptRulesCard 는 작업 상세 총람에서 「작업 단위 자산 가로채기 / 허용 규칙」을 관리한다:
+// TaskInterceptRulesCard 는 작업 상세 총람에서 「작업 단위 자산 차단 / 허용 규칙」을 관리한다:
 // 목록 + 추가 + 인라인 편집 + 삭제 + 사용 토글. 규칙은 현재 작업에만 적용되고 전역 표에는 들어가지 않는다.
 function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   const t = useTranslations("taskDetail.overviewTab");
+  const tr = useTranslations("assetInterceptRules");
   const tc = useTranslations("common");
   const [rules, setRules] = React.useState<AssetInterceptRule[]>([]);
   const [busy, setBusy] = React.useState(false);
@@ -1233,6 +1236,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   }
 
   async function remove(r: AssetInterceptRule) {
+    if (!window.confirm(t("deleteConfirm", { text: r.pattern }))) return;
     setRules((prev) => prev.filter((x) => x.id !== r.id));
     try {
       await api.deleteTaskInterceptRule(taskId, r.id);
@@ -1375,7 +1379,10 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   </Button>
                 </div>
               ) : (
-                <div key={r.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
+                <div
+                  key={r.id}
+                  className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm lg:flex-nowrap"
+                >
                   <span
                     className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
                       r.action === "allow"
@@ -1385,10 +1392,18 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   >
                     {r.action === "allow" ? t("rule.allow") : t("rule.block")}
                   </span>
-                  <span className="text-muted-foreground shrink-0 text-xs">{t(`rule.kind.${r.kind}`)}</span>
-                  <code className="bg-muted min-w-0 flex-1 truncate rounded px-1.5 py-0.5 text-xs">{r.pattern}</code>
+                  <span className="min-w-0 flex-1 text-muted-foreground text-xs lg:flex-none">
+                    {t(`rule.kind.${r.kind}`)}
+                  </span>
+                  {/* 좁은 화면에서는 대조할 값과 비고가 단추 아래의 제 줄을 쓴다. */}
+                  <div className="order-last min-w-0 basis-full lg:order-none lg:flex-1 lg:basis-0">
+                    <code className="bg-muted block break-all rounded px-1.5 py-0.5 text-xs">{r.pattern}</code>
+                    {r.text_only && <p className="mt-1 text-amber-700 text-xs dark:text-amber-500">{tr("textOnly")}</p>}
+                  </div>
                   {r.note && (
-                    <span className="text-muted-foreground max-w-[120px] shrink-0 truncate text-xs">{r.note}</span>
+                    <span className="order-last min-w-0 basis-full break-words text-muted-foreground text-xs lg:order-none lg:max-w-48 lg:basis-auto">
+                      {r.note}
+                    </span>
                   )}
                   <Switch aria-label={t("rule.enabled")} checked={r.enabled} onCheckedChange={() => void toggle(r)} />
                   <Button

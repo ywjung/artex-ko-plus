@@ -3,7 +3,7 @@
 import * as React from "react"
 import { Popover as PopoverPrimitive } from "radix-ui"
 
-import { cn } from "@/lib/utils"
+import { cn, ignoreWhileClosing } from "@/lib/utils"
 
 // A popover goes by the name of the button that opens it, unless it is given one.
 const TriggerId = React.createContext<string | undefined>(undefined)
@@ -41,6 +41,7 @@ function PopoverContent({
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
         data-slot="popover-content"
+        onClickCapture={ignoreWhileClosing}
         aria-labelledby={props["aria-label"] ? undefined : triggerId}
         align={align}
         sideOffset={sideOffset}

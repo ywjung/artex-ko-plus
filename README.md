@@ -455,7 +455,7 @@ DB 비밀번호와 로그인 서명 키는 실행 스크립트가 이 기기에�
 - 되돌리는 동안 앱이 멈춥니다.
 - 되돌리기 전에 지금 상태를 `backups/before-restore/`에 먼저 백업합니다. 백업에 OpenSearch 데이터가 있으면 지금의 OpenSearch 데이터도 함께 받습니다.
 - 지금의 `data/`와 `evidence-local/`은 지우지 않고 이름 뒤에 `.before-restore-<시각>`을 붙여 옮겨 둡니다.
-- **새 서버로 옮길 때**는 소스를 받은 뒤 `./install.sh --restore <백업 폴더>`를 실행합니다. 백업의 비밀값과 원격 접속 설정까지 그대로 옮기고, 직접 만든 접속 인증서는 새 서버의 주소로 다시 만듭니다. 백업에 OpenSearch 데이터가 없으면 OpenSearch는 꺼진 채로 뜨므로, 필요하면 `./scripts/opensearch-start.sh`로 켭니다.
+- **새 서버로 옮길 때**는 소스를 받은 뒤 `./install.sh --restore <백업 폴더>`를 실행합니다. 백업의 비밀값과 원격 접속 설정까지 그대로 옮기고, 직접 만든 접속 인증서는 새 서버의 주소로 다시 만듭니다. 백업에 OpenSearch 데이터가 없으면 OpenSearch는 꺼진 채로 뜨므로, 필요하면 `./scripts/opensearch-start.sh`로 켭니다. 그 서버의 Docker에 같은 이름으로 쓰던 데이터가 남아 있으면 지우지 않고 멈춥니다([할 일](docs/INSTALL_GUIDE_KO.md#같은-이름의-데이터가-남아-있으면)).
 
 #### 날마다 자동으로 백업하기
 

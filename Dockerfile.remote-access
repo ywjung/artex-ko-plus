@@ -4,6 +4,8 @@ FROM python:3.15-alpine
 # 기반 이미지가 나온 뒤에 고쳐진 OS 패키지를 올린다. 포워더는 표준 라이브러리만 쓰므로 pip 은 뺀다.
 RUN apk upgrade --no-cache && python3 -m pip uninstall -y pip
 COPY scripts/remote-access-forwarder.py /app/remote-access-forwarder.py
+# 소스 파일이 소유자만 읽게 되어 있어도 아래 실행 사용자가 읽을 수 있게 한다.
+RUN chmod -R a+rX,go-w /app
 # 인증서를 읽을 수 있도록 실행 사용자는 compose 가 호스트 사용자로 지정한다. 지정하지 않으면 nobody 다.
 USER 65534:65534
 EXPOSE 8790

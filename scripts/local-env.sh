@@ -108,6 +108,24 @@ need_docker() {
   }
 }
 
+# ── 같은 이름의 데이터 ────────────────────────────────────────────────────────────────────
+# 새로 설치하는데 이 기기의 Docker 에 같은 이름으로 쓰던 데이터가 있으면 알리고 1 로 끝난다. 다른 폴더의 설치가 쓰던
+# 것이라 새 비밀번호로는 그 DB 에 들어갈 수 없고, 백업을 되돌리면 그 데이터가 백업 없이 지워진다.
+local_env_name_free() {
+  name_now=${ARTEX_PROJECT_NAME:-artex-local}
+  name_kept=
+  for name_volume in pgdata practice-os-data practice-os-shipper-state; do
+    ! docker volume inspect "${name_now}_$name_volume" >/dev/null 2>&1 || name_kept="$name_kept ${name_now}_$name_volume"
+  done
+  [ -n "$name_kept" ] || return 0
+  printf '이 기기의 Docker 에 같은 이름(%s)으로 쓰던 데이터가 있어 멈췄습니다. 그 데이터는 그대로입니다.\n' "$name_now" >&2
+  printf '  남은 데이터:%s\n' "$name_kept" >&2
+  printf '  그대로 두고 새로 설치하려면 이 폴더에서 다른 이름을 붙여 다시 실행하세요(뒤의 옵션은 처음과 같게): %s\n' "$(pwd)" >&2
+  printf '    ARTEX_PROJECT_NAME=%s-2 ./install.sh\n' "$name_now" >&2
+  printf '  그 데이터를 쓰거나 지우려면 docs/INSTALL_GUIDE_KO.md 의 「같은 이름의 데이터가 남아 있으면」을 보세요.\n' >&2
+  return 1
+}
+
 # ── 포트 ──────────────────────────────────────────────────────────────────────────────────
 # 이 스택이 이 기기에 여는 포트: 변수 이름, 기본값, 쓰는 곳, 뜨는 조건.
 local_env_ports='ARTEX_LOCAL_PORT|8787|앱 화면과 API|always

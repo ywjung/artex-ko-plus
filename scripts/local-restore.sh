@@ -16,6 +16,7 @@
 # 새 서버로 옮길 때:
 #   소스를 받은 뒤 local-start.sh 를 실행하기 전에 이 스크립트를 실행한다. 백업의 비밀값(DB 비밀번호,
 #   로그인 서명 키, 원격 접속 인증서와 설정)을 먼저 풀고 스택을 만든 다음 DB 와 data/ 를 되돌린다.
+#   이 기기의 Docker 에 같은 이름으로 쓰던 데이터가 있으면 건드리지 않고 멈춘다.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 umask 077
@@ -199,8 +200,12 @@ if [ "$fresh" = true ]; then
   local_env_remember
   local_env_load
   project=${ARTEX_PROJECT_NAME:-artex-local}
-  # 이 기기에서 이미 쓰는 포트와 겹치면 빈 포트로 바꾼다. 백업에 적힌 포트가 겹치면 멈추고, 고친 뒤 처음부터
-  # 다시 실행할 수 있게 방금 푼 것을 치운다.
+  # 다른 폴더의 설치가 쓰던 데이터를 덮어쓰지 않는다. 멈출 때는 처음부터 다시 실행할 수 있게 방금 푼 것을 치운다.
+  if ! local_env_name_free; then
+    rm -f .env.local .local-runtime/jwt.key
+    exit 1
+  fi
+  # 이 기기에서 이미 쓰는 포트와 겹치면 빈 포트로 바꾼다. 백업에 적힌 포트가 겹치면 멈춘다.
   ports=
   [ "$has_opensearch" = false ] || ports=opensearch
   # shellcheck disable=SC2086 # 빈 값은 인자로 넘기지 않는다.

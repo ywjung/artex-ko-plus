@@ -16,6 +16,7 @@ fi
 
 first_install=false
 if [ ! -e .env.local ]; then
+  local_env_name_free || exit 1
   first_install=true
   password=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
   printf 'POSTGRES_PASSWORD=%s\n' "$password" > .env.local

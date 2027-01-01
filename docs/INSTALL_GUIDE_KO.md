@@ -259,6 +259,16 @@ flowchart LR
 
 직접 만든 접속 인증서는 새 기기의 주소로 다시 만들어지므로 브라우저 경고가 한 번 더 나옵니다.
 
+### 같은 이름의 데이터가 남아 있으면
+
+예전에 설치했던 기기에서는 설치 폴더를 지웠어도 Docker 안에 데이터(DB, OpenSearch에 쌓인 로그)가 남아 있을 수 있습니다. 새로 받은 폴더에서 설치하거나 되돌릴 때 같은 이름의 데이터가 있으면, 스크립트는 그 데이터를 건드리지 않고 멈춥니다.
+
+| 하려는 것 | 할 일 |
+| --- | --- |
+| 남은 데이터는 두고 새로 설치하거나 되돌리기 | 받은 폴더에서 명령 앞에 다른 이름을 적어 다시 실행합니다(예: `ARTEX_PROJECT_NAME=aegisloop ./install.sh --restore …`). 한 줄 설치(`curl … \| bash`)로 왔어도 소스는 이미 받아져 있으므로, 그 폴더에서 `ARTEX_PROJECT_NAME=aegisloop ./install.sh --server …`처럼 실행합니다. 이름에는 영어 소문자, 숫자, `-`, `_`를 씁니다. 한 번 준 이름은 `.env.local`에 남아 다음부터도 쓰입니다 |
+| 남은 데이터를 이어서 쓰기 | 그 설치의 폴더에서 실행합니다. 백업을 되돌릴 때도 그 폴더에서 하면 지금 상태를 먼저 백업합니다 |
+| 남은 데이터를 지우고 새로 시작하기 | [설치 지우기](#설치-지우기)의 2번까지 하고 다시 실행합니다 |
+
 ### 새 기기에서 포트가 겹치면
 
 | 겹친 포트 | 스크립트가 하는 일 |
@@ -373,6 +383,12 @@ flowchart TD
 
    ```sh
    docker compose --env-file .env.local -f docker-compose.local.yml --profile remote-access --profile opensearch down --volumes
+   ```
+
+   설치 폴더를 먼저 지워서 위 명령을 쓸 수 없으면, 이름으로 지웁니다. 이름을 따로 정하지 않았으면 `artex-local`입니다.
+
+   ```sh
+   docker compose -p artex-local down --volumes
    ```
 
 3. 설치 폴더를 지웁니다. `.env.local`의 비밀번호와 접속 인증서, 옮겨 두지 않은 백업도 함께 지워집니다. Linux에서 권한이 없다는 파일이 있으면 `sudo`를 붙입니다.

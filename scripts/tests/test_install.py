@@ -4,6 +4,7 @@ docker·git·sudo 같은 명령과 저장소의 다른 스크립트는 부른 �
 통합 시험(scripts/stack-smoke.sh)이 본다.
 """
 
+import hashlib
 import importlib.util
 import os
 import pathlib
@@ -348,6 +349,97 @@ class LocalEnvTest(Checkout):
         self.stub("docker", f'case "$*" in *label=*project=team-a*publish={port}*) echo abc ;; esac')
         done = self.shell(ports + "local_env_check_ports check", ARTEX_PROJECT_NAME="team-a")
         self.assertEqual(done.returncode, 0, done.stderr)
+
+
+class RestoreTest(unittest.TestCase):
+    """새로 받은 소스에 백업을 되돌리는 길. 이 기기의 Docker 에 같은 이름으로 설치한 데이터가 남아 있으면 그 데이터를
+    아는 폴더가 따로 있거나 지워진 것이다. 백업해 두지 않은 채 바꾸지 않는다."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = pathlib.Path(tmp.name).resolve()
+        self.app = self.tmp / "app"
+        self.calls = self.tmp / "calls.txt"
+        shutil.copytree(ROOT / "scripts", self.app / "scripts", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        Checkout.write(
+            self.app / "scripts/local-start.sh", 'echo "local-start ${ARTEX_PROJECT_NAME:-artex-local}" >> "$CALLS"'
+        )
+        (self.tmp / "bin").mkdir()
+        Checkout.write(
+            self.tmp / "bin/docker",
+            'echo "docker $*" >> "$CALLS"\n'
+            'case "$1 $2" in "volume inspect") case " $VOLUMES " in *" $3 "*) ;; *) exit 1 ;; esac ;; esac',
+        )
+
+    def make_backup(self, env="POSTGRES_PASSWORD=x\n"):
+        old, made = self.tmp / "old", pathlib.Path(tempfile.mkdtemp(prefix="aegisloop-", dir=self.tmp))
+        for name, text in {".env.local": env, ".local-runtime/jwt.key": "k", "data/kept": "1"}.items():
+            (old / name).parent.mkdir(parents=True, exist_ok=True)
+            (old / name).write_text(text)
+        (made / "db.dump").write_text("dump")
+        for name, members in (("data", ["data"]), ("secrets", [".env.local", ".local-runtime"])):
+            subprocess.run(["tar", "-czf", made / f"{name}.tar.gz", *members], cwd=old, check=True)
+        sums = [
+            f"sha256 {hashlib.sha256((made / name).read_bytes()).hexdigest()} {name}\n"
+            for name in ("db.dump", "data.tar.gz", "secrets.tar.gz")
+        ]
+        (made / "manifest.txt").write_text("created=2026-12-25T00:00:00Z\n" + "".join(sums))
+        return made
+
+    def run_script(self, name, *args, volumes=(), **env):
+        full = {k: v for k, v in os.environ.items() if not k.startswith("ARTEX_")}
+        full.update(PATH=f"{self.tmp / 'bin'}:{full['PATH']}", CALLS=str(self.calls), VOLUMES=" ".join(volumes), **env)
+        command = [str(self.app / "scripts" / name), *args]
+        return subprocess.run(command, text=True, capture_output=True, env=full, timeout=60)
+
+    def restore(self, backup, volumes=(), **env):
+        return self.run_script("local-restore.sh", str(backup), "--yes", volumes=volumes, **env)
+
+    def called(self):
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+    def test_data_of_another_installation_is_left_alone(self):
+        for env, volume in (
+            ("", "artex-local_pgdata"),
+            ("", "artex-local_practice-os-data"),
+            ("ARTEX_PROJECT_NAME=mine\n", "mine_pgdata"),
+        ):
+            with self.subTest(volume):
+                backup = self.make_backup(f"POSTGRES_PASSWORD=x\n{env}")
+                self.calls.unlink(missing_ok=True)
+                done = self.restore(backup, [volume, "other_pgdata"])
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn(volume, done.stderr)
+                self.assertNotIn("other_pgdata", done.stderr)
+                # 한 줄 설치(curl … | bash)로 왔어도 그대로 따라 할 수 있게, 받은 폴더와 거기서 칠 명령을 알려 준다.
+                self.assertIn(str(self.app), done.stderr)
+                self.assertRegex(done.stderr, r"ARTEX_PROJECT_NAME=(artex-local|mine)-2 \./install\.sh")
+                changing = [c for c in self.called() if not c.startswith(("docker version", "docker volume inspect"))]
+                self.assertEqual(changing, [])
+                # 이름을 바꿔 처음부터 다시 실행할 수 있다.
+                self.assertFalse((self.app / ".env.local").exists())
+                self.assertFalse((self.app / ".local-runtime/jwt.key").exists())
+
+    def test_a_new_installation_does_not_start_on_old_data(self):
+        shutil.copy(ROOT / "scripts/local-start.sh", self.app / "scripts")
+        done = self.run_script("local-start.sh", volumes=["artex-local_pgdata"])
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("artex-local_pgdata", done.stderr)
+        self.assertEqual([c for c in self.called() if c.startswith("docker compose") and " up " in c], [])
+        self.assertFalse((self.app / ".env.local").exists())
+
+    def test_a_new_name_goes_on(self):
+        done = self.restore(self.make_backup(), ["artex-local_pgdata"], ARTEX_PROJECT_NAME="mine-2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("local-start mine-2", self.called())
+        self.assertIn("ARTEX_PROJECT_NAME=mine-2", (self.app / ".env.local").read_text())
+        self.assertEqual((self.app / "data/kept").read_text(), "1")
+
+    def test_a_clean_machine_goes_on(self):
+        done = self.restore(self.make_backup())
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("local-start artex-local", self.called())
 
 
 class ProjectNameTest(unittest.TestCase):

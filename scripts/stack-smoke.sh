@@ -283,8 +283,11 @@ elif what == "siem":
     while len(kept := get("/reports")["reports"]) < 2:
         need(time.monotonic() < until, f"자동 보고서가 2분 안에 만들어지지 않음: {get('/reports')}")
         time.sleep(2)
-    need([r["kind"] for r in kept] == ["weekly", "monthly"], f"자동 보고서 {kept}")
-    for report, title in zip(kept, ("# SIEM 주간 보고서", "# SIEM 월간 보고서")):
+    # 목록은 기간이 늦게 끝난 것부터라, 월초에는 월간이 앞에 온다.
+    titles = {"weekly": "# SIEM 주간 보고서", "monthly": "# SIEM 월간 보고서"}
+    need(sorted(r["kind"] for r in kept) == sorted(titles), f"자동 보고서 {kept}")
+    for report in kept:
+        title = titles[report["kind"]]
         req = urllib.request.Request(f"http://127.0.0.1:{port}{base}/reports/{report['id']}?format=md", headers={"Authorization": "Bearer " + token})
         with opener.open(req, timeout=30) as res:
             text = res.read().decode()
@@ -349,24 +352,25 @@ for line in sys.stdin:
         bad.append("JSON 이 아닌 본문")
         continue
     for item in body.get("items", []):
-        if item.get("kind") not in ("siem_detection", "siem_incident"):
-            bad.append(f"종류 {item.get("kind")!r}")
+        kind, name, path = item.get("kind"), item.get("name", ""), item.get("detail_path") or ""
+        if kind not in ("siem_detection", "siem_incident"):
+            bad.append(f"종류 {kind!r}")
             continue
-        link = urlsplit(item.get("detail_path") or "")
+        link = urlsplit(path)
         query = parse_qs(link.query)
         if link.path != "/defensive/siem/" or query.get("source") != [source] or query.get("trace") != ["1"]:
-            bad.append(f"링크 {item.get("detail_path")!r}")
-        elif item["kind"] == "siem_incident":
-            if query.get("source_ip") and query.get("from") and item.get("name", "").startswith("공격 연쇄"):
-                chains.append((query["source_ip"][0], item["name"] + " (" + item.get("summary", "") + ")"))
+            bad.append(f"링크 {path!r}")
+        elif kind == "siem_incident":
+            if query.get("source_ip") and query.get("from") and name.startswith("공격 연쇄"):
+                chains.append((query["source_ip"][0], name + " (" + item.get("summary", "") + ")"))
             else:
-                bad.append(f"사건 알림 {item.get("name")!r} {item.get("detail_path")!r}")
+                bad.append(f"사건 알림 {name!r} {path!r}")
         elif query.get("rule"):
             rules.add(query["rule"][0])  # 규칙마다 오는 탐지 결과 알림
         elif query.get("source_ip"):
             risks.add(query["source_ip"][0])  # 위험 출발지 알림
         else:
-            bad.append(f"링크 {item.get("detail_path")!r}")
+            bad.append(f"링크 {path!r}")
 addresses = [ip for ip, _ in chains]
 if len(set(addresses)) < len(addresses):  # 한 출발지의 사건은 하나뿐이라, 두 번 오면 안 된다
     bad.append("공격 연쇄 알림이 두 번 옴: " + " / ".join(text for _, text in chains))
@@ -376,6 +380,8 @@ print(len(rules), len(risks), len(chains), "; ".join(sorted(set(bad))) or "-")
 
 phase_start() {
   say '스택 시작'
+  # 다른 기기에서 옮겨 온 소스는 소유자만 읽을 수 있기도 하다. 이미지는 그래도 만들어지고 돌아야 한다.
+  chmod go-rwx scripts/check-browser-tools.cjs scripts/remote-access-forwarder.py
   # 처음 설치하는 길(install.sh)을 그대로 밟는다: 설치 전 확인 → 빌드 → 띄우기.
   ./install.sh --local --yes
   case "$(curl --noproxy '*' -s --max-time 10 "http://127.0.0.1:$app_port/api/health")" in

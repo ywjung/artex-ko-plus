@@ -20,7 +20,7 @@ printf '%s|%s\\n' "${ARTEX_OS_WEEK-}" "$*" >> "$STATE/calls"
 case "$*" in
   'image inspect --format {{.Id}} '*) [ -e "$STATE/image" ] && echo sha256:1 ;;
   'image inspect '*artex.os-packages*) cat "$STATE/image" ;;
-  'image inspect '* | 'network inspect '*) exit 1 ;;
+  'image inspect '* | 'network inspect '* | 'volume inspect '*) exit 1 ;;
   *' port artex 8787') echo 127.0.0.1:8787 ;;
 esac
 """

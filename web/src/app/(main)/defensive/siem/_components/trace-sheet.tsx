@@ -29,7 +29,7 @@ import {
   SIEM_TRACE_ORIGINS,
   SIEM_TRACE_STATUSES,
   type SiemEvent,
-  type SiemRange,
+  type SiemSpan,
   type SiemTrace,
   type SiemTraceExportFormat,
   type SiemTraceOrigin,
@@ -37,7 +37,7 @@ import {
   type SiemTraceStatus,
   siemApi,
 } from "@/lib/siem-api";
-import { barWindow, huntLink, pinnedTrace, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
+import { barWindow, huntLink, pinnedTrace, siemLinkSearch, traceSpan } from "@/lib/siem-link";
 
 import {
   errorText,
@@ -110,13 +110,13 @@ function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
 
 export function TraceSheet({
   sourceId,
-  range,
+  span,
   index,
   stack,
   onChange,
 }: {
   sourceId: string;
-  range: SiemRange;
+  span: SiemSpan;
   index: string;
   stack: TraceQuery[];
   onChange: (stack: TraceQuery[]) => void;
@@ -138,13 +138,13 @@ export function TraceSheet({
   const [loadingMore, setLoadingMore] = React.useState(false);
 
   // What the panel shows, pinned to its window, so an export or a shared link
-  // reads the same requests later; an export asks in a range wide enough to
+  // reads the same requests later; an export asks in a period wide enough to
   // still hold them (a shared link is widened where it is opened).
   const shown = () => {
     if (!query || !data) return null;
     const { label: _label, ...filter } = query;
     const trace = pinnedTrace(filter, data.start, data.end);
-    return { trace, range: rangeCovering(range, trace.from, Date.now()) };
+    return { trace, span: traceSpan(span, trace, Date.now()) };
   };
 
   const exportAs = async (kind: SiemTraceExportFormat) => {
@@ -152,7 +152,7 @@ export function TraceSheet({
     if (!view || !data) return;
     setExporting(kind);
     try {
-      const blob = await siemApi.exportTrace(sourceId, view.range, index, view.trace, kind);
+      const blob = await siemApi.exportTrace(sourceId, view.span, index, view.trace, kind);
       downloadSecurityJSON(blob, `siem-trace-${format(new Date(), "yyyyMMdd-HHmmss")}.${kind}`);
       if (data.total > SIEM_TRACE_EXPORT_MAX) {
         toast.message(
@@ -174,7 +174,7 @@ export function TraceSheet({
     if (!view) return;
     const search = siemLinkSearch({
       source: sourceId,
-      range,
+      ...(typeof span === "string" ? { range: span } : { custom: span }),
       index: index || undefined,
       trace: view.trace,
     });
@@ -190,6 +190,7 @@ export function TraceSheet({
 
   React.useEffect(() => {
     const id = ++request.current;
+    setLoadingMore(false); // what was still being read belongs to the trace left behind
     if (!query || !sourceId) {
       // Closed: the next trace starts from a blank panel, not the last one.
       setData(null);
@@ -201,7 +202,7 @@ export function TraceSheet({
     setError("");
     setMore({ events: [], warnings: [] });
     siemApi
-      .trace(sourceId, range, index, filter)
+      .trace(sourceId, traceSpan(span, filter, Date.now()), index, filter)
       .then((trace) => {
         if (id !== request.current) return;
         setData(trace);
@@ -215,7 +216,7 @@ export function TraceSheet({
       .finally(() => {
         if (id === request.current) setLoading(false);
       });
-  }, [query, sourceId, range, index]);
+  }, [query, sourceId, span, index]);
 
   const loadMore = () => {
     const view = shown();
@@ -223,7 +224,7 @@ export function TraceSheet({
     const id = request.current;
     setLoadingMore(true);
     siemApi
-      .traceEvents(sourceId, view.range, index, view.trace, more.next)
+      .traceEvents(sourceId, view.span, index, view.trace, more.next)
       .then((page) => {
         if (id !== request.current) return;
         setMore((m) => ({
@@ -360,7 +361,12 @@ export function TraceSheet({
                 />
               ) : (
                 <Badge variant="outline" className="font-normal">
-                  {t("trace.allRange", { range: t(`ranges.${range}`) })}
+                  {t("trace.allRange", {
+                    range:
+                      typeof span === "string"
+                        ? t(`ranges.${span}`)
+                        : t("trace.window", { from: stampLabel(span.start), to: stampLabel(span.end) }),
+                  })}
                 </Badge>
               )}
               {VALUE_KEYS.map((key) =>

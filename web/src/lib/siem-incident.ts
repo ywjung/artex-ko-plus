@@ -55,6 +55,13 @@ export function applyIncident(incidents: readonly SiemIncident[], key: string, s
   );
 }
 
+// How an incident that ended within an hour of the period's end may go on:
+// "ongoing" when that was in the last hour, "after" the period when it is past.
+export function incidentTail(incident: SiemIncident, now: number): "ongoing" | "after" | "" {
+  if (!incident.ongoing) return "";
+  return now - Date.parse(incident.end) < 3_600_000 ? "ongoing" : "after";
+}
+
 // Its requests' window for a trace or a hunt: the end is left out of a
 // window, so it reaches a second past the last detection.
 export function incidentWindow(incident: SiemIncident) {

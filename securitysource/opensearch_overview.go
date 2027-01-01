@@ -44,6 +44,19 @@ var overviewRanges = map[string]overviewSpan{
 	"30d": {30 * 24 * time.Hour, 12 * time.Hour, "12h"},
 }
 
+// overviewCustomStart checks a directly-chosen window that ends at end and
+// returns its start, in whole seconds like the end.
+func overviewCustomStart(start, end time.Time) (time.Time, error) {
+	if start.IsZero() {
+		return start, fmt.Errorf("%w: 직접 지정한 기간에는 시작 시각이 필요합니다", ErrInvalid)
+	}
+	start = start.UTC().Truncate(time.Second)
+	if length := end.Sub(start); length <= 0 || length > overviewMaxSpan {
+		return start, fmt.Errorf("%w: 직접 지정한 기간은 종료가 시작보다 뒤여야 하고 31일을 넘을 수 없습니다", ErrInvalid)
+	}
+	return start, nil
+}
+
 // overviewCustomSpan sizes a directly-chosen window's buckets. It returns the
 // bucket step and its label (minutes or hours, so the web client can parse it),
 // and the preset range name whose label granularity reads best for the span —
@@ -111,8 +124,11 @@ type OverviewRequest struct {
 	// requests can be told apart from everyone else's.
 	Runs VerificationRuns
 	// Ingest also checks whether each stream still receives data (see
-	// opensearch_ingest.go): two more searches per stream.
-	Ingest bool
+	// opensearch_ingest.go): two more searches per stream. IngestAt is the
+	// time that is asked of, when it is not the view's end: a screen asks of
+	// now whatever window it shows, a report of the end of its period.
+	Ingest   bool
+	IngestAt time.Time
 	// Coverage also places the detectors' rules by ATT&CK technique (see
 	// opensearch_coverage.go): a detector search and a rule search or two.
 	Coverage bool
@@ -328,8 +344,10 @@ type Overview struct {
 	Logs       *OverviewLogs       `json:"logs"`
 	Alerts     *OverviewAlerts     `json:"alerts"`
 	Detections *OverviewDetections `json:"detections"`
-	// Ingest is each stream's ingestion health, when the request asked.
-	Ingest []OverviewIngest `json:"ingest,omitempty"`
+	// Ingest is each stream's ingestion health as of IngestAt, when the
+	// request asked.
+	Ingest   []OverviewIngest `json:"ingest,omitempty"`
+	IngestAt time.Time        `json:"ingest_at,omitzero"`
 	// Indexes whose fields differ were searched separately and their top
 	// lists and distinct counts added up, so those are approximations.
 	Approximate bool     `json:"approximate"`
@@ -503,15 +521,10 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 	rangeKey, fixed := req.Range, ""
 	var start, step = time.Time{}, time.Duration(0)
 	if req.Range == "custom" {
-		if req.Start.IsZero() {
-			return nil, fmt.Errorf("%w: 직접 지정한 기간에는 시작 시각이 필요합니다", ErrInvalid)
+		if start, err = overviewCustomStart(req.Start, end); err != nil {
+			return nil, err
 		}
-		start = req.Start.UTC().Truncate(time.Second)
-		length := end.Sub(start)
-		if length <= 0 || length > overviewMaxSpan {
-			return nil, fmt.Errorf("%w: 직접 지정한 기간은 종료가 시작보다 뒤여야 하고 31일을 넘을 수 없습니다", ErrInvalid)
-		}
-		rangeKey, step, fixed = overviewCustomSpan(length)
+		rangeKey, step, fixed = overviewCustomSpan(end.Sub(start))
 	} else {
 		span, ok := overviewRanges[req.Range]
 		if !ok {
@@ -617,7 +630,10 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 		}
 	}
 	if req.Ingest {
-		out.Ingest = overviewIngest(ctx, c, auth, shown, end)
+		if out.IngestAt = req.IngestAt.UTC().Truncate(time.Second); req.IngestAt.IsZero() {
+			out.IngestAt = end
+		}
+		out.Ingest = overviewIngest(ctx, c, auth, shown, out.IngestAt)
 	}
 	return out, nil
 }

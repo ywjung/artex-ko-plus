@@ -639,6 +639,7 @@ export interface SiemOverview {
   alerts: SiemAlerts | null;
   detections: SiemDetections | null;
   ingest?: SiemIngest[];
+  ingest_at?: string; // the time the streams were judged at: now, whatever the view's window
   approximate: boolean;
   warnings: string[];
 }
@@ -721,28 +722,20 @@ export interface SiemTraceEvents {
 export const SIEM_TRACE_EXPORT_MAX = 100_000;
 export type SiemTraceExportFormat = "csv" | "json";
 
-function siemQuery(range: SiemRange, index: string) {
-  const query = new URLSearchParams({ range, tz: String(-new Date().getTimezoneOffset()) });
-  if (index) query.set("index", index);
-  return query;
-}
-
-/** A directly-chosen overview window: an explicit start and end, ISO 8601. */
+/** A directly-chosen window: an explicit start and end, ISO 8601. */
 export interface SiemWindow {
   start: string;
   end: string;
 }
 
-// The overview also takes a custom window (range=custom with start and end)
-// instead of a preset length ending now; the server sizes its buckets to it.
-function overviewQuery(range: SiemRange, index: string, custom?: SiemWindow) {
-  if (!custom) return siemQuery(range, index);
-  const query = new URLSearchParams({
-    range: "custom",
-    start: custom.start,
-    end: custom.end,
-    tz: String(-new Date().getTimezoneOffset()),
-  });
+/** The time a SIEM view reads: a preset length ending now, or a directly-chosen window. */
+export type SiemSpan = SiemRange | SiemWindow;
+
+function siemQuery(span: SiemSpan, index: string) {
+  const query = new URLSearchParams(
+    typeof span === "string" ? { range: span } : { range: "custom", start: span.start, end: span.end },
+  );
+  query.set("tz", String(-new Date().getTimezoneOffset()));
   if (index) query.set("index", index);
   return query;
 }
@@ -777,10 +770,8 @@ export interface DetectionGaps {
 export const siemApi = {
   detectionGaps: (sourceId: string) =>
     http<DetectionGaps>(`/purple/sources/${encodeURIComponent(sourceId)}/detection-gaps`),
-  overview: (sourceId: string, range: SiemRange, index: string, custom?: SiemWindow) =>
-    http<SiemOverview>(
-      `/purple/sources/${encodeURIComponent(sourceId)}/overview?${overviewQuery(range, index, custom)}`,
-    ),
+  overview: (sourceId: string, span: SiemSpan, index: string) =>
+    http<SiemOverview>(`/purple/sources/${encodeURIComponent(sourceId)}/overview?${siemQuery(span, index)}`),
   mutes: (sourceId: string) => http<SiemAnomalyMute[]>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes`),
   mute: (sourceId: string, request: SiemAnomalyMuteRequest) =>
     http<SiemAnomalyMute>(`/purple/sources/${encodeURIComponent(sourceId)}/anomaly-mutes`, {
@@ -803,8 +794,8 @@ export const siemApi = {
       method: "PUT",
       body: JSON.stringify(request),
     }),
-  ruleExamples: (sourceId: string, range: SiemRange, index: string, rule: string) => {
-    const query = siemQuery(range, index);
+  ruleExamples: (sourceId: string, span: SiemSpan, index: string, rule: string) => {
+    const query = siemQuery(span, index);
     query.set("rule", rule);
     return http<SiemRuleExamples>(`/purple/sources/${encodeURIComponent(sourceId)}/rule-examples?${query}`);
   },
@@ -833,31 +824,31 @@ export const siemApi = {
       method: "PUT",
       body: JSON.stringify(request),
     }),
-  trace: (sourceId: string, range: SiemRange, index: string, request: SiemTraceRequest) =>
-    http<SiemTrace>(`/purple/sources/${encodeURIComponent(sourceId)}/trace?${traceQuery(range, index, request)}`),
+  trace: (sourceId: string, span: SiemSpan, index: string, request: SiemTraceRequest) =>
+    http<SiemTrace>(`/purple/sources/${encodeURIComponent(sourceId)}/trace?${traceQuery(span, index, request)}`),
   // The page of a trace's requests that starts at before. request must pin
   // the trace's window (from and to), so the pages read the same requests.
-  traceEvents: (sourceId: string, range: SiemRange, index: string, request: SiemTraceRequest, before: string) => {
-    const query = traceQuery(range, index, request);
+  traceEvents: (sourceId: string, span: SiemSpan, index: string, request: SiemTraceRequest, before: string) => {
+    const query = traceQuery(span, index, request);
     query.set("before", before);
     return http<SiemTraceEvents>(`/purple/sources/${encodeURIComponent(sourceId)}/trace/events?${query}`);
   },
   // The trace's requests, newest first, up to SIEM_TRACE_EXPORT_MAX.
   exportTrace: (
     sourceId: string,
-    range: SiemRange,
+    span: SiemSpan,
     index: string,
     request: SiemTraceRequest,
     format: SiemTraceExportFormat,
   ) => {
-    const query = traceQuery(range, index, request);
+    const query = traceQuery(span, index, request);
     query.set("format", format);
     return http<Blob>(`/purple/sources/${encodeURIComponent(sourceId)}/trace/export?${query}`, undefined, "blob");
   },
 };
 
-function traceQuery(range: SiemRange, index: string, request: SiemTraceRequest) {
-  const query = siemQuery(range, index);
+function traceQuery(span: SiemSpan, index: string, request: SiemTraceRequest) {
+  const query = siemQuery(span, index);
   for (const [key, value] of Object.entries(request)) {
     if (value) query.set(key, value);
   }

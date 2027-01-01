@@ -6,6 +6,7 @@ import {
   pinnedTrace,
   rangeCovering,
   siemLinkSearch,
+  traceSpan,
 } from "./siem-link.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -59,6 +60,31 @@ test("an aged window widens the range to reach it", () => {
   assert.equal(rangeCovering("24h", "2026-12-18T03:00:00Z", now), "7d");
   assert.equal(rangeCovering("30d", "2026-12-21T11:30:00Z", now), "30d");
   assert.equal(rangeCovering("1h", "2025-01-01T00:00:00Z", now), "30d");
+});
+
+test("a trace asks in a period that holds its window", () => {
+  const now = Date.parse("2026-12-21T12:00:00Z");
+  assert.equal(traceSpan("1h", { from: "2026-12-21T03:00:00Z" }, now), "24h");
+  const chosen = { start: "2026-12-01T01:00:00.000Z", end: "2026-12-01T03:10:00.000Z" };
+  assert.equal(traceSpan(chosen, { source_ip: "10.0.0.7" }, now), chosen);
+  assert.equal(traceSpan(chosen, { from: "2026-12-01T03:00:00Z", to: "2026-12-01T03:10:00Z" }, now), chosen);
+  // An incident may end, and an attacker sign in, after the end of a chosen period.
+  assert.deepEqual(traceSpan(chosen, { from: "2026-12-01T03:00:00Z", to: "2026-12-01T03:25:01.000Z" }, now), {
+    start: "2026-12-01T03:00:00Z",
+    end: "2026-12-01T03:25:01.000Z",
+  });
+  // The requests after a sign-in have no end: an hour of them.
+  assert.deepEqual(traceSpan(chosen, { from: "2026-12-01T03:25:00Z" }, now), {
+    start: "2026-12-01T03:25:00Z",
+    end: "2026-12-01T04:25:00.000Z",
+  });
+  assert.equal(traceSpan(chosen, { from: "2026-12-01T01:30:00Z" }, now), chosen);
+  // Nothing is asked of the future.
+  const today = { start: "2026-12-21T10:00:00.000Z", end: "2026-12-21T11:30:00.000Z" };
+  assert.deepEqual(traceSpan(today, { from: "2026-12-21T11:40:00Z" }, now), {
+    start: "2026-12-21T11:40:00Z",
+    end: "2026-12-21T12:00:00.000Z",
+  });
 });
 
 test("a shared trace is pinned to the window the server read", () => {

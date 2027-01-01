@@ -5,6 +5,7 @@ import {
   incidentKey,
   incidentRequest,
   incidentShown,
+  incidentTail,
   incidentWindow,
   spanParts,
 } from "./siem-incident.ts";
@@ -68,6 +69,13 @@ test("a saved review applies to its incident only", () => {
   assert.deepEqual(first.review, { status: "closed", verdict: "benign", started_at: "x" });
   assert.deepEqual([first.history, first.handling], [history, handling]);
   assert.equal(second, list[1]);
+});
+
+test("an incident near the end of a past period may go on after it, not now", () => {
+  const near = incident({ ongoing: true }); // ends at 03:40
+  assert.equal(incidentTail(near, Date.parse("2026-12-22T04:30:00Z")), "ongoing");
+  assert.equal(incidentTail(near, Date.parse("2026-12-22T04:41:00Z")), "after");
+  assert.equal(incidentTail(incident(), Date.parse("2026-12-22T03:41:00Z")), "");
 });
 
 test("the window takes in the last detection", () => {

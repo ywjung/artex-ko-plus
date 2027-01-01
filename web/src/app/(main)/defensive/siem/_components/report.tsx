@@ -22,17 +22,19 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { dropPrintPage, printPage } from "@/lib/print-page";
 import { downloadSecurityJSON } from "@/lib/security-api";
-import { type SiemRange, type SiemReportFormat, type SiemReports, siemApi } from "@/lib/siem-api";
+import { type SiemRange, type SiemReportFormat, type SiemReports, type SiemWindow, siemApi } from "@/lib/siem-api";
 import {
   dayOf,
   nextReport,
+  reportCovering,
+  reportHolds,
   reportPeriod,
   reportRange,
   SIEM_REPORT_RANGES,
   type SiemReportRange,
 } from "@/lib/siem-report";
 
-import { errorText } from "./parts";
+import { errorText, stampLabel } from "./parts";
 import { AutoReports } from "./report-auto";
 
 // The period report (server/siem_report.go): one document of what this screen
@@ -45,11 +47,13 @@ const MAKING_MS = 5000;
 export function ReportButton({
   sourceId,
   range,
+  custom,
   index,
   shown,
 }: {
   sourceId: string;
   range: SiemRange;
+  custom: SiemWindow | null; // the screen's period when it was chosen directly, in place of range
   index: string;
   shown?: number; // a kept report to open the list for
 }) {
@@ -92,10 +96,11 @@ export function ReportButton({
   }, [open, reports, loadKept]);
 
   const opening = React.useCallback(() => {
-    setSpan(reportRange(range));
-    setDay(dayOf(new Date()));
+    const covering = custom && reportCovering(custom, new Date());
+    setSpan(covering?.range ?? reportRange(range));
+    setDay(covering?.day ?? dayOf(new Date()));
     loadKept();
-  }, [range, loadKept]);
+  }, [range, custom, loadKept]);
   React.useEffect(() => {
     if (shown === undefined) return;
     setDay(dayOf(new Date()));
@@ -187,6 +192,14 @@ export function ReportButton({
             ? t("whole", { first: period.first, last: period.last })
             : t("untilNow", { range: t(`ranges.${span}`) })}
           {index ? ` · ${index}` : null}
+          {custom ? (
+            <span className="block">
+              {t(reportHolds(span, day, custom, new Date()) ? "covers" : "coversPart", {
+                from: stampLabel(custom.start),
+                to: stampLabel(custom.end),
+              })}
+            </span>
+          ) : null}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" className="text-xs" disabled={making !== null} onClick={() => make("html")}>

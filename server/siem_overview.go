@@ -79,6 +79,21 @@ func siemTime(w http.ResponseWriter, r *http.Request, name string) (time.Time, b
 	return at, true
 }
 
+// siemPeriod reads the period of a SIEM view: range, and for custom its start
+// (required) and end (the current time when left out), both RFC 3339. A
+// malformed time is a 400 and not ok.
+func siemPeriod(w http.ResponseWriter, r *http.Request) (period string, start, end time.Time, ok bool) {
+	period = r.URL.Query().Get("range")
+	if period != "custom" {
+		return period, start, end, true
+	}
+	if start, ok = siemTime(w, r, "start"); !ok {
+		return period, start, end, false
+	}
+	end, ok = siemTime(w, r, "end")
+	return period, start, end, ok
+}
+
 // siemRuns reads ARTEX's own defense verification runs for a SIEM view, so
 // that its requests are told apart from anyone else's that carry the header.
 func (s *Server) siemRuns(ctx context.Context) securitysource.VerificationRuns {
@@ -160,25 +175,14 @@ func (s *Server) securitySourceOverview(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	query := r.URL.Query()
+	period, start, end, ok := siemPeriod(w, r)
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	req := securitysource.OverviewRequest{Range: query.Get("range"), Index: query.Get("index"), OffsetMinutes: offset,
-		Runs: s.siemRuns(ctx), Ingest: true, Coverage: true, Retro: true, Rules: siemRules}
-	// range=custom reads an explicit window: start (required) and end (the
-	// current time when left out), both RFC 3339.
-	if req.Range == "custom" {
-		start, ok := siemTime(w, r, "start")
-		if !ok {
-			return
-		}
-		req.Start = start
-		end, ok := siemTime(w, r, "end")
-		if !ok {
-			return
-		}
-		req.Now = end
-	}
+	req := securitysource.OverviewRequest{Range: period, Start: start, Now: end, Index: r.URL.Query().Get("index"), OffsetMinutes: offset,
+		Runs: s.siemRuns(ctx), Ingest: true, IngestAt: time.Now(), Coverage: true, Retro: true, Rules: siemRules}
 	out, err := securitysource.OpenSearchOverview(ctx, config, auth, req)
 	if err == nil {
 		id, _ := pathInt(r, "sourceID")
@@ -194,7 +198,8 @@ func (s *Server) securitySourceOverview(w http.ResponseWriter, r *http.Request) 
 //
 //	GET /api/purple/sources/{sourceID}/trace?range=24h&tz=540&from=2026-12-21T03:30:00Z&to=2026-12-21T04:00:00Z&source_ip=10.0.0.7&status=auth
 //
-// from and to (RFC 3339) narrow the range; source_ip, user_agent, user (an
+// range is as for the overview, custom with its start and end included.
+// from and to (RFC 3339) narrow it; source_ip, user_agent, user (an
 // account) and path are exact values; status is 4xx, 5xx or auth (401 and 403); origin is artex
 // (ARTEX's own verification requests), unverified (a verification ID ARTEX
 // did not issue) or other (all but ARTEX's own); rule is a detection rule's
@@ -243,8 +248,12 @@ func siemTraceRequest(w http.ResponseWriter, r *http.Request) (securitysource.Tr
 	if !ok {
 		return securitysource.TraceRequest{}, false
 	}
+	period, start, end, ok := siemPeriod(w, r)
+	if !ok {
+		return securitysource.TraceRequest{}, false
+	}
 	query := r.URL.Query()
-	req := securitysource.TraceRequest{Range: query.Get("range"), Index: query.Get("index"), OffsetMinutes: offset, Retro: true, Rules: siemRules,
+	req := securitysource.TraceRequest{Range: period, Start: start, Now: end, Index: query.Get("index"), OffsetMinutes: offset, Retro: true, Rules: siemRules,
 		TraceFilter: securitysource.TraceFilter{SourceIP: query.Get("source_ip"), UserAgent: query.Get("user_agent"), User: query.Get("user"),
 			Path: query.Get("path"), Status: query.Get("status"), Origin: query.Get("origin"), Rule: query.Get("rule")}}
 	for _, p := range []struct {
@@ -335,6 +344,9 @@ func (s *Server) securitySourceTraceExport(w http.ResponseWriter, r *http.Reques
 	now := time.Now().UTC()
 	head := siemTraceExport{ExportedAt: now, SourceID: sourceID, Range: first.Range, Start: first.Start, End: first.End,
 		Index: first.Index, Filter: first.Filter, Streams: first.Streams, Total: first.Total}
+	if req.Range == "custom" { // the trace names the preset its bars are labelled like
+		head.Range = req.Range
+	}
 	writeSIEMTraceExport(w, format, "siem-trace-"+now.Format("20060102-150405"), head, first,
 		securitysource.TraceExportEvents, func(before time.Time) (*securitysource.TraceEvents, error) {
 			req.Before = before

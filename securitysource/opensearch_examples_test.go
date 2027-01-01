@@ -85,6 +85,39 @@ func TestOpenSearchRuleExamples(t *testing.T) {
 	}
 }
 
+// The examples come from the window the viewer looks at, not from the last
+// day: a false positive closed in an older one is found there.
+func TestOpenSearchRuleExamplesCustomWindow(t *testing.T) {
+	at := overviewNow.Add(-40 * 24 * time.Hour)
+	var searched string
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_plugins/_security_analytics/findings/_search":
+			_, _ = w.Write(osFindings(overviewFinding("f1", at, "SQL injection", []string{"high"},
+				overviewFindingDoc("logs-web-1", "a1", at, "10.0.0.7", "/search"))))
+		case "/logs-web-*/_field_caps":
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "status": "integer", "source_ip": "ip"}))
+		case "/logs-web-*/_search":
+			raw, _ := json.Marshal(decodeSearchBody(t, r))
+			searched = string(raw)
+			_, _ = w.Write(overviewSearch(1, map[string]any{}, map[string]any{"_index": "logs-web-1", "_id": "a1", "_source": map[string]any{
+				"@timestamp": at.Format(time.RFC3339Nano), "source_ip": "10.0.0.7", "event_kind": "audit", "path": "/search"}}))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	c.Streams = []LogStream{{Index: "logs-web-*", Kind: "audit"}, {Index: "logs-web-*", Kind: "alert", Findings: "artex_web"}}
+	got, err := OpenSearchRuleExamples(t.Context(), c, auth, RuleExamplesRequest{Range: "custom", Start: at.Add(-time.Hour), Now: at.Add(time.Hour),
+		Rule: "SQL injection", Sources: map[string]time.Time{"10.0.0.7": at}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Requests != 1 || !strings.Contains(searched, `"gte":"`+at.Add(-time.Hour).Format("2006-01-02T15:04:05.000Z")+`"`) {
+		t.Fatalf("examples = %+v, search %s", got, searched)
+	}
+}
+
 // ARTEX's own requests are attacks on purpose, not mistakes of the rule.
 func TestOpenSearchRuleExamplesLimits(t *testing.T) {
 	at := overviewNow.Add(-2 * time.Hour)

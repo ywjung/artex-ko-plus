@@ -2,7 +2,14 @@
 // shared: the connection, range, index and the open trace's conditions.
 
 // Types only, so the node tests can load this file on its own.
-import type { SiemRange, SiemTraceOrigin, SiemTraceRequest, SiemTraceStatus, SiemWindow } from "@/lib/siem-api";
+import type {
+  SiemRange,
+  SiemSpan,
+  SiemTraceOrigin,
+  SiemTraceRequest,
+  SiemTraceStatus,
+  SiemWindow,
+} from "@/lib/siem-api";
 
 export interface SiemLink {
   source?: string;
@@ -117,6 +124,18 @@ export function rangeCovering(range: SiemRange, from: string | undefined, now: n
   const fits = (r: SiemRange) => now - RANGE_MS[r] - RANGE_SLACK_MS[r] <= at;
   if (fits(range)) return range;
   return RANGES.find(fits) ?? "30d";
+}
+
+// traceSpan is the period to ask a trace in, one that holds its window. A
+// preset one the window has aged out of becomes a longer one. What an incident
+// points to may lie after the end of a directly-chosen one: a sign-in is looked
+// for up to an hour past the last detection. The trace then asks for its own
+// window, and for an hour of the requests after a sign-in, which has no end.
+export function traceSpan(span: SiemSpan, query: SiemTraceRequest, now: number): SiemSpan {
+  if (typeof span === "string") return rangeCovering(span, query.from, now);
+  if (!query.from) return span;
+  const to = Math.min(query.to ? Date.parse(query.to) : Date.parse(query.from) + RANGE_MS["1h"], now);
+  return to > Date.parse(span.end) ? { start: query.from, end: new Date(to).toISOString() } : span;
 }
 
 // pinnedTrace fixes a trace to the window the server read (start and end of

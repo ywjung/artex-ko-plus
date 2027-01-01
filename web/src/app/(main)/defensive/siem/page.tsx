@@ -48,7 +48,7 @@ import {
   siemApi,
 } from "@/lib/siem-api";
 import { SIEM_TACTICS } from "@/lib/siem-coverage";
-import { applyIncident, incidentKey, incidentRequest, incidentWindow } from "@/lib/siem-incident";
+import { applyIncident, incidentKey, incidentRequest, incidentWindow, spanParts } from "@/lib/siem-incident";
 import { barWindow, parseSiemLink, rangeCovering, siemLinkSearch } from "@/lib/siem-link";
 import { applySaved, triageRequest, verdictSummary } from "@/lib/siem-triage";
 import { cn } from "@/lib/utils";
@@ -357,6 +357,8 @@ export default function SiemOverviewPage() {
   const [customOpen, setCustomOpen] = React.useState(false);
   const [customDraft, setCustomDraft] = React.useState({ start: "", end: "" });
   const [customError, setCustomError] = React.useState("");
+  // What every panel, trace and example reads.
+  const span = custom ?? range;
   const [index, setIndex] = React.useState("");
   const [data, setData] = React.useState<SiemOverview | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -408,6 +410,7 @@ export default function SiemOverviewPage() {
           if (link.report) setReport(Number(link.report));
           if (link.custom) {
             setCustom(link.custom);
+            setCustomOpen(true); // the pickers tell which period it is
             setCustomDraft({
               start: format(new Date(link.custom.start), "yyyy-MM-dd'T'HH:mm"),
               end: format(new Date(link.custom.end), "yyyy-MM-dd'T'HH:mm"),
@@ -450,7 +453,7 @@ export default function SiemOverviewPage() {
       setQuiet(auto);
       if (!auto) setError("");
       siemApi
-        .overview(sourceId, range, index, custom ?? undefined)
+        .overview(sourceId, span, index)
         .then((overview) => {
           if (id !== request.current) return;
           setData(overview);
@@ -468,7 +471,7 @@ export default function SiemOverviewPage() {
           if (id === request.current) setLoading(false);
         });
     },
-    [sourceId, range, index, custom],
+    [sourceId, span, index],
   );
 
   React.useEffect(() => load(), [load]);
@@ -600,15 +603,8 @@ export default function SiemOverviewPage() {
   // The preceding-period label. A preset names itself; a custom window reports
   // its own length (data.range is only the closest preset, for tick labels), so
   // "직전 …" matches the window the viewer actually chose.
-  const period =
-    custom && data
-      ? (() => {
-          const ms = Date.parse(data.end) - Date.parse(data.start);
-          return ms >= 86_400_000
-            ? t("custom.days", { n: Math.round(ms / 86_400_000) })
-            : t("custom.hours", { n: Math.max(1, Math.round(ms / 3_600_000)) });
-        })()
-      : t(`ranges.${data?.range ?? range}`);
+  const length = custom && data ? spanParts(data.start, data.end) : null;
+  const period = length ? t(`incident.span.${length.unit}`, { n: length.n }) : t(`ranges.${data?.range ?? range}`);
   const lookbackDays =
     base && data ? Math.max(1, Math.round((Date.parse(data.start) - Date.parse(base.since)) / 86_400_000)) : 7;
   const compare = (current: number | null | undefined, previous: number | null | undefined) =>
@@ -866,7 +862,7 @@ export default function SiemOverviewPage() {
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
             {t("refresh")}
           </Button>
-          <ReportButton sourceId={sourceId} range={range} index={index} shown={report} />
+          <ReportButton sourceId={sourceId} range={range} custom={custom} index={index} shown={report} />
           {loadedAt ? (
             <span className="mb-1.5 text-muted-foreground text-xs">
               {t("loadedAt", { time: format(loadedAt, "HH:mm:ss") })}
@@ -959,7 +955,9 @@ export default function SiemOverviewPage() {
             </p>
           ) : null}
 
-          {data.ingest?.length ? <IngestCard streams={data.ingest} now={new Date(data.end).getTime()} /> : null}
+          {data.ingest?.length ? (
+            <IngestCard streams={data.ingest} now={Date.parse(data.ingest_at ?? data.end)} />
+          ) : null}
 
           {logs ? (
             <AnomalyCard
@@ -1178,7 +1176,7 @@ export default function SiemOverviewPage() {
                                 />
                               )}
                               {rule.verdicts?.false_positive ? (
-                                <RuleExamplesButton sourceId={sourceId} range={range} index={index} rule={rule.name} />
+                                <RuleExamplesButton sourceId={sourceId} span={span} index={index} rule={rule.name} />
                               ) : null}
                             </div>
                           </li>
@@ -1469,7 +1467,7 @@ export default function SiemOverviewPage() {
         </div>
       ) : null}
 
-      <TraceSheet sourceId={sourceId} range={range} index={index} stack={trace} onChange={setTrace} />
+      <TraceSheet sourceId={sourceId} span={span} index={index} stack={trace} onChange={setTrace} />
     </div>
   );
 }

@@ -48,10 +48,10 @@ var traceSteps = []struct {
 // TraceRequest is one drill-down: the overview's range and index, narrowed to
 // a time window and exact field values. Every filter is optional.
 type TraceRequest struct {
-	Range         string
+	Range         string // as in OverviewRequest: custom reads Start to Now
 	Index         string
 	OffsetMinutes int
-	Now           time.Time
+	Start, Now    time.Time        // Start is read with custom only; a zero Now means the current time
 	From, To      time.Time        // a window inside the range; zero means its edge
 	Runs          VerificationRuns // see OverviewRequest
 	Retro         bool             // a rule's requests include those of the stored logs, as in OverviewRequest
@@ -230,8 +230,8 @@ func planTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest
 		req.Range = "24h"
 	}
 	span, ok := overviewRanges[req.Range]
-	if !ok {
-		return nil, fmt.Errorf("%w: 기간은 1h·24h·7d·30d 중에서 골라 주세요", ErrInvalid)
+	if !ok && req.Range != "custom" {
+		return nil, fmt.Errorf("%w: 기간은 1h·24h·7d·30d 중에서 고르거나 직접 지정해 주세요", ErrInvalid)
 	}
 	if req.OffsetMinutes < -overviewMaxOffset || req.OffsetMinutes > overviewMaxOffset {
 		return nil, fmt.Errorf("%w: 시간대 오프셋을 확인해 주세요", ErrInvalid)
@@ -253,12 +253,20 @@ func planTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest
 	}
 	end := now.UTC().Truncate(time.Second)
 	start := end.Add(-span.span)
+	rangeKey := req.Range
+	if rangeKey == "custom" {
+		if start, err = overviewCustomStart(req.Start, end); err != nil {
+			return nil, err
+		}
+		rangeKey, _, _ = overviewCustomSpan(end.Sub(start))
+	}
 	// A window is read as given when it starts at most one bar before the
 	// range: a shared link or an export pins the window it was made for and
 	// is opened a little later, when "now" has moved on. (The page widens the
 	// range for older windows, and trims a bar of its charts to the period
-	// it was counted in, so the trace matches the bar.) Only the end is kept
-	// to now: nothing has been logged after it.
+	// it was counted in, so the trace matches the bar.) A directly-chosen
+	// window stands still and needs no such room. Only the end is kept to
+	// now: nothing has been logged after it.
 	if !req.From.IsZero() {
 		if !req.From.Before(end) || req.From.Before(start.Add(-span.interval)) {
 			return nil, fmt.Errorf("%w: 추적 구간이 조회 기간 밖에 있습니다", ErrInvalid)
@@ -275,7 +283,7 @@ func planTrace(ctx context.Context, c Config, auth Credentials, req TraceRequest
 		return nil, fmt.Errorf("%w: 다음 목록의 시작 시각이 추적 구간 밖에 있습니다", ErrInvalid)
 	}
 	step, label := traceStep(end.Sub(start))
-	out := &Trace{Range: req.Range, Start: start, End: end, Interval: label, Index: req.Index, Filter: req.TraceFilter,
+	out := &Trace{Range: rangeKey, Start: start, End: end, Interval: label, Index: req.Index, Filter: req.TraceFilter,
 		Fields: OverviewFields{Timestamp: c.TimestampField, Dataset: c.SourcetypeField}, Streams: []string{},
 		Status: []OverviewTerm{}, Methods: []OverviewTerm{}, Paths: []OverviewTerm{}, Sources: []OverviewTerm{},
 		UserAgents: []OverviewTerm{}, Users: []OverviewTerm{}, Actions: []OverviewTerm{}, Targets: []OverviewTerm{}, Events: []OverviewEvent{},
@@ -541,8 +549,7 @@ func OpenSearchTrace(ctx context.Context, c Config, auth Credentials, req TraceR
 	c, out, tl := plan.c, plan.out, plan.tl
 	out.Timeline = tl.buckets()
 	tallies := map[string]overviewTally{}
-	var all []OverviewEvent
-	full := false
+	all, full := []OverviewEvent{}, false
 	for _, s := range plan.searches {
 		body, err := json.Marshal(traceBody(c, s.fields, s.numericStatus, s.filter(c, out.Start, out.End), tl, s.marks, plan.limit+1))
 		if err != nil {
@@ -642,9 +649,8 @@ func OpenSearchTraceEvents(ctx context.Context, c Config, auth Credentials, req 
 	if err != nil {
 		return nil, err
 	}
-	out := &TraceEvents{Events: []OverviewEvent{}, Warnings: plan.out.Warnings}
-	var all []OverviewEvent
-	full := false
+	out := &TraceEvents{Warnings: plan.out.Warnings}
+	all, full := []OverviewEvent{}, false
 	for _, s := range plan.searches {
 		events, more, err := s.list(ctx, plan, auth, plan.out.Start, req.Before, plan.limit+1, &out.Warnings)
 		if err != nil {
@@ -657,10 +663,7 @@ func OpenSearchTraceEvents(ctx context.Context, c Config, auth Credentials, req 
 	if err != nil {
 		return nil, err
 	}
-	if events != nil {
-		out.Events = events
-	}
-	out.Next = next
+	out.Events, out.Next = events, next
 	return out, nil
 }
 

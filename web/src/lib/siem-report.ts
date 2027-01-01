@@ -1,7 +1,7 @@
 // Pure helpers for the SIEM period report (server/siem_report.go).
 
 // Types only, so the node tests can load this file on its own.
-import type { SiemKeptReport, SiemRange, SiemReportSchedule } from "@/lib/siem-api";
+import type { SiemKeptReport, SiemRange, SiemReportSchedule, SiemWindow } from "@/lib/siem-api";
 
 export const SIEM_REPORT_RANGES = ["24h", "7d", "30d"] as const satisfies readonly SiemRange[];
 export type SiemReportRange = (typeof SIEM_REPORT_RANGES)[number];
@@ -35,6 +35,23 @@ export function reportPeriod(
     first: dayOf(new Date(year, month - 1, date + 1 - DAYS[range])),
     last: day,
   };
+}
+
+// Whether a report holds all there is by now of a period chosen directly.
+export function reportHolds(range: SiemReportRange, day: string, window: SiemWindow, now: Date): boolean {
+  const { until } = reportPeriod(range, day, now);
+  const end = until ? new Date(until) : now;
+  const from = new Date(end);
+  from.setDate(from.getDate() - DAYS[range]);
+  return from.getTime() <= Date.parse(window.start) && end.getTime() >= Math.min(Date.parse(window.end), now.getTime());
+}
+
+// The shortest report that holds a period chosen directly, up to its last day. When none
+// does, it is the longest.
+export function reportCovering(window: SiemWindow, now: Date): { range: SiemReportRange; day: string } {
+  const end = Math.min(Date.parse(window.end), now.getTime());
+  const day = dayOf(new Date(end - 1)); // one that ends at midnight ends with the day before
+  return { range: SIEM_REPORT_RANGES.find((range) => reportHolds(range, day, window, now)) ?? "30d", day };
 }
 
 // A kept report's first and last day, in the time zone it was made for.

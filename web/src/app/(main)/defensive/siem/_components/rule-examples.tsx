@@ -19,7 +19,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { type SiemRange, type SiemRuleExamples, siemApi } from "@/lib/siem-api";
+import { type SiemRuleExamples, type SiemSpan, siemApi } from "@/lib/siem-api";
 import { negativeSnippet, ruleEventLabel } from "@/lib/siem-rule-example";
 import { copyText } from "@/lib/utils";
 
@@ -30,12 +30,12 @@ import { errorText } from "./parts";
 // and copies them; nothing is written.
 export function RuleExamplesButton({
   sourceId,
-  range,
+  span,
   index,
   rule,
 }: {
   sourceId: string;
-  range: SiemRange;
+  span: SiemSpan;
   index: string;
   rule: string;
 }) {
@@ -52,14 +52,14 @@ export function RuleExamplesButton({
     setFound(null);
     setError("");
     setLeft(new Set());
-    siemApi.ruleExamples(sourceId, range, index, rule).then(
+    siemApi.ruleExamples(sourceId, span, index, rule).then(
       (result) => current && setFound(result),
       (e) => current && setError(errorText(e)),
     );
     return () => {
       current = false;
     };
-  }, [open, sourceId, range, index, rule]);
+  }, [open, sourceId, span, index, rule]);
 
   const snippet = negativeSnippet((found?.examples ?? []).filter((_, i) => !left.has(i)).map((e) => e.event));
   const toggle = (i: number) => {

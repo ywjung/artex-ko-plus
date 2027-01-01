@@ -29,6 +29,7 @@ import {
   incidentCounts,
   incidentKey,
   incidentShown,
+  incidentTail,
   incidentWindow,
   spanParts,
 } from "@/lib/siem-incident";
@@ -290,6 +291,7 @@ export function IncidentCard({
             const expanded = open.has(key);
             const blocked = blocking ? practiceBlockFor(blocking.blocks, i.source_ip) : undefined;
             const named = anomalies(i.source_ip);
+            const tail = incidentTail(i, Date.now());
             // Nobody could take up at the time what no detector reported.
             const took = i.late ? "" : handlingText(t, span, i.handling);
             return (
@@ -337,7 +339,7 @@ export function IncidentCard({
                   ) : null}
                   <RiskBadge risk={i.risk} />
                   <RetroBadge count={i.retro} total={i.count} />
-                  {i.ongoing && i.state !== "closed" ? (
+                  {tail === "ongoing" && i.state !== "closed" ? (
                     <Badge variant="outline" className="font-normal" title={t("ongoingTitle")}>
                       {t("ongoing")}
                     </Badge>
@@ -345,6 +347,11 @@ export function IncidentCard({
                   {i.cut ? (
                     <Badge variant="outline" className="font-normal text-muted-foreground" title={t("cutTitle")}>
                       {t("cut")}
+                    </Badge>
+                  ) : null}
+                  {tail === "after" ? (
+                    <Badge variant="outline" className="font-normal text-muted-foreground" title={t("afterTitle")}>
+                      {t("after")}
                     </Badge>
                   ) : null}
                 </div>

@@ -254,6 +254,61 @@ func TestOpenSearchTracePinnedWindow(t *testing.T) {
 	}
 }
 
+// A view of a directly-chosen window is traced in that window, however long
+// ago it was: the preset ranges only reach back from now.
+func TestOpenSearchTraceCustomWindow(t *testing.T) {
+	start := overviewNow.Add(-40 * 24 * time.Hour)
+	end := start.Add(3 * time.Hour)
+	var raw []byte
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_field_caps"):
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "status": "integer", "source_ip": "ip"}))
+		case strings.HasSuffix(r.URL.Path, "/_search"):
+			raw, _ = json.Marshal(decodeSearchBody(t, r))
+			_, _ = w.Write(overviewSearch(0, map[string]any{}))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	read := func(req TraceRequest, wantStart, wantEnd time.Time) {
+		t.Helper()
+		got, err := OpenSearchTrace(t.Context(), c, auth, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Its bars are labelled as the overview labels a window this long.
+		if !got.Start.Equal(wantStart) || !got.End.Equal(wantEnd) || got.Range != "24h" ||
+			!strings.Contains(string(raw), `"gte":"`+wantStart.Format("2006-01-02T15:04:05.000Z")+`"`) ||
+			!strings.Contains(string(raw), `"lt":"`+wantEnd.Format("2006-01-02T15:04:05.000Z")+`"`) {
+			t.Fatalf("window %s – %s of %s, body %s", got.Start, got.End, got.Range, raw)
+		}
+	}
+	whole := TraceRequest{Range: "custom", Start: start, Now: end}
+	read(whole, start, end)
+	bar := whole
+	bar.From, bar.To = start.Add(time.Hour), start.Add(65*time.Minute)
+	read(bar, bar.From, bar.To)
+	// The pages after the first and an export pin the window they read.
+	page := whole
+	page.From, page.To, page.Before = start, end, start.Add(2*time.Hour)
+	if _, err := OpenSearchTraceEvents(t.Context(), c, auth, page); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, req := range map[string]TraceRequest{
+		"no start":     {Range: "custom", Now: end},
+		"backwards":    {Range: "custom", Start: end, Now: start},
+		"over 31 days": {Range: "custom", Start: start, Now: start.Add(overviewMaxSpan + time.Second)},
+		"from before":  {Range: "custom", Start: start, Now: end, From: start.Add(-time.Second)},
+		"from after":   {Range: "custom", Start: start, Now: end, From: end},
+	} {
+		if _, err := OpenSearchTrace(t.Context(), c, auth, req); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestOpenSearchTraceInvalid(t *testing.T) {
 	c := Config{Type: TypeOpenSearch, BaseURL: "https://search.example.test:9200", Streams: []LogStream{{Index: "web", Kind: "audit"}}}
 	for name, req := range map[string]TraceRequest{
@@ -458,6 +513,23 @@ func TestOpenSearchTracePaging(t *testing.T) {
 	// 9 | 8 8 8 (all three) ; 7 | 6 6 6 ; 5 4 3
 	if want := []string{"9 8 8 8", "7 6 6 6", "5 4 3"}; !slices.Equal(got, want) || len(seen) != 11 {
 		t.Fatalf("pages = %q, want %q (%d listed)", got, want, len(seen))
+	}
+
+	// Where nothing was logged, the page still reads a list.
+	empty := TraceRequest{Range: "24h", Now: overviewNow, From: at(20), To: at(30)}
+	none, err := OpenSearchTrace(t.Context(), c, auth, empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty.Before = at(30)
+	noMore, err := OpenSearchTraceEvents(t.Context(), c, auth, empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, answer := range map[string]any{"a trace": none, "its next page": noMore} {
+		if raw, _ := json.Marshal(answer); !strings.Contains(string(raw), `"events":[]`) {
+			t.Errorf("%s of an empty window: %s", name, raw)
+		}
 	}
 
 	// A page must start inside the window it pages.

@@ -149,3 +149,25 @@ func TestSIEMTraceRequestFilter(t *testing.T) {
 		t.Fatalf("request = %+v, ok %v", got, ok)
 	}
 }
+
+// A directly-chosen window reaches the trace as it reaches the overview:
+// range=custom with its start and end.
+func TestSIEMTraceRequestCustomWindow(t *testing.T) {
+	const path = "/api/purple/sources/1/trace?range=custom&tz=540"
+	start, end := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	got, ok := siemTraceRequest(httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodGet, path+"&start=2026-12-01T09:00:00%2B09:00&end=2026-12-01T03:00:00Z&source_ip=10.0.0.7", nil))
+	if !ok || got.Range != "custom" || !got.Start.Equal(start) || !got.Now.Equal(end) || got.SourceIP != "10.0.0.7" {
+		t.Fatalf("request = %+v, ok %v", got, ok)
+	}
+	rec := httptest.NewRecorder()
+	if _, ok := siemTraceRequest(rec, httptest.NewRequest(http.MethodGet, path+"&start=yesterday", nil)); ok || rec.Code != http.StatusBadRequest {
+		t.Fatalf("a malformed start: ok %v, %d %s", ok, rec.Code, rec.Body.String())
+	}
+	// A preset range takes no window of its own.
+	got, ok = siemTraceRequest(httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodGet, "/api/purple/sources/1/trace?range=24h&start=2026-12-01T00:00:00Z", nil))
+	if !ok || !got.Start.IsZero() || !got.Now.IsZero() {
+		t.Fatalf("a preset range = %+v, ok %v", got, ok)
+	}
+}

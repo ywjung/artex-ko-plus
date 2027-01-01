@@ -153,6 +153,10 @@ func (s *Server) siemRuleExamples(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "탐지 규칙 이름을 확인해 주세요")
 		return
 	}
+	period, start, end, ok := siemPeriod(w, r)
+	if !ok {
+		return
+	}
 	config, auth, ok := s.siemSource(w, r)
 	if !ok {
 		return
@@ -171,7 +175,7 @@ func (s *Server) siemRuleExamples(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := securitysource.OpenSearchRuleExamples(ctx, config, auth, securitysource.RuleExamplesRequest{
-		Range: query.Get("range"), Index: query.Get("index"), Rule: rule, Sources: sources, Runs: s.siemRuns(ctx), Retro: true, Rules: siemRules})
+		Range: period, Start: start, Now: end, Index: query.Get("index"), Rule: rule, Sources: sources, Runs: s.siemRuns(ctx), Retro: true, Rules: siemRules})
 	writeSIEM(w, out, err)
 }
 

@@ -409,8 +409,9 @@ const traceEvents: SiemEvent[] = Array.from({ length: TRACE_TOTAL }, (_, i) => (
 }));
 
 function trace(call: ApiCall, events: SiemEvent[], next?: string): SiemTrace {
-  const from = call.query.get("from") ?? iso(SPIKE);
-  const to = call.query.get("to") ?? iso(SPIKE + 30 * MIN);
+  // Without a window of its own, a directly-chosen period is read whole.
+  const from = call.query.get("from") ?? call.query.get("start") ?? iso(SPIKE);
+  const to = call.query.get("to") ?? call.query.get("end") ?? iso(SPIKE + 30 * MIN);
   return {
     range: "24h",
     start: from,
@@ -591,6 +592,9 @@ function siemApi(
     if (method === "DELETE" && path === "/purple/sources/1/anomaly-mutes/7") {
       mutes.splice(0);
       return { status: 204 };
+    }
+    if (method === "GET" && path === "/purple/sources/1/trace" && call.query.get("source_ip") === "192.0.2.1") {
+      return { json: { ...trace(call, []), total: 0, first: undefined, last: undefined, sources: [] } };
     }
     if (method === "GET" && path === "/purple/sources/1/trace") {
       return { json: trace(call, traceEvents.slice(0, 100), traceEvents[99].time) };
@@ -883,6 +887,47 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  test("직접 지정한 기간이 끝난 뒤에 로그인한 사건도 그 로그인까지 추적한다", async ({ page }) => {
+    const found = overview.detections;
+    const [chain, ...rest] = found?.incidents ?? [];
+    if (!found || !chain) throw new Error("the fake overview has no incident");
+    const start = NOW - 21 * 24 * 60 * MIN;
+    const [end, first, signedIn] = [start + 90 * MIN, start + 80 * MIN, start + 105 * MIN];
+    const incident = {
+      ...chain,
+      start: iso(first),
+      end: iso(signedIn),
+      chain: undefined,
+      ongoing: true,
+      sign_ins: [{ account: "admin@lab.test", at: iso(signedIn), failures: 24 }],
+    };
+    const search = `?source=1&range=custom&start=${encodeURIComponent(iso(start))}&end=${encodeURIComponent(iso(end))}`;
+    const { api } = await open(page, search, undefined, {
+      ...overview,
+      start: iso(start),
+      end: iso(end),
+      detections: { ...found, incidents: [incident, ...rest] },
+    });
+    const row = page.getByTestId("siem-incidents").locator("li[data-state]").first();
+    // Three weeks ago is not "in the last hour".
+    await expect(row.getByText("기간 뒤로 이어질 수 있음")).toBeVisible();
+    await expect(row.getByText("진행 중일 수 있음")).toHaveCount(0);
+
+    const asked = () => {
+      const query = api.calls.filter((c) => c.path === "/purple/sources/1/trace").at(-1)?.query;
+      return ["range", "start", "end", "from", "to"].map((key) => query?.get(key) ?? null);
+    };
+    await row.getByRole("button", { name: "로그인 뒤 요청" }).click();
+    const sheet = page.locator("[data-slot=sheet-content]");
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    expect(asked()).toEqual(["custom", iso(signedIn), iso(signedIn + 60 * MIN), iso(signedIn), null]);
+    await page.keyboard.press("Escape");
+    await row.getByRole("button", { name: "추적", exact: true }).click();
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    expect(asked()).toEqual(["custom", iso(first), iso(signedIn + 1000), iso(first), iso(signedIn + 1000)]);
+    expect(api.unexpected).toEqual([]);
+  });
+
   test("기간과 마지막 날을 골라 보고서를 내려받거나 인쇄용으로 연다", async ({ page }) => {
     const { api } = await open(page);
     await page.getByRole("button", { name: "보고서", exact: true }).click();
@@ -914,6 +959,49 @@ test.describe("SIEM 개요", () => {
     expect(printed.query.get("format")).toBe("html");
     expect(printed.query.has("until")).toBe(false);
     expect(api.unexpected).toEqual([]);
+  });
+
+  test("기간을 직접 지정했으면 그 기간을 담는 가장 짧은 보고서로 시작한다", async ({ page }) => {
+    // 12월 13일 09:00 ~ 12월 15일 18:00 (서울)
+    const start = encodeURIComponent(iso(Date.UTC(2026, 11, 13, 0)));
+    const end = encodeURIComponent(iso(Date.UTC(2026, 11, 15, 9)));
+    const { api } = await open(page, `?source=1&range=custom&start=${start}&end=${end}`);
+    await page.getByRole("button", { name: "보고서", exact: true }).click();
+    const popover = page.locator("[data-slot=popover-content][data-state=open]");
+    await expect(popover.getByLabel("기간")).toHaveValue("7d");
+    await expect(popover.getByLabel("마지막 날")).toHaveValue("2026-12-15");
+    await expect(popover).toContainText("화면의 기간(12/13 09:00:00 ~ 12/15 18:00:00)을 모두 담습니다");
+    await popover.getByRole("button", { name: "인쇄 · PDF 저장" }).click();
+    await expect(page.locator("#print-page")).toBeAttached();
+    const query = api.calls.find((c) => c.path === "/purple/sources/1/report")?.query;
+    expect(query?.get("range")).toBe("7d");
+    expect(query?.get("until")).toBe("2026-12-15T15:00:00.000Z");
+    expect(api.unexpected).toEqual([]);
+  });
+
+  test("화면의 기간을 다 담지 못하는 보고서는 고르는 대로 그렇다고 알린다", async ({ page }) => {
+    // 11월 20일 09:00 ~ 12월 20일 08:00 (서울): 30일이 안 되지만 날로는 31일에 걸친다
+    const start = encodeURIComponent(iso(Date.UTC(2026, 10, 20, 0)));
+    const end = encodeURIComponent(iso(Date.UTC(2026, 11, 19, 23)));
+    await open(page, `?source=1&range=custom&start=${start}&end=${end}`);
+    await page.getByRole("button", { name: "보고서", exact: true }).click();
+    const popover = page.locator("[data-slot=popover-content][data-state=open]");
+    const part = "화면의 기간(11/20 09:00:00 ~ 12/20 08:00:00)을 다 담지는 못합니다";
+    await expect(popover.getByLabel("기간")).toHaveValue("30d");
+    await expect(popover).toContainText(part);
+    await expect(popover).not.toContainText("30일보다 길어");
+
+    // What is chosen in the dialog counts, not what it opened with.
+    await open(page, `?source=1&range=custom&start=${encodeURIComponent(iso(Date.UTC(2026, 11, 15, 0)))}&end=${end}`);
+    await page.getByRole("button", { name: "보고서", exact: true }).click();
+    const whole = "화면의 기간(12/15 09:00:00 ~ 12/20 08:00:00)을 모두 담습니다";
+    await expect(popover).toContainText(whole);
+    await popover.getByLabel("기간").selectOption("24h");
+    await expect(popover).toContainText("을 다 담지는 못합니다");
+    await popover.getByLabel("기간").selectOption("30d");
+    await expect(popover).toContainText(whole);
+    await popover.getByLabel("마지막 날").fill("2026-12-18");
+    await expect(popover).toContainText("을 다 담지는 못합니다");
   });
 
   test("키보드로도 막대 하나를 골라 그 시간의 로그를 연다", async ({ page }) => {
@@ -1478,6 +1566,17 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  test("조건에 맞는 요청이 없는 추적은 그렇게 알리고 화면은 그대로 쓸 수 있다", async ({ page }) => {
+    const { api } = await open(page, "?source=1&range=24h&trace=1&source_ip=192.0.2.1");
+    const sheet = page.locator("[data-slot=sheet-content]");
+    await expect(sheet).toContainText("조건에 맞는 요청이 없습니다");
+    await expect(sheet.locator("tbody tr")).toHaveCount(0);
+    await expect(sheet.getByRole("button", { name: "CSV" })).toBeDisabled();
+    await sheet.getByRole("button", { name: "조건 빼기" }).first().click();
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    expect(api.unexpected).toEqual([]);
+  });
+
   test("CSV 내보내기는 지금 구간을 파일로 받는다", async ({ page }) => {
     const { api } = await open(page);
     await anomalyCard(page)
@@ -1496,6 +1595,111 @@ test.describe("SIEM 개요", () => {
     expect(call?.query.get("from")).toBe(iso(SPIKE));
     expect(api.unexpected).toEqual([]);
   });
+  test("더 보기를 읽는 중에 조건을 바꾸거나 창을 닫아도 다음 추적에서 더 볼 수 있다", async ({ page }) => {
+    await open(page);
+    // The next page never comes: only leaving it behind can free the button.
+    await page.route("**/trace/events?*", () => undefined);
+    const trace = page.getByRole("button", { name: /\/rest\/user\/login/ });
+    const sheet = page.locator("[data-slot=sheet-content]");
+    const more = sheet.getByRole("button", { name: "더 보기" });
+    const waiting = sheet.getByRole("button", { name: "불러오는 중…" });
+    await trace.click();
+    await more.click();
+    await expect(waiting).toBeDisabled();
+    await sheet.getByLabel("응답 종류").selectOption("4xx");
+    await expect(more).toBeEnabled();
+    await more.click();
+    await expect(waiting).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await trace.click();
+    await expect(more).toBeEnabled();
+  });
+
+  test("직접 지정한 기간에서는 추적, 더 보기, 내보내기, 링크 복사, 오탐 예시도 그 기간을 본다", async ({ page }) => {
+    // Three weeks back and an hour and a half long: no preset range is it.
+    const start = iso(NOW - 21 * 24 * 60 * MIN);
+    const end = iso(Date.parse(start) + 90 * MIN);
+    await page.addInitScript(() => {
+      const copied: string[] = [];
+      Object.assign(window, { copied });
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (text: string) => void copied.push(text) },
+      });
+    });
+    if (!overview.logs || !overview.detections) throw new Error("the fixture has logs and detections");
+    const base: SiemOverview = {
+      ...overview,
+      start,
+      end,
+      ingest_at: iso(NOW),
+      logs: {
+        ...overview.logs,
+        baseline: {
+          previous: {
+            start: iso(Date.parse(start) - 90 * MIN),
+            end: start,
+            total: 910,
+            sources: 2,
+            client_errors: 80,
+            server_errors: 0,
+            auth_failures: 10,
+          },
+          since: iso(Date.parse(start) - 7 * 24 * 60 * MIN),
+          requests: 4000,
+          new_sources: [],
+          new_paths: [],
+          new_user_agents: [],
+        },
+      },
+      detections: {
+        ...overview.detections,
+        rules: overview.detections.rules.map((rule) => ({ ...rule, verdicts: { false_positive: 1 } })),
+      },
+    };
+    const search = `?source=1&range=custom&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+    const { api } = await open(page, search, undefined, base);
+    const asked = (name: string) => {
+      const query = api.calls.find((c) => c.path === `/purple/sources/1/${name}`)?.query;
+      return query ? { range: query.get("range"), start: query.get("start"), end: query.get("end") } : undefined;
+    };
+    const chosen = { range: "custom", start, end };
+    await expect(page.getByText("바로 앞 1.5시간(")).toBeVisible();
+    expect(asked("overview")).toEqual(chosen);
+    // Whoever opens the link sees which period it is.
+    await expect(page.getByLabel("시작", { exact: true })).toHaveValue("2026-11-30T21:00");
+    await expect(page.getByLabel("종료", { exact: true })).toHaveValue("2026-11-30T22:30");
+    // Whether logs still arrive is told as of now, not of the window's end.
+    await expect(page.getByTestId("siem-ingest").locator("tbody tr").first()).toContainText("7시간 전");
+
+    await rulesCard(page).getByRole("button", { name: "오탐 예시" }).click();
+    await expect(page.getByRole("dialog")).toContainText("출발지 1곳의 요청 3건");
+    expect(asked("rule-examples")).toEqual(chosen);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: /\/rest\/user\/login/ }).click();
+    const sheet = page.locator("[data-slot=sheet-content]");
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    await expect(sheet).toContainText("조회 기간 전체(11/30 21:00:00 ~ 11/30 22:30:00)");
+    expect(asked("trace")).toEqual(chosen);
+    await sheet.getByRole("button", { name: "더 보기" }).click();
+    await expect(sheet.locator("tbody tr")).toHaveCount(150);
+    expect(asked("trace/events")).toEqual(chosen);
+    const download = page.waitForEvent("download");
+    await sheet.getByRole("button", { name: "CSV" }).click();
+    await download;
+    expect(asked("trace/export")).toEqual(chosen);
+
+    // Whoever opens the copied link looks at the same period, and the trace in it.
+    await sheet.getByRole("button", { name: "링크 복사" }).click();
+    await expect(page.getByText("링크를 복사했습니다")).toBeVisible();
+    const [link] = await page.evaluate(() => (window as unknown as { copied: string[] }).copied);
+    const shared = new URL(link).searchParams;
+    expect({ range: shared.get("range"), start: shared.get("start"), end: shared.get("end") }).toEqual(chosen);
+    expect(shared.get("path")).toBe("/rest/user/login");
+    expect(api.unexpected).toEqual([]);
+  });
+
   test("탐지를 분류해 닫으면 처리할 것에서 빠지고, 규칙에 판정 수가 붙는다", async ({ page }) => {
     const { api } = await open(page);
     const card = triageCard(page);

@@ -11,7 +11,7 @@ import (
 // list page, so the conclusion must not be looked for in the oldest page only.
 func TestWorkerConclusionReadFromNewestResult(t *testing.T) {
 	d := testDB(t)
-	defer d.Close()
+	t.Cleanup(func() { _ = d.Close() }) // after what the test cleans up
 	expID, err := d.CreateExploration("long worker run", "read the conclusion")
 	if err != nil {
 		t.Fatal(err)

@@ -12,7 +12,7 @@ import (
 
 func TestPlannerCannotReportFindingBeforeIntentProducesFact(t *testing.T) {
 	d := testDB(t)
-	defer d.Close()
+	t.Cleanup(func() { _ = d.Close() }) // after what the test cleans up
 	task, err := d.CreateTask("planner finding guard", "verify local evidence", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)

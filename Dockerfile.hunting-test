@@ -9,4 +9,5 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go test -p 4 -c -o /out/hunting.test ./hunting && \
     go test -p 4 -c -o /out/db.test ./db && \
     go test -p 4 -c -o /out/server.test ./server
-CMD ["/bin/sh", "-c", "/out/hunting.test -test.v && /out/db.test -test.v -test.run '^Test(Hunt|Defensive|Investigation)' && /out/server.test -test.v -test.run '^Test(Hunt|Defensive|Investigation|Scenario)'"]
+# Each package's tests run in its own folder, as with go test: some read files next to it.
+CMD ["/bin/sh", "-c", "(cd hunting && /out/hunting.test -test.v) && (cd db && /out/db.test -test.v -test.run '^Test(Hunt|Defensive|Investigation)') && (cd server && /out/server.test -test.v -test.run '^Test(Hunt|Defensive|Investigation|Scenario)')"]

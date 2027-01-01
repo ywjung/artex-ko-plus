@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,45 @@ func TestJudgeIngest(t *testing.T) {
 					tc.active, tc.allowed)
 			}
 		})
+	}
+}
+
+// Whether a stream still receives data is asked of now: a view of a past
+// window must not call a stream that has stopped since "receiving", nor one
+// that ends later today call a healthy stream stopped. A report leaves the
+// time out and judges each stream as of its period's end.
+func TestOverviewIngestAt(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	var until []any
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/_field_caps") {
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date"}))
+			return
+		}
+		if body := decodeSearchBody(t, r); jsonAt(body, "size") == float64(1) && jsonAt(body, "aggs") == nil {
+			until = append(until, jsonAt(body, "query", "bool", "filter", "0", "range", "@timestamp", "lt"))
+		}
+		_, _ = w.Write(overviewSearch(0, map[string]any{}))
+	})
+	for name, tc := range map[string]struct {
+		req  OverviewRequest
+		want time.Time
+	}{
+		"a past window":       {OverviewRequest{Range: "custom", Start: now.Add(-80 * time.Hour), Now: now.Add(-60 * time.Hour), IngestAt: now}, now},
+		"a window not over":   {OverviewRequest{Range: "custom", Start: now.Add(-12 * time.Hour), Now: now.Add(12 * time.Hour), IngestAt: now}, now},
+		"a report's period":   {OverviewRequest{Range: "7d", Now: now.Add(-60 * time.Hour)}, now.Add(-60 * time.Hour)},
+		"a preset, up to now": {OverviewRequest{Range: "24h", Now: now}, now},
+	} {
+		until = nil
+		tc.req.Ingest = true
+		got, err := OpenSearchOverview(t.Context(), c, auth, tc.req)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		want := tc.want.Format("2006-01-02T15:04:05.000Z")
+		if len(until) == 0 || slices.ContainsFunc(until, func(at any) bool { return at != want }) || !got.IngestAt.Equal(tc.want) {
+			t.Errorf("%s: latest document looked for up to %v, judged at %s; want %s", name, until, got.IngestAt, tc.want)
+		}
 	}
 }
 

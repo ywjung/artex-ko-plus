@@ -268,5 +268,42 @@ class RulesFile(unittest.TestCase):
                                           "description": "무엇을 찾는지", "false_positives": ["점검"]})
 
 
+class Mappings(unittest.TestCase):
+    """규칙이 읽는 필드는 새 인덱스와 지금 쓰는 인덱스의 매핑에 모두 있어야 한다. 매핑에 없는 필드를 쓰는 규칙은
+    실제 탐지기에서 통째로 빠지는데(2.19.9 에서 확인), 검색으로 보면 걸리는 것처럼 보인다."""
+
+    class Node:
+        def __init__(self):
+            self.puts = []
+
+        def call(self, method, path, body=None, ndjson=False, ok=(200, 201)):
+            if method == "PUT" and body:
+                self.puts.append((path, body))
+            alias = path.rsplit("/", 1)[1]
+            return 200, {f"{alias}-2026.12.22-000001": {"aliases": {alias: {"is_write_index": True}}}}
+
+    def setUp(self):
+        node = self.Node()
+        setup.templates(node)
+        self.current = {}
+        for path, body in node.puts:
+            if path.endswith("/_mapping"):
+                self.current.setdefault(path.split("/")[1], {}).update(body["properties"])
+        self.fresh = {body["index_patterns"][0]: body["template"]["mappings"]["properties"]
+                      for path, body in node.puts if path.startswith("/_index_template/")}
+
+    def test_every_copy_is_mapped_in_new_and_current_indexes(self):
+        copies = {field for copy in (setup.NORMALIZED, setup.UNCOMMENTED) for field in copy.values()}
+        self.assertEqual(len(copies), 6)
+        for pattern in ("practice-juice-shop-*", "practice-web-logs-*"):
+            self.assertLessEqual(copies, set(self.fresh[pattern]), pattern)
+            self.assertLessEqual(copies, set(self.current[pattern]), pattern)
+
+    def test_a_value_that_is_no_address_does_not_refuse_a_web_log(self):
+        # 색인이 거절하면 수집기가 그 줄을 끝없이 다시 보낸다.
+        for properties in (self.fresh["practice-web-logs-*"], self.current["practice-web-logs-*"]):
+            self.assertEqual(properties["source_ip"], {"type": "ip", "ignore_malformed": True})
+
+
 if __name__ == "__main__":
     unittest.main()

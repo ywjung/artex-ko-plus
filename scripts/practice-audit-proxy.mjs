@@ -164,13 +164,20 @@ function requester(req, trusted) {
 // so an attack payload in q=/search=/id= stays visible, but a token the client put
 // in the URL (token=, password=, sessionId=, code=, ...) never reaches the journal.
 const SENSITIVE_PARAM = /token|password|passwd|pwd|secret|api[_-]?key|(^|_)key$|auth|session|sid|jwt|otp|signature|(^|_)sig$|code/i;
+// More names that carry a secret in a query or a JSON body. The practice target changes a
+// password with a GET request: ?current=…&new=…&repeat=….
+const SECRET_FIELD = /^(new|repeat|current|old|confirm|pin|cvv|cvc)$|pass|card|answer|pw$/i;
+
+function isSecret(name) {
+  return SENSITIVE_PARAM.test(name) || SECRET_FIELD.test(name);
+}
 
 function sanitizeQuery(search) {
   // `search` includes the leading '?'; values are decoded, then re-joined so attack
   // payloads read naturally (q=' or 1=1) while sensitive values become ***.
   const parts = [];
   for (const [name, value] of new URLSearchParams(search)) {
-    parts.push(`${name}=${SENSITIVE_PARAM.test(name) ? '***' : value}`);
+    parts.push(`${name}=${isSecret(name) ? '***' : value}`);
   }
   return parts.join('&');
 }
@@ -188,10 +195,9 @@ const RECORDED_FIELDS = new Map([
   ['POST /rest/user/login', ['email']],
   ['POST /api/Feedbacks', ['comment']],
 ]);
-const SECRET_FIELD = /^(new|repeat|current|old|confirm|pin|cvv|cvc)$|pass|card|answer/i;
 // Every pattern the injection rules look for in body_fields has one
 // of these; the test checks it against the example events of the rules.
-export const SUSPICIOUS = /[<>'"`(=;%\\]|javascript:|document\.cookie|\b(union|information_schema)\b|\border\W+by\b|\bwaitfor\b|\$\{|\{\{|\b(ldaps?|rmi):\/\//i;
+export const SUSPICIOUS = /[<>'"`(=;%\\]|\/\*|javascript:|document\.cookie|\b(union|information_schema)\b|\border\W+by\b|\bwaitfor\b|\$\{|\{\{|\b(ldaps?|rmi):\/\//i;
 const BODY_LIMIT = 16 * 1024;
 const BODY_FIELD_MAX = 32;
 
@@ -216,7 +222,7 @@ function bodyFields(method, path, body) {
   for (const [name, value] of Object.entries(body)) {
     if (parts.length >= BODY_FIELD_MAX) break;
     if (always.includes(name) || typeof value !== 'string') continue;
-    if (SENSITIVE_PARAM.test(name) || SECRET_FIELD.test(name) || !SUSPICIOUS.test(value)) continue;
+    if (isSecret(name) || !SUSPICIOUS.test(value)) continue;
     keep(name);
   }
   return parts.length ? parts.join('&') : null;

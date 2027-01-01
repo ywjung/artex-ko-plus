@@ -116,6 +116,14 @@
       "path": "/search/%3Cscript%3Ealert(1)%3C/script%3E",
       "status": 404,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "a=/*&q=%3Cscript%3Eprompt(1)%3C/script%3E&b=*/"
     }
   ],
   "negative": [

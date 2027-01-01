@@ -12,7 +12,7 @@
 --web-logs 로 다른 웹 서버의 로그 폴더를 주면, 같은 요청을 nginx 접속 로그 한 줄로도 적어 넣고 웹 로그의 탐지기가
 같은 규칙의 탐지 결과를 남기는지 본다(본문은 접속 로그에 없으므로 본문으로 보내는 요청은 뺀다).
 
-보내기 전에, 규칙 검사가 이벤트에 붙이는 정규화 필드(setup 의 normalized)가 실제 수집 파이프라인이
+보내기 전에, 규칙 검사가 이벤트에 붙이는 정규화 필드(setup 의 with_normalized)가 실제 수집 파이프라인이
 만드는 값과 같은지 예시 이벤트(rule-events 의 값 전부)로 확인하고, 웹 로그의 수집 파이프라인이 서버마다 다른
 모양을 규칙이 읽는 필드로 맞추는지 web-logs.json 으로 확인한다.
 
@@ -174,17 +174,16 @@ def example_events():
 
 
 def check_pipeline(setup, node):
-    """실제 수집 파이프라인이 만드는 정규화 필드가 setup.normalized() 와 같은지. 다르면 그 목록."""
+    """실제 수집 파이프라인이 만드는 정규화 필드가 setup.with_normalized() 와 같은지. 다르면 그 목록."""
     events = [event for event in example_events() if any(source in event for source in setup.NORMALIZED)]
+    fields = [*setup.NORMALIZED.values(), *setup.UNCOMMENTED.values()]
     _, out = node.call("POST", f"/_ingest/pipeline/{setup.PIPELINE}/_simulate",
                        {"docs": [{"_source": event} for event in events]})
     wrong = []
     for event, result in zip(events, out["docs"]):
-        stored = result.get("doc", {}).get("_source", {})
-        for source, target in setup.NORMALIZED.items():
-            if source in event and stored.get(target) != setup.normalized(event[source]):
-                wrong.append(f"{source}={event[source]!r}: 파이프라인 {stored.get(target)!r}, "
-                             f"규칙 검사 {setup.normalized(event[source])!r}")
+        stored, expected = result.get("doc", {}).get("_source", {}), setup.with_normalized(event)
+        wrong += [f"{field}: 파이프라인 {stored.get(field)!r}, 규칙 검사 {expected.get(field)!r}"
+                  for field in fields if stored.get(field) != expected.get(field)]
     return wrong
 
 
@@ -201,6 +200,36 @@ def check_web_pipeline(setup, node):
         if "s3cret" in json.dumps(stored).lower():
             wrong.append(f"{case['name']}: 비밀값이 남았습니다: {json.dumps(stored, ensure_ascii=False)}")
     return wrong
+
+
+def check_long_lines(setup, node):
+    """같은 글을 늘어놓은 긴 줄 하나가 수집을 붙잡지 못하는지. 줄 길이의 제곱만큼 시간을 쓰면 한 줄에 몇 초씩 걸린다."""
+    size, limit, slow = 64_000, 2.0, []
+
+    def simulate(pipeline, docs):
+        began = time.monotonic()
+        node.call("POST", f"/_ingest/pipeline/{pipeline}/_simulate", {"docs": [{"_source": doc} for doc in docs]})
+        return time.monotonic() - began
+
+    simulate(setup.WEB_PIPELINE, [{"log": web_line({"path": "/"})}])  # 처음 한 번은 스크립트를 번역하는 시간이 든다
+    for part, tail in (("token=", "'"), ("key=", ":"), ("pin=", "("), ('{"token":[', ""), ("%22pw%22:%22(", ""), ("x://a:(@", "")):
+        address = "/a?q=" + part * (size // len(part)) + tail
+        for doc in ({"log": web_line({"path": "/"}).replace("GET / ", f"GET {address} ".replace('"', '\\"'))},
+                    {"log": json.dumps({"request_uri": address, "status": 200})}, {"request_uri": address, "status": 200}):
+            if (took := simulate(setup.WEB_PIPELINE, [doc])) > limit:
+                slow.append(f"{part} 를 늘어놓은 줄({'log' if 'log' in doc else '나뉜 필드'})에 {took:.1f}초")
+    # 주소 밖(참조 주소, User-Agent)에서는 이름 뒤의 따옴표를 주소에서와 다르게 읽는다.
+    for part in ('key="', 'pin=",'):
+        text = part * (4 * size // len(part)) + "("
+        logged = text.replace('"', "\\x22")
+        for doc in ({"log": web_line({"path": "/"}).replace('"-"', f'"{logged}"')}, {"log": web_line({"path": "/", "user_agent": logged})},
+                    {"request_uri": "/", "status": 200, "http_referer": text}):
+            if (took := simulate(setup.WEB_PIPELINE, [doc])) > limit:
+                slow.append(f"{part} 를 늘어놓은 참조 주소나 User-Agent({'log' if 'log' in doc else '나뉜 필드'})에 {took:.1f}초")
+    for part in ("/*", "#", "--"):
+        if (took := simulate(setup.PIPELINE, [{"event_kind": "audit", "body_fields": part * (size // len(part))}])) > limit:
+            slow.append(f"{part} 를 늘어놓은 본문에 {took:.1f}초")
+    return slow
 
 
 def web_ids(node, setup, line):
@@ -266,9 +295,11 @@ def main():
     if missing := sorted(set(titles) - set(requests)):
         sys.exit(f"live 요청이 없는 규칙: {', '.join(missing)}")
     if wrong := check_pipeline(setup, node):
-        sys.exit("수집 파이프라인의 정규화가 규칙 검사(opensearch-setup.py normalized)와 다릅니다:\n  " + "\n  ".join(wrong))
+        sys.exit("수집 파이프라인의 정규화가 규칙 검사(opensearch-setup.py with_normalized)와 다릅니다:\n  " + "\n  ".join(wrong))
     if wrong := check_web_pipeline(setup, node):
         sys.exit("웹 로그의 수집 파이프라인이 기대와 다릅니다:\n  " + "\n  ".join(wrong))
+    if slow := check_long_lines(setup, node):
+        sys.exit("수집 파이프라인이 긴 줄에서 너무 느립니다:\n  " + "\n  ".join(slow))
     print("수집 파이프라인의 정규화가 규칙 검사와 같고, 웹 로그의 모양을 모두 읽습니다")
     # 탐지 결과의 시각은 탐지기가 돈 시각이다. 보내기 조금 전부터 본다.
     start_ms = int(time.time() * 1000) - 5_000

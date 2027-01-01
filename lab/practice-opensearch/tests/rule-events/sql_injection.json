@@ -1,5 +1,5 @@
 {
-  "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다. 대소문자를 구분하므로 sqlmap 이 쓰는 대문자 구문도 넣었다. 로그인 email 처럼 프록시가 남기는 본문 필드(body_fields)와, 값이 경로에 실린 요청(path)도 본다. 정규화 사본(path_norm·query_norm·body_fields_norm, 수집 파이프라인이 % 인코딩을 두 번 풀고 소문자로 바꾼 값)에만 걸리는 예도 넣었다. 그런 예는 원래 필드에는 걸리지 않아야 의미가 있다.",
+  "note": "쿼리 문자열의 SQL 인젝션 구문. 프록시가 적는 값(디코딩된 값, 민감한 값은 ***)으로 쓴다. 규칙의 ? 는 공백 자리의 한 글자다. 대소문자를 구분하므로 sqlmap 이 쓰는 대문자 구문도 넣었다. 로그인 email 처럼 프록시가 남기는 본문 필드(body_fields)와, 값이 경로에 실린 요청(path)도 본다. 정규화 사본(path_norm·query_norm·body_fields_norm, 수집 파이프라인이 % 인코딩을 두 번 풀고 소문자로 바꾼 값)에만 걸리는 예도 넣었다. 그런 예는 원래 필드에는 걸리지 않아야 의미가 있다. SQL 주석을 걷어 낸 사본(path_sql·query_sql·body_fields_sql)에만 걸리는 예도 있다. 실행 주석(/*!50000UNION*/), 줄바꿈이 든 주석, # 와 -- 주석이다.",
   "live": [
     {
       "path": "/rest/products/search",
@@ -27,6 +27,12 @@
     },
     {
       "path": "/rest/track-order/1 UnIoN SeLeCt 1,2,3,4,5"
+    },
+    {
+      "path": "/rest/products/search",
+      "params": {
+        "q": "')) /*!50000UNION*/ /*!50000SELECT*/ 1,2,3,4,5,6,7,8,9"
+      }
     }
   ],
   "positive": [
@@ -232,6 +238,69 @@
       "path": "/item/-1%20UNION%20SELECT%20user,pass%20FROM%20t",
       "status": 500,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "id=1 /*!50000UNION*/ /*!50000SELECT*/ 1,2"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "id=1/*%0a*/union/*%0a*/select/*%0a*/1,2"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "id=1/*%0d*/union/*%0d*/select/*%0d*/1,2"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "id=1%20UNION%23x%0ASELECT%201,2"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "id=1%20UNION--%20x%0ASELECT%201,2"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item/1/*!UNION*//*!SELECT*/1,2",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "POST",
+      "path": "/api/Complaints",
+      "status": 201,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "body_fields": "note=1 /*!UNION*/ /*!SELECT*/ 1,2"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/item",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "a=/*&id=1%27%20or%201=1&b=*/"
     }
   ],
   "negative": [
@@ -403,6 +472,29 @@
       "path": "/item/1/order-by-9",
       "status": 200,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/api/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "accept=*/*&type=*/*"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/img/*/thumb/*/a.png",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/preview",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "text=# Credit union%0A- savings -- and loans%0A- cards%0A%0A## Select a plan%0A*/ end"
     }
   ]
 }

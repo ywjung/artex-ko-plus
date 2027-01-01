@@ -1,5 +1,5 @@
 {
-  "note": "백업·비밀 파일 확장자로 끝나는 경로, 또는 널 바이트(%00) 우회. 프록시는 경로를 한 번 디코딩하므로 %2500 요청이 %00 으로 남는다.",
+  "note": "백업·비밀 파일 확장자로 끝나는 경로, 또는 널 바이트(%00) 우회. 감사 프록시는 경로를 한 번 디코딩하므로 %2500 요청이 %00 으로 남고, 다른 웹 서버의 접속 로그에는 보낸 그대로(%2500, %2Esql) 남는다. 확장자는 정규화 사본(path_norm)으로도 본다.",
   "live": {
     "path": "/ftp/coupons_2013.md.bak",
     "status": 403
@@ -38,6 +38,27 @@
       "method": "GET",
       "path": "/ftp/encrypt.pyc",
       "status": 403,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/db.SQL",
+      "status": 404,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/db%2Esql",
+      "status": 404,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/a.bak%2500.md",
+      "status": 404,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     }
   ],

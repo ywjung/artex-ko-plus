@@ -229,43 +229,85 @@ def security(node, reader_password, writer_password):
 
 KEYWORD = {"type": "keyword", "ignore_above": 2048}
 
-# 탐지 규칙이 대소문자를 바꾸거나 한 번 더 인코딩하거나 SQL 주석을 끼운 페이로드도 보도록, 수집 파이프라인이
-# 경로·쿼리·본문 필드의 정규화한 사본을 더한다(원래 필드는 그대로 둔다). 새로 들어오는 로그에만 붙으므로
-# 다시 색인할 필요가 없다. 정규화: % 인코딩을 두 번 풀고(뒤에 16진수 두 자리가 없는 % 는 글자 그대로),
-# 소문자로 바꾸고, /* */ 주석을 공백 하나로, 이어진 공백을 공백 하나로 바꾼다.
+# 탐지 규칙이 대소문자를 바꾸거나 한 번 더 인코딩한 페이로드도 보도록, 수집 파이프라인이 경로·쿼리·본문 필드의
+# 정규화한 사본을 더한다(원래 필드는 그대로 둔다). 새로 들어오는 로그에만 붙으므로 다시 색인할 필요가 없다.
+# 정규화: % 인코딩을 두 번 풀고(뒤에 16진수 두 자리가 없는 % 는 글자 그대로), 소문자로 바꾸고, 이어진 공백을
+# 공백 하나로 바꾼다.
 NORMALIZED = {"path": "path_norm", "query": "query_norm", "body_fields": "body_fields_norm"}
 _STRAY_PERCENT = r"%(?![0-9A-Fa-f]{2})"
+# 정규화한 사본에서 SQL 주석까지 걷어 낸 사본. SQL 규칙만 위의 사본과 함께 본다. 한 사본에서 걷어 내면 공격 앞뒤에
+# /* 와 */ 를 붙여 규칙에서 숨길 수 있다.
+UNCOMMENTED = {"path": "path_sql", "query": "query_sql", "body_fields": "body_fields_sql"}
+# 차례로 공백 하나로 바꾼다. MySQL 이 실행하는 주석(/*!50000UNION*/)은 표시만 떼고 안의 구문은 남긴다.
+SQL_COMMENTS = [r"/\*!\d*", r"(?s)/\*.*?\*/", r"\*/", r"(?:#|--)[^\n]*\n"]
+# 파이프라인에서 둘째부터를 대신하는 스크립트. 정규식으로 지우면 닫지 않은 /* 나 줄이 바뀌지 않는 # 를 늘어놓은 요청
+# 하나가 글자 수의 제곱만큼 시간을 쓴다.
+SQL_SCRIPT = """
+String text = ctx.get(params.field);
+StringBuilder out = new StringBuilder();
+int copied = 0, last = text.lastIndexOf('*/');
+for (int at = text.indexOf('/*'); at >= 0 && at + 2 <= last; at = text.indexOf('/*', copied)) {
+  out.append(text.substring(copied, at)).append(' ');
+  copied = text.indexOf('*/', at + 2) + 2;
+}
+text = out.append(text.substring(copied)).toString().replace('*/', ' ');
+out = new StringBuilder();
+copied = 0;
+for (int end = text.indexOf('\n'); end >= 0; end = text.indexOf('\n', copied)) {
+  int at = copied;
+  while (at < end && !text.startsWith('#', at) && !text.startsWith('--', at)) { at++; }
+  out.append(text.substring(copied, at)).append(at < end ? ' ' : '\n');
+  copied = end + 1;
+}
+ctx.put(params.field, out.append(text.substring(copied)).toString());
+"""
 
 
-def normalize_processors(source, target):
-    """target 에 source 의 정규화한 사본을 만드는 수집 파이프라인 처리기. normalized() 와 같은 일을 한다."""
-    escape = {"gsub": {"field": target, "pattern": _STRAY_PERCENT, "replacement": "%25", "ignore_missing": True}}
-    decode = {"urldecode": {"field": target, "ignore_missing": True}}
-    return [
-        {"set": {"if": f"ctx.{source} != null", "field": target, "value": "{{{" + source + "}}}"}},
-        escape, decode, escape, decode,
-        {"lowercase": {"field": target, "ignore_missing": True}},
-        {"gsub": {"field": target, "pattern": r"/\*.*?\*/", "replacement": " ", "ignore_missing": True}},
-        {"gsub": {"field": target, "pattern": r"\s+", "replacement": " ", "ignore_missing": True}},
-    ]
+def normalize_processors(source):
+    """source 의 두 사본을 만드는 수집 파이프라인 처리기. normalized() 와 uncommented() 와 같은 일을 한다."""
+    norm, sql = NORMALIZED[source], UNCOMMENTED[source]
+
+    def copy(origin, target):
+        return {"set": {"if": f"ctx.{origin} != null", "field": target, "value": "{{{" + origin + "}}}"}}
+
+    def swap(target, pattern, replacement=" "):
+        return {"gsub": {"field": target, "pattern": pattern, "replacement": replacement, "ignore_missing": True}}
+
+    escape = swap(norm, _STRAY_PERCENT, "%25")
+    decode = {"urldecode": {"field": norm, "ignore_missing": True}}
+    return [copy(source, norm), escape, decode, escape, decode, {"lowercase": {"field": norm, "ignore_missing": True}},
+            copy(norm, sql), swap(sql, SQL_COMMENTS[0]),
+            {"script": {"if": f"ctx.{sql} != null", "lang": "painless", "source": SQL_SCRIPT, "params": {"field": sql}}},
+            swap(sql, r"\s+"), swap(norm, r"\s+")]
+
+
+def _decoded(value):
+    for _ in range(2):
+        value = urllib.parse.unquote_plus(re.sub(_STRAY_PERCENT, "%25", value))
+    return value.lower()
 
 
 def normalized(value):
     """수집 파이프라인(normalize_processors)이 만드는 값. 규칙 검사가 이벤트에 같은 필드를 붙일 때 쓰고,
     lab/practice-opensearch/tests/live_rules.py 가 실제 파이프라인의 결과와 같은지 확인한다."""
-    for _ in range(2):
-        value = urllib.parse.unquote_plus(re.sub(_STRAY_PERCENT, "%25", value))
-    value = value.lower()
-    value = re.sub(r"/\*.*?\*/", " ", value)
-    return re.sub(r"\s+", " ", value, flags=re.ASCII)
+    return re.sub(r"\s+", " ", _decoded(value), flags=re.ASCII)
+
+
+def uncommented(value):
+    """수집 파이프라인이 만드는, SQL 주석까지 걷어 낸 값."""
+    value = _decoded(value)
+    for pattern in [*SQL_COMMENTS, r"\s+"]:
+        value = re.sub(pattern, " ", value, flags=re.ASCII)
+    return value
 
 
 def with_normalized(event):
     """OpenSearch 에 들어간 모양의 이벤트: 감사 프록시가 남긴 이벤트에 수집 파이프라인이 더하는 정규화 필드."""
     out = dict(event)
-    for source, target in NORMALIZED.items():
+    for source in NORMALIZED:
         if isinstance(event.get(source), str):
-            out[target] = normalized(event[source])
+            out[NORMALIZED[source]] = normalized(event[source])
+            out[UNCOMMENTED[source]] = uncommented(event[source])
     return out
 
 
@@ -283,8 +325,9 @@ def index_mappings():
             "response_bytes": {"type": "long"},
             # 감사 프록시가 JSON 본문에서 남긴 필드(이름=값&...): 로그인 email, 피드백 comment, 공격으로 보이는 값.
             "body_fields": keyword, "body_too_large": {"type": "boolean"},
-            # 수집 파이프라인이 더하는 정규화 사본(NORMALIZED). 탐지 규칙이 대소문자·인코딩 우회를 볼 때 쓴다.
+            # 수집 파이프라인이 더하는 정규화 사본(NORMALIZED, UNCOMMENTED). 탐지 규칙이 대소문자·인코딩·주석 우회를 볼 때 쓴다.
             "path_norm": keyword, "query_norm": keyword, "body_fields_norm": keyword,
+            "path_sql": keyword, "query_sql": keyword, "body_fields_sql": keyword,
             "action": keyword, "event_kind": keyword, "artex_verification_id": keyword, "source_ip": {"type": "ip"},
             # 감사 프록시가 믿는 앞단을 거친 요청의 앞단 주소, 그리고 요청에 있던 X-Forwarded-For 원문.
             "peer_ip": {"type": "ip"}, "forwarded_for": keyword,
@@ -302,14 +345,17 @@ def index_mappings():
 # nginx JSON(변수 이름 그대로) · ECS(Filebeat, Elastic Agent) · Caddy · Traefik · Fluent Bit 의 nginx·apache2 파서.
 WEB_NAMES = {
     "request": ["request"],  # "GET /a?b=c HTTP/1.1"
-    "uri": ["request_uri", "request.uri", "url.original", "RequestPath", "uri"],  # 경로와 쿼리가 함께 있는 값
+    "uri": ["request_uri", "request.uri", "url.original", "RequestPath"],  # 경로와 쿼리가 함께 있는 값
     "method": ["method", "request_method", "http.request.method", "request.method", "RequestMethod"],
-    "path": ["path", "url.path"],
+    # 위의 값이 없을 때만 본다. nginx 의 $uri 와 $args 는 서버가 안에서 주소를 바꾼 뒤의 값이라 들어온 주소와 다를 수 있다.
+    "path": ["uri", "path", "url.path"],
     "query": ["query", "url.query", "query_string", "args"],
     "status": ["status", "http.response.status_code", "DownstreamStatus", "code"],
     "response_bytes": ["response_bytes", "body_bytes_sent", "http.response.body.bytes", "bytes_sent", "DownstreamContentSize", "size"],
     "source_ip": ["source_ip", "remote_addr", "client.ip", "source.ip", "request.client_ip", "request.remote_ip",
-                  "ClientHost", "remote", "remote_ip", "client_ip", "host"],
+                  "ClientHost", "remote", "remote_ip", "client_ip"],
+    # Fluent Bit 의 nginx·apache2 파서가 접속한 주소를 담는 이름. 다른 로그에서는 요청의 Host 헤더, 곧 서버의 주소다.
+    "host": ["host"],
     "user_agent": ["user_agent.original", "user_agent", "http_user_agent", "request.headers.User-Agent", "request_User-Agent", "agent"],
     "user": ["user.name", "user", "remote_user", "user_id", "ClientUsername"],
     "target": ["target", "url.domain", "http_host", "request.host", "RequestHost", "server_name"],
@@ -329,53 +375,149 @@ WEB_SECRETS = {
     "anywhere": ["password", "passwd", "passphrase", "passcode", "token", "secret", "apikey", "accesskey", "privatekey",
                  "credential", "cookie", "sessionid", "sessid", "sessionkey", "signature", "jwt", "saml", "assertion",
                  "authorization", "authcode", "authkey", "verificationcode", "verifycode", "jumin", "cardno", "cardnum"],
-    # 이름이 이렇게 끝나면 가린다(loginPw, PHPSID, x-goog-sig).
-    "ends": ["pwd", "pw", "pass", "otp", "sid", "sig", "auth", "session", "hmac"],
-    # 이름의 마지막 낱말이 이것이면 가린다.
-    "last": ["pin", "cvv", "cvc", "ssn"],
-    # 상품 코드에도 쓰는 이름이라, 값이 여덟 자 이상의 토큰 모양일 때만 가린다. 공격 구문은 그대로 남는다.
-    "tokens": ["code", "key", "ticket"],
+    # 아래는 이름을 낱말로 나눠 본다. 대문자가 시작하는 자리(userPin)도 경계이고, 낱말 끝의 숫자(cvv2)는 뗀다.
+    # 이웃한 두 낱말은 이어서도 본다(passConfirm 과 cert_no 는 passconfirm 과 certno).
+    # 낱말 가운데 이것이 있으면 가린다(userPwdConfirm).
+    "words": ["pwd", "pw", "pswd", "otp", "ssn", "cvv", "cvc", "hmac", "phpsid", "passconfirm", "passcheck", "passchk"],
+    # 마지막 낱말이 이렇게 끝나면 가린다(userpwd, x-goog-sig).
+    "ends": ["pwd", "pw", "pswd", "pwchk", "pwcheck", "pwconfirm", "pass", "otp", "sig", "auth", "session", "hmac"],
+    # 번호나 토큰만 들어가는 값의 이름. 마지막 낱말이 이것이면 공격 구문이 없는 값만 가린다. 다른 뜻으로도 쓰는 이름이라
+    # (sid1 은 뉴스 분류 번호이기도 하다) 그 자리에 든 공격은 규칙이 보게 남긴다. 규칙이 읽지 않는 자리에서는 모두 가린다.
+    "numbers": ["pin", "sid", "rrn", "rrno", "ihidnum", "pincode", "pinno", "pinnum", "certno", "certnum", "certcode", "crtfcno",
+                "authno", "authnum", "otpno", "otpnum", "smscode", "smsno", "crdno", "crdnum"],
+    # 상품 코드나 파일 이름에도 쓰는 이름이라, 값이 여덟 자 이상의 토큰 모양일 때만 가린다. 공격 구문은 그대로 남는다.
+    "tokens": ["code", "key", "ticket", "rememberme"],
+    # 요청한 쪽이 마음대로 적을 수 있고 규칙이 읽는 필드의 끝 이름. 여기 든 JSON 은 공격 구문이 없는 값만 가린다.
+    "read": sorted({name.rsplit(".", 1)[-1].lower() for field in ("request", "uri", "path", "query") for name in WEB_NAMES[field]}
+                   | {"body_fields"}),
 }
 WEB_MASK_FAILED = "[비밀값을 가리지 못해 원문을 저장하지 않았습니다]"
 # 웹 로그의 비밀값을 *** 로 바꾼다. 필드를 나누기 전에 원문부터 가려야 나뉜 필드와 정규화 사본에도 남지 않는다.
-# 가리는 곳: 주소와 본문의 이름=값, JSON 의 "이름": 값(헤더 포함), 주소의 사용자:비밀번호@.
+# 가리는 곳: 주소와 본문의 이름=값, 한 줄 로그의 이름="값", JSON 의 "이름": 값(헤더 포함, 글자열 안의 JSON 까지),
+# 주소의 사용자:비밀번호@.
+# 가리기로 공격을 숨기지 못하게 한다. 매개변수의 이름이 비밀값이면 값을 모두 가리지만, 이름이 다른 값 안이나 경로에서
+# 나왔으면 공격 구문이 없는 값만 가린다. 그러지 않으면 /token=a/../ 나 q=token=<script> 로 뒤의 공격을 숨길 수 있다.
+# ${ 가 든 값은(인코딩한 것도) 어디서나 그대로 둔다. ${jndi:…} 는 어느 필드에 있어도 공격이고, 규칙은 User-Agent 도 본다.
+# 규칙이 읽지 않는 필드(본문, 참조 주소)에서는 이름이 어디서 나왔든 값을 모두 가린다.
 # 정규식을 쓰지 않는다. Painless 의 정규식은 긴 줄에서 멈추고, 처리기(gsub)의 정규식은 공격자가 만든 줄 하나로
 # 스택을 넘겨 노드를 세울 수 있다.
 WEB_MASK_SCRIPT = r"""
-String lastWord(String name) {
-  return name.substring(name.lastIndexOf('_') + 1);
+boolean among(String text, int at, String chars) {
+  return at >= 0 && at < text.length() && chars.indexOf(text.substring(at, at + 1)) >= 0;
 }
 String plain(String name) {
-  return name.toLowerCase().replace('%5b', '_').replace('%5d', '').replace('[', '_').replace(']', '')
-    .replace('-', '_').replace('.', '_');
+  return name.toLowerCase().replace('%5b', '_').replace('%5d', '').replace('%5f', '_').replace('%2d', '_').replace('%2e', '_')
+    .replace('[', '_').replace(']', '').replace('-', '_').replace('.', '_');
 }
-boolean secret(String raw, Map names) {
-  String name = plain(raw);
+// userPin 을 user_Pin 으로. %5F 같은 인코딩은 건드리지 않는다.
+String spaced(String name) {
+  StringBuilder out = new StringBuilder();
+  boolean small = false;
+  for (int i = 0; i < name.length(); i++) {
+    char c = name.charAt(i);
+    boolean upper = Character.isUpperCase(c);
+    if (upper && small) { out.append('_'); }
+    int end = c == (char)'%' ? (int)Math.min(i + 3, name.length()) : i + 1;
+    out.append(name.substring(i, end));
+    small = !upper && c != (char)'%';
+    i = end - 1;
+  }
+  return out.toString();
+}
+// 이름이 어떤 비밀값인지. 3: 늘 가린다. 2: 공격 구문이 없는 값만 가린다. 1: 토큰 모양의 값만 가린다. 0: 비밀값이 아니다.
+int kind(String raw, Map names) {
+  String name = plain(spaced(raw));
   String joined = name.replace('_', '');
-  for (word in names.anywhere) { if (joined.contains(word)) { return true; } }
-  for (word in names.ends) { if (name.endsWith(word)) { return true; } }
-  return names.last.contains(lastWord(name));
-}
-boolean tokenLike(String value) {
-  if (value.length() < 8) { return false; }
-  for (int i = 0; i < value.length(); i++) {
-    char c = value.charAt(i);
-    if (Character.isLetterOrDigit(c) || '._~+/=-'.indexOf(value.substring(i, i + 1)) >= 0) { continue; }
-    if (c == (char)'%' && i + 3 <= value.length() && ['2b', '2f', '3d'].contains(value.substring(i + 1, i + 3).toLowerCase())) {
-      i += 2;
-      continue;
+  for (word in names.anywhere) { if (joined.contains(word)) { return 3; } }
+  String last = '', pair = '';
+  int from = 0;
+  while (from < name.length()) {
+    int end = name.indexOf('_', from);
+    if (end < 0) { end = name.length(); }
+    int cut = end;
+    while (cut > from && Character.isDigit(name.charAt(cut - 1))) { cut--; }
+    if (cut > from) {
+      pair = last + name.substring(from, cut);
+      last = name.substring(from, cut);
+      if (names.words.contains(last) || names.words.contains(pair)) { return 3; }
     }
-    return false;
+    from = end + 1;
+  }
+  for (word in names.ends) { if (last.endsWith(word)) { return 3; } }
+  if (names.numbers.contains(last) || names.numbers.contains(pair)) { return 2; }
+  // goodsCode 는 상품 코드로 본다. code 는 _ 나 - 로 떨어져 있을 때만 본다.
+  if (last == 'code' && !('_' + plain(raw)).endsWith('_code')) { return 0; }
+  return names.tokens.contains(last) || names.tokens.contains(pair) ? 1 : 0;
+}
+// 토큰 모양인지. 띄어 쓴 말(+)이나 낱말 하나(INVALID_REQUEST)는 아니다. / 나 . 이 있으면 경로나 파일 이름(../, /etc,
+// img/a.png)일 수 있어 대문자, 소문자, 숫자가 모두 있을 때만 토큰으로 본다.
+boolean tokenLike(String value) {
+  String text = value.replace('%2f', '/').replace('%2F', '/').replace('%3d', '=').replace('%3D', '=').replace('%2b', '-').replace('%2B', '-');
+  if (text.length() < 8 || text.startsWith('/') || text.contains('..')) { return false; }
+  boolean slash = false, dot = false, digit = false, upper = false, lower = false;
+  for (int i = 0; i < text.length(); i++) {
+    char c = text.charAt(i);
+    if (c == (char)'/') { slash = true; }
+    else if (c == (char)'.') { dot = true; }
+    else if (Character.isDigit(c)) { digit = true; }
+    else if (Character.isUpperCase(c)) { upper = true; }
+    else if (Character.isLetter(c)) { lower = true; }
+    else if (!among(text, i, '_~=-')) { return false; }
+  }
+  return slash || dot ? digit && upper && lower && !(slash && dot) : digit || (upper && lower);
+}
+// % 인코딩을 한 번 푼다. ${ 를 찾는 데만 쓰므로 한 바이트 글자만 맞으면 된다.
+String decoded(String text) {
+  if (text.indexOf('%') < 0) { return text; }
+  StringBuilder out = new StringBuilder();
+  for (int i = 0; i < text.length(); i++) {
+    char c = text.charAt(i);
+    int high = c == (char)'%' && i + 2 < text.length() ? Character.digit(text.charAt(i + 1), 16) : -1;
+    int low = high < 0 ? -1 : Character.digit(text.charAt(i + 2), 16);
+    if (low >= 0) { c = (char)(high * 16 + low); i += 2; }
+    out.append(c);
+  }
+  return out.toString();
+}
+// 공격 구문에 쓰는 글자가 없는 값.
+boolean harmless(String value) {
+  // php:// 와 file:// 은 / 앞에서 잘려 php: 만 온다.
+  if (value.contains('..') || value.endsWith(':') || value.toLowerCase().endsWith('%3a')) { return false; }
+  for (int i = 0; i < value.length(); i++) {
+    if (value.charAt(i) <= (char)' ' || among(value, i, '<>\'"`(){}[]\\/*;+&')) { return false; }
+    if (value.charAt(i) == (char)'%') {
+      if (i + 3 > value.length() || !['21', '23', '24', '26', '2c', '2d', '3a', '3d', '3f', '40', '5e', '5f', '7c', '7e']
+          .contains(value.substring(i + 1, i + 3).toLowerCase())) { return false; }
+      i += 2;
+    }
   }
   return true;
 }
-int valueEnd(String text, int from, boolean quoted, boolean matrix) {
+// 이 값을 가릴지. sure: 그 이름의 값이 분명하다. 이름이 다른 값 안이나 경로에서 나왔으면 아니다.
+// free: 규칙이 읽지 않는 자리라 가려도 숨는 공격이 없다. 규칙은 두 번 푼 값도 보므로 ${ 도 두 번 풀어 찾는다.
+boolean hide(int kind, String value, boolean sure, boolean free) {
+  if ((kind > 1 && free) || (kind == 3 && sure)) { return !decoded(decoded(value)).contains('${'); }
+  return tokenLike(value) || (kind > 1 && harmless(value));
+}
+// 요청한 쪽이 적은 글이 그대로 들고 규칙이 읽는 필드인지. original 은 주소(url.original)일 수도 로그 원문(event.original)일
+// 수도 있어 값을 본다.
+boolean seen(String name, String text, int at, Map names) {
+  String last = name.toLowerCase().substring(name.lastIndexOf('.') + 1);
+  return names.read.contains(last) && (last != 'original' || text.startsWith('/', at) || text.startsWith('\\/', at) || text.startsWith('http', at));
+}
+// ; 뒤에 이름= 이 오면 거기서 다른 매개변수가 시작한다고 본다. ; 도 구분자로 읽는 서버가 있다.
+boolean named(String text, int from) {
+  int i = from;
+  while (i < text.length() && i - from < 32 && (Character.isLetterOrDigit(text.charAt(i)) || among(text, i, '_-.[]'))) { i++; }
+  return i > from && among(text, i, '=');
+}
+// 매개변수의 값이 끝나는 자리.
+int valueEnd(String text, int from, boolean quoted) {
   int i = from;
   while (i < text.length()) {
     char c = text.charAt(i);
-    if (c == (char)'&' || c == (char)'#' || c <= (char)' ') { return i; }
-    if (matrix && (c == (char)';' || c == (char)'/' || c == (char)'?')) { return i; }
-    if (quoted && c == (char)'"') { return i; }
+    if (c <= (char)' ' || c == (char)'&' || c == (char)'#' || (quoted && c == (char)'"')) { return i; }
+    if (c == (char)';' && named(text, i + 1)) { return i; }
     if (quoted && c == (char)'\\') {
       if (text.startsWith('\\u0026', i)) { return i; }
       i++;
@@ -384,112 +526,258 @@ int valueEnd(String text, int from, boolean quoted, boolean matrix) {
   }
   return text.length();
 }
-String maskPairs(String text, boolean quoted, Map names) {
+// 다른 값 안이나 경로에서 나온 이름의 값이 끝나는 자리.
+int partEnd(String text, int from, boolean quoted) {
+  int i = from;
+  while (i < text.length() && text.charAt(i) > (char)' ' && !among(text, i, '&#;,)}]"?/') && !(quoted && among(text, i, '\\'))) { i++; }
+  return i;
+}
+// 따옴표로 싼 글이 끝나는 자리, 곧 닫는 따옴표. 닫지 않았으면 글의 끝이다.
+int quoteEnd(String text, int from) {
+  int i = from;
+  while (i < text.length() && text.charAt(i) != (char)'"') { i += text.charAt(i) == (char)'\\' ? 2 : 1; }
+  return (int)Math.min(i, text.length());
+}
+String maskPairs(String text, boolean quoted, boolean free, Map names) {
   StringBuilder out = new StringBuilder();
-  int copied = 0;
-  for (int eq = text.indexOf('='); eq >= 0; eq = text.indexOf('=', eq + 1)) {
-    if (eq < copied) { continue; }
-    int start = eq;
-    while (start > copied && eq - start < 128 && text.charAt(start - 1) > (char)' '
-        && '?&;=",{(/'.indexOf(text.substring(start - 1, start)) < 0) { start--; }
-    int escaped = text.substring(start, eq).lastIndexOf('\\u0026');
-    if (escaped >= 0) { start += escaped + 6; }
-    String name = text.substring(start, eq);
-    boolean sure = secret(name, names);
-    if (!sure && !names.tokens.contains(lastWord(plain(name)))) { continue; }
-    int end = valueEnd(text, eq + 1, quoted, start > 0 && text.charAt(start - 1) == (char)';');
-    if (end == eq + 1 || (!sure && !tokenLike(text.substring(eq + 1, end)))) { continue; }
-    out.append(text.substring(copied, eq + 1)).append('***');
-    copied = end;
+  // spare: 가리지 못한 값을 읽는 데 더 쓸 수 있는 글자 수. token=token=… 을 늘어놓은 줄이 이름마다 끝까지 다시 읽게 하지 못한다.
+  int copied = 0, from = 0, spare = 4096 + 4 * text.length();
+  // slash: 이 낱말에 / 가 있었다. query: 쿼리 안이다. open: 마지막 구분자 뒤에 = 가 있었다(값 안이다).
+  boolean slash = false, query = false, open = false;
+  for (int i = 0; i < text.length(); i++) {
+    char c = text.charAt(i);
+    int width = 1;
+    if (quoted && c == (char)'\\') {
+      // JSON 에서는 & 를 \u0026, = 를 \u003d, / 를 \/ 로 적기도 한다. 그 밖의 \ 는 뒤 글자와 함께 건너뛴다.
+      if (text.startsWith('\\u0026', i)) { c = (char)'&'; width = 6; }
+      else if (text.startsWith('\\u003d', i) || text.startsWith('\\u003D', i)) { c = (char)'='; width = 6; }
+      else if (text.startsWith('\\/', i)) { c = (char)'/'; width = 2; }
+      else {
+        if (among(text, i + 1, '"')) { from = i + 2; }
+        i++;
+        continue;
+      }
+    }
+    int next = i + width;
+    if (c <= (char)' ' || (quoted && c == (char)'"')) { slash = false; query = false; open = false; from = next; }
+    else if (c == (char)'&') { open = false; from = next; }
+    else if (c == (char)'?') { open = open && query; query = true; from = next; }
+    else if (c == (char)'/' || c == (char)';') { open = open && query; slash = slash || c == (char)'/'; from = next; }
+    else if (c == (char)',' || c == (char)'"' || c == (char)'{' || c == (char)'(' || c == (char)'#') { from = next; }
+    else if (c == (char)'=') {
+      int found = kind(text.substring((int)Math.max(from, i - 128), i), names);
+      boolean whole = !open && (query || !slash);
+      query = query || whole;
+      open = true;
+      from = next;
+      if (found > 0 && (whole || spare > 0)) {
+        // auth="Bearer …" 는 닫는 따옴표까지가 값이다. 따옴표 뒤에 값이 오지 않으면 앞에서 연 글을 닫은 것이다
+        // ("https://…/?token=" "curl/8"). 규칙이 읽는 주소에서는 따옴표도 값에 든 글자라 나눠 보지 않는다.
+        boolean wrapped = (quoted || free) && among(text, next, '"') && next + 1 < text.length()
+          && text.charAt(next + 1) > (char)' ' && !among(text, next + 1, '",;:)]}');
+        int start = wrapped ? next + 1 : next, end = 0;
+        if (wrapped) { end = quoteEnd(text, start); }
+        else { end = whole || free ? valueEnd(text, start, quoted) : partEnd(text, start, quoted); }
+        int read = end - start;
+        String value = text.substring(start, end);
+        // 번호나 토큰에는 따옴표가 들지 않는다. 글자열 안의 JSON 에서는 거기서 값이 끝난다.
+        if (!wrapped && found < 3 && value.indexOf('"') >= 0) {
+          end = start + value.indexOf('"');
+          while (end > start && text.charAt(end - 1) == (char)'\\') { end--; }
+          value = text.substring(start, end);
+        }
+        if (quoted) { value = value.replace('\\/', '/').replace('\\u003d', '='); }
+        if (end > start && hide(found, value, whole || free || wrapped, free || wrapped)) {
+          out.append(text.substring(copied, start)).append('***');
+          copied = end;
+          next = end;
+        } else { spare -= read; }
+      }
+    }
+    i = next - 1;
   }
   return copied == 0 ? text : out.append(text.substring(copied)).toString();
 }
-String maskLogin(String text) {
-  for (int at = text.indexOf('://'); at >= 0; at = text.indexOf('://', at + 3)) {
-    int end = at + 3;
-    while (end < text.length() && text.charAt(end) > (char)' ' && '/?#"'.indexOf(text.substring(end, end + 1)) < 0) { end++; }
-    String host = text.substring(at + 3, end);
-    int mark = host.lastIndexOf('@'), colon = host.indexOf(':');
-    if (colon >= 0 && colon < mark) {
-      text = text.substring(0, at + 4 + colon) + '***' + text.substring(at + 3 + mark);
-    }
-  }
-  return text;
+// quote 자리의 따옴표로 시작하는 JSON 값(또는 배열의 첫 값)의 이름. 없으면 빈 글자열.
+String keyOf(String text, int quote) {
+  int end = quote - 1;
+  while (end > 0 && (text.charAt(end) <= (char)' ' || text.charAt(end) == (char)'[')) { end--; }
+  if (end < 1 || text.charAt(end) != (char)':') { return ''; }
+  end--;
+  while (end > 0 && text.charAt(end) <= (char)' ') { end--; }
+  int from = end < 1 || text.charAt(end) != (char)'"' ? -1 : text.lastIndexOf('"', end - 1);
+  return from < 0 ? '' : text.substring(from + 1, end);
 }
-int jsonEnd(String text, int from) {
+String maskLogin(String text, String mark, boolean line, boolean free, Map names) {
+  StringBuilder out = new StringBuilder();
+  int copied = 0;
+  for (int at = text.indexOf(mark); at >= 0; at = text.indexOf(mark, at + mark.length())) {
+    int start = at + mark.length(), end = start, scheme = at;
+    while (end < text.length() && text.charAt(end) > (char)' ' && !among(text, end, '/?#"')) { end++; }
+    String host = text.substring(start, end);
+    int sign = host.lastIndexOf('@'), colon = host.indexOf(':');
+    if (colon < 0 || colon > sign) { continue; }
+    while (scheme > 0 && Character.isLetterOrDigit(text.charAt(scheme - 1))) { scheme--; }
+    String key = line && among(text, scheme - 1, '"') ? keyOf(text, scheme - 1) : '';
+    boolean sure = free || (key != '' && !seen(key, text, scheme, names));
+    if (!hide(3, host.substring(colon + 1, sign), sure, free)) { continue; }
+    out.append(text.substring(copied, start + colon + 1)).append('***');
+    copied = start + sign;
+  }
+  return copied == 0 ? text : out.append(text.substring(copied)).toString();
+}
+// 매개변수에 인코딩해 넣은 JSON: %22userPw%22%3A%22…%22
+String maskEncoded(String text, boolean free, Map names) {
+  StringBuilder out = new StringBuilder();
+  int copied = 0, open = text.indexOf('%22');
+  while (open >= 0) {
+    int close = text.indexOf('%22', open + 3);
+    if (close < 0) { break; }
+    int from = close + 3, start = open + 3;
+    open = close;
+    // 사이에 이름에 쓰지 않는 글자가 있으면 이름이 아니라 다른 글이다.
+    int letter = start;
+    while (letter < close && (Character.isLetterOrDigit(text.charAt(letter)) || among(text, letter, '_-.[]'))) { letter++; }
+    if (letter < close) { continue; }
+    if (text.startsWith('%3A', from) || text.startsWith('%3a', from)) { from += 3; }
+    else if (among(text, from, ':')) { from++; }
+    else { continue; }
+    while (among(text, from, '+') || text.startsWith('%20', from)) { from += among(text, from, '+') ? 1 : 3; }
+    int found = kind(text.substring((int)Math.max(start, close - 128), close), names);
+    if (found == 0) { continue; }
+    boolean inside = text.startsWith('%22', from);
+    if (inside) { from += 3; }
+    int end = inside ? text.indexOf('%22', from) : from;
+    if (!inside) { while (end < text.length() && Character.isLetterOrDigit(text.charAt(end))) { end++; } }
+    if (end <= from || ['null', 'true', 'false'].contains(text.substring(from, end))) { continue; }
+    if (!hide(found, text.substring(from, end), free, free)) { continue; }
+    out.append(text.substring(copied, from)).append('***');
+    copied = end;
+    open = text.indexOf('%22', inside ? end + 3 : end);
+  }
+  return copied == 0 ? text : out.append(text.substring(copied)).toString();
+}
+int skip(String text, int from) {
+  int i = from;
+  while (i < text.length() && text.charAt(i) <= (char)' ') { i++; }
+  return i;
+}
+// JSON 값이 끝나는 자리. slashes 는 이 층의 따옴표 앞에 붙는 \ 의 수다(글자열 안의 JSON 은 1, 그 안의 JSON 은 3).
+int jsonEnd(String text, int from, int slashes) {
   boolean inside = false;
-  int depth = 0, i = from;
-  while (i < text.length()) {
+  int depth = 0, before = 0;
+  for (int i = from; i < text.length(); i++) {
     char c = text.charAt(i);
-    if (inside) {
-      if (c == (char)'\\') { i++; }
-      else if (c == (char)'"') {
+    if (c == (char)'\\') { before++; continue; }
+    int run = before;
+    before = 0;
+    if (c == (char)'"') {
+      // 바깥 층의 따옴표가 오면 이 층의 글이 거기서 끝난다.
+      if (slashes > 0 && run % 2 == 0) { return i; }
+      if (slashes > 1 && run % 4 == 1) { return i - 1; }
+      if (!inside) { inside = true; }
+      else if (run % (2 * (slashes + 1)) == slashes) {
         inside = false;
         if (depth == 0) { return i + 1; }
       }
-    } else if (c == (char)'"') { inside = true; }
-    else if (c == (char)'[' || c == (char)'{') { depth++; }
-    else if (c == (char)']' || c == (char)'}') {
-      depth--;
-      if (depth < 0) { return i; }
-      if (depth == 0) { return i + 1; }
-    } else if (depth == 0 && (c == (char)',' || c <= (char)' ')) { return i; }
-    i++;
+    } else if (!inside) {
+      if (depth == 0 && (run > 0 || c == (char)',' || c <= (char)' ')) { return i - run; }
+      if (c == (char)'[' || c == (char)'{') { depth++; }
+      else if (c == (char)']' || c == (char)'}') {
+        depth--;
+        if (depth <= 0) { return depth < 0 ? i : i + 1; }
+      }
+    }
   }
   return text.length();
 }
-String maskKeys(String text, Map names) {
+// line: 로그 한 줄이다. 맨 바깥의 이름은 웹 서버가 적었고, 글자열 안의 이름은 규칙이 읽는 필드의 것이면 요청한 쪽이 적었다고 본다.
+// free: 규칙이 읽지 않는 필드다.
+String maskKeys(String text, boolean line, boolean free, Map names) {
   StringBuilder out = new StringBuilder();
-  int copied = 0;
-  for (int close = text.indexOf('":'); close >= 0; close = text.indexOf('":', close + 2)) {
-    if (close < copied || close == 0) { continue; }
-    boolean nested = text.charAt(close - 1) == (char)'\\';
-    int keyEnd = nested ? close - 1 : close;
-    String key = text.substring(text.lastIndexOf('"', keyEnd - 1) + 1, keyEnd);
-    if (key.length() > 128 || !secret(key, names)) { continue; }
-    int from = close + 2;
-    while (from < text.length() && text.charAt(from) == (char)' ') { from++; }
-    int end;
-    String mask = '"***"';
-    if (nested) {
-      if (!text.startsWith('\\"', from)) { continue; }
-      end = text.indexOf('\\"', from + 2);
-      end = end < 0 ? text.length() : end + 2;
-      mask = '\\"***\\"';
-    } else {
-      end = jsonEnd(text, from);
-      if (['null', 'true', 'false', '""'].contains(text.substring(from, end))) { continue; }
+  int copied = 0, slashes = 0, spare = 4096 + 4 * text.length();
+  int[] opened = new int[] { 0, -1, -1 };
+  String[] keys = new String[3];
+  for (int i = 0; i < text.length() && spare > 0; i++) {
+    char c = text.charAt(i);
+    if (c == (char)'\\') { slashes++; continue; }
+    int before = slashes;
+    slashes = 0;
+    if (c != (char)'"' || before % 8 == 7) { continue; }
+    // 따옴표의 층. 앞에 붙은 \ 가 짝수면 맨 바깥(0), 넷으로 나눠 하나 남으면 글자열 안의 JSON(1), 셋 남으면 그 안의 JSON(2)이다.
+    // 바깥 따옴표가 오면 안쪽 이름은 새로 시작한다.
+    int level = before % 2 == 0 ? 0 : before % 4 == 1 ? 1 : 2, own = level == 2 ? 3 : level;
+    int from = opened[level];
+    opened[level] = i + 1;
+    for (int inner = level + 1; inner < 3; inner++) { opened[inner] = -1; }
+    int colon = skip(text, i + 1);
+    if (from < 0 || !among(text, colon, ':')) { continue; }
+    String key = text.substring((int)Math.max(from, i - own - 128), i - own);
+    keys[level] = key;
+    int found = kind(key, names);
+    if (found == 0) { continue; }
+    boolean sure = free || line;
+    for (int outer = 0; outer < level && !free; outer++) {
+      sure = sure && keys[outer] != null && !seen(keys[outer], text, opened[outer], names);
     }
-    out.append(text.substring(copied, from)).append(mask);
+    int start = skip(text, colon + 1), end = jsonEnd(text, start, own);
+    String quote = text.substring(i - own, i + 1), value = text.substring(start, end);
+    if (['', 'null', 'true', 'false', quote + quote].contains(value)) { continue; }
+    if (value.length() > 2 * quote.length() && value.startsWith(quote) && value.endsWith(quote)) {
+      value = value.substring(quote.length(), value.length() - quote.length());
+    }
+    if (!hide(found, value, sure, sure)) { spare -= end - start; continue; }
+    out.append(text.substring(copied, start)).append(quote).append('***').append(quote);
     copied = end;
+    i = end - 1;
   }
   return copied == 0 ? text : out.append(text.substring(copied)).toString();
 }
-String maskText(String text, boolean line, Map names) {
-  boolean json = text.startsWith('{');
-  if (json) { text = maskKeys(text, names); }
-  return maskLogin(maskPairs(text, json || line, names));
+String maskPart(String text, boolean line, boolean free, Map names) {
+  boolean quoted = line || (free && among(text, 0, '{['));
+  if (text.indexOf('"') >= 0) { text = maskKeys(text, line, free, names); }
+  text = maskPairs(maskEncoded(text, free, names), quoted, free, names);
+  return maskLogin(maskLogin(text, '://', line, free, names), ':\\/\\/', line, free, names);
 }
-def mask(def value, Map names, int depth) {
-  if (value instanceof String) { return maskText(value, false, names); }
-  if (!(value instanceof Map || value instanceof List)) { return value; }
+// 접속 로그 한 줄에서 "GET /a HTTP/1.1" 이 끝나는 자리. 그런 줄이 아니면 0.
+int requestEnd(String text) {
+  int open = text.indexOf('"'), close = open < 0 ? text.length() : quoteEnd(text, open + 1);
+  return close < text.length() && text.substring(open, close).contains(' HTTP/') ? close + 1 : 0;
+}
+String maskText(String text, boolean line, boolean free, Map names) {
+  // nginx 는 따옴표와 \ 를 \x22 와 \x5C 로, .NET 은 따옴표를 \u0022 로 적는다. \" 와 \\ 로 바꿔 놓고 가린 뒤 되돌린다.
+  boolean plainQuotes = text.indexOf('\\"') < 0;
+  boolean hex = plainQuotes && text.indexOf('\\x22') >= 0 && text.indexOf('\\\\') < 0;
+  boolean wide = plainQuotes && !hex && text.indexOf('\\u0022') >= 0;
+  if (hex) { text = text.replace('\\x5C', '\\\\').replace('\\x22', '\\"'); }
+  if (wide) { text = text.replace('\\\\u0022', '\\\\\\"').replace('\\u0022', '\\"'); }
+  // 한 줄 로그에서 요청 뒤에 온 참조 주소나 본문은 규칙이 읽지 않는다(User-Agent 는 읽지만 ${ 는 언제나 남긴다).
+  int request = line ? requestEnd(text) : 0;
+  text = maskPart(text.substring(0, request), line, false, names) + maskPart(text.substring(request), line, free || request > 0, names);
+  if (hex) { text = text.replace('\\\\', '\\x5C').replace('\\"', '\\x22'); }
+  if (wide) { text = text.replace('\\\\\\"', '\\\\u0022').replace('\\"', '\\u0022'); }
+  return text;
+}
+// 이름이 비밀값이면 값을 통째로 가리고, 아니면 안을 본다.
+def mask(def value, String name, Map names, int depth) {
+  int found = value == null ? 0 : kind(name, names);
+  boolean nested = value instanceof Map || value instanceof List;
+  if (found == 3 || (found > 0 && !nested && hide(found, value.toString(), true, true))) { return '***'; }
+  if (value instanceof String) { return maskText(value, false, !seen(name, value, 0, names), names); }
+  if (!nested) { return value; }
   if (depth > 20) { return '***'; }
   if (value instanceof Map) {
-    for (key in new ArrayList(value.keySet())) {
-      def inner = value.get(key);
-      value.put(key, inner != null && secret(key.toString(), names) ? '***' : mask(inner, names, depth + 1));
-    }
+    for (key in new ArrayList(value.keySet())) { value.put(key, mask(value.get(key), key.toString(), names, depth + 1)); }
   } else {
-    for (int i = 0; i < value.size(); i++) { value.set(i, mask(value.get(i), names, depth + 1)); }
+    for (int i = 0; i < value.size(); i++) { value.set(i, mask(value.get(i), name, names, depth + 1)); }
   }
   return value;
 }
 for (key in new ArrayList(ctx.keySet())) {
   if (key.startsWith('_') || params.keep.contains(key)) { continue; }
   def value = ctx.get(key);
-  if (value == null) { continue; }
-  if (key == 'message' && value instanceof String) { ctx.message = maskText(value, true, params.names); }
-  else { ctx.put(key, secret(key, params.names) ? '***' : mask(value, params.names, 0)); }
+  if (key == 'message' && value instanceof String) { ctx.message = maskText(value, true, false, params.names); }
+  else if (value != null) { ctx.put(key, mask(value, key, params.names, 0)); }
 }
 """
 # 가리다가 실패하면 원문을 남기지 않는다. 어느 파일의 어느 줄인지만 남긴다.
@@ -531,9 +819,16 @@ def number(String text) {
   if (text == null) { return null; }
   try { return Long.parseLong(text); } catch (NumberFormatException e) { return null; }
 }
+// 203.0.113.5:52341 과 [2001:db8::1]:443 에서 주소만 남긴다.
+String bare(String text) {
+  int colon = text.indexOf(':');
+  if (text.startsWith('[') && text.indexOf(']') > 0) { return text.substring(1, text.indexOf(']')); }
+  return colon > 0 && colon == text.lastIndexOf(':') ? text.substring(0, colon) : text;
+}
 boolean address(String text) {
-  boolean six = text.indexOf(':') >= 0;
-  if (!six && text.indexOf('.') < 0) { return false; }
+  int colon = text.indexOf(':');
+  boolean six = colon >= 0 && colon < text.lastIndexOf(':');
+  if (!six && (colon >= 0 || text.indexOf('.') < 0)) { return false; }
   for (int i = 0; i < text.length(); i++) {
     if ((six ? '0123456789abcdefABCDEF:.' : '0123456789.').indexOf(text.substring(i, i + 1)) < 0) { return false; }
   }
@@ -592,6 +887,7 @@ def bytes = number(pick(docs, names.response_bytes));
 if (bytes != null) { out.response_bytes = bytes; }
 String source = pick(docs, names.source_ip);
 if (source != null && source.indexOf(',') > 0) { source = source.substring(0, source.indexOf(',')).trim(); }
+source = source == null ? pick(docs, names.host) : bare(source);
 if (source != null && address(source)) { out.source_ip = source; }
 
 String time = pick(docs, names.time);
@@ -624,6 +920,8 @@ def web_mappings():
     """웹 로그 인덱스 매핑. 감사 로그와 같은 필드에, 규칙이 읽지 않는 나머지를 색인하지 않고 담는 original 을 더한다."""
     mappings = index_mappings()
     mappings["properties"].update({
+        # 주소가 아닌 값 하나로 색인이 거절하면 수집기가 그 줄을 끝없이 다시 보낸다.
+        "source_ip": {"type": "ip", "ignore_malformed": True},
         "original": {"type": "object", "enabled": False}, "log_file": KEYWORD, "log_offset": {"type": "long"},
         "path_truncated": {"type": "boolean"}, "query_truncated": {"type": "boolean"}})
     return mappings
@@ -658,7 +956,7 @@ def web_processors():
         # 앞에 붙는 해시 이름과 주소에 쓸 수 없는 글자를 뺀다.
         {"gsub": {"field": "id", "pattern": "^[^:]+:|[/+=]", "replacement": "", "ignore_missing": True}},
         {"set": {"if": "ctx.id != null", "field": "_id", "value": "{{{id}}}"}},
-    ] + [step for source, target in NORMALIZED.items() for step in normalize_processors(source, target)]
+    ] + [step for source in NORMALIZED for step in normalize_processors(source)]
 
 
 def templates(node):
@@ -670,7 +968,7 @@ def templates(node):
             {"date": {"if": "ctx.timestamp != null", "field": "timestamp", "formats": ["ISO8601"], "target_field": "@timestamp"}},
             {"set": {"field": "target", "value": TARGET, "override": False}},
             {"set": {"if": "ctx.event_kind != null", "field": "event.dataset", "value": "juice_shop.{{{event_kind}}}", "override": False}},
-        ] + [step for source, target in NORMALIZED.items() for step in normalize_processors(source, target)],
+        ] + [step for source in NORMALIZED for step in normalize_processors(source)],
     })
     body = {
         "settings": {"number_of_shards": 1, "number_of_replicas": 0, "default_pipeline": PIPELINE},
@@ -700,9 +998,13 @@ def templates(node):
                                   "plugins.index_state_management.rollover_alias": WEB_ALIAS},
                      "mappings": web_mappings()}})
     moved = [write_alias(node, alias) for alias in WATCHED]
+    # 템플릿은 새로 만드는 인덱스에만 쓰인다. 지금 쓰는 인덱스에도 둔다. 규칙이 매핑에 없는 필드를 쓰면 탐지기에서
+    # 그 규칙이 통째로 빠진다.
+    copies = {target: KEYWORD for target in [*NORMALIZED.values(), *UNCOMMENTED.values()]}
     node.call("PUT", "/practice-juice-shop-*/_mapping",
-              {"properties": {"user_agent": KEYWORD, "query": KEYWORD, "body_fields": KEYWORD, "response_bytes": {"type": "long"},
-                              **{target: KEYWORD for target in NORMALIZED.values()}}})
+              {"properties": {"user_agent": KEYWORD, "query": KEYWORD, "body_fields": KEYWORD, "response_bytes": {"type": "long"}, **copies}})
+    node.call("PUT", f"/{WEB_ALIAS}-*/_mapping",
+              {"properties": {"source_ip": web_mappings()["properties"]["source_ip"], **copies}})
     # 지금 쓰는 인덱스에도 새 필드의 형식을 둔다. 이미 다른 형식으로 쌓인 인덱스가 있으면 그 인덱스는
     # 그대로 두고, 다음 롤오버로 생기는 인덱스부터 맞는 형식이 된다.
     status, _ = node.call("PUT", "/practice-juice-shop-*/_mapping",

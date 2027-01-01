@@ -59,6 +59,7 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional  # dict | None 은 macOS 기본 Python(3.9)이 읽지 못한다
 
 ROOT = Path(__file__).resolve().parents[1]
 AUDIT_LOG = ROOT / "evidence-local" / "juice-shop-defense" / "logs" / "audit.jsonl"
@@ -132,7 +133,7 @@ class Req:
     user_agent: str
     method: str
     path: str  # 쿼리 문자열 포함
-    body: dict | None = None
+    body: Optional[dict] = None
 
 
 def doc_addresses(rnd, n, v6=0):

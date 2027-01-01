@@ -1,5 +1,5 @@
 {
-  "note": "쿼리 문자열이나 경로의 경로 탐색·로컬 파일 포함 구문. 감사 프록시는 경로의 ../ 를 풀어서 적으므로 거기서는 인코딩한 것만 경로에 남고, 다른 웹 서버의 접속 로그에는 보낸 그대로 남는다. 정규화 사본(path_norm·query_norm, 수집 파이프라인이 % 인코딩을 두 번 풀고 소문자로 바꾼 값)에만 걸리는 예도 넣었다. 그런 예는 원래 필드에는 걸리지 않아야 의미가 있다.",
+  "note": "쿼리 문자열이나 경로의 경로 탐색·로컬 파일 포함 구문. 감사 프록시는 경로의 ../ 를 풀어서 적으므로 거기서는 인코딩한 것만 경로에 남고, 다른 웹 서버의 접속 로그에는 보낸 그대로 남는다. 정규화 사본(path_norm·query_norm, 수집 파이프라인이 % 인코딩을 두 번 풀고 소문자로 바꾼 값)에만 걸리는 예도 넣었다. 그런 예는 원래 필드에는 걸리지 않아야 의미가 있다. 역슬래시로 적은 것(..\\)도 있다.",
   "live": [
     {
       "path": "/",
@@ -11,6 +11,12 @@
       "path": "/",
       "params": {
         "file": "..%2F..%2F..%2F..%2Fetc%2Fpasswd"
+      }
+    },
+    {
+      "path": "/",
+      "params": {
+        "file": "..\\..\\rule-check"
       }
     }
   ],
@@ -106,6 +112,37 @@
       "path": "/proxy/file:///etc/passwd",
       "status": 404,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "file=..\\..\\config.php"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "file=..%5C..%5Cconfig.php"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/view",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "file=img\\..\\..\\config.php"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/scripts/..%255c..%255cwinnt/system32/cmd.exe",
+      "status": 404,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     }
   ],
   "negative": [
@@ -161,6 +198,22 @@
       "path": "/scripts//%22file://$file/%22",
       "status": 404,
       "user_agent": "Mozilla/5.0 (compatible; MJ12bot/v1.4.4; http://www.majestic12.co.uk/bot.php?+)"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "data={\"msg\":\"loading...\\n\"}"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "dir=C:\\Users\\kim"
     }
   ]
 }

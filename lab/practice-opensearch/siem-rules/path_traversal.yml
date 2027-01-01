@@ -1,6 +1,6 @@
 title: ARTEX practice - Path traversal attempt
 id: fe7f7000-f4a4-4aeb-b188-c0fd9f3524bd
-description: A request carried path-traversal or local-file-inclusion syntax in its query string (e.g. file=../../etc/passwd) or its path. The practice audit proxy resolves ../ in the path before it writes it down, so there the path shows only escaped forms; the access log of another web server keeps the path as it was sent. Matching is substring-based. The ingest pipeline's normalized copies (path_norm, query_norm, URL-decoded twice, lowercased) catch uppercase and double-encoded escapes (..%2F, ..%252f) and names (/ETC/PASSWD) too.
+description: A request carried path-traversal or local-file-inclusion syntax in its query string (e.g. file=../../etc/passwd) or its path. The practice audit proxy resolves ../ in the path before it writes it down, so there the path shows only escaped forms; the access log of another web server keeps the path as it was sent. Matching is substring-based. The ingest pipeline's normalized copies (path_norm, query_norm, URL-decoded twice, lowercased) catch uppercase and double-encoded escapes (..%2F, ..%252f, ..%5C) and names (/ETC/PASSWD) too.
 status: experimental
 author: ARTEX practice lab
 date: 2026/12/21
@@ -12,6 +12,10 @@ detection:
   selection_query:
     query|contains: &traversal
       - "../"
+      # Windows: file=..\..\web.config. A bare ..\ would also match the \n that follows "loading..." in a JSON value.
+      - '=..\'
+      - '/..\'
+      - '\..\'
       - "..%2f"
       - "..%5c"
       - "%2e%2e"

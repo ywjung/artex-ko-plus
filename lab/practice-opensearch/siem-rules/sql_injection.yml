@@ -1,6 +1,6 @@
 title: ARTEX practice - SQL injection attempt
 id: 4207a513-2cc9-48bc-a260-e0458cef3bfb
-description: A request carried SQL-injection syntax in its path, its query string or a recorded body field (the login email). The audit proxy records the query with sensitive parameter values redacted, so payloads in q=/search=/id= stay visible, and of request bodies only the named fields of a few JSON requests (body_fields). Matching is substring-based like the other practice rules. The ingest pipeline also stores a normalized copy of the path, the query and the body fields (path_norm, query_norm, body_fields_norm, URL-decoded twice, lowercased, /**/ comments and runs of whitespace as one space), so mixed-case, double-encoded and comment-split payloads are caught too. A ? in a pattern stands for any one character where a space would be, because Security Analytics never matches a space on a keyword field.
+description: A request carried SQL-injection syntax in its path, its query string or a recorded body field (the login email). The audit proxy records the query with sensitive parameter values redacted, so payloads in q=/search=/id= stay visible, and of request bodies only the named fields of a few JSON requests (body_fields). Matching is substring-based like the other practice rules. The ingest pipeline also stores a normalized copy of the path, the query and the body fields (path_norm, query_norm, body_fields_norm, URL-decoded twice, lowercased, runs of whitespace as one space) and a second copy without SQL comments (path_sql, query_sql, body_fields_sql, where only the markers of MySQL's executable /*!50000 */ are dropped), so mixed-case, double-encoded and comment-split payloads are caught too. Both copies are read, because an attack wrapped in /* */ is missing from the second one. A ? in a pattern stands for any one character where a space would be, because Security Analytics never matches a space on a keyword field.
 status: experimental
 author: ARTEX practice lab
 date: 2026/12/21
@@ -70,9 +70,9 @@ detection:
       - "INFORMATION_SCHEMA"
       - "'?--"
       - "'--"
-  # The same keywords on the normalized copies, lowercase only (Union Select, %2527,
-  # UNION/**/SELECT). ORDER BY and (SELECT stay out: case is gone here, and lowercase
-  # they read like ordinary search text.
+  # The same keywords on the normalized copies, lowercase only (Union Select, %2527).
+  # ORDER BY and (SELECT stay out: case is gone here, and lowercase they read like
+  # ordinary search text.
   selection_query_norm:
     query_norm|contains: &sql_injection_norm
       - "'?or?"
@@ -91,7 +91,14 @@ detection:
     body_fields_norm|contains: *sql_injection_norm
   selection_path_norm:
     path_norm|contains: *sql_injection_path
-  condition: selection_kind and (selection_query or selection_body or selection_path or selection_query_norm or selection_body_norm or selection_path_norm)
+  # And on the copies without SQL comments (UNION/**/SELECT, /*!50000UNION*/ /*!50000SELECT*/, UNION%23x%0ASELECT).
+  selection_query_sql:
+    query_sql|contains: *sql_injection_norm
+  selection_body_sql:
+    body_fields_sql|contains: *sql_injection_norm
+  selection_path_sql:
+    path_sql|contains: *sql_injection_path
+  condition: selection_kind and (selection_query or selection_body or selection_path or selection_query_norm or selection_body_norm or selection_path_norm or selection_query_sql or selection_body_sql or selection_path_sql)
 level: high
 tags:
   - attack.initial_access

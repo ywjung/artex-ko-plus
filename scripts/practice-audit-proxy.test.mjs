@@ -76,6 +76,18 @@ test('query string is recorded (attack payload kept) with sensitive parameter va
   assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('do-not-log-token'), false);
 });
 
+test('a password change sent in the address is redacted; ordinary parameters are not', async (t) => {
+  const f = await fixture(t);
+  // Juice Shop changes a password with a GET request that carries both passwords in the address.
+  await request(f.port, '/rest/user/change-password?current=do-not-log-old&new=do-not-log&repeat=do-not-log');
+  await request(f.port, '/login?loginPw=do-not-log&pw=do-not-log&pass=do-not-log&pin=do-not-log&cvv=do-not-log');
+  await request(f.port, "/rest/products/search?q=' or 1=1--&currentPage=2&newest=1".replaceAll(' ', '%20'));
+  assert.deepEqual(rows(f.dir, 'audit.jsonl').map((row) => row.query), [
+    'current=***&new=***&repeat=***', 'loginPw=***&pw=***&pass=***&pin=***&cvv=***', "q=' or 1=1--&currentPage=2&newest=1",
+  ]);
+  assert.equal(readFileSync(join(f.dir, 'audit.jsonl'), 'utf8').includes('do-not-log'), false);
+});
+
 test('named fields of a login or feedback JSON body are recorded; the password and ordinary bodies are not', async (t) => {
   const bodies = [];
   const f = await fixture(t, (req, res) => {

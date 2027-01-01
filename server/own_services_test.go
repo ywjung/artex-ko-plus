@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +52,29 @@ func TestSeedRefusesOwnServicesByHostAndPort(t *testing.T) {
 	}
 	if v := m.targets.CheckCommand(context.Background(), 0, "curl http://llm-host.example.test:11434/api/tags", ""); !v.Blocked || !strings.Contains(v.Reason, ownLLM) {
 		t.Errorf("the model server is not protected: %+v", v)
+	}
+}
+
+// TestPublishedPortsAreKnown: every port that Docker publishes of the app leads back into it,
+// past the relay of the run when it is the recording proxy.
+func TestPublishedPortsAreKnown(t *testing.T) {
+	raw, err := os.ReadFile("../docker-compose.local.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, app, _ := strings.Cut(string(raw), "\n  artex:\n")
+	if next := regexp.MustCompile(`\n  \w`).FindStringIndex(app); next != nil {
+		app = app[:next[0]]
+	}
+	told := regexp.MustCompile(`ARTEX_PUBLISHED_PORTS: "(.+)"`).FindString(app)
+	published := regexp.MustCompile(`- "127\.0\.0\.1:(.+):\d+"`).FindAllStringSubmatch(app, -1)
+	if len(published) < 3 {
+		t.Fatalf("found only %v", published)
+	}
+	for _, port := range published {
+		if !strings.Contains(told, port[1]) {
+			t.Errorf("the app does not hear of %s, only of %s", port[1], told)
+		}
 	}
 }
 

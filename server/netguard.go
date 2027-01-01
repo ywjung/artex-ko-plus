@@ -32,8 +32,16 @@ func (m *Manager) GuardNetwork(ctx context.Context) {
 		}
 	}
 	m.network = netguard.Start(ctx, cfg)
-	m.targets.OnChange(m.network.Kick)
 	agentuser.SetNetwork(m.network)
+}
+
+// blockRulesChanged applies the block rules to what is open already: the connections of the
+// agents' programs, and those that the recording proxy made. Call it after any change.
+func (m *Manager) blockRulesChanged() {
+	m.network.Kick()
+	if m.traffic != nil {
+		go m.traffic.Recheck() // it may have to look names up
+	}
 }
 
 func (m *Manager) recordRefusal(ctx context.Context, r netguard.Refusal) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/targetgate"
 )
 
 // 자산 가로채기 규칙 검증기(validateAssetInterceptRuleReq)가 돌려주는 사용자 노출
@@ -39,10 +40,7 @@ func (s *Server) assetInterceptListRules(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if rules == nil {
-		rules = []db.AssetInterceptRule{}
-	}
-	writeJSON(w, 200, map[string]any{"rules": rules})
+	writeJSON(w, 200, map[string]any{"rules": showRules(rules)})
 }
 
 func (s *Server) assetInterceptCreateRule(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +63,7 @@ func (s *Server) assetInterceptCreateRule(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.m.targets.Invalidate()
-	writeJSON(w, 200, rule)
+	writeJSON(w, 200, showRule(rule))
 }
 
 func (s *Server) assetInterceptUpdateRule(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +91,7 @@ func (s *Server) assetInterceptUpdateRule(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.m.targets.Invalidate()
-	writeJSON(w, 200, rule)
+	writeJSON(w, 200, showRule(rule))
 }
 
 func (s *Server) assetInterceptDeleteRule(w http.ResponseWriter, r *http.Request) {
@@ -140,6 +138,24 @@ func (s *Server) assetInterceptToggleRule(w http.ResponseWriter, r *http.Request
 }
 
 // --- helpers ---
+
+// shownRule is a block rule with what the screens say about it.
+type shownRule struct {
+	db.AssetInterceptRule
+	TextOnly bool `json:"text_only,omitempty"` // see targetgate.TextOnly
+}
+
+func showRule(r db.AssetInterceptRule) shownRule {
+	return shownRule{r, r.Action != "allow" && targetgate.TextOnly(r)}
+}
+
+func showRules(rules []db.AssetInterceptRule) []shownRule {
+	out := make([]shownRule, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, showRule(r))
+	}
+	return out
+}
 
 type assetInterceptRuleReq struct {
 	Enabled bool   `json:"enabled"`

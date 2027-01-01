@@ -1,6 +1,7 @@
 package netguard
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,12 +43,8 @@ func (r *rules) TaskInterceptRulesSplit(taskID int64) (block, allow []db.AssetIn
 	return r.noRules.TaskInterceptRulesSplit(taskID)
 }
 
-func rule(kind, pattern string) db.AssetInterceptRule {
-	return db.AssetInterceptRule{Enabled: true, Kind: kind, Pattern: pattern}
-}
-
-// hello answers every connection to address with a word.
-func hello(t *testing.T, address string) int {
+// hello answers every connection to address with a word and its own name.
+func hello(t *testing.T, address, name string) int {
 	t.Helper()
 	l, err := net.Listen("tcp", address)
 	if err != nil {
@@ -60,15 +57,21 @@ func hello(t *testing.T, address string) int {
 			if err != nil {
 				return
 			}
-			_, _ = io.WriteString(c, "hello\n")
-			c.Close()
+			_, _ = io.WriteString(c, "hello "+name+"\n")
+			go func() { // each line that comes in is answered too
+				defer c.Close()
+				for lines := bufio.NewScanner(c); lines.Scan(); {
+					_, _ = io.WriteString(c, "again "+name+"\n")
+				}
+			}()
 		}
 	}()
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-// names is the name server of the system: it knows the names in .example, all at address.
-// A resolver with a search domain asks for "name.example.<domain>" as well after a refusal.
+// names is the name server of the system: it knows the names in .example and .test, all at
+// address, and alias.test is an alias of www.blocked.example. A program asks for
+// "name.example.search.test" as well after a refusal.
 func names(t *testing.T, server string, address [4]byte) {
 	t.Helper()
 	pc, err := net.ListenPacket("udp4", server+":53")
@@ -89,10 +92,19 @@ func names(t *testing.T, server string, address [4]byte) {
 			}
 			m.Response, m.Additionals = true, nil
 			for _, q := range m.Questions {
-				if !strings.HasSuffix(strings.ToLower(q.Name.String()), ".example.") {
+				name := strings.ToLower(q.Name.String())
+				if !strings.HasSuffix(name, ".example.") && !strings.HasSuffix(name, ".test.") {
 					m.RCode = dnsmessage.RCodeNameError
-				} else if q.Type == dnsmessage.TypeA {
-					m.Answers = append(m.Answers, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 1}, Body: &dnsmessage.AResource{A: address}})
+					continue
+				}
+				head := dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 1}
+				if strings.HasPrefix(name, "alias.") {
+					next := dnsmessage.MustNewName("www.blocked.example.")
+					m.Answers = append(m.Answers, dnsmessage.Resource{Header: head, Body: &dnsmessage.CNAMEResource{CNAME: next}})
+					head.Name = next
+				}
+				if q.Type == dnsmessage.TypeA {
+					m.Answers = append(m.Answers, dnsmessage.Resource{Header: head, Body: &dnsmessage.AResource{A: address}})
 				}
 			}
 			answer, _ := m.Pack()
@@ -119,15 +131,15 @@ func TestLive(t *testing.T) {
 		t.Fatal("no network card")
 	}
 	var (
-		appPort   = hello(t, "0.0.0.0:0")
-		openPort  = hello(t, "0.0.0.0:0")
-		proxyPort = hello(t, "127.0.0.1:0")
-		relayPort = hello(t, "127.0.0.1:0")
+		appPort   = hello(t, "0.0.0.0:0", "app")
+		openPort  = hello(t, "0.0.0.0:0", "open")
+		proxyPort = hello(t, "[::]:0", "proxy") // the app listens at every address
+		relayPort = hello(t, "127.0.0.1:0", "relay")
 	)
 	const system = "127.0.0.253"
 	names(t, system, [4]byte{127, 0, 0, 1})
 	source := &rules{noRules: noRules{
-		global: []db.AssetInterceptRule{rule("cidr", "192.0.2.0/24"), rule("fuzzy_domain", "blocked.example"), rule("cidr", "2001:db8::/32"), rule("cidr", "192.0.2.128/25")},
+		global: []db.AssetInterceptRule{rule("cidr", "192.0.2.0/24"), rule("fuzzy_domain", "blocked.example"), rule("cidr", "2001:db8::/32"), rule("cidr", "192.0.2.128/25"), rule("exact_domain", "jira")},
 		own:    map[int64][]db.AssetInterceptRule{7: {rule("exact_ip", card.String()), rule("exact_domain", "seven.example")}},
 	}}
 	gate := targetgate.New(source, nil)
@@ -152,10 +164,12 @@ func TestLive(t *testing.T) {
 	agentuser.SetNetwork(g)
 	t.Cleanup(func() { agentuser.SetNetwork(nil) })
 
+	ends := map[int64]func(){}
 	begin := func(taskID int64) func(command string) string {
 		t.Helper()
 		ctx, end := agentuser.Begin(t.Context(), taskID)
-		t.Cleanup(end)
+		ends[taskID] = sync.OnceFunc(end)
+		t.Cleanup(ends[taskID])
 		work := data + "/" + fmt.Sprint("work", taskID)
 		if err := agentuser.Dir(work); err != nil {
 			t.Fatal(err)
@@ -182,13 +196,13 @@ func TestLive(t *testing.T) {
 	} else if t.Logf("status %+v", s); !s.Frames {
 		t.Log("this kernel cannot hold programs that build their own frames")
 	}
-	if out := seven("id -g; id -G; touch made && ls -n made"); !strings.Contains(out, fmt.Sprint(firstGroup+1)) || !strings.Contains(out, fmt.Sprint(gid)) {
+	if out := seven("id -g; id -G; touch made && ls -n made"); !strings.Contains(out, fmt.Sprint(agentuser.FirstGroup+1)) || !strings.Contains(out, fmt.Sprint(gid)) {
 		t.Fatalf("groups: %s", out)
 	}
 	read := func(host string, port int) string {
 		return fmt.Sprintf(`python3 -c '
 import socket
-try: print(socket.create_connection(("%s", %d), 4).recv(9).decode().strip())
+try: print(socket.create_connection(("%s", %d), 4).recv(20).decode().strip())
 except OSError as e: print("failed:", e)'`, host, port)
 	}
 	check := func(name, out string, open bool, note string) {
@@ -206,7 +220,18 @@ except OSError as e: print("failed:", e)'`, host, port)
 	// The rules of one task hold for that task.
 	check("blocked for 7", seven(read(card.String(), openPort)), false, card.String())
 	check("open for 6", six(read(card.String(), openPort)), true, "")
+	// Its programs come to the proxy by the relay, which judges them by the rules of the task.
+	check("proxy of 6", six(read("127.0.0.1", proxyPort)), true, "")
 	check("proxy of 7", seven(read("127.0.0.1", proxyPort)), true, "")
+	for task, out := range map[string]string{"proxy": six(read("127.0.0.1", proxyPort)), "relay": seven(read("127.0.0.1", proxyPort))} {
+		if !strings.Contains(out, "hello "+task) {
+			t.Errorf("%q, want the %s", out, task)
+		}
+	}
+	for _, host := range []string{"::1", card.String()} {
+		check("proxy of 7 at "+host, seven(read(host, proxyPort)), false, "[기록 프록시]")
+		check("proxy of 6 at "+host, six(read(host, proxyPort)), false, "[기록 프록시]")
+	}
 	// Ranges, a scan with raw sockets, and a ping.
 	started := time.Now()
 	check("range", six(read("192.0.2.9", 443)), false, "192.0.2.9:443")
@@ -223,6 +248,9 @@ except OSError as e: print("failed:", e)'`, host, port)
 	check("another name", six(read("open.example", openPort)), true, "")
 	check("name of 7", seven(read("Seven.Example", openPort)), false, "seven.example")
 	check("name of 7 for 6", six(read("seven.example", openPort)), true, "")
+	check("alias", six(read("alias.test", openPort)), false, "alias.test (별칭이 가리키는 이름: www.blocked.example)")
+	check("short name", six(read("jira", openPort)), false, "대상: jira")
+	check("another short name", six(read("wiki", openPort)), true, "")
 	check("another name server", six("dig +short +tries=1 +timeout=2 @127.0.0.254 www.blocked.example; true"), false, "")
 	// A program without the mark of its run gets the rules of all tasks.
 	unmarked := func(command string) string {
@@ -252,11 +280,50 @@ s.send(b"\xff"*6 + b"\x02"*6 + b"\x08\x00" + ip + bytes(8)); print("sent")'`
 	source.mu.Unlock()
 	gate.Invalidate()
 	g.mu.Lock()
-	g.refresh(t.Context())
+	g.refresh(t.Context(), g.services(t.Context()))
 	g.mu.Unlock()
 	check("new rule", six(read("127.0.0.1", openPort)), false, "127.0.0.1")
 	check("names still work", six("sleep 2; "+read("open.example", openPort)), false, "127.0.0.1")
 	check("the proxy too", six(read("127.0.0.1", proxyPort)), true, "")
+	// A connection to the proxy that was there before the first rule of the task.
+	nine := begin(9)
+	keep := `python3 -c '
+import socket, time
+def ask():
+    c.send(b"x\n")
+    return c.recv(20).decode().strip()
+c = socket.create_connection(("127.0.0.1", %d), 4); print(c.recv(20).decode().strip(), "/", ask(), flush=True)
+open("connected", "w").close()
+for _ in range(60):
+    time.sleep(0.1)
+    try: ask()
+    except OSError as e: print("closed:", type(e).__name__); break
+else: print("still open")
+c = socket.create_connection(("127.0.0.1", %d), 4); print("then", c.recv(20).decode().strip())'`
+	go func() {
+		for range 100 {
+			if _, err := os.Stat(data + "/work9/connected"); err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		source.mu.Lock()
+		source.own[9] = []db.AssetInterceptRule{rule("exact_ip", "192.0.2.200")}
+		source.mu.Unlock()
+		gate.Invalidate()
+		g.mu.Lock()
+		g.refresh(context.Background(), g.services(context.Background()))
+		g.mu.Unlock()
+	}()
+	if out := nine(fmt.Sprintf(keep, proxyPort, proxyPort)); !strings.Contains(out, "hello proxy / again proxy") || !strings.Contains(out, "closed: ConnectionResetError") || !strings.Contains(out, "then hello relay") {
+		t.Errorf("a connection from before the rule: %s", out)
+	}
+	// What a run left behind ends with it: nothing would hold it any more.
+	seven("setsid sleep 4321 >/dev/null 2>&1 & env -i setsid sleep 4322 >/dev/null 2>&1 &")
+	ends[7]()
+	if out, _ := exec.Command("pgrep", "-fa", "sleep 432").CombinedOutput(); len(out) > 0 {
+		t.Errorf("left behind by 7: %s", out)
+	}
 	// Rules that cannot be read stay.
 	source.mu.Lock()
 	source.err = errors.New("database is away")

@@ -2033,6 +2033,7 @@
       "cidr": "CIDR 网段"
     },
     "notePlaceholder": "备注(可选)",
+    "textOnly": "网络拦截无法应用此规则。请从地址开头写起(203.0.113.)，或改用 CIDR。",
     "add": "添加一条"
   },
   "interceptPage": {
@@ -2204,6 +2205,7 @@
       "matchContent": "匹配内容",
       "hintCidr": "CIDR 网段，形如 192.168.0.0/16",
       "hintFuzzy": "模糊匹配：目标包含此内容即命中",
+      "hintFuzzyIp": "模糊匹配：地址包含此内容即命中。若要在网络层也拦截，请像 203.0.113. 这样从地址开头写起",
       "hintExact": "全等匹配：目标需与此内容完全一致",
       "note": "备注（可选）",
       "notePlaceholder": "说明这条规则的用途",

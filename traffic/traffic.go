@@ -7,6 +7,7 @@ package traffic
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -34,6 +36,7 @@ import (
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
+	"github.com/sirupsen/logrus"
 	_ "modernc.org/sqlite"
 )
 
@@ -167,8 +170,8 @@ type Traffic struct {
 	pass sync.Map // hostname(string) -> struct{}
 	// upstream is the global egress proxy every captured request is forwarded
 	// through (nil = dial targets directly). Both the intercepted and the
-	// transparent-passthrough paths honor it (go-mitmproxy's getUpstreamConn),
-	// so no host escapes it. Hot-swappable at runtime via SetUpstreamProxy.
+	// transparent-passthrough paths honor it (openDirect), so no host escapes
+	// it. Hot-swappable at runtime via SetUpstreamProxy.
 	upstream atomic.Pointer[url.URL]
 	// block says why a request must not leave ("" = let it through). Nil until
 	// SetBlock; every path that reaches a target asks it first.
@@ -176,11 +179,21 @@ type Traffic struct {
 	// refused holds the reason for each client connection whose CONNECT was refused,
 	// so the request inside the tunnel is answered even when it names another host.
 	refused sync.Map // *mproxy.ClientConn -> string
-	// blockLogged is when a refusal of a host was last logged, to keep a scan from
-	// flooding the log.
-	blockLogged sync.Map // host(string) -> time.Time
-	// tasks are the connections that came in through a Relay.
+	// logged is when a refusal of a host, or a failure of the global proxy, was last
+	// logged, to keep a scan from flooding the log (seldom).
+	logged sync.Map // host(string) -> time.Time
+	// tasks are the connections of a task: they came in through a Relay or with the
+	// password of ProxyAddrFor.
 	tasks sync.Map // address of the client(string) -> task(int64)
+	// secret is known to the app alone. Programs of agents reach the same ports.
+	secret string
+	// direct is the way to the targets (openDirect).
+	direct atomic.Pointer[url.URL]
+	// led is where names led to when a rule kept the connection from being made.
+	led sync.Map // host:port(string) -> lead
+	// targets are the connections made on that way; rechecks counts Recheck.
+	targets  targetConns
+	rechecks atomic.Int64
 }
 
 // BlockFunc returns why a request must not be sent, or "". For method CONNECT,
@@ -202,23 +215,59 @@ func (t *Traffic) blockedConnect(req *http.Request) string {
 
 // blockReason asks the check about a request that came in on the connection from client.
 func (t *Traffic) blockReason(ctx context.Context, client, method, address string) string {
+	return t.reasonFor(ctx, t.taskOf(client), method, address)
+}
+
+func (t *Traffic) judge(ctx context.Context, taskID int64, method, address string) string {
 	f := t.block.Load()
 	if f == nil || *f == nil {
 		return ""
 	}
-	reason := (*f)(ctx, t.taskOf(client), method, address)
+	reason := (*f)(ctx, taskID, method, address)
+	if v, ok := t.led.Load(hostPort(address)); ok && reason == "" && time.Since(v.(lead).at) < leadTime {
+		reason = (*f)(ctx, taskID, http.MethodConnect, v.(lead).address)
+	}
+	return reason
+}
+
+// reasonFor is judge for what is about to be sent: a refusal is logged.
+func (t *Traffic) reasonFor(ctx context.Context, taskID int64, method, address string) string {
+	reason := t.judge(ctx, taskID, method, address)
 	if reason != "" {
 		host := address
 		if u, err := url.Parse(address); err == nil && u.Host != "" {
 			host = u.Host
 		}
 		host = hostOnly(host)
-		if last, ok := t.blockLogged.Load(host); !ok || time.Since(last.(time.Time)) > time.Minute {
-			t.blockLogged.Store(host, time.Now())
+		if t.seldom(host) {
 			log.Printf("[traffic] %s 요청을 보내지 않고 막음: %s", host, reason)
 		}
 	}
 	return reason
+}
+
+// seldom says whether to log what there is to say about host: once a minute is enough.
+func (t *Traffic) seldom(host string) bool {
+	if last, ok := t.logged.Load(host); ok && time.Since(last.(time.Time)) <= time.Minute {
+		return false
+	}
+	t.logged.Store(host, time.Now())
+	return true
+}
+
+// proxyLog writes each message of the proxy library in one line, without the call stack that
+// it adds. It leaves out that a target was not reached and that a client did not wait for
+// the answer: a scan meets that by the thousand.
+type proxyLog struct{ logrus.TextFormatter }
+
+func (f *proxyLog) Format(entry *logrus.Entry) ([]byte, error) {
+	// A refusal of socksAnswer reads "unknown error host unreachable".
+	if strings.Contains(entry.Message, "unknown error ") || strings.Contains(entry.Message, context.Canceled.Error()) {
+		return nil, nil
+	}
+	short := *entry
+	short.Message, _, _ = strings.Cut(entry.Message, "\n")
+	return f.TextFormatter.Format(&short)
 }
 
 // Open initializes the traffic tree, blob store and SQLite index under dir.
@@ -244,12 +293,13 @@ func Open(dir, addr string) (*Traffic, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{})}
+	t := &Traffic{dir: dir, addr: addr, db: db, secret: rand.Text(), closed: make(chan struct{})}
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err
 	}
 
+	logrus.SetFormatter(&proxyLog{}) // only that library writes there
 	p, err := mproxy.NewProxy(&mproxy.Options{
 		Addr:        addr,
 		SslInsecure: true,
@@ -263,18 +313,19 @@ func Open(dir, addr string) (*Traffic, error) {
 	// dialed DIRECTLY: go-mitmproxy's own default upstream uses
 	// http.ProxyFromEnvironment, so an HTTP_PROXY/HTTPS_PROXY in the environment
 	// (a VPN/system proxy) would make it forward target requests through that
-	// external proxy — which can't reach the target → 502. Returning nil forces
-	// a direct dial. When a global egress proxy IS configured (SetUpstreamProxy),
+	// external proxy — which can't reach the target → 502. So the choice is never
+	// left to it. When a global egress proxy IS configured (SetUpstreamProxy),
 	// every captured request — intercepted AND transparently tunneled — is
-	// forwarded through it instead, so no host leaks the real source IP.
+	// forwarded through it instead, so no host leaks the real source IP (openDirect).
 	//
-	// This runs right before every dial, tunneled ones included, so it is also the
-	// last place to stop a connection to a blocked target.
+	// This runs right before every dial, tunneled ones included. A name is looked up
+	// once more after it, which is why the address itself is judged there. A global
+	// egress proxy looks names up on its own.
 	p.SetUpstreamProxy(func(req *http.Request) (*url.URL, error) {
 		if reason := t.blockedConnect(req); reason != "" {
 			return nil, errors.New(reason)
 		}
-		return t.upstream.Load(), nil
+		return t.directFor(req.RemoteAddr), nil
 	})
 	// Fail-open: MITM every host by default, EXCEPT ones a prior request proved we
 	// can't intercept without breaking (see maybePassthrough). Those are tunneled
@@ -283,6 +334,10 @@ func Open(dir, addr string) (*Traffic, error) {
 		_, tunnel := t.pass.Load(hostOnly(req.Host))
 		// A blocked host is never tunneled: the client gets the reason instead.
 		return !tunnel || t.blockedConnect(req) != ""
+	})
+	p.SetAuthProxy(func(_ http.ResponseWriter, req *http.Request) (bool, error) {
+		t.noteTask(req)
+		return true, nil
 	})
 	p.AddAddon(&sink{t: t})
 	t.proxy = p
@@ -367,21 +422,48 @@ func (t *Traffic) ProxyAddr() string {
 	return "http://" + t.addr
 }
 
+// ProxyAddrFor is ProxyAddr for requests that the app sends for a task, so that they are
+// judged by the rules of that task. It must not reach the programs of an agent.
+func (t *Traffic) ProxyAddrFor(taskID int64) string {
+	return strings.Replace(t.ProxyAddr(), "http://", "http://"+strconv.FormatInt(taskID, 10)+":"+t.secret+"@", 1)
+}
+
+// noteTask remembers the task of a connection that shows the password of ProxyAddrFor. The
+// header is for this proxy: it neither goes on to the target nor into the records.
+func (t *Traffic) noteTask(req *http.Request) {
+	name, password, ok := (&http.Request{Header: http.Header{"Authorization": req.Header["Proxy-Authorization"]}}).BasicAuth()
+	if !ok || !sameSecret(password, t.secret) {
+		return
+	}
+	req.Header.Del("Proxy-Authorization")
+	if taskID, err := strconv.ParseInt(name, 10, 64); err == nil && taskID > 0 {
+		t.tasks.Store(req.RemoteAddr, taskID)
+	}
+}
+
 // SetUpstreamProxy points every captured request at a global egress proxy
 // (http/https/socks5, optional user:pass in the URL). An empty raw string clears
-// it, restoring direct dialing. The change is atomic and takes effect on the next
-// connection — no restart, no proxy rebuild. go-mitmproxy dials all three schemes
-// itself, so socks5 works uniformly here regardless of the target tool.
+// it, restoring direct dialing. The change takes effect at once — no restart, no
+// proxy rebuild: what is open to a target by the old way ends, for a client that
+// keeps its connection would go on using that.
 func (t *Traffic) SetUpstreamProxy(raw string) error {
-	if strings.TrimSpace(raw) == "" {
-		t.upstream.Store(nil)
+	var u *url.URL
+	if strings.TrimSpace(raw) != "" {
+		var err error
+		if u, err = ValidateProxyURL(raw); err != nil {
+			return err
+		}
+	}
+	if old := t.upstream.Swap(u); reflect.DeepEqual(old, u) {
 		return nil
 	}
-	u, err := ValidateProxyURL(raw)
-	if err != nil {
-		return err
+	open := t.targets.all()
+	for _, target := range open {
+		target.end()
 	}
-	t.upstream.Store(u)
+	if len(open) > 0 {
+		log.Printf("[traffic] 전역 프록시가 바뀌어 대상과 열려 있던 연결 %d개를 끊음", len(open))
+	}
 	return nil
 }
 
@@ -414,7 +496,14 @@ func (t *Traffic) CACertPath() string {
 }
 
 // Start runs the proxy (blocking); run in a goroutine.
-func (t *Traffic) Start() error { return t.proxy.Start() }
+func (t *Traffic) Start() error {
+	direct, err := t.openDirect()
+	if err != nil {
+		return err
+	}
+	defer direct.Close()
+	return t.proxy.Start()
+}
 
 // Close waits for background tree reclamation to finish before closing the
 // index, so shutdown never leaves a goroutine unlinking files out from under a
@@ -483,10 +572,29 @@ func (s *sink) Requestheaders(f *mproxy.Flow) {
 	}
 	if reason != "" {
 		f.Response = blockedResponse(reason)
+		return
+	}
+	// The library ties the connection of a client to the first host it asks for: it sends all
+	// that comes over it there, and gives it up when that host ends its side. That is right
+	// for a tunnel. In plain HTTP a client may ask for another host with each request.
+	if f.ConnContext != nil && !f.ConnContext.Intercept {
+		f.UseSeparateClient = true
 	}
 }
 
-func (s *sink) ClientDisconnected(c *mproxy.ClientConn) { s.t.refused.Delete(c) }
+func (s *sink) ClientConnected(c *mproxy.ClientConn) {
+	if c.Conn != nil {
+		s.t.targets.clientCame(c.Conn.RemoteAddr().String())
+	}
+}
+
+func (s *sink) ClientDisconnected(c *mproxy.ClientConn) {
+	s.t.refused.Delete(c)
+	if c.Conn != nil {
+		s.t.tasks.Delete(c.Conn.RemoteAddr().String())
+		s.t.targets.clientLeft(c.Conn.RemoteAddr().String())
+	}
+}
 
 // blockedResponse states that the platform refused the request, so that an agent does
 // not take it for a defense of the target and try to get around it.

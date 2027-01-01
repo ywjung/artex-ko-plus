@@ -7,9 +7,11 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/targetgate"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -20,33 +22,49 @@ const (
 	maxQueries   = 256 // at once, of one run
 )
 
-// systemResolvers are the name servers programs in here ask. Only those of IPv4, the only
-// ones the firewall leads to a resolver of ours.
-func systemResolvers(file string) (out []netip.Addr) {
+// systemResolvers are the name servers programs in here ask, and the domains they put
+// behind a name. Only those of IPv4, the only ones the firewall leads to a resolver of ours.
+func systemResolvers(file string) (servers []netip.Addr, search []string) {
 	text, _ := os.ReadFile(file)
 	for line := range strings.Lines(string(text)) {
-		if f := strings.Fields(line); len(f) > 1 && f[0] == "nameserver" {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		switch f[0] {
+		case "nameserver":
 			if a, err := netip.ParseAddr(f[1]); err == nil && a.Is4() {
-				out = append(out, a)
+				servers = append(servers, a)
+			}
+		case "domain", "search": // the last line counts
+			search = nil
+			for _, domain := range f[1:] {
+				if domain = strings.ToLower(strings.Trim(domain, ".")); domain != "" {
+					search = append(search, domain)
+				}
 			}
 		}
 	}
-	return out
+	return servers, search
 }
 
 // resolver answers the name lookups of one run. It hands them on as they are, except for
-// names that are on the block list.
+// names that are on the block list or lead to one that is.
 type resolver struct {
 	udp       *net.UDPConn
 	tcp       *net.TCPListener
 	port      int
 	upstreams []string
-	refuse    func(name string) bool
+	refuse    refuseFunc
 	slots     chan struct{}
 }
 
+// refuseFunc says whether a name must not be looked up. It is asked again with the names
+// the answer leads on to.
+type refuseFunc func(name string, aliases []string) bool
+
 // newResolver hands lookups on to upstreams, "address:port" each.
-func newResolver(upstreams []string, refuse func(name string) bool) (*resolver, error) {
+func newResolver(upstreams []string, refuse refuseFunc) (*resolver, error) {
 	r := &resolver{upstreams: upstreams, refuse: refuse, slots: make(chan struct{}, maxQueries)}
 	var err error
 	for range 10 { // the port that is free for one may be taken for the other
@@ -140,18 +158,26 @@ func (r *resolver) answer(query []byte, ask func(server string, query []byte) ([
 	if err != nil {
 		return nil
 	}
-	for _, q := range questions {
-		if r.refuse(strings.TrimSuffix(q.Name.String(), ".")) {
-			return failure(header, questions, dnsmessage.RCodeRefused)
-		}
+	refused := func(aliases []string) bool {
+		return slices.ContainsFunc(questions, func(q dnsmessage.Question) bool { return r.refuse(plain(q.Name), aliases) })
+	}
+	if refused(nil) {
+		return failure(header, questions, dnsmessage.RCodeRefused)
 	}
 	for _, server := range r.upstreams {
-		if answer, err := ask(server, query); err == nil {
-			return answer
+		answer, err := ask(server, query)
+		if err != nil {
+			continue
 		}
+		if _, names := targetgate.ReadAnswer(answer); len(names) > 0 && refused(names) {
+			return failure(header, questions, dnsmessage.RCodeRefused)
+		}
+		return answer
 	}
 	return failure(header, questions, dnsmessage.RCodeServerFailure)
 }
+
+func plain(name dnsmessage.Name) string { return strings.TrimSuffix(name.String(), ".") }
 
 func failure(query dnsmessage.Header, questions []dnsmessage.Question, code dnsmessage.RCode) []byte {
 	m := dnsmessage.Message{Questions: questions, Header: dnsmessage.Header{

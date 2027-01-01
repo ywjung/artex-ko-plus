@@ -91,7 +91,7 @@ func (p scriptedAgent) Complete(ctx context.Context, req llm.CompletionRequest) 
 }
 
 // agentRuns are the ways an agent runs, each with p in place of the model.
-func agentRuns(t *testing.T, accounts func() []TestAccount) map[string]func(ctx context.Context, p scriptedAgent, dir string) error {
+func agentRuns(t *testing.T, accounts func() []TestAccount, set ...func(any)) map[string]func(ctx context.Context, p scriptedAgent, dir string) error {
 	d := testDB(t)
 	t.Cleanup(func() { _ = d.Close() })
 	expID, err := d.CreateExploration("시험 계정", "시험")
@@ -100,6 +100,11 @@ func agentRuns(t *testing.T, accounts func() []TestAccount) map[string]func(ctx 
 	}
 	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, expID) })
 	ts := d.Exploration(expID)
+	prepare := func(a any) {
+		for _, f := range set {
+			f(a)
+		}
+	}
 	return map[string]func(ctx context.Context, p scriptedAgent, dir string) error{
 		"worker": func(ctx context.Context, p scriptedAgent, dir string) error {
 			payload := map[string]any{"summary": "로그인해서 확인"}
@@ -110,22 +115,27 @@ func agentRuns(t *testing.T, accounts func() []TestAccount) map[string]func(ctx 
 			raw, _ := json.Marshal(payload)
 			w := NewWorker(p, "test", dir, nil, 0, 8)
 			w.SetTestAccounts(accounts)
+			prepare(w)
 			_, _, err = w.Execute(ctx, "work", expID, nil, ts, &db.Node{ID: id, Payload: raw}, nil, nil, nil, nil)
 			return err
 		},
 		"retester": func(ctx context.Context, p scriptedAgent, dir string) error {
-			_, err := NewChatAgent(p, "test", dir, nil, 0).Chat(WithTestAccounts(ctx, accounts()), "assistant", "s1", "확인", 8, 0, false, nil)
+			c := NewChatAgent(p, "test", dir, nil, 0)
+			prepare(c)
+			_, err := c.Chat(WithTestAccounts(ctx, accounts()), "assistant", "s1", "확인", 8, 0, false, nil)
 			return err
 		},
 		"planner": func(ctx context.Context, p scriptedAgent, dir string) error {
 			pl := NewPlanner(p, "test", dir, nil, 0, 8)
 			pl.SetTestAccounts(accounts)
+			prepare(pl)
 			_, _, err := pl.Plan(ctx, expID, d.Assets(), ts, "시험", nil, nil)
 			return err
 		},
 		"mainagent": func(ctx context.Context, p scriptedAgent, dir string) error {
 			m := NewMainAgent(p, "test", dir, nil, 0, 8)
 			m.SetTestAccounts(accounts)
+			prepare(m)
 			_, err := m.Chat(ctx, expID, 0, d.Assets(), ts, "시험", "확인", nil, nil, nil, nil, nil)
 			return err
 		},

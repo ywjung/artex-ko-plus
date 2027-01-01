@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -60,6 +61,7 @@ type Worker struct {
 	workDir         string
 	proxyAddr       string
 	proxyCACert     string            // recording proxy's CA cert path (for WebFetch HTTPS verify)
+	fetchProxy      string            // WebFetch's own address of it; see SetFetchProxy
 	verID           func() string     // task verification id for X-ARTEX-Verification-ID (nil/"" = none)
 	webSearch       WebSearchOpts     // web_search tool backend selection (off by default)
 	tx              *transcript.Store // raw LLM conversation persistence (nil = off)
@@ -196,6 +198,10 @@ func (w *Worker) compactionWindow() int {
 // traffic through, plus the CA cert path WebFetch trusts to verify HTTPS through
 // that MITM proxy. Empty addr disables the hint.
 func (w *Worker) SetProxy(addr, caCert string) { w.proxyAddr, w.proxyCACert = addr, caCert }
+
+// SetFetchProxy gives WebFetch an address of its own for that proxy, by which the proxy
+// knows the task. There is a password in it: it goes into no prompt and no environment.
+func (w *Worker) SetFetchProxy(addr string) { w.fetchProxy = addr }
 
 // SetVerificationID wires the resolver for this task's verification id, read
 // afresh each run (it is minted at first run, which may follow agent build). When
@@ -491,21 +497,21 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)
 	}
+	if diagnosticGuard == nil {
+		// WebFetch 走记录代理，其 HTTP 与 curl 一样被留痕；载入代理 CA 让经 MITM
+		// 重签的 HTTPS 证书能【正常校验通过】（而非关掉校验）。proxy 空则直连。
+		tools = append(tools, webFetch(cmp.Or(w.fetchProxy, w.proxyAddr), w.proxyCACert))
+	}
 	opts := agentcore.Options{
 		Provider:               w.prov,
 		SystemPrompt:           system,
 		DynamicBoundary:        boundary,
 		Tools:                  tools,
-		DisallowedTools:        toolsPastHiding(accounts),
+		DisallowedTools:        withheldTools(accounts),
 		DeferredTools:          def.Deferred,
 		UnlockSet:              def.Unlock,
 		PermissionMode:         permission.ModeBypass,
 		DisableBackgroundTasks: diagnosticGuard != nil,
-		// WebFetch 走记录代理，其 HTTP 与 curl 一样被留痕；载入代理 CA 让经 MITM
-		// 重签的 HTTPS 证书能【正常校验通过】（而非关掉校验）。proxy 空则直连。
-		EnableWebFetch: diagnosticGuard == nil,
-		WebFetchProxy:  w.proxyAddr,
-		WebFetchCACert: w.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立的出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
 		EnableWebSearch:       diagnosticGuard == nil && w.webSearch.Enabled,

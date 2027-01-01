@@ -16,6 +16,7 @@ import (
 type target struct {
 	text   string   // what to show the user and the agent; never carries credentials
 	host   string   // lower-case name without the trailing dot, "" for an address
+	asked  string   // the name that was written, when host is one it is an alias of
 	urls   []string // the forms a URL rule may have been written in
 	span   span     // the addresses it covers, when it is written as an address
 	port   int      // written or implied by the scheme, 0 when unknown

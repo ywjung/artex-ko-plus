@@ -67,7 +67,7 @@ func (s state) inetRules() string {
 
 	// The ways a run has into this machine, which no rule about its address may close.
 	var ways []string
-	var names, relays []string
+	var names, relays, relayed []string
 	for _, r := range s.runs {
 		if r.names > 0 {
 			ways = append(ways, fmt.Sprintf("%d . %d", r.group, r.names))
@@ -76,10 +76,16 @@ func (s state) inetRules() string {
 		if r.relay > 0 {
 			ways = append(ways, fmt.Sprintf("%d . %d", r.group, r.relay))
 			relays = append(relays, fmt.Sprintf("%d : %d", r.group, r.relay))
+			relayed = append(relayed, strconv.Itoa(r.group))
 		}
 	}
 	b.WriteString("\tchain agent {\n")
 	if s.proxyPort > 0 {
+		if len(relayed) > 0 {
+			// Only a new connection is led to the relay. One from before it was there is
+			// reset, and the program opens another; after a refusal it would wait.
+			fmt.Fprintf(&b, "\t\tmeta skgid { %s } ip daddr 127.0.0.1 tcp dport %d reject with tcp reset\n", strings.Join(relayed, ", "), s.proxyPort)
+		}
 		fmt.Fprintf(&b, "\t\tip daddr 127.0.0.1 tcp dport %d accept\n", s.proxyPort)
 	}
 	if len(ways) > 0 {

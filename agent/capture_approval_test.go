@@ -43,13 +43,16 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
 	for _, tc := range []struct {
 		name, action, status, execution string
 		manual, approve, toolError      bool
+		deferred                        bool // called through ExecuteExtraTool
 	}{
-		{"model_fallback", "invalid", "allowed", "succeeded", false, false, false},
-		{"model_allow", "allow", "allowed", "succeeded", false, false, false},
-		{"model_deny", "deny", "denied", "not_executed", false, false, false},
-		{"human_allow_tool_error", "ask", "allowed", "failed", true, true, true},
-		{"human_deny", "ask", "denied", "not_executed", true, false, false},
-		{"timeout_allow", "ask", "timeout", "succeeded", false, false, false},
+		{"model_fallback", "invalid", "allowed", "succeeded", false, false, false, false},
+		{"model_allow", "allow", "allowed", "succeeded", false, false, false, false},
+		{"model_deny", "deny", "denied", "not_executed", false, false, false, false},
+		{"human_allow_tool_error", "ask", "allowed", "failed", true, true, true, false},
+		{"human_deny", "ask", "denied", "not_executed", true, false, false, false},
+		{"timeout_allow", "ask", "timeout", "succeeded", false, false, false, false},
+		{"deferred_allow", "allow", "allowed", "succeeded", false, false, false, true},
+		{"deferred_human_deny", "ask", "denied", "not_executed", true, false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ic.SetReviewer(func(context.Context, int64, string, intercept.ReviewInput) (intercept.Decision, error) {
@@ -74,13 +77,17 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
 				}
 			})
 			turn, executions := 0, 0
+			name, input, deferred := "ApprovalAuditProbe", `{}`, []string(nil)
+			if tc.deferred {
+				name, input, deferred = tool.ExecuteExtraToolName, `{"tool_name":"ApprovalAuditProbe","params":{}}`, []string{"ApprovalAuditProbe"}
+			}
 			provider := captureUsageProvider{stream: func(_ context.Context, yield func(llm.StreamEvent, error) bool) {
 				turn++
 				events := []llm.StreamEvent{{Type: llm.SETextDelta, Text: "done"}, {Type: llm.SEMessageDelta, StopReason: "end_turn"}}
 				if turn == 1 {
 					events = []llm.StreamEvent{
-						{Type: llm.SEToolUseStart, ToolID: "probe-call", ToolName: "ApprovalAuditProbe"},
-						{Type: llm.SEToolInputJSON, Text: `{}`}, {Type: llm.SEMessageDelta, StopReason: "tool_use"},
+						{Type: llm.SEToolUseStart, ToolID: "probe-call", ToolName: name},
+						{Type: llm.SEToolInputJSON, Text: input}, {Type: llm.SEMessageDelta, StopReason: "tool_use"},
 					}
 				}
 				for _, event := range events {
@@ -98,7 +105,7 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
 					return tool.Text("probe succeeded"), nil
 				},
 			})
-			_, _, err := captureRun(ctx, agentcore.Options{Provider: provider, Tools: []tool.CoreTool{probe}, Hooks: g.Hooks(),
+			_, _, err := captureRun(ctx, agentcore.Options{Provider: provider, Tools: []tool.CoreTool{probe}, DeferredTools: deferred, Hooks: g.Hooks(),
 				PermissionMode: permission.ModeBypass, WorkingDir: t.TempDir(), MaxTurns: 2}, "record this review", nil)
 			if err != nil {
 				t.Fatal(err)
@@ -121,6 +128,9 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
 				// Routine automatic allows keep decision/execution metadata but
 				// intentionally omit the bulky replay context from the audit row.
 				wantUserMessage = ""
+			}
+			if detail.ToolName != "ApprovalAuditProbe" || string(detail.ToolInput) != `{}` {
+				t.Fatalf("reviewed %s %s", detail.ToolName, detail.ToolInput)
 			}
 			if detail.Status != tc.status || detail.DecisionSource != "model" || a == nil || a.ExecutionStatus != tc.execution || a.ToolUseID != "probe-call" || a.UserMessage != wantUserMessage || a.InitialAction != initialAction || a.ModelFallback != (tc.action == "invalid") || a.ProfileID != 7 {
 				t.Fatalf("unexpected review: row=%+v audit=%+v", detail.InterceptApprovalRow, a)

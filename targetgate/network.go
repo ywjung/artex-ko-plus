@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/netip"
 	"slices"
+	"sync"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -50,8 +51,10 @@ func (l Limits) Own() []netip.Prefix    { return prefixes(l.own) }
 
 func prefixes(rules []db.AssetInterceptRule) (out []netip.Prefix) {
 	for _, r := range rules {
-		if p, ok := rulePrefix(r); ok && !p.Addr().Is4In6() {
-			out = append(out, p)
+		for _, p := range rulePrefixes(r) {
+			if !p.Addr().Is4In6() {
+				out = append(out, p)
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b netip.Prefix) int {
@@ -60,20 +63,42 @@ func prefixes(rules []db.AssetInterceptRule) (out []netip.Prefix) {
 	return slices.Compact(out)
 }
 
+// TextOnly reports whether a rule about addresses names no range of them, so that it is only
+// compared with what a command says.
+func TextOnly(r db.AssetInterceptRule) bool {
+	return addressRule(r) && len(prefixes([]db.AssetInterceptRule{r})) == 0
+}
+
 // Address says which rule covers an address, shown as text.
 func (l Limits) Address(a netip.Addr, text string) Verdict {
 	return l.find(target{span: oneAddr(a), text: text}, addressRule)
 }
 
-// Name says which rule covers a name. What a name is looked up for is not known, so the
-// sites agents may read (referenceHosts) stay reachable.
-func (l Limits) Name(name string) Verdict {
+// Name says which rule covers a name, or one of the names it is an alias of. What a name
+// is looked up for is not known, so the sites agents may read (referenceHosts) stay
+// reachable.
+func (l Limits) Name(name string, aliases ...string) Verdict {
 	t, ok := hostTarget(name)
 	if !ok || t.host == "" {
 		return Verdict{}
 	}
 	t.web = true
-	return l.find(t, func(r db.AssetInterceptRule) bool { return r.Kind == "exact_domain" || r.Kind == "fuzzy_domain" })
+	for _, t := range append([]target{t}, t.aliases(aliases)...) {
+		if v := l.find(t, nameRule); v.Blocked {
+			return v
+		}
+	}
+	return Verdict{}
+}
+
+// aliases are the names t is an alias of, as targets of their own.
+func (t target) aliases(names []string) (out []target) {
+	for _, name := range names {
+		if name = normalName(name); name != "" && name != t.host {
+			out = append(out, target{text: t.text + msgAlias + clip(name) + ")", host: name, asked: t.host, web: t.web})
+		}
+	}
+	return out
 }
 
 func (l Limits) find(t target, kind func(db.AssetInterceptRule) bool) Verdict {
@@ -94,27 +119,68 @@ type OwnService struct {
 
 // OwnServices finds the addresses of the services ARTEX runs on. One that shares its
 // address with other sites (sharedPorts) is left out: the network cannot tell them apart.
+// One whose name server gives no answer comes without an address.
 func (g *Gate) OwnServices(ctx context.Context) (out []OwnService) {
 	ctx, cancel := context.WithTimeout(ctx, lookupBudget)
 	defer cancel()
-	local := localAddresses()
 	for _, e := range g.ownEndpoints() {
-		host := normalName(e.Host)
-		if sharedPorts[e.Port] && siteName(host) {
-			continue
+		if !sharedPorts[e.Port] || !siteName(normalName(e.Host)) {
+			out = append(out, OwnService{Endpoint: e})
 		}
-		s := OwnService{Endpoint: e}
-		for _, a := range g.hostAddresses(ctx, host) {
-			if thisMachine(a, local) {
-				s.Local = true
-			} else {
-				s.Addrs = append(s.Addrs, a)
-			}
-		}
-		slices.SortFunc(s.Addrs, netip.Addr.Compare)
-		out = append(out, s)
 	}
+	local := localAddresses()
+	var lookups sync.WaitGroup
+	for i := range out {
+		s := &out[i]
+		lookups.Go(func() {
+			for _, a := range g.ownAddresses(ctx, normalName(s.Host)) {
+				if thisMachine(a, local) {
+					s.Local = true
+				} else {
+					s.Addrs = append(s.Addrs, a)
+				}
+			}
+			slices.SortFunc(s.Addrs, netip.Addr.Compare)
+		})
+	}
+	lookups.Wait()
 	return out
+}
+
+// ownAddresses looks up the host of a service. One that gets no answer in time is not
+// waited for again: from then on it is looked up aside, and found the next time.
+func (g *Gate) ownAddresses(ctx context.Context, host string) []netip.Addr {
+	g.mu.Lock()
+	asking, silent := g.silent[host]
+	if silent {
+		g.silent[host] = true
+	}
+	g.mu.Unlock()
+	if !silent {
+		addrs := g.hostAddresses(ctx, host)
+		g.answered(ctx, host)
+		return addrs
+	}
+	if !asking {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lookupBudget)
+			defer cancel()
+			g.hostAddresses(ctx, host) // remembers what it finds
+			g.answered(ctx, host)
+		}()
+	}
+	return nil
+}
+
+// answered notes whether the lookup of a host was over before its time was.
+func (g *Gate) answered(ctx context.Context, host string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if ctx.Err() != nil {
+		g.silent[host] = false
+	} else {
+		delete(g.silent, host)
+	}
 }
 
 // Refused is the verdict on a connection to s.

@@ -15,15 +15,7 @@ func (t *Traffic) Relay(taskID int64) (port int, stop func(), err error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	go func() {
-		for {
-			client, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go t.relay(client, taskID)
-		}
-	}()
+	go accept(l, func(client net.Conn) { t.relay(client, taskID) })
 	return l.Addr().(*net.TCPAddr).Port, func() { _ = l.Close() }, nil
 }
 

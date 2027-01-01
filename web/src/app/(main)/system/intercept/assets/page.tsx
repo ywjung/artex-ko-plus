@@ -19,6 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import type { AssetInterceptKind, AssetInterceptNetwork, AssetInterceptRule } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 // ---- kind 메타 정보 ----
 // label 은 assetInterceptRules.kind.* 에서, group 헤더는 assetInterceptPage.group.* 에서 해석한다.
@@ -238,7 +239,7 @@ export default function AssetInterceptPage() {
             </div>
           ) : (
             <Table>
-              <TableHeader>
+              <TableHeader className="max-sm:hidden">
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="w-[130px]">{t("colType")}</TableHead>
                   <TableHead>{t("colPattern")}</TableHead>
@@ -249,23 +250,35 @@ export default function AssetInterceptPage() {
               </TableHeader>
               <TableBody>
                 {rules.map((rule) => (
-                  <TableRow key={rule.id} className={!rule.enabled ? "text-muted-foreground" : ""}>
-                    <TableCell>
+                  // On a phone the kind and the note go below what the rule matches.
+                  <TableRow
+                    key={rule.id}
+                    className={cn(
+                      "max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto_auto] max-sm:items-center",
+                      !rule.enabled && "text-muted-foreground",
+                    )}
+                  >
+                    <TableCell className="max-sm:order-1 max-sm:col-span-3 max-sm:pt-0">
                       <KindBadge kind={rule.kind} label={tr(`kind.${rule.kind}`)} />
                     </TableCell>
-                    <TableCell className="max-w-[280px]">
-                      <code className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
+                    <TableCell className="whitespace-normal sm:min-w-[200px]">
+                      <code className="block break-all rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
                         {rule.pattern}
                       </code>
+                      {rule.text_only && (
+                        <p className="mt-1 whitespace-normal text-amber-700 text-xs dark:text-amber-500">
+                          {tr("textOnly")}
+                        </p>
+                      )}
                     </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">
-                      <div className="flex items-center gap-1.5">
+                    <TableCell className="whitespace-normal text-sm text-muted-foreground max-sm:order-1 max-sm:col-span-3 max-sm:pt-0">
+                      <div className="flex min-w-48 items-center gap-1.5">
                         {rule.builtin && (
                           <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[11px]">
                             {t("builtin")}
                           </Badge>
                         )}
-                        <span className="truncate">{rule.note}</span>
+                        <span className="min-w-0 break-words">{rule.note}</span>
                       </div>
                     </TableCell>
                     <TableCell className="text-center">
@@ -343,9 +356,11 @@ export default function AssetInterceptPage() {
               hint={
                 form.kind === "cidr"
                   ? t("editor.hintCidr")
-                  : form.kind.startsWith("fuzzy_")
-                    ? t("editor.hintFuzzy")
-                    : t("editor.hintExact")
+                  : form.kind === "fuzzy_ip"
+                    ? t("editor.hintFuzzyIp")
+                    : form.kind.startsWith("fuzzy_")
+                      ? t("editor.hintFuzzy")
+                      : t("editor.hintExact")
               }
             >
               <Input

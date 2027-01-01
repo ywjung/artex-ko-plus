@@ -113,6 +113,42 @@ func TestBlockedTargetsAreDeniedForEveryAgent(t *testing.T) {
 	}
 }
 
+// A tool whose schema is withheld is called through ExecuteExtraTool. What it reaches is
+// checked all the same, and the history names the tool itself.
+func TestBlockedTargetsOfDeferredTools(t *testing.T) {
+	store := openTestDB(t)
+	ic := intercept.New(store)
+	ic.SetTargets(targetgate.New(blockRules{{Kind: "exact_domain", Pattern: "blocked.example", Enabled: true}}, nil))
+	g := NewWithInterceptor(ic)
+	g.SetTaskID(7)
+	marker := strconv.FormatInt(time.Now().UnixNano(), 10)
+	t.Cleanup(func() { _, _ = store.Exec(`DELETE FROM intercept_pending WHERE tool_input->>'marker'=$1`, marker) })
+	for name, reg := range map[string]*hook.Registry{"worker": g.Hooks(), "planner": g.RuleHooks()} {
+		for _, c := range []struct {
+			host string
+			want bool
+		}{{"blocked.example", true}, {"task.example", true}, {"open.example", false}} {
+			input, _ := json.Marshal(map[string]any{"tool_name": "mcp__browser__navigate",
+				"params": map[string]string{"url": "https://" + c.host + "/", "marker": marker}})
+			blocked, reason, _ := reg.PreToolUse(context.Background(), "ExecuteExtraTool", input)
+			if blocked != c.want {
+				t.Errorf("%s, %s: blocked=%v %q", name, c.host, blocked, reason)
+			}
+		}
+	}
+	var rows int
+	if err := store.QueryRow(`SELECT count(*) FROM intercept_pending WHERE tool_input->>'marker'=$1
+		AND tool_name='mcp__browser__navigate' AND status='denied'`, marker).Scan(&rows); err != nil || rows != 4 {
+		t.Errorf("history has %d denials of the tool, want 4 (%v)", rows, err)
+	}
+	// Nothing to look into: the tool itself answers what is wrong with the call.
+	for _, input := range []string{`{}`, `{"tool_name":7}`, `[]`, `{"tool_name":"ExecuteExtraTool","params":{"tool_name":"ExecuteExtraTool"}}`} {
+		if blocked, reason, _ := g.Hooks().PreToolUse(context.Background(), "ExecuteExtraTool", []byte(input)); blocked {
+			t.Errorf("%s: %q", input, reason)
+		}
+	}
+}
+
 // The tool list of a diagnostic task is for its workers. The main agent steers such a
 // task with tools of its own.
 func TestDiagnosticToolListIsForWorkers(t *testing.T) {

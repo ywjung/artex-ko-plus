@@ -553,7 +553,8 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	if strings.TrimSpace(rawURL) == "" {
 		return actool.Errorf("http url 이 비어 있습니다"), nil
 	}
-	if res, blocked := s.denyTarget(ctx, key, params, s.targets().CheckRequest(ctx, agent.RunInfoFrom(ctx).TaskID, method, rawURL)); blocked {
+	taskID := agent.RunInfoFrom(ctx).TaskID
+	if res, blocked := s.denyTarget(ctx, key, params, s.targets().CheckRequest(ctx, taskID, method, rawURL)); blocked {
 		return res, nil
 	}
 	var bodyReader io.Reader
@@ -570,10 +571,29 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 		req.Header.Set(k, renderTemplate(v, params, identity))
 	}
 	client := &http.Client{Timeout: timeoutOr(spec.TimeoutMs, 30000)}
-	if tr := s.httpProxyTransport(spec); tr != nil {
+	if tr := s.httpProxyTransport(spec, taskID); tr != nil {
 		client.Transport = tr
+		defer tr.CloseIdleConnections() // it is made for this one call
+	}
+	// Where a target sends the request on to is a destination of its own.
+	var refused *actool.Result
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("리디렉션이 %d번을 넘어 멈췄습니다", maxRedirects)
+		}
+		if res, blocked := s.denyTarget(ctx, key, params, s.targets().CheckRequest(ctx, taskID, next.Method, next.URL.String())); blocked {
+			refused = &res
+			return http.ErrUseLastResponse
+		}
+		return nil
 	}
 	resp, err := client.Do(req)
+	if refused != nil {
+		if err == nil {
+			resp.Body.Close()
+		}
+		return *refused, nil
+	}
 	if err != nil {
 		return actool.Errorf("요청 실패: " + err.Error()), nil
 	}
@@ -584,14 +604,17 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	return actool.Text(agentuser.Capture(tc, string(b))), nil
 }
 
+// maxRedirects is what Go follows on its own, too.
+const maxRedirects = 10
+
 // httpProxyTransport builds a Transport for the http tool's proxy config, or nil
 // (direct). use_recording_proxy routes through the recording proxy + trusts its CA.
-func (s *Server) httpProxyTransport(spec httpExec) *http.Transport {
+func (s *Server) httpProxyTransport(spec httpExec, taskID int64) *http.Transport {
 	proxyStr := strings.TrimSpace(spec.Proxy)
 	var caFile string
 	if spec.UseRecordingProxy {
-		if addr := s.m.ProxyAddr(); addr != "" {
-			proxyStr = "http://" + addr
+		if addr := s.m.FetchProxy(taskID); addr != "" {
+			proxyStr = addr
 			caFile = s.m.ProxyCACert()
 		}
 	}

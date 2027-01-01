@@ -1425,6 +1425,7 @@ export interface AssetInterceptRule {
   pattern: string;
   note: string;
   builtin: boolean;
+  text_only?: boolean; // names no range of addresses, so the network cannot apply it
   created_at: string;
   updated_at: string;
 }

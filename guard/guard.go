@@ -16,6 +16,7 @@ import (
 
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/hook"
+	"github.com/Autumn-27/norma/tool"
 )
 
 // AuditEntry records one gated tool call.
@@ -71,9 +72,29 @@ func (g *Guard) RuleHooks() *hook.Registry {
 	return hook.NewRegistry().On(hook.PreToolUse, g.applyRules)
 }
 
+// calledTool is the tool that a call runs in the end, and its input. One whose schema is
+// withheld from the model is called through another, which no rule of the user names.
+func calledTool(made hook.Event) hook.Event {
+	ev := made
+	for ev.ToolName == tool.ExecuteExtraToolName {
+		var in struct {
+			ToolName string          `json:"tool_name"`
+			Params   json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal(ev.Input, &in) != nil || in.ToolName == "" {
+			break // it runs nothing
+		}
+		if len(in.Params) == 0 {
+			in.Params = json.RawMessage("{}")
+		}
+		ev.ToolName, ev.Input = in.ToolName, in.Params
+	}
+	return ev
+}
+
 // applyTargets denies a call that would reach an asset on the block list. The rules
 // are the user's own boundary, so no intercept rule or model verdict can allow it.
-func (g *Guard) applyTargets(ctx context.Context, ev hook.Event) (hook.Result, bool) {
+func (g *Guard) applyTargets(ctx context.Context, made, ev hook.Event) (hook.Result, bool) {
 	if g.interceptor == nil {
 		return hook.Result{}, false
 	}
@@ -81,7 +102,7 @@ func (g *Guard) applyTargets(ctx context.Context, ev hook.Event) (hook.Result, b
 	if !hit {
 		return hook.Result{}, false
 	}
-	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
+	ctx = intercept.WithCall(ctx, made.ToolName, made.Input)
 	g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "denied")
 	return g.block(ev.ToolName, systemBlockMessage(dec.Message), shellText(ev)), true
 }
@@ -100,14 +121,15 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 
 // applyRules applies what the user configured: the asset block list first, then the
 // intercept rules.
-func (g *Guard) applyRules(ctx context.Context, ev hook.Event) hook.Result {
-	if res, blocked := g.applyTargets(ctx, ev); blocked {
+func (g *Guard) applyRules(ctx context.Context, made hook.Event) hook.Result {
+	ev := calledTool(made)
+	if res, blocked := g.applyTargets(ctx, made, ev); blocked {
 		return res
 	}
 	if ev.ToolName != "scoped_http_get" && ev.ToolName != "diagnostic_read_artifact" {
 		g.record(ev.ToolName, "allow", "", shellText(ev))
 	}
-	return g.applyIntercept(ctx, ev)
+	return g.applyIntercept(ctx, made, ev)
 }
 
 // shellText extracts the shell-command surface for the audit log: Bash + the
@@ -149,7 +171,7 @@ func DiagnosticToolAllowed(name string) bool {
 
 // applyIntercept evaluates user-configured intercept rules against the tool call.
 // Both rules and the fallback judge receive the complete tool input.
-func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
+func (g *Guard) applyIntercept(ctx context.Context, made, ev hook.Event) hook.Result {
 	if g.interceptor == nil {
 		return hook.Result{}
 	}
@@ -157,7 +179,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 	if err == nil && !enabled {
 		return hook.Result{}
 	}
-	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
+	ctx = intercept.WithCall(ctx, made.ToolName, made.Input)
 	var dec intercept.Decision
 	var decided bool
 	if err == nil {

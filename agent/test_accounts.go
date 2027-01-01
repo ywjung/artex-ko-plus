@@ -107,13 +107,16 @@ func hideTestAccountSecrets(tools []actool.CoreTool, accounts []TestAccount) []a
 	return out
 }
 
-// toolsPastHiding are the tools that the SDK adds itself, whose answers nothing here can
-// change: the output of a command in the background, which Read shows as well.
-func toolsPastHiding(accounts []TestAccount) []string {
+// withheldTools are tools that the SDK adds itself and that would get past the app.
+// Monitor runs a command under a name that neither the block list nor the approval rules
+// know, and without the environment that leads it to the recording proxy; Bash does the
+// same in the background. With test accounts it is TaskOutput too, whose answers nothing
+// here can change: the output of such a command, which Read shows as well.
+func withheldTools(accounts []TestAccount) []string {
 	if testAccountSecrets(accounts) == nil {
-		return nil
+		return []string{"Monitor"}
 	}
-	return []string{"TaskOutput"}
+	return []string{"Monitor", "TaskOutput"}
 }
 
 // What Bash says about a command in the background.

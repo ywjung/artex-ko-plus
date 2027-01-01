@@ -7,11 +7,13 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agentuser"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/targetgate"
 	"golang.org/x/net/dns/dnsmessage"
@@ -30,11 +32,16 @@ func (r *noRules) TaskInterceptRulesSplit(taskID int64) (block, allow []db.Asset
 	return r.own[taskID], nil, r.err
 }
 
+func rule(kind, pattern string) db.AssetInterceptRule {
+	return db.AssetInterceptRule{Enabled: true, Kind: kind, Pattern: pattern}
+}
+
 func TestInetRules(t *testing.T) {
 	s := state{
 		uid: 10001, proxyPort: 8788, resolvers: []netip.Addr{netip.MustParseAddr("127.0.0.11")}, devices: []string{"eth0", "eth1"},
 		own: []targetgate.OwnService{
 			{Endpoint: targetgate.Endpoint{Port: 8787}, Local: true},
+			{Endpoint: targetgate.Endpoint{Port: 8788}, Local: true},
 			{Endpoint: targetgate.Endpoint{Port: 5432}, Addrs: []netip.Addr{netip.MustParseAddr("172.18.0.2"), netip.MustParseAddr("fd00::2")}},
 		},
 		blocked: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("2001:db8::/32")},
@@ -46,14 +53,15 @@ func TestInetRules(t *testing.T) {
 	inet, frames := s.inetRules(), s.frameRules()
 	for _, want := range []string{
 		"table inet artex_guard\ndelete table inet artex_guard\ntable inet artex_guard {",
-		"set local { type inet_service; elements = { 8787, 4001, 5001, 4002 }; }",
+		"set local { type inet_service; elements = { 8787, 8788, 4001, 5001, 4002 }; }",
 		"set own_ip { type ipv4_addr . inet_service; elements = { 172.18.0.2 . 5432 }; }",
 		"set own_ip6 { type ipv6_addr . inet_service; elements = { fd00::2 . 5432 }; }",
 		"set blocked_ip { type ipv4_addr; flags interval; auto-merge; elements = { 10.0.0.0/8 }; }",
 		"set blocked_ip6 { type ipv6_addr; flags interval; auto-merge; elements = { 2001:db8::/32 }; }",
 		"set run20001_ip { type ipv4_addr; flags interval; auto-merge; elements = { 192.0.2.1/32 }; }",
 		"meta skgid 20001 ip daddr @run20001_ip goto refuse",
-		"ip daddr 127.0.0.1 tcp dport 8788 accept",
+		// A connection from before the relay was there would go on past the rules of the task.
+		"meta skgid { 20001 } ip daddr 127.0.0.1 tcp dport 8788 reject with tcp reset\n\t\tip daddr 127.0.0.1 tcp dport 8788 accept",
 		"meta skgid . th dport { 20001 . 4001, 20001 . 5001, 10001 . 4002 } accept",
 		"ip daddr { 127.0.0.11 } meta l4proto { tcp, udp } th dport 53 redirect to :meta skgid map { 20001 : 4001, 10001 : 4002 }",
 		"tcp dport 8788 redirect to :meta skgid map { 20001 : 5001 }",
@@ -71,7 +79,7 @@ func TestInetRules(t *testing.T) {
 		t.Errorf("frames:\n%s", frames)
 	}
 	s.devices, s.runs, s.resolvers = nil, nil, nil
-	if s.frameRules() != "" || strings.Contains(s.inetRules(), "redirect") || strings.Contains(s.inetRules(), "{  }") {
+	if s.frameRules() != "" || strings.Contains(s.inetRules(), "redirect") || strings.Contains(s.inetRules(), "tcp reset") || strings.Contains(s.inetRules(), "{  }") {
 		t.Errorf("with nothing to lead:\n%s", s.inetRules())
 	}
 }
@@ -129,7 +137,7 @@ func TestResolver(t *testing.T) {
 			_, _ = upstream.WriteTo(answer, from)
 		}
 	}()
-	r, err := newResolver(nil, func(name string) bool { return strings.EqualFold(name, "blocked.example") })
+	r, err := newResolver(nil, func(name string, _ []string) bool { return strings.EqualFold(name, "blocked.example") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,6 +179,91 @@ func TestResolver(t *testing.T) {
 	}
 }
 
+// TestResolverFollowsAliases: the name that is asked for is not the whole way to an address.
+func TestResolverFollowsAliases(t *testing.T) {
+	name := dnsmessage.MustNewName
+	head := func(n string, kind dnsmessage.Type) dnsmessage.ResourceHeader {
+		return dnsmessage.ResourceHeader{Name: name(n), Type: kind, Class: dnsmessage.ClassINET}
+	}
+	chain := []dnsmessage.Resource{
+		{Header: head("shop.example.", dnsmessage.TypeCNAME), Body: &dnsmessage.CNAMEResource{CNAME: name("Shop.Vendor.example.")}},
+		{Header: head("shop.vendor.example.", dnsmessage.TypeCNAME), Body: &dnsmessage.CNAMEResource{CNAME: name("edge.cdn.example.")}},
+	}
+	address := dnsmessage.Resource{Header: head("edge.cdn.example.", dnsmessage.TypeA), Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}}}
+	type asked struct {
+		name    string
+		aliases []string
+	}
+	for _, c := range []struct {
+		name    string
+		answers []dnsmessage.Resource
+		want    []string
+	}{
+		{"to an address", append(slices.Clone(chain), address), []string{"Shop.Vendor.example", "edge.cdn.example"}},
+		{"to an address of IPv6", append(slices.Clone(chain), dnsmessage.Resource{Header: head("edge.cdn.example.", dnsmessage.TypeAAAA), Body: &dnsmessage.AAAAResource{}}), []string{"Shop.Vendor.example", "edge.cdn.example"}},
+		{"to a service record with hints", append(slices.Clone(chain), dnsmessage.Resource{Header: head("edge.cdn.example.", 65), Body: &dnsmessage.UnknownResource{Type: 65, Data: []byte{0, 1, 0}}}), []string{"Shop.Vendor.example", "edge.cdn.example"}},
+		{"only a look at the alias", chain, nil}, // a program that goes on asks for the next name
+		{"no alias", []dnsmessage.Resource{address}, nil},
+	} {
+		var seen []asked
+		r := &resolver{upstreams: []string{"upstream"}, refuse: func(n string, aliases []string) bool {
+			seen = append(seen, asked{n, aliases})
+			return len(aliases) > 0
+		}}
+		m := dnsmessage.Message{Header: dnsmessage.Header{ID: 77, Response: true}, Answers: c.answers}
+		answer := r.answer(query(t, "shop.example."), func(string, []byte) ([]byte, error) { return m.Pack() })
+		var got dnsmessage.Message
+		if err := got.Unpack(answer); err != nil || got.ID != 77 {
+			t.Fatalf("%s: %+v %v", c.name, got, err)
+		}
+		if refused := got.RCode == dnsmessage.RCodeRefused; refused != (c.want != nil) || refused && len(got.Answers) > 0 {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+		if last := seen[len(seen)-1]; last.name != "shop.example" || !slices.Equal(last.aliases, c.want) {
+			t.Errorf("%s: asked about %+v", c.name, seen)
+		}
+	}
+}
+
+// TestSearchDomains: a program that is refused a name asks for it with the search domain
+// of the system behind it, and one that uses a short name asks for nothing else.
+func TestSearchDomains(t *testing.T) {
+	g := newGuard(Config{UID: 1, GID: 2, Gate: targetgate.New(&noRules{global: []db.AssetInterceptRule{
+		rule("exact_domain", "jira"), rule("exact_domain", "shop.example"), rule("exact_domain", "wiki.corp.test"),
+	}}, nil)})
+	defer g.other.close()
+	g.search = []string{"corp.test", "lan"}
+	g.refresh(t.Context(), g.services(t.Context()))
+	for name, want := range map[string]bool{
+		"jira": true, "jira.corp.test": true, "JIRA.Lan": true, "shop.example.lan": true, "wiki.corp.test": true,
+		"wiki.lan": false, "corp.test": false, "myjira.corp.test": false, "jira.other.test": false,
+	} {
+		if got := g.refuseName(g.other, name, nil); got != want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	// One note for the agent, about the name it wrote.
+	for range 100 {
+		g.mu.Lock()
+		n := len(g.other.refused)
+		g.mu.Unlock()
+		if n == 3 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var names []string
+	for _, r := range g.other.refused {
+		names = append(names, r.Address)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"jira", "shop.example", "wiki.corp.test"}) {
+		t.Errorf("noted %v", names)
+	}
+}
+
 func portOf(r *resolver) string {
 	_, port, _ := net.SplitHostPort(r.tcp.Addr().String())
 	return port
@@ -178,11 +271,121 @@ func portOf(r *resolver) string {
 
 func TestSystemResolvers(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "resolv.conf")
-	if err := os.WriteFile(file, []byte("# nameserver 9.9.9.9\nsearch lan\nnameserver 127.0.0.11\nnameserver fd00::1\nnameserver x\n"), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte("# nameserver 9.9.9.9\ndomain old.example\nsearch LAN. corp.example .\nnameserver 127.0.0.11\nnameserver fd00::1\nnameserver x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := systemResolvers(file); len(got) != 1 || got[0].String() != "127.0.0.11" {
-		t.Fatal(got)
+	servers, search := systemResolvers(file)
+	if len(servers) != 1 || servers[0].String() != "127.0.0.11" {
+		t.Error(servers)
+	}
+	if !slices.Equal(search, []string{"lan", "corp.example"}) { // the last line counts
+		t.Error(search)
+	}
+}
+
+// TestSlowNames: while a name server gives no answer about one service, the others are
+// refused all the same, and neither a command that ends nor the next run waits for it.
+func TestSlowNames(t *testing.T) {
+	server, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	asked, back := make(chan struct{}, 100), make(chan struct{})
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, from, err := server.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var m dnsmessage.Message
+			if m.Unpack(buf[:n]) != nil {
+				continue
+			}
+			go func() {
+				q := m.Questions[0]
+				if strings.HasPrefix(q.Name.String(), "gpu.lan") {
+					asked <- struct{}{}
+					<-back
+				}
+				m.Response, m.Additionals = true, nil
+				if q.Type == dnsmessage.TypeA {
+					m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 1}, Body: &dnsmessage.AResource{A: [4]byte{172, 18, 0, 9}}}}
+				}
+				raw, _ := m.Pack()
+				_, _ = server.WriteTo(raw, from)
+			}()
+		}
+	}()
+	before := net.DefaultResolver
+	t.Cleanup(func() { net.DefaultResolver = before })
+	dialer := net.Dialer{Resolver: before} // a lookup that was given up may still go on when the test ends
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "udp4", server.LocalAddr().String())
+	}}
+	gate := targetgate.New(&noRules{}, nil)
+	gate.ProtectOwn(func() []targetgate.Endpoint {
+		return []targetgate.Endpoint{{Name: "모델", Host: "gpu.lan", Port: 11434}, {Name: "로그", Host: "logs.lan", Port: 9200}}
+	})
+	g := newGuard(Config{UID: 1, GID: 2, Gate: gate, Frame: func(s string) string { return s }})
+	defer g.other.close()
+	rules := ""
+	g.nft = func(_ context.Context, script string, args ...string) ([]byte, error) {
+		if strings.HasPrefix(script, "table inet") {
+			rules = script
+		}
+		return []byte(`{}`), nil
+	}
+	g.able = true
+	quick := func(what string, f func()) {
+		t.Helper()
+		started := time.Now()
+		if f(); time.Since(started) > 500*time.Millisecond {
+			t.Errorf("%s took %v", what, time.Since(started))
+		}
+	}
+	entered := make(chan int)
+	go func() {
+		group, _ := g.Enter(t.Context(), 1)
+		entered <- group
+	}()
+	<-asked
+	quick("a command that ended meanwhile", func() { g.Refused(t.Context(), agentuser.FirstGroup) })
+	quick("a look at the state meanwhile", func() { g.Status() })
+	first := <-entered
+	if !strings.Contains(rules, "172.18.0.9 . 9200") {
+		t.Errorf("the other service is open:\n%s", rules)
+	}
+	quick("the next run", func() {
+		if group, _ := g.Enter(t.Context(), 2); group == 0 || group == first {
+			t.Error("groups", first, group)
+		}
+	})
+	close(back)
+	for range 200 {
+		if len(g.services(t.Context())[0].Addrs) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if g.Enter(t.Context(), 3); !strings.Contains(rules, "172.18.0.9 . 11434") {
+		t.Errorf("still open once its name is found:\n%s", rules)
+	}
+}
+
+func TestKeepAddresses(t *testing.T) {
+	service := func(name string, addrs ...string) targetgate.OwnService {
+		s := targetgate.OwnService{Endpoint: targetgate.Endpoint{Name: name, Port: 9200}}
+		for _, a := range addrs {
+			s.Addrs = append(s.Addrs, netip.MustParseAddr(a))
+		}
+		return s
+	}
+	old := []targetgate.OwnService{service("lost", "172.18.0.2"), service("moved", "172.18.0.3"), service("removed", "172.18.0.4")}
+	got := keepAddresses(old, []targetgate.OwnService{service("lost"), service("moved", "172.18.0.5"), service("new")})
+	if want := []targetgate.OwnService{service("lost", "172.18.0.2"), service("moved", "172.18.0.5"), service("new")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
 	}
 }
 
@@ -211,12 +414,13 @@ func TestGuardOff(t *testing.T) {
 	}
 	refuse = false
 	group, leave := g.Enter(t.Context(), 1)
-	if group != firstGroup || !g.Status().On {
+	if group != agentuser.FirstGroup || !g.Status().On {
 		t.Fatal(group, g.Status())
 	}
 	before := calls
+	own := g.services(t.Context())
 	g.mu.Lock()
-	g.refresh(t.Context())
+	g.refresh(t.Context(), own)
 	g.mu.Unlock()
 	if calls != before {
 		t.Error("the same rules were loaded again")

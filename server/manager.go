@@ -408,6 +408,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	}
 	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg)}
 	m.targets = targetgate.New(m.assets, func() bool { return m.GlobalProxy() != "" })
+	m.targets.OnChange(m.blockRulesChanged)
 	m.interceptor.SetTargets(m.targets)
 	if c, err := pgconn.ParseConfig(dsn); err == nil && !strings.HasPrefix(c.Host, "/") { // "/…" is a unix socket
 		m.pgEndpoint = targetgate.Endpoint{Name: "ARTEX가 쓰는 데이터베이스", Host: c.Host, Port: int(c.Port)}
@@ -802,6 +803,16 @@ func (m *Manager) ProxyAddr() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.globalProxy
+}
+
+// FetchProxy is ProxyAddr for what the app itself sends for a task: WebFetch and http
+// tools. The recording proxy then judges it by the rules of the task. There is a password
+// in it, so it never goes into the environment of an agent's programs.
+func (m *Manager) FetchProxy(taskID int64) string {
+	if m.traffic != nil && m.TrafficEnabled() {
+		return m.traffic.ProxyAddrFor(taskID)
+	}
+	return m.ProxyAddr()
 }
 
 // ProxyCACert returns the CA cert path agents must trust to verify HTTPS through

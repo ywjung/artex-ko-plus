@@ -14,13 +14,24 @@ const runVar = "ARTEX_RUN"
 // groupVar tells as-agent the group a program runs with, see Network.
 const groupVar = "ARTEX_NET"
 
+// The groups a Network gives out. as-agent takes no others.
+const (
+	FirstGroup = 20000
+	Groups     = 40000
+)
+
 var (
 	instance = rand.Text()
 
 	runsMu sync.Mutex
-	runs   = map[string]uint64{} // the runs that go on, and when each began (ticks)
+	runs   = map[string]liveRun{} // the runs that go on
 	runSeq uint64
 )
+
+type liveRun struct {
+	began uint64 // ticks
+	group int    // see Network, 0 without one
+}
 
 type runKey struct{}
 
@@ -68,7 +79,7 @@ func Begin(ctx context.Context, taskID int64) (context.Context, func()) {
 	defer runsMu.Unlock()
 	runSeq++
 	r.id = instance + "-" + strconv.FormatUint(runSeq, 10)
-	runs[r.id] = ticks()
+	runs[r.id] = liveRun{began: ticks(), group: r.group}
 	return context.WithValue(ctx, runKey{}, r), func() {
 		runsMu.Lock()
 		delete(runs, r.id)

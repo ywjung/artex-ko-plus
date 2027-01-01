@@ -17,11 +17,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,7 @@ const (
 const (
 	msgRulesUnread = "자산 차단 규칙을 읽지 못해 대상이 있는 실행을 막았습니다"
 	msgTarget      = " · 대상: "
+	msgAlias       = " (별칭이 가리키는 이름: "
 	msgInFile      = " 파일 안의 "
 )
 
@@ -64,12 +66,13 @@ type Gate struct {
 	// remoteDNS reports that names are resolved by an egress proxy, not here. The
 	// answer from this machine could differ, and asking would leak the name.
 	remoteDNS func() bool
-	resolve   func(ctx context.Context, host string) ([]netip.Addr, error)
+	look      func(ctx context.Context, host string) (addrs []netip.Addr, aliases []string, err error)
 
 	mu     sync.Mutex
 	rules  []db.AssetInterceptRule
 	readAt time.Time
 	names  map[string]lookup
+	silent map[string]bool // services without an answer, and whether one is asked for now
 
 	changed func() // see OnChange
 
@@ -78,22 +81,12 @@ type Gate struct {
 	ownAt   time.Time
 }
 
-type lookup struct {
-	addrs []netip.Addr
-	at    time.Time
-}
-
 // New builds a gate. remoteDNS may be nil when there is no egress proxy.
 func New(source RuleSource, remoteDNS func() bool) *Gate {
 	if remoteDNS == nil {
 		remoteDNS = func() bool { return false }
 	}
-	return &Gate{
-		source: source, remoteDNS: remoteDNS, names: map[string]lookup{},
-		resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
-			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		},
-	}
+	return &Gate{source: source, remoteDNS: remoteDNS, look: look, names: map[string]lookup{}, silent: map[string]bool{}}
 }
 
 // Invalidate makes the next check read the global rules again. Call it after a
@@ -178,7 +171,7 @@ func (g *Gate) CheckTool(ctx context.Context, taskID int64, tool string, input [
 		if v := g.checkOwn(ctx, jsonTargets("", withoutTyped("", value))); v.Blocked {
 			return v
 		}
-		return g.checkRules(ctx, taskID, func() []target { return jsonTargets("", value) })
+		return g.checkRules(ctx, taskID, false, func() []target { return jsonTargets("", value) })
 	}
 	return Verdict{}
 }
@@ -215,7 +208,7 @@ func (g *Gate) CheckCommand(ctx context.Context, taskID int64, command, workDir 
 	if v := g.checkOwn(ctx, own); v.Blocked {
 		return v
 	}
-	return g.checkRules(ctx, taskID, func() []target {
+	return g.checkRules(ctx, taskID, false, func() []target {
 		out := commandTargets(command)
 		for _, f := range files {
 			for _, t := range textTargets(f.text, true) {
@@ -236,7 +229,7 @@ func (g *Gate) CheckScript(ctx context.Context, taskID int64, code string, args 
 	if v := g.checkOwn(ctx, append(g.ownInScript(code), g.ownInScript(strings.Join(args, " "))...)); v.Blocked {
 		return v
 	}
-	return g.checkRules(ctx, taskID, func() []target {
+	return g.checkRules(ctx, taskID, false, func() []target {
 		out := textTargets(code, true)
 		for _, a := range args {
 			out = append(out, textTargets(a, true)...)
@@ -310,7 +303,8 @@ func jsonTargets(key string, value any) []target {
 // over http(s) stays possible. A rule the user wrote still applies to them.
 var referenceHosts = set(`nvd.nist.gov services.nvd.nist.gov csrc.nist.gov cisa.gov www.cisa.gov`)
 
-// check is safe on a nil Gate, which blocks nothing (an app without a database).
+// check is for what the app requests itself, and what passes the recording proxy. It is safe
+// on a nil Gate, which blocks nothing (an app without a database).
 func (g *Gate) check(ctx context.Context, taskID int64, find func() []target) Verdict {
 	if g == nil {
 		return Verdict{}
@@ -319,11 +313,14 @@ func (g *Gate) check(ctx context.Context, taskID int64, find func() []target) Ve
 	if v := g.checkOwn(ctx, targets); v.Blocked {
 		return v
 	}
-	return g.checkRules(ctx, taskID, func() []target { return targets })
+	return g.checkRules(ctx, taskID, true, func() []target { return targets })
 }
 
-// checkRules applies the block rules. find is only called when there are any.
-func (g *Gate) checkRules(ctx context.Context, taskID int64, find func() []target) Verdict {
+// checkRules applies the block rules. find is only called when there are any. aliases is
+// set for requests of the app, which looks names up itself: where these are aliases of
+// others, the rules about names hold for those too. The lookups of agents' programs are
+// judged in package netguard.
+func (g *Gate) checkRules(ctx context.Context, taskID int64, aliases bool, find func() []target) Verdict {
 	rules, err := g.blockRules(taskID)
 	if err == nil && len(rules) == 0 {
 		return Verdict{}
@@ -335,16 +332,17 @@ func (g *Gate) checkRules(ctx context.Context, taskID int64, find func() []targe
 	if err != nil {
 		return Verdict{Blocked: true, Reason: msgRulesUnread, RuleName: msgRulesUnread}
 	}
-	byAddress := false
+	byAddress, byName := false, false
 	for _, r := range rules {
 		byAddress = byAddress || addressRule(r)
+		byName = byName || aliases && nameRule(r)
 		for _, t := range targets {
 			if matches(r, t) {
 				return blocked(r, t.text)
 			}
 		}
 	}
-	if !byAddress || g.remoteDNS() {
+	if !byAddress && !byName || g.remoteDNS() {
 		return Verdict{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, lookupBudget)
@@ -355,7 +353,20 @@ func (g *Gate) checkRules(ctx context.Context, taskID int64, find func() []targe
 			continue
 		}
 		asked[t.host] = true
-		for _, a := range g.addresses(ctx, t.host) {
+		found := g.lookup(ctx, t.host)
+		if byName {
+			for _, alias := range t.aliases(found.aliases) {
+				for _, r := range rules {
+					if nameRule(r) && matches(r, alias) {
+						return blocked(r, alias.text)
+					}
+				}
+			}
+		}
+		if !byAddress {
+			continue
+		}
+		for _, a := range found.addrs {
 			for _, r := range rules {
 				if addressRule(r) && matches(r, target{span: oneAddr(a), text: t.text}) {
 					return blocked(r, t.text+" ("+a.Unmap().String()+")")
@@ -377,11 +388,15 @@ func addressRule(r db.AssetInterceptRule) bool {
 	return r.Kind == "exact_ip" || r.Kind == "fuzzy_ip" || r.Kind == "cidr"
 }
 
+func nameRule(r db.AssetInterceptRule) bool {
+	return r.Kind == "exact_domain" || r.Kind == "fuzzy_domain"
+}
+
 // matches applies one rule to one destination. Names, URLs and single addresses go
 // through the matcher that also guards asset registration, so a rule means the same
 // in both places; address ranges are only met here.
 func matches(r db.AssetInterceptRule, t target) bool {
-	if r.Builtin && t.web && referenceHosts[t.host] {
+	if r.Builtin && t.web && (referenceHosts[t.host] || referenceHosts[t.asked]) {
 		return false
 	}
 	if t.weak && r.Kind != "exact_domain" {
@@ -405,61 +420,107 @@ func matches(r db.AssetInterceptRule, t target) bool {
 	if !t.span.valid() {
 		return false
 	}
-	prefix, ok := rulePrefix(r)
-	return ok && t.span.overlaps(prefix)
+	return slices.ContainsFunc(rulePrefixes(r), t.span.overlaps)
 }
 
-// rulePrefix is the address block a rule stands for. A partial address counts when
-// it is made of whole octets, which is how people write one ("10.0.5.").
-func rulePrefix(r db.AssetInterceptRule) (netip.Prefix, bool) {
+// rulePrefixes are the address blocks a rule stands for.
+func rulePrefixes(r db.AssetInterceptRule) []netip.Prefix {
 	pattern := strings.TrimSpace(r.Pattern)
 	switch r.Kind {
 	case "cidr":
-		p, err := netip.ParsePrefix(pattern)
-		return p.Masked(), err == nil
+		if p, err := netip.ParsePrefix(pattern); err == nil {
+			return []netip.Prefix{p.Masked()}
+		}
 	case "exact_ip":
-		a, err := netip.ParseAddr(pattern)
-		if err != nil {
-			return netip.Prefix{}, false
+		if a, err := netip.ParseAddr(pattern); err == nil {
+			a = a.Unmap()
+			return []netip.Prefix{netip.PrefixFrom(a, a.BitLen())}
 		}
-		a = a.Unmap()
-		return netip.PrefixFrom(a, a.BitLen()), true
 	case "fuzzy_ip":
-		parts := strings.Split(strings.TrimRight(pattern, "."), ".")
-		if len(parts) > 4 {
-			return netip.Prefix{}, false
+		if strings.Contains(pattern, ":") {
+			return partialV6(pattern)
 		}
-		full := strings.Join(parts, ".") + strings.Repeat(".0", 4-len(parts))
-		a, err := netip.ParseAddr(full)
-		if err != nil || !a.Is4() {
-			return netip.Prefix{}, false
-		}
-		return netip.PrefixFrom(a, 8*len(parts)), true
+		return partialV4(pattern)
 	}
-	return netip.Prefix{}, false
+	return nil
 }
 
-func (g *Gate) addresses(ctx context.Context, host string) []netip.Addr {
-	g.mu.Lock()
-	known, ok := g.names[host]
-	g.mu.Unlock()
-	if ok && time.Since(known.at) < lookupTTL {
-		return known.addrs
+// partialV4 are the blocks of the addresses that start with a pattern. The last number may
+// go on, as it does where the pattern is compared as text: "10.0.5.1" is in 10.0.5.12, too.
+// A pattern from the middle of an address (".5.9") stands for no block.
+func partialV4(pattern string) (out []netip.Prefix) {
+	whole := strings.Split(pattern, ".")
+	last := whole[len(whole)-1]
+	whole = whole[:len(whole)-1]
+	if len(whole) > 4 || len(whole) == 4 && last != "" {
+		return nil
 	}
-	addrs, err := g.resolve(ctx, host)
-	if ctx.Err() != nil {
-		return addrs // ran out of time: do not remember it as unknown
+	var a [4]byte
+	for i, part := range whole {
+		n, err := strconv.ParseUint(part, 10, 8)
+		if err != nil || strconv.FormatUint(n, 10) != part {
+			return nil
+		}
+		a[i] = byte(n)
 	}
-	if err != nil {
-		addrs = nil
+	if last == "" {
+		return []netip.Prefix{netip.PrefixFrom(netip.AddrFrom4(a), 8*len(whole))}
 	}
-	g.mu.Lock()
-	if len(g.names) > 4096 {
-		g.names = map[string]lookup{}
+	for n := range 256 {
+		if strings.HasPrefix(strconv.Itoa(n), last) {
+			a[len(whole)] = byte(n)
+			out = append(out, netip.PrefixFrom(netip.AddrFrom4(a), 8*len(whole)+8))
+		}
 	}
-	g.names[host] = lookup{addrs, time.Now()}
-	g.mu.Unlock()
-	return addrs
+	return out
+}
+
+// partialV6 is partialV4 for "2001:db8:", "2001:db8" and "fe80::1". Where a "::" stands for
+// zeros in the middle, the pattern is taken to reach the end of the address.
+func partialV6(pattern string) (out []netip.Prefix) {
+	head, tail, gap := strings.Cut(pattern, "::")
+	last, whole := "", strings.Split(head, ":")
+	bits := 0 // up to the last number
+	var a [16]byte
+	switch {
+	case gap && tail != "":
+		full, err := netip.ParseAddr(pattern)
+		if err != nil || full.Zone() != "" || strings.Contains(tail, ".") {
+			return nil
+		}
+		a, bits, last, whole = full.As16(), 112, tail[strings.LastIndex(tail, ":")+1:], nil
+	case gap:
+		bits = 32 // two of them at least
+	default:
+		last, whole = whole[len(whole)-1], whole[:len(whole)-1]
+	}
+	if len(whole) > 8 || len(whole) == 8 && last != "" {
+		return nil
+	}
+	for i, part := range whole {
+		n, err := strconv.ParseUint(part, 16, 16)
+		if err != nil || len(part) > 4 {
+			return nil
+		}
+		a[2*i], a[2*i+1] = byte(n>>8), byte(n)
+	}
+	bits = min(bits+16*len(whole), 128)
+	if last == "" {
+		return []netip.Prefix{netip.PrefixFrom(netip.AddrFrom16(a), bits)}
+	}
+	n, err := strconv.ParseUint(last, 16, 16)
+	if err != nil || len(last) > 4 || last[0] == '0' && len(last) < 4 && last != "0" {
+		return nil
+	}
+	for more := 0; len(last)+more <= 4; more++ { // digits that may follow
+		v := n << (4 * more)
+		a[bits/8], a[bits/8+1] = byte(v>>8), byte(v)
+		out = append(out, netip.PrefixFrom(netip.AddrFrom16(a), bits+16-4*more))
+		if n == 0 {
+			break
+		}
+	}
+	return out
 }
 
 // interpreters run a script given as their first plain argument.

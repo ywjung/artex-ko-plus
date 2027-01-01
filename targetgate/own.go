@@ -141,7 +141,7 @@ func (g *Gate) hostAddresses(ctx context.Context, host string) []netip.Addr {
 		return []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1})}
 	}
 	var out []netip.Addr
-	for _, a := range g.addresses(ctx, host) {
+	for _, a := range g.lookup(ctx, host).addrs {
 		out = append(out, a.Unmap())
 	}
 	return out

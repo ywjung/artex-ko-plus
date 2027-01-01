@@ -27,16 +27,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/agentuser"
 	"github.com/Autumn-27/artex/targetgate"
 )
 
 const (
-	firstGroup = 20000 // as-agent takes the groups from here on
-	groups     = 40000
-	tick       = 3 * time.Second
-	nftWait    = 10 * time.Second
-	maxNoted   = 5  // addresses named in one note to the agent
-	maxPorts   = 20 // kept for an address
+	tick     = 3 * time.Second
+	nftWait  = 10 * time.Second
+	maxNoted = 5  // addresses named in one note to the agent
+	maxPorts = 20 // kept for an address
 )
 
 // Config says what there is to guard.
@@ -72,12 +71,13 @@ type Status struct {
 type Guard struct {
 	cfg       Config
 	resolvers []netip.Addr
+	search    []string // the domains programs put behind a name
 	nft       func(ctx context.Context, script string, args ...string) ([]byte, error)
 	devices   func() []string
 	wake      chan struct{}
+	able      bool // nftables is here
 
 	mu      sync.Mutex
-	able    bool // nftables is here
 	status  Status
 	applied string
 	seq     int
@@ -116,9 +116,10 @@ func Start(ctx context.Context, cfg Config) *Guard {
 		g.off(errors.New("nftables 가 설치되어 있지 않습니다"))
 		return g
 	}
-	g.mu.Lock()
 	g.able = true
-	g.refresh(ctx)
+	own := g.services(ctx)
+	g.mu.Lock()
+	g.refresh(ctx, own)
 	on := g.status.On
 	g.mu.Unlock()
 	if on {
@@ -129,10 +130,8 @@ func Start(ctx context.Context, cfg Config) *Guard {
 }
 
 func newGuard(cfg Config) *Guard {
-	g := &Guard{
-		cfg: cfg, resolvers: systemResolvers("/etc/resolv.conf"), nft: runNft, devices: devices,
-		wake: make(chan struct{}, 1), lanes: map[int]*lane{},
-	}
+	g := &Guard{cfg: cfg, nft: runNft, devices: devices, wake: make(chan struct{}, 1), lanes: map[int]*lane{}}
+	g.resolvers, g.search = systemResolvers("/etc/resolv.conf")
 	g.other = g.newLane(context.Background(), cfg.GID, 0)
 	return g
 }
@@ -145,7 +144,7 @@ func (g *Guard) newLane(ctx context.Context, group int, taskID int64) *lane {
 		for i, a := range g.resolvers {
 			servers[i] = netip.AddrPortFrom(a, dnsPort).String()
 		}
-		l.names, err = newResolver(servers, func(name string) bool { return g.refuseName(l, name) })
+		l.names, err = newResolver(servers, func(name string, aliases []string) bool { return g.refuseName(l, name, aliases) })
 	}
 	if err != nil {
 		log.Printf("[netguard] 이름 조회를 검사하지 못합니다: %v", err)
@@ -183,13 +182,27 @@ func (g *Guard) loop(ctx context.Context) {
 		case <-g.wake:
 			kicked = true
 		}
-		g.mu.Lock()
-		if len(g.lanes) > 0 || kicked {
-			g.collect(ctx)
-			g.refresh(ctx)
+		if !kicked && !g.busy() {
+			continue
 		}
+		own := g.services(ctx)
+		g.mu.Lock()
+		g.collect(ctx)
+		g.refresh(ctx, own)
 		g.mu.Unlock()
 	}
+}
+
+func (g *Guard) busy() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.lanes) > 0
+}
+
+// services finds the services of ARTEX itself. Do not call it with g.mu held: it may wait
+// for a name server, and every command that ends would wait with it.
+func (g *Guard) services(ctx context.Context) []targetgate.OwnService {
+	return g.cfg.Gate.OwnServices(context.WithoutCancel(ctx))
 }
 
 // Status is safe on a nil Guard.
@@ -205,24 +218,25 @@ func (g *Guard) Status() Status {
 // Enter gives the run of ctx a group of its own, with the rules in place. The returned
 // function takes them back. Without the guard the group is 0.
 func (g *Guard) Enter(ctx context.Context, taskID int64) (group int, leave func()) {
-	if g == nil {
+	if g == nil || !g.able {
 		return 0, func() {}
 	}
+	own := g.services(ctx)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.able && !g.status.On {
-		g.refresh(ctx)
+	if !g.status.On {
+		g.refresh(ctx, own)
 	}
 	if !g.status.On {
 		return 0, func() {}
 	}
 	for group == 0 || g.lanes[group] != nil {
-		group = firstGroup + g.seq%groups
+		group = agentuser.FirstGroup + g.seq%agentuser.Groups
 		g.seq++
 	}
 	l := g.newLane(ctx, group, taskID)
 	g.lanes[group] = l
-	g.refresh(ctx)
+	g.refresh(ctx, own)
 	return group, func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
@@ -269,9 +283,17 @@ func (g *Guard) Refused(ctx context.Context, group int) string {
 	return g.cfg.Frame(strings.Join(reasons, "; "))
 }
 
-func (g *Guard) refuseName(l *lane, name string) bool {
+func (g *Guard) refuseName(l *lane, name string, aliases []string) bool {
 	l.mu.Lock()
-	v := l.limits.Name(name)
+	v := l.limits.Name(name, aliases...)
+	// A name that is refused, or a short one, is asked for with a domain behind it, too.
+	for _, domain := range g.search {
+		if short, ok := strings.CutSuffix(strings.ToLower(name), "."+domain); ok {
+			if s := l.limits.Name(short, aliases...); s.Blocked {
+				name, v = short, s
+			}
+		}
+	}
 	l.mu.Unlock()
 	if v.Blocked {
 		// The guard may hold its lock for as long as nft takes, so the lookup does not wait.
@@ -285,9 +307,10 @@ func (g *Guard) refuseName(l *lane, name string) bool {
 	return v.Blocked
 }
 
-// refresh puts the rules in place that hold now. What cannot be read stays as it was: a
-// rule must not open because the database is away. Call it with g.mu held.
-func (g *Guard) refresh(ctx context.Context) {
+// refresh puts the rules in place that hold now, own being what services found just
+// before. What cannot be read stays as it was: a rule must not open because the database
+// is away. Call it with g.mu held.
+func (g *Guard) refresh(ctx context.Context, own []targetgate.OwnService) {
 	ctx = context.WithoutCancel(ctx)
 	global, err := g.cfg.Gate.Limits(0)
 	if err != nil {
@@ -315,7 +338,10 @@ func (g *Guard) refresh(ctx context.Context) {
 		}
 	}
 	g.other.set(all)
-	g.own = keepAddresses(g.own, g.cfg.Gate.OwnServices(ctx))
+	g.own = keepAddresses(g.own, own)
+	if g.cfg.ProxyPort > 0 { // open at 127.0.0.1 alone, where a run is led to its relay
+		g.own = append(g.own, targetgate.OwnService{Endpoint: targetgate.Endpoint{Name: "기록 프록시", Port: g.cfg.ProxyPort}, Local: true})
+	}
 
 	s := state{uid: g.cfg.UID, proxyPort: g.cfg.ProxyPort, resolvers: g.resolvers, own: g.own, blocked: global.Global(), devices: g.devices()}
 	for _, l := range append(g.sorted(), g.other) {
@@ -375,10 +401,10 @@ func keepAddresses(old, now []targetgate.OwnService) []targetgate.OwnService {
 		if s.Local || len(s.Addrs) > 0 {
 			continue
 		}
-		for _, o := range old {
-			if o.Endpoint == s.Endpoint {
-				now[i] = o
-			}
+		if at := slices.IndexFunc(old, func(o targetgate.OwnService) bool { return o.Endpoint == s.Endpoint }); at >= 0 {
+			now[i] = old[at]
+		} else {
+			log.Printf("[netguard] %s의 주소를 찾지 못했습니다. 찾을 때까지 그곳으로 가는 연결은 네트워크에서 막지 못합니다: %s", s.Name, s.Host)
 		}
 	}
 	return now

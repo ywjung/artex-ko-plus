@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,11 +47,11 @@ func builtin(kind, pattern string) db.AssetInterceptRule {
 func testGate(hosts map[string]string, rules ...db.AssetInterceptRule) (*Gate, *fakeRules) {
 	source := &fakeRules{global: rules}
 	g := New(source, nil)
-	g.resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
+	g.look = func(_ context.Context, host string) ([]netip.Addr, []string, error) {
 		if a, ok := hosts[host]; ok {
-			return []netip.Addr{netip.MustParseAddr(a)}, nil
+			return []netip.Addr{netip.MustParseAddr(a)}, nil, nil
 		}
-		return nil, errors.New("no such host")
+		return nil, nil, errors.New("no such host")
 	}
 	return g, source
 }
@@ -269,15 +270,15 @@ func TestAddressRulesFollowNames(t *testing.T) {
 	}
 
 	// Rules without addresses need no lookup, and an egress proxy resolves names itself.
-	never := func(context.Context, string) ([]netip.Addr, error) {
+	never := func(context.Context, string) ([]netip.Addr, []string, error) {
 		t.Error("must not resolve")
-		return nil, nil
+		return nil, nil, nil
 	}
 	names, _ := testGate(nil, rule("exact_domain", "a.example"))
-	names.resolve = never
+	names.look = never
 	bash(names, "curl https://intranet.example/")
 	proxied, _ := testGate(nil, rule("cidr", "10.0.5.0/24"))
-	proxied.remoteDNS, proxied.resolve = func() bool { return true }, never
+	proxied.remoteDNS, proxied.look = func() bool { return true }, never
 	bash(proxied, "curl https://intranet.example/")
 }
 
@@ -401,5 +402,58 @@ func TestLargeInputIsFast(t *testing.T) {
 		t.Errorf("took %s", d)
 	} else {
 		t.Logf("took %s", d)
+	}
+}
+
+// TestRequestsToAliases: the app looks up itself where its own requests go, and those that
+// pass the recording proxy. An alias leads there to what a rule about names keeps closed.
+func TestRequestsToAliases(t *testing.T) {
+	leads := map[string]string{
+		"alias.example": "Shop.example", "own.example": "own.example", "nvd.nist.gov": "nvd.glb.nist.gov", "www.cisa.gov": "shop.example", "db.example": "records.gov",
+	}
+	asked := map[string]int{}
+	remote := false
+	source := &fakeRules{global: []db.AssetInterceptRule{rule("exact_domain", "shop.example"), builtin("fuzzy_domain", ".gov")}}
+	g := New(source, func() bool { return remote })
+	g.look = func(_ context.Context, host string) ([]netip.Addr, []string, error) {
+		asked[host]++
+		if name, ok := leads[host]; ok {
+			return nil, []string{name}, nil
+		}
+		return nil, nil, errors.New("no such host")
+	}
+	ctx := context.Background()
+	for address, want := range map[string]string{
+		"http://alias.example/a": "shop.example", "https://db.example/": "records.gov", "https://www.cisa.gov/": "shop.example",
+		"http://own.example/": "", "https://nvd.nist.gov/vuln": "", "http://gone.example/": "", "http://192.0.2.1/": "",
+	} {
+		page, _ := json.Marshal(map[string]string{"url": address})
+		u, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for way, v := range map[string]Verdict{
+			"GET":      g.CheckRequest(ctx, 0, "GET", address),
+			"CONNECT":  g.CheckRequest(ctx, 0, "CONNECT", u.Host+":443"),
+			"WebFetch": g.CheckTool(ctx, 0, "WebFetch", page, ""),
+		} {
+			if v.Blocked != (want != "") || !strings.Contains(v.Reason, want) || want != "" && !strings.Contains(v.Reason, u.Host) {
+				t.Errorf("%s %s: %+v", way, address, v)
+			}
+		}
+	}
+	for host, times := range asked {
+		if times != 1 {
+			t.Errorf("%s was looked up %d times within a minute", host, times)
+		}
+	}
+	// What a command looks up goes through the name server of package netguard.
+	if v := bash(g, "curl http://new.example/"); v.Blocked || asked["new.example"] != 0 {
+		t.Errorf("a command: %+v, %v", v, asked)
+	}
+	// An egress proxy looks names up on its own, and its answers may differ.
+	remote = true
+	if v := g.CheckRequest(ctx, 0, "GET", "http://alias.example/"); v.Blocked {
+		t.Errorf("behind an egress proxy: %+v", v)
 	}
 }

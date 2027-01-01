@@ -340,9 +340,9 @@ func TestSitesOnTheAddressOfTheModelServer(t *testing.T) {
 func TestNoLookupWithoutAnAddressToCompare(t *testing.T) {
 	g := ownGate()
 	g.remoteDNS = func() bool { return true }
-	g.resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
+	g.look = func(_ context.Context, host string) ([]netip.Addr, []string, error) {
 		t.Errorf("asked for %s", host)
-		return nil, nil
+		return nil, nil, nil
 	}
 	if g.CheckRequest(context.Background(), 0, "CONNECT", "target.example:11434").Blocked {
 		t.Error("another host")

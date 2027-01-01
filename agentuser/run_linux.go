@@ -15,10 +15,10 @@ import (
 
 // process is a running program, as /proc tells it.
 type process struct {
-	pid, ppid, uid int
-	name           string
-	start          uint64 // ticks
-	run            string // the run it is marked with
+	pid, ppid, uid, gid int
+	name                string
+	start               uint64 // ticks
+	run                 string // the run it is marked with
 }
 
 // sweep ends the programs that belong to no run that goes on. One that is just starting
@@ -70,6 +70,16 @@ func leftBehind() (left []process) {
 
 // abandoned reports whether p belongs to no run that goes on.
 func abandoned(p process, all map[int]process) bool {
+	// A program cannot leave its group, whatever else it drops. The kernel does not show
+	// the environment of one with a group of its own even to the agent user.
+	if Active() && p.gid >= FirstGroup && p.gid < FirstGroup+Groups {
+		for _, r := range runs {
+			if r.group == p.gid {
+				return false
+			}
+		}
+		return true
+	}
 	top := p
 	for range all {
 		if top.run != "" {
@@ -88,8 +98,8 @@ func abandoned(p process, all map[int]process) bool {
 	if !Active() || top.pid != 1 {
 		return false
 	}
-	for _, began := range runs {
-		if began <= p.start {
+	for _, r := range runs {
+		if r.began <= p.start {
 			return false
 		}
 	}
@@ -124,15 +134,15 @@ func processes(uid int) map[int]process {
 	return all
 }
 
-var uidLine = regexp.MustCompile(`(?m)^Uid:\t(\d+)`)
+var idLines = regexp.MustCompile(`(?m)^Uid:\t(\d+).*\nGid:\t(\d+)`)
 
 func readProcess(pid int) (process, bool) {
 	stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	status, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-	uid := uidLine.FindSubmatch(status)
+	ids := idLines.FindSubmatch(status)
 	// "7 (name) S 1 …": the name can hold anything, spaces and brackets too.
 	open, end := bytes.IndexByte(stat, '('), bytes.LastIndexByte(stat, ')')
-	if uid == nil || open < 0 || end < open {
+	if ids == nil || open < 0 || end < open {
 		return process{}, false
 	}
 	fields := strings.Fields(string(stat[end+1:]))
@@ -140,7 +150,8 @@ func readProcess(pid int) (process, bool) {
 		return process{}, false // it has ended
 	}
 	p := process{pid: pid, name: string(stat[open+1 : end])}
-	p.uid, _ = strconv.Atoi(string(uid[1]))
+	p.uid, _ = strconv.Atoi(string(ids[1]))
+	p.gid, _ = strconv.Atoi(string(ids[2]))
 	p.ppid, _ = strconv.Atoi(fields[1])
 	p.start, _ = strconv.ParseUint(fields[19], 10, 64)
 	return p, true

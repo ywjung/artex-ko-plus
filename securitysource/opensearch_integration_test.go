@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -99,6 +100,7 @@ func TestOpenSearchIntegration(t *testing.T) {
 	for name, props := range map[string]map[string]any{
 		"web-2026.12.18": properties, "web-2026.12.19": properties, "alerts": properties,
 		"text": withType("target", "text"), "ip": withType("target", "ip"), "nanos": withType("@timestamp", "date_nanos"),
+		"names-1": properties, "names-urls": properties, "names-none": withType("target", "text"),
 	} {
 		doJSON(http.MethodPut, "/"+prefix+name, map[string]any{"mappings": map[string]any{"properties": props}})
 	}
@@ -143,6 +145,14 @@ func TestOpenSearchIntegration(t *testing.T) {
 	add("index", "ip", "i1", ts(at), map[string]any{"target": "10.0.0.5", "path": "/ftp/ip"})
 	add("index", "nanos", "n1", ts(at.Add(123456789*time.Nanosecond)), map[string]any{"target": "juice-shop:3000", "path": "/ftp/nanos"})
 	add("create", "ds-app", "", ts(at), map[string]any{"id": "d1", "target": "juice-shop:3000", "path": "/ftp/ds"})
+	// The host as a client may write it, and the names a count must keep apart.
+	for i, target := range []string{"juice-shop:3000", "Juice-Shop:3000", "HTTP://JUICE-SHOP:3000/a", "Juice-Shop:8080", "http://Old-Name:3000/x", "old-name:3000", "", " "} {
+		add("index", "names-1", fmt.Sprintf("m%d", i), ts(at), map[string]any{"target": target, "path": "/ftp/m"})
+	}
+	add("index", "names-1", "m-none", ts(at), map[string]any{"path": "/ftp/m"})
+	for i := range 250 {
+		add("index", "names-urls", fmt.Sprintf("u%d", i), ts(at), map[string]any{"target": fmt.Sprintf("http://juice-shop:3000/ftp/%d", i), "path": "/ftp/u"})
+	}
 	out := do(http.MethodPost, "/_bulk?refresh=true", "application/x-ndjson", []byte(bulk.String()))
 	if bytes.Contains(out, []byte(`"errors":true`)) {
 		t.Fatalf("bulk seed failed: %s", out)
@@ -347,6 +357,36 @@ func TestOpenSearchIntegration(t *testing.T) {
 			From: got.Events[0].Time.Add(-time.Minute), To: got.Events[0].Time, TraceFilter: TraceFilter{UserAgent: "sqlmap/1.8#stable"}})
 		if err != nil || before.Total != 0 || len(before.Events) != 0 {
 			t.Fatalf("window before the request: %v %+v", err, before)
+		}
+	})
+
+	t.Run("names in any case", func(t *testing.T) {
+		named := cfg
+		named.Streams = []LogStream{{Index: prefix + "names-1", Kind: "audit"}}
+		out, err := FetchInvestigation(t.Context(), named, reader, scope, mapping, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ids(out); !slices.Equal(got, []string{"m0", "m1", "m2"}) || !out.Complete {
+			t.Errorf("selected %v complete=%v warnings=%v", got, out.Complete, out.Warnings)
+		}
+		// An overlapping pattern repeats records, and one log has no countable target.
+		named.Streams = append(named.Streams, LogStream{Index: prefix + "names-*", Kind: "audit"}, LogStream{Index: prefix + "names-none", Kind: "audit"})
+		other, err := OtherTargetNames(t.Context(), named, reader, scope, mapping, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []investigation.TargetCount{{Name: "old-name:3000", Events: 2}, {Name: "juice-shop:8080", Events: 1}}
+		if other.Events != 3 || other.Unnamed != 3 || other.More || !slices.Equal(other.Names, want) || !slices.Equal(other.Unchecked, []string{prefix + "names-*", prefix + "names-none"}) {
+			t.Errorf("%+v", other)
+		}
+		named.Streams[1].Index = prefix + "names-u*" // 250 addresses of the target itself
+		if other, err = OtherTargetNames(t.Context(), named, reader, scope, mapping, nil); err != nil || other.Events != 3 || other.More {
+			t.Errorf("%+v %v", other, err)
+		}
+		named.Streams[1].Index, named.Streams[2].Index = prefix+"names-*1", prefix+"names-urls"
+		if other, err = OtherTargetNames(t.Context(), named, reader, scope, mapping, nil); err != nil || other.Events != 3 || other.Unnamed != 3 || len(other.Unchecked) != 0 {
+			t.Errorf("an overlapping pattern was counted twice: %+v %v", other, err)
 		}
 	})
 

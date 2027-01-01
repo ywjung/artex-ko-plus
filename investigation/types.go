@@ -11,6 +11,7 @@ const (
 	MaxRows        = 10000
 	MaxEvents      = 2000
 	MaxRecordBytes = 128 << 10
+	MaxReadBytes   = 4096 // how much of one record an investigating AI is given
 )
 
 type Asset struct {
@@ -162,14 +163,17 @@ type OtherTargets struct {
 	Names   []TargetCount `json:"names"`   // the busiest of those names
 	More    bool          `json:"more"`    // names were left out of the list
 	Unnamed int           `json:"unnamed"` // records without a target
+	// Unchecked are the index patterns without a target field to count by.
+	Unchecked []string `json:"unchecked,omitempty"`
 }
 
-// LoggedFields says how many of the records a hunt may read have a value in
-// each field, by the names a hunt design may ask for. An index can define a
-// field that no record ever fills.
+// LoggedFields says how many of the records a hunt reads have a value in each
+// field, by the names a hunt design may ask for. An index can define a field
+// that no record ever fills.
 type LoggedFields struct {
 	Records int            `json:"records"`
 	Fields  map[string]int `json:"fields"`
+	LeftOut int            `json:"fields_left_out,omitempty"` // fields with values that Fields does not list
 }
 type HypothesisResult struct {
 	HypothesisID string   `json:"hypothesis_id"`

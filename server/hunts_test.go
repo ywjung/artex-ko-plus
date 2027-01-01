@@ -47,17 +47,20 @@ func huntTestResearcher() *hunting.Researcher {
 
 type huntScriptProvider struct {
 	design atomic.Bool
+	logged investigation.LoggedFields // what the design was told
 	script investigationSplunkRunProvider
 }
 
 func (p *huntScriptProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	if !p.design.Swap(true) {
 		var input struct {
-			Research hunting.Research `json:"research"`
+			Research hunting.Research           `json:"research"`
+			Logged   investigation.LoggedFields `json:"logged_fields"`
 		}
 		if len(req.Messages) == 0 || len(req.Messages[0].Content) == 0 || json.Unmarshal([]byte(req.Messages[0].Content[0].Text), &input) != nil || len(input.Research.Sources) == 0 {
 			return llm.Message{}, "", llm.Usage{}, fmt.Errorf("design did not receive real research")
 		}
+		p.logged = input.Logged
 		if len(input.Research.CVEs) != 2 {
 			return llm.Message{}, "", llm.Usage{}, fmt.Errorf("PHP2Shell multi-CVE literature was lost")
 		}
@@ -182,6 +185,9 @@ func TestHuntPHP2ShellResearchToSplunkEvidenceIndependent(t *testing.T) {
 			}
 			if len(result.Research.CVEs) != 2 || len(result.Design.Stages) != 2 || len(result.Verification.Stages) != 2 {
 				t.Fatalf("pipeline incomplete: %s", done.Result)
+			}
+			if p.logged.Records != 1 || p.logged.Fields["path"] != 1 || p.logged.Fields["source_ip"] != 0 {
+				t.Errorf("the design was not told what the Splunk logs fill: %+v", p.logged)
 			}
 			if searchCalls.Load() != 3 {
 				t.Fatal("name-only input did not invoke bounded research searches", searchCalls.Load())
@@ -309,12 +315,25 @@ func TestHuntAdmissionScopeIdempotencyAndEarlyCancellation(t *testing.T) {
 		t.Fatal("unconfigured stream admitted", w.Code)
 	}
 	in.Sourcetypes = []string{"web"}
+	in.Term = "php2shell\n실제 공격인지 조사"
+	raw, _ = json.Marshal(in)
+	if w := request("POST", "/api/defensive/hunts", string(raw)); w.Code != 400 || !strings.Contains(w.Body.String(), "한 줄로") {
+		t.Fatal("a question of two lines does not say what to change", w.Code, w.Body.String())
+	}
+	in.Term = "php2shell"
 	in.ResearchTerm = "x"
 	raw, _ = json.Marshal(in)
 	if w := request("POST", "/api/defensive/hunts", string(raw)); w.Code != 400 || !strings.Contains(w.Body.String(), "자료 검색어") {
 		t.Fatal("unusable research term admitted", w.Code, w.Body.String())
 	}
 	in.ResearchTerm = "PHP to shell"
+	target := in.Scope.Target
+	in.Scope.Target += "/admin"
+	raw, _ = json.Marshal(in)
+	if w := request("POST", "/api/defensive/hunts", string(raw)); w.Code != 400 || w.Body.String() != `{"error":"대상은 URL 경로 없이 호스트 이름 또는 호스트:포트로 입력하세요"}`+"\n" {
+		t.Fatal("a target with a path does not say what to change", w.Code, w.Body.String())
+	}
+	in.Scope.Target = target
 	raw, _ = json.Marshal(in)
 	w := request("POST", "/api/defensive/hunts", string(raw))
 	if w.Code != 202 {

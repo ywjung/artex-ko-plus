@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
+import { ChevronRightIcon, ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -51,6 +51,13 @@ function safeURL(value: string) {
   } catch {
     return null;
   }
+}
+
+// Says that a question opens, where the heading leaves no room for the browser's own sign.
+function StageMarker() {
+  return (
+    <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open/stage:rotate-90" />
+  );
 }
 
 function StringList({ values, label }: { values?: string[] | null; label: string }) {
@@ -276,9 +283,10 @@ export function HuntingResultView({
     "model_error",
     "failed",
   ].includes(run.status);
-  // Research says what to change; older runs kept only a general message.
+  // Research that found nothing says what to change; older runs kept only a
+  // general message. With sources its summary tells what was read, not what failed.
   const failure =
-    run.status === "failed" && result?.stage === "research" && research?.summary
+    run.status === "failed" && result?.stage === "research" && research?.summary && !research.sources?.length
       ? research.summary
       : run.error || result?.error;
   // How each question ended, so one without logs does not stand for the rest.
@@ -341,13 +349,15 @@ export function HuntingResultView({
             <AlertDescription className="break-words">
               {otherTargets.events > 0 ? (
                 <p>
-                  {t("otherTargets", {
-                    count: otherTargets.events,
-                    names: (otherTargets.names ?? [])
-                      .map((target) => t("otherTargetName", { name: target.name, count: target.events }))
-                      .join(", "),
-                    more: otherTargets.more ? "yes" : "no",
-                  })}
+                  {otherTargets.names?.length
+                    ? t("otherTargets", {
+                        count: otherTargets.events,
+                        names: otherTargets.names
+                          .map((target) => t("otherTargetName", { name: target.name, count: target.events }))
+                          .join(", "),
+                        more: otherTargets.more ? "yes" : "no",
+                      })
+                    : t("otherTargetsUncounted", { count: otherTargets.events })}
                 </p>
               ) : null}
               {otherTargets.unnamed > 0 ? <p>{t("unnamedTargets", { count: otherTargets.unnamed })}</p> : null}
@@ -455,8 +465,9 @@ export function HuntingResultView({
                   <p className="text-muted-foreground text-xs">{t("design.note")}</p>
                   {design.stages.map((stage, stageIndex) => {
                     return (
-                      <details key={stage.id} open={stageIndex === 0} className="rounded-lg border p-4">
+                      <details key={stage.id} open={stageIndex === 0} className="group/stage rounded-lg border p-4">
                         <summary className="flex cursor-pointer flex-wrap items-center gap-2">
+                          <StageMarker />
                           <h3 className="font-medium text-sm">
                             {t("design.stageHeading", { number: stageIndex + 1, question: stage.detection_question })}
                           </h3>
@@ -480,6 +491,17 @@ export function HuntingResultView({
                               </p>
                             </div>
                           ) : null}
+                          <StringList
+                            label={t("design.conditions")}
+                            values={[
+                              ...(stage.event_kinds?.length
+                                ? [t("design.eventKinds", { values: stage.event_kinds.join(", ") })]
+                                : []),
+                              ...(stage.path_contains?.length
+                                ? [t("design.pathContains", { values: stage.path_contains.join(", ") })]
+                                : []),
+                            ]}
+                          />
                           {stage.depends_on?.length ? (
                             <p className="text-muted-foreground text-xs">
                               {t("design.dependsOn", { stages: stage.depends_on.join(", ") })}
@@ -627,9 +649,10 @@ export function HuntingResultView({
                 <details
                   key={assessment.stage_id}
                   open={assessmentIndex === 0}
-                  className="rounded-lg border bg-card p-4"
+                  className="group/stage rounded-lg border bg-card p-4"
                 >
                   <summary className="flex cursor-pointer flex-wrap items-center gap-2 font-medium text-sm">
+                    <StageMarker />
                     <span>{stage?.detection_question || assessment.stage_id}</span>
                     <Badge variant={assessment.status === "insufficient_data" ? "secondary" : "outline"}>
                       {mappedLabel(t, ASSESSMENT_LABEL_KEYS, assessment.status) || assessment.status}

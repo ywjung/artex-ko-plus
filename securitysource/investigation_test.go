@@ -203,13 +203,50 @@ func TestInvestigationSearchLiteralPathAndTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(search, "like(") || !strings.Contains(search, ` = "/file_*_name"`) || !strings.Contains(search, `"/file_*_name/"`) || !strings.Contains(search, `example\\.test`) || strings.Contains(search, `where 'artex_verification_id'`) {
+	if strings.Contains(search, "like(") || !strings.Contains(search, `example\\.test`) || strings.Contains(search, `where 'artex_verification_id'`) {
 		t.Fatalf("literal boundary semantics lost: %s", search)
+	}
+	// Splunk narrows with the pattern; the parser reads the path and decides.
+	_, literal, _ := strings.Cut(search, ` | where match(tostring('path'), "`)
+	literal, _, _ = strings.Cut(literal, `") | head `)
+	pattern, err := regexp.Compile(strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(literal))
+	if err != nil || literal == "" {
+		t.Fatalf("no path pattern (%v): %s", err, search)
+	}
+	for path, want := range map[string]bool{
+		"/file_*_name": true, "/file_*_name/x?y=1": true, "https://example.test/file_*_name/x": true, "//FILE_%2A_name/x": true, "/x/%252e%252e/file_*_name": true,
+		"/fileX*_name/x": false, "/file_XX_name/x": false, "/file_*_names": false, "/search?q=/file_*_name/": false,
+	} {
+		if pattern.MatchString(path) != want {
+			t.Errorf("%q: asked for %v", path, !want)
+		}
 	}
 	scope.PathPrefix = "/"
 	search, err = BuildInvestigationSearch(c, scope, investigation.DefaultMapping(), nil)
-	if err != nil || strings.Contains(search, "substr(") {
+	if err != nil || strings.Contains(search, "tostring('path')") {
 		t.Fatalf("root path should retain every target path: %s, %v", search, err)
+	}
+}
+
+// A collection saved before the search also asked for other spellings of a path
+// reads the same logs, period and fields, so an investigation can go on with it.
+func TestSavedSplunkCollectionsStayComparable(t *testing.T) {
+	c, _ := sourceFixture(t, func(http.ResponseWriter, *http.Request) { t.Error("builder reached network") })
+	scope, mapping := historicalScope(), investigation.DefaultMapping()
+	now, err := BuildInvestigationSearch(c, scope, mapping, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(now, ` | where match(tostring('path'), `)
+	const path = `urldecode(replace(replace(replace(tostring('path'), "(?i)^https?://[^/?#]*", ""), "[?#].*$", ""), "[+]", "%2B"))`
+	before := head + ` | where (` + path + ` = "/ftp" OR substr(` + path + `, 1, 5) = "/ftp/") | head 10001`
+	if before == now {
+		t.Fatal("the search still asks for one spelling only")
+	}
+	for stored, want := range map[string]bool{now: true, before: true, strings.ReplaceAll(before, "/ftp", "/etc"): false, head + " | head 10001": false, "": false} {
+		if got, err := SameInvestigationSearch(c, scope, mapping, nil, stored); err != nil || got != want {
+			t.Errorf("%v %v, want %v: %s", got, err, want, stored)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
+	"slices"
 	"sync"
 
 	"github.com/Autumn-27/norma/llm"
@@ -20,11 +21,55 @@ type investigatorProvider struct {
 	maxOutput int
 	usage     InvestigatorUsage
 	limit     bool
+	cut       bool   // the last reply ran into the output limit before it used a tool
+	replies   int    // what the running session has left
+	final     string // the only tool its last reply can use, if any
+	unsaved   bool   // the session has been given something that it has not recorded
+	size      int    // bytes of the last request
+	given     int    // bytes of the tool results the next request adds to it
+	sent      func() // called when a request is on its way to the model
+}
+
+const (
+	investigatorRequestBytes = 64000
+	// The next request also carries the reply that asked for the tool results.
+	investigatorRequestSpare = 8000
+	// The harness cuts a tool result of more than 30,000 bytes in the middle.
+	investigatorResultBytes = 28000
+)
+
+// begin starts a session of so many replies. What a tool returns to the last one
+// reaches nobody, so that one can only use the tool that keeps the results.
+func (p *investigatorProvider) begin(replies int, final string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.replies, p.final, p.unsaved = replies, final, true
+}
+
+// saved notes that everything given so far has been recorded.
+func (p *investigatorProvider) saved() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.unsaved = false
+}
+
+func (p *investigatorProvider) lastReply(req *llm.CompletionRequest) {
+	text := "이번 회차의 마지막 답입니다. 지금까지 읽은 내용으로 " + p.final + "을 호출하세요. 다 읽지 못했으면 읽은 범위까지만 쓰세요."
+	if !p.unsaved {
+		text = "이번 회차의 마지막 답입니다. 아직 저장하지 않은 관측이 있으면 " + p.final + "으로 저장하고, 없으면 도구를 부르지 말고 끝내세요."
+	}
+	req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), func(t llm.ToolSchema) bool { return t.Name != p.final })
+	req.Messages = slices.Clone(req.Messages)
+	last := &req.Messages[len(req.Messages)-1]
+	last.Content = append(slices.Clone(last.Content), llm.TextBlock(text))
 }
 
 func (p *investigatorProvider) reserve(req *llm.CompletionRequest) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.final != "" && min(p.replies, p.budget.MaxModelCalls-p.usage.ModelCalls) <= 1 && len(req.Messages) > 0 {
+		p.lastReply(req)
+	}
 	if req.MaxTokens <= 0 || req.MaxTokens > p.maxOutput {
 		req.MaxTokens = p.maxOutput
 	}
@@ -33,13 +78,42 @@ func (p *investigatorProvider) reserve(req *llm.CompletionRequest) error {
 		return err
 	}
 	reserved := len(b) + req.MaxTokens + 256
-	if p.limit || len(b) > 64000 || p.usage.ModelCalls >= p.budget.MaxModelCalls || p.usage.ReservedTokens+reserved > p.budget.MaxTokens {
+	if p.limit || len(b) > investigatorRequestBytes || p.usage.ModelCalls >= p.budget.MaxModelCalls || p.usage.ReservedTokens+reserved > p.budget.MaxTokens {
 		p.limit = true
 		return ErrInvestigationBudget
 	}
 	p.usage.ModelCalls++
+	p.replies--
 	p.usage.ReservedTokens += reserved
+	p.size, p.given = len(b), 0
 	return nil
+}
+
+// admit reserves a request and reports it as sent. The report takes the run's
+// lock, so it must not happen under this one.
+func (p *investigatorProvider) admit(req *llm.CompletionRequest) error {
+	if err := p.reserve(req); err != nil {
+		return err
+	}
+	if p.sent != nil {
+		p.sent()
+	}
+	return nil
+}
+
+// take keeps room in the next request for a tool result, if there is any. A
+// request over the limit would end the run with everything it has read.
+func (p *investigatorProvider) take(result string) bool {
+	b, _ := json.Marshal(result)
+	size := len(b) + 300 // and what the message wraps around it
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.size+p.given+size > investigatorRequestBytes-investigatorRequestSpare {
+		return false
+	}
+	p.given += size
+	p.unsaved = true
+	return true
 }
 func (p *investigatorProvider) addUsage(u llm.Usage) {
 	p.mu.Lock()
@@ -51,12 +125,32 @@ func (p *investigatorProvider) Complete(ctx context.Context, req llm.CompletionR
 	if err := ctx.Err(); err != nil {
 		return llm.Message{}, "", llm.Usage{}, err
 	}
-	if err := p.reserve(&req); err != nil {
+	if err := p.admit(&req); err != nil {
 		return llm.Message{}, "", llm.Usage{}, err
 	}
-	m, stop, u, err := p.base.Complete(ctx, req)
+	m, stop, u, err := p.base.Complete(p.after(ctx), req)
 	p.addUsage(u)
+	p.ended(stop, m)
 	return m, stop, u, err
+}
+
+// after is the context of the next call. A local model can spend a whole reply
+// on thinking, and would do so again if it were asked the same way.
+func (p *investigatorProvider) after(ctx context.Context) context.Context {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cut {
+		return WithoutThinking(ctx)
+	}
+	return ctx
+}
+
+func (p *investigatorProvider) ended(stop string, m llm.Message) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cut = stop == "max_tokens" && len(m.ToolUses()) == 0; p.cut {
+		p.replies++ // the session asks for the same reply again
+	}
 }
 func (p *investigatorProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	return func(yield func(llm.StreamEvent, error) bool) {
@@ -64,13 +158,16 @@ func (p *investigatorProvider) Stream(ctx context.Context, req llm.CompletionReq
 			yield(llm.StreamEvent{}, err)
 			return
 		}
-		if err := p.reserve(&req); err != nil {
+		if err := p.admit(&req); err != nil {
 			yield(llm.StreamEvent{}, err)
 			return
 		}
 		acc := llm.NewAccumulator()
-		defer func() { p.addUsage(acc.Usage) }()
-		for ev, err := range p.base.Stream(ctx, req) {
+		defer func() {
+			p.addUsage(acc.Usage)
+			p.ended(acc.StopReason, acc.Message())
+		}()
+		for ev, err := range p.base.Stream(p.after(ctx), req) {
 			if err == nil {
 				acc.Add(ev)
 			}
@@ -86,6 +183,13 @@ func (p *investigatorProvider) snapshot() InvestigatorUsage {
 	return p.usage
 }
 func (p *investigatorProvider) exhausted() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.limit }
+
+// left is how many more calls the budget allows.
+func (p *investigatorProvider) left() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.budget.MaxModelCalls - p.usage.ModelCalls
+}
 func (p *investigatorProvider) query() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

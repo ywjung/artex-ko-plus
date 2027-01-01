@@ -1,15 +1,19 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"iter"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/hunting"
 	"github.com/Autumn-27/artex/investigation"
 	"github.com/Autumn-27/norma/llm"
@@ -86,8 +90,14 @@ func TestHuntDesignContractNamesTheFieldsTheLogsReallyFill(t *testing.T) {
 	if sent := provider.request.Messages[0].Content[0].Text; !strings.Contains(sent, `"logged_fields":{"records":15,"fields":{"body_fields":6,"path":15}}`) {
 		t.Fatalf("designer was not told what is logged: %s", sent)
 	}
-	if prompt := strings.Join(provider.request.System, "\n"); !strings.Contains(prompt, "logged_fields") || !strings.Contains(prompt, "적어도 한 질문") {
+	if prompt := strings.Join(provider.request.System, "\n"); !strings.Contains(prompt, "logged_fields") || !strings.Contains(prompt, "적어도 한 질문") || !strings.Contains(prompt, "fields_left_out") {
 		t.Fatal("the contract does not explain logged_fields")
+	}
+	if _, err := generateHuntDesign(t.Context(), provider, request, research, &investigation.LoggedFields{Records: 15, Fields: map[string]int{"path": 15}, LeftOut: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := provider.request.Messages[0].Content[0].Text; !strings.Contains(sent, `"fields_left_out":3`) {
+		t.Fatalf("designer was not told that the list is cut: %s", sent)
 	}
 	for _, unknown := range []*investigation.LoggedFields{nil, {}} {
 		if _, err := generateHuntDesign(t.Context(), provider, request, research, unknown); err != nil {
@@ -96,6 +106,72 @@ func TestHuntDesignContractNamesTheFieldsTheLogsReallyFill(t *testing.T) {
 		if strings.Contains(provider.request.Messages[0].Content[0].Text, "logged_fields") {
 			t.Fatal("an unknown or empty count was presented as the logs' field list")
 		}
+	}
+}
+
+// A local model that thinks may use up its whole output before it writes the
+// design. It is asked once more, without thinking.
+func TestHuntDesignIsAskedAgainWhenThinkingUsedUpTheOutput(t *testing.T) {
+	request, research, design := huntDesignContractFixture(t)
+	for _, test := range []struct {
+		name  string
+		quiet any // what the model answers without thinking
+		stop  string
+		want  int
+	}{
+		{"then answers", design, "stop", 2},
+		{"then answers in a sentence", "조사 설계입니다 {초안}.\n```json\n" + string(mustJSON(design)) + "\n```\n필요하면 {단계}를 나눕니다.", "stop", 2},
+		{"still too long", `{"title": "조사 설계", "stages": [{"id": "web", "detection_question": "요청이 있었나?"}, {"id": "imp`, "length", 2},
+		{"wrong but whole", "그런 자료는 없습니다", "", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			efforts := []any{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+					http.NotFound(w, r)
+					return
+				}
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				efforts = append(efforts, body["reasoning_effort"])
+				content, stop := "", "length"
+				if body["reasoning_effort"] == "none" || test.stop == "" {
+					stop = cmp.Or(test.stop, "stop")
+					if content, _ = test.quiet.(string); content == "" {
+						content = string(mustJSON(test.quiet))
+					}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(mustJSON(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": content}, "finish_reason": stop}}}))
+			}))
+			defer server.Close()
+			base, err := agent.ConfigFrom("ollama", "test-model", server.URL+"/v1", "", "").NewProvider()
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider := &huntProvider{base: base}
+			out, err := generateHuntDesign(t.Context(), provider, request, research, nil)
+			if len(efforts) != test.want || test.want == 2 && (efforts[0] != nil || efforts[1] != "none") {
+				t.Fatalf("asked with %v", efforts)
+			}
+			if calls, _, _ := provider.snapshot(); calls != int64(test.want) {
+				t.Errorf("%d calls counted", calls)
+			}
+			switch test.stop {
+			case "stop":
+				if err != nil || len(out.Stages) != len(design.Stages) {
+					t.Errorf("%+v %v", out, err)
+				}
+			default:
+				want := hunting.ErrDesignUnreadable
+				if test.stop == "length" {
+					want = hunting.ErrDesignUnfinished
+				}
+				if !errors.Is(err, want) {
+					t.Errorf("%v", err)
+				}
+			}
+		})
 	}
 }
 

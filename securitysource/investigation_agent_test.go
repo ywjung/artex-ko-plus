@@ -16,7 +16,7 @@ func TestInvestigationAgentFiltersRemainLiteralAndScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(query, `sourcetype="auth"`) || !strings.Contains(query, `tostring('user') = "a\" | delete | \"b"`) || !strings.Contains(query, `"a\\.\\*\\[x\\]"`) || !strings.HasSuffix(query, " | head 10001") {
+	if !strings.Contains(query, `sourcetype="auth"`) || !strings.Contains(query, `tostring('user') = "a\" | delete | \"b"`) || !strings.Contains(query, "match(tostring('path'), "+investigationLiteral(investigation.PathPattern(`a.*[x]`))+")") || !strings.HasSuffix(query, " | head 10001") {
 		t.Fatal("unsafe generated literal or missing bounds", query)
 	}
 	if !strings.Contains(query, `"user"=mvdedup('user')`) || !strings.Contains(query, `"path"=mvdedup('path')`) || strings.Contains(query, " | fields ") {
@@ -52,5 +52,28 @@ func TestInvestigationAgentFiltersPreserveRawButExcludeUnrelatedRows(t *testing.
 	}
 	if len(result.Files) != 2 || !strings.Contains(result.Files[1].Content, "bob-1") {
 		t.Fatal("original export changed by analysis filter")
+	}
+}
+
+// A path condition must not lose the request that hides what it asks for.
+func TestInvestigationAgentPathFilterFindsEncodedRequests(t *testing.T) {
+	scope := historicalScope()
+	scope.PathPrefix = "" // a record without a path lies in no path scope
+	c, auth := sourceFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if !strings.Contains(r.Form.Get("search"), "2e") {
+			t.Error("the log platform is asked for the plain text only")
+		}
+		at := scope.Start.Add(time.Hour).Format(time.RFC3339Nano)
+		fmt.Fprintf(w, "{\"result\":{\"_time\":%q,\"id\":\"encoded\",\"target\":\"juice-shop:3000\",\"path\":\"/ftp/..%%252f..%%252fetc/passwd\"}}\n", at)
+		fmt.Fprintf(w, "{\"result\":{\"_time\":%q,\"id\":\"other field\",\"target\":\"juice-shop:3000\",\"request_uri\":\"/ftp/../etc/passwd\"}}\n", at)
+		fmt.Fprintf(w, "{\"lastrow\":true,\"result\":{\"_time\":%q,\"id\":\"plain\",\"target\":\"juice-shop:3000\",\"path\":\"/ftp/legal.md\"}}\n", at)
+	})
+	result, err := FetchInvestigationFiltered(t.Context(), c, auth, scope, investigation.DefaultMapping(), nil, nil, InvestigationFilters{PathContains: "../etc/passwd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Events) != 2 || result.Events[0].ID != "encoded" || result.Events[1].ID != "other field" {
+		t.Fatal("wrong requests selected", result.Events)
 	}
 }

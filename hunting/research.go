@@ -1,6 +1,7 @@
 package hunting
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -14,6 +15,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -67,8 +69,12 @@ func (r Researcher) Run(ctx context.Context, request Request) (Research, error) 
 		return out, fmt.Errorf("%w: 취약점 이름과 공개 자료 URL 수를 확인해 주세요", ErrInvalid)
 	}
 	requestedCVEs := researchCVEs(term)
-	if len(requestedCVEs) > 1 || researchGenericName(term) {
-		out.Summary = "제품·버전 또는 단일 취약점 식별자를 더 구체적으로 지정해야 합니다."
+	if len(requestedCVEs) > 1 {
+		out.Summary = "자료 검색어에 CVE 번호가 여러 개 있습니다. 하나만 지정해 주세요."
+		return out, ErrResearchUnresolved
+	}
+	if researchGenericName(term) {
+		out.Summary = fmt.Sprintf("“%s”는 너무 넓은 이름이라 조사할 취약점을 정할 수 없습니다. SQL injection 같은 취약점 이름이나 CVE 번호를 자료 검색어로 지정해 주세요.", term)
 		return out, ErrResearchUnresolved
 	}
 	ctx, cancel := context.WithTimeout(ctx, researchTimeout)
@@ -176,18 +182,21 @@ func (r Researcher) Run(ctx context.Context, request Request) (Research, error) 
 				for cve := range relevantCVEs {
 					ids = append(ids, cve)
 				}
-				sort.Strings(ids)
-				if len(ids) > 4 {
-					ids = ids[:4]
-				}
-				queries = append(queries, strings.Join(ids, " ")+" official vendor security advisory affected versions")
+				slices.SortFunc(ids, compareCVEs)
+				queries = append(queries, strings.Join(ids[max(0, len(ids)-4):], " ")+" official vendor security advisory affected versions")
 			}
 		}
 	}
 	for cve := range relevantCVEs {
 		out.CVEs = append(out.CVEs, cve)
 	}
-	sort.Strings(out.CVEs)
+	slices.SortFunc(out.CVEs, compareCVEs)
+	// A page about a weakness lists every product it was found in. A run keeps
+	// the most recent of them; the pages themselves are kept whole.
+	if total := len(out.CVEs); total > MaxResearchCVEs && len(requestedCVEs) == 0 {
+		out.CVEs = out.CVEs[total-MaxResearchCVEs:]
+		out.Warnings = append(out.Warnings, fmt.Sprintf("관련 문헌에 적힌 CVE %d개 가운데 최근 %d개만 남겼습니다. 하나를 조사하려면 그 CVE 번호를 자료 검색어로 지정해 주세요.", total, MaxResearchCVEs))
+	}
 	out.Warnings = append(out.Warnings, "문헌과 PoC는 정적으로 읽었습니다. 출처의 주장은 실제 대상의 영향·악용·재현 성공을 독립적으로 증명하지 않습니다.")
 	if len(documents) > len(out.Sources) {
 		out.Warnings = append(out.Warnings, "입력한 이름·연관 식별자가 원문에서 확인되지 않는 자료를 제외했습니다.")
@@ -642,6 +651,11 @@ func researchTermPosition(text, term string) int {
 	return indices[2]
 }
 
+// researchParticles are the Korean particles that follow a name without a
+// space ("SQL 인젝션은"). The list is fixed, so that a longer word that merely
+// starts with the name ("경로 탐색기") is still another word.
+const researchParticles = `(?:은|는|이|가|을|를|의|에|에서|에게|와|과|도|만|로|으로|로는|으로는|로도|으로도|이나|나|이란|란|이라는|라는|이라고|라고|처럼|보다|까지|부터)?`
+
 func researchTermPattern(term string) *regexp.Regexp {
 	parts := strings.FieldsFunc(term, func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsDigit(c) })
 	if len(parts) == 0 {
@@ -650,7 +664,7 @@ func researchTermPattern(term string) *regexp.Regexp {
 	for index := range parts {
 		parts[index] = regexp.QuoteMeta(parts[index])
 	}
-	return regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(` + strings.Join(parts, `[^\p{L}\p{N}]+`) + `)(?:$|[^\p{L}\p{N}])`)
+	return regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(` + strings.Join(parts, `[^\p{L}\p{N}]+`) + `)` + researchParticles + `(?:$|[^\p{L}\p{N}])`)
 }
 
 func researchSubjectCVEs(text, term string) []string {
@@ -669,13 +683,22 @@ func researchSubjectCVEs(text, term string) []string {
 	return researchUnique(ids)
 }
 
+// compareCVEs orders identifiers by age: by year, then by number. The number
+// has four digits or more, so a longer one is higher.
+func compareCVEs(a, b string) int {
+	year, number, _ := strings.Cut(strings.TrimPrefix(a, "CVE-"), "-")
+	otherYear, other, _ := strings.Cut(strings.TrimPrefix(b, "CVE-"), "-")
+	number, other = strings.TrimLeft(number, "0"), strings.TrimLeft(other, "0")
+	return cmp.Or(strings.Compare(year, otherYear), len(number)-len(other), strings.Compare(number, other))
+}
+
 func researchCVEs(text string) []string {
 	return researchUnique(researchCVE.FindAllString(strings.ToUpper(text), -1))
 }
 
 func researchGenericName(term string) bool {
 	switch strings.ToLower(strings.TrimSpace(term)) {
-	case "cve", "rce", "xss", "sqli", "php", "취약점", "vulnerability", "vulnerabilities", "exploit", "漏洞":
+	case "cve", "rce", "php", "취약점", "vulnerability", "vulnerabilities", "exploit", "漏洞":
 		return true
 	}
 	return false

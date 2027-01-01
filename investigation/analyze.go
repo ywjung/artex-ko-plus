@@ -98,7 +98,10 @@ func Analyze(plan Plan, scope Scope, c Collection) Analysis {
 			ids := map[string]bool{}
 			for end := start; end < len(g) && !g[end].Timestamp.After(g[start].Timestamp.Add(10*time.Minute)); end++ {
 				e := g[end]
-				p, _ := normalizedPath(e.Path)
+				p, ok := normalizedPath(e.Path)
+				if !ok {
+					p = e.Path
+				}
 				base := strings.TrimRight(scope.PathPrefix, "/")
 				if p == base || p == base+"/" {
 					continue

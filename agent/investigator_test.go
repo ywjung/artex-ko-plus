@@ -152,7 +152,9 @@ func certTestRun(t *testing.T) *investigatorRun {
 	t.Helper()
 	o := certFixture()
 	b := investigatorBudget(InvestigatorBudget{})
-	r := &investigatorRun{opts: o, events: map[string]investigation.Event{}, seen: map[string]bool{}, rawSeen: map[string]bool{}, fullSeen: map[string]bool{}, queryKeys: map[string]bool{}, provider: &investigatorProvider{budget: b, maxOutput: 2048}, report: InvestigatorReport{Scope: o.Collection.Scope, Budget: b}, stage: "worker", round: 1, intentID: "intent-1"}
+	r := newInvestigatorRun(o, b)
+	r.provider = &investigatorProvider{budget: b, maxOutput: 2048}
+	r.stage, r.round, r.intentID = "worker", 1, "intent-1"
 	for _, e := range o.Collection.Events {
 		r.events[e.Ref] = e
 	}
@@ -187,6 +189,9 @@ func TestInvestigatorRejectsInventedUnreadAndUnsupportedClaims(t *testing.T) {
 	}
 	if out := certCall(t, r.readTool(), `{"refs":["ref-one"]}`); out.IsError {
 		t.Fatal(out.Flatten())
+	}
+	if out := certCall(t, r.observationTool(), `{"kind":"observed","summary":"x","evidence_refs":["ref-one"]}`); !out.IsError {
+		t.Fatal("accepted an original the model has not received yet")
 	}
 	if out := certCall(t, r.observationTool(), `{"kind":"inferred","summary":"x","evidence_refs":["ref-one"]}`); !out.IsError {
 		t.Fatal("accepted inference without alternatives")

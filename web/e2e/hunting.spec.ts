@@ -127,6 +127,92 @@ test("맞는 이름이 없으면 자료 검색어를 비워 두고, 적기 전�
   expect(sent).toMatchObject({ term: "CVE-2021-44228", research_term: "CVE-2021-44228", research_urls: [] });
 });
 
+test("시작하지 못한 까닭은 누른 단추 곁에 보인다", async ({ page }) => {
+  const refused = "자율 헌팅에는 활성 LLM 연결이 필요합니다";
+  const handle = hunting([]);
+  await fakeApi(page, (call) => (call.method === "POST" ? { status: 503, json: { error: refused } } : handle(call)));
+  const params = new URLSearchParams({ from: "siem", source: "1", research_term: "SQL injection", target: "shop:80" });
+  await page.goto(`/defensive/hunting/?${params}`);
+  await page.getByLabel(/읽기 전용 조회를 허용합니다/).check();
+  const start = page.getByRole("button", { name: "자율 헌팅 시작" });
+
+  await start.click();
+  await expect(page.getByText(refused)).toBeInViewport({ ratio: 1 });
+
+  // What the form itself refuses shows in the same place, until something is changed.
+  for (const [from, until, why] of [
+    ["2020-02-01T00:00", "2020-01-01T00:00", "조사 종료는 시작보다 뒤여야 합니다."],
+    ["2020-03-01T00:00", "2999-01-01T00:00", "조사 종료는 지금보다 뒤일 수 없습니다."],
+    ["2020-01-01T00:00", "2020-02-02T00:00", "조사 구간은 최대 31일입니다."],
+  ]) {
+    await page.getByLabel("조사 시작 (현지 시각)").fill(from);
+    await expect(page.locator("form").getByRole("alert")).toHaveCount(0);
+    await page.getByLabel("조사 종료 (현지 시각)").fill(until);
+    await page.getByLabel(/읽기 전용 조회를 허용합니다/).check();
+    await start.click();
+    await expect(page.getByText(why)).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test("너무 긴 조사 질문은 말없이 자르지 않고 줄여 달라고 한다", async ({ page }) => {
+  const api = await fakeApi(page, hunting([]));
+  const params = new URLSearchParams({ from: "siem", source: "1", research_term: "SQL injection", target: "shop:80" });
+  await page.goto(`/defensive/hunting/?${params}`);
+  const question = page.getByLabel("조사 질문 (선택)");
+  const long = "어제 밤 검색 요청이 실제 공격인가? ".repeat(15).trim();
+  await expect(question).toBeEnabled(); // the form is locked until the connections are read
+  await question.focus();
+  await page.evaluate((text) => document.execCommand("insertText", false, text), long); // as pasting does
+  await expect(question).toHaveValue(long);
+  await page.getByLabel(/읽기 전용 조회를 허용합니다/).check();
+  await page.getByRole("button", { name: "자율 헌팅 시작" }).click();
+  await expect(page.getByText("각각 200자 이내로 입력해 주세요")).toBeInViewport({ ratio: 1 });
+  expect(api.calls.filter((call) => call.method === "POST")).toEqual([]);
+});
+
+test("여러 줄로 적은 조사 질문은 한 줄로 이어 보낸다", async ({ page }) => {
+  const api = await fakeApi(page, hunting([]));
+  const params = new URLSearchParams({ from: "siem", source: "1", research_term: "SQL injection", target: "shop:80" });
+  await page.goto(`/defensive/hunting/?${params}`);
+  await page.getByLabel("조사 질문 (선택)").fill("어제 밤 검색 요청이\n  실제 공격인가?\n");
+  await page.getByLabel(/읽기 전용 조회를 허용합니다/).check();
+  await page.getByRole("button", { name: "자율 헌팅 시작" }).click();
+  await expect(page.getByText(WHY).first()).toBeVisible();
+  const sent = api.calls.find((call) => call.method === "POST")?.body as HuntingRequest;
+  expect(sent.term).toBe("어제 밤 검색 요청이 실제 공격인가?");
+});
+
+test("자료를 모은 뒤에 실패한 실행은 모은 자료의 요약이 아니라 실패한 이유를 위쪽에 보여 준다", async ({ page }) => {
+  const summary = "SQL injection 관련 공개 원문 1개를 확보했습니다.";
+  const run = failedRun({
+    term: QUESTION,
+    research_term: "SQL injection",
+    source_id: "1",
+    expected_source_revision: 2,
+    scope: { target: "shop:80", path_prefix: "", start: "2026-12-22T03:00:00Z", end: "2026-12-22T04:00:00Z" },
+    mapping: {} as HuntingRequest["mapping"],
+    sourcetypes: [],
+  });
+  run.error = "리서치의 출처 또는 주장 근거를 검증하지 못했습니다";
+  if (!run.result) throw new Error("fixture has no result");
+  run.result.research.summary = summary;
+  run.result.research.sources = [
+    {
+      id: "r1",
+      url: "https://cwe.mitre.org/data/definitions/89.html",
+      title: "CWE-89",
+      excerpt: "SQL injection",
+      sha256: "0".repeat(64),
+      fetched_at: "2026-12-22T03:00:00Z",
+    },
+  ];
+  await fakeApi(page, hunting([run]));
+  await page.goto(`/defensive/hunting/?run=${run.id}`);
+  const failure = page.getByRole("alert").filter({ hasText: "검증하지 못했습니다" });
+  await expect(failure).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: summary })).toHaveCount(0);
+});
+
 test("자료 조사에서 끝난 실행은 이유와 로그를 조회하지 않았음을 위쪽에 보여 준다", async ({ page }) => {
   const request: HuntingRequest = {
     term: "로그인 우회",
@@ -145,7 +231,9 @@ test("자료 조사에서 끝난 실행은 이유와 로그를 조회하지 않�
   await page.goto("/defensive/hunting/?run=7");
 
   await expect(page.getByRole("alert").filter({ hasText: WHY })).toBeVisible();
-  await expect(page.getByText("로그를 조회하기 전에 끝났습니다. 침해 여부를 확인한 결과가 아닙니다.")).toBeVisible();
+  await expect(
+    page.getByText("로그에서 근거를 찾기 전에 끝났습니다. 침해 여부를 확인한 결과가 아닙니다."),
+  ).toBeVisible();
   await expect(page.getByText(/헌팅을 완료하지 못했습니다/)).toHaveCount(0);
 });
 
@@ -201,6 +289,24 @@ test("일부만 확인한 헌팅은 질문별 결과와 다른 이름으로 빠�
     warnings: [],
     impact_confirmed: false,
   };
+  // The kinds and paths a question fixes decide what "not observed" covers.
+  result.design = {
+    title: "SQL 삽입 시나리오",
+    summary: "",
+    stages: [
+      {
+        id: "web",
+        attack_description: "검색 요청에 SQL 구문을 넣는다",
+        detection_question: "검색 요청에 SQL 구문이 있는가?",
+        required_fields: ["target", "path"],
+        success_criteria: "",
+        benign_alternatives: [],
+        source_ids: [],
+        event_kinds: ["web"],
+        path_contains: ["/rest/products/search", "/api/Search"],
+      },
+    ],
+  };
   const api = await fakeApi(page, hunting([run]));
   await page.goto("/defensive/hunting/?run=7");
 
@@ -211,10 +317,38 @@ test("일부만 확인한 헌팅은 질문별 결과와 다른 이름으로 빠�
   await expect(other).toContainText("다시 헌팅");
   await expect(other).toContainText("대상 이름이 적히지 않은 12건");
 
+  // A folded question shows that it opens.
+  const folded = (text: string) => page.locator("details > summary").filter({ hasText: text });
+  await page.getByRole("tab", { name: "근거 판정" }).click();
+  await expect(folded("db").locator("svg")).toBeVisible();
+
+  await page.getByRole("tab", { name: "시나리오" }).click();
+  await expect(folded("검색 요청에 SQL 구문이 있는가?").locator("svg")).toBeVisible();
+  await expect(page.getByText("기록 종류: web")).toBeVisible();
+  await expect(page.getByText("경로에 포함: /rest/products/search, /api/Search")).toBeVisible();
+
   // The field names start from what an OpenSearch record really has.
   await page.getByRole("button", { name: "새 헌팅" }).click();
   await page.getByLabel("로그 연결", { exact: true }).selectOption("1");
   await page.getByText("원본 로그 필드 매핑").click();
   await expect(page.getByLabel("원본 이벤트 ID")).toHaveValue("_id");
   expect(api.unexpected).toEqual([]);
+});
+
+test("다른 이름을 하나도 나눠 세지 못했으면 이름 자리를 비워 두지 않는다", async ({ page }) => {
+  const run = failedRun({
+    term: "SQL 삽입 흔적",
+    source_id: "1",
+    expected_source_revision: 2,
+    scope: { target: "app.example", path_prefix: "", start: "2026-12-26T01:25:26Z", end: "2026-12-26T03:25:26Z" },
+    mapping: {} as HuntingRequest["mapping"],
+    sourcetypes: [],
+  });
+  if (!run.result) throw new Error("fixture has no result");
+  run.result.investigation.other_targets = { events: 9, names: [], more: true, unnamed: 0 };
+  await fakeApi(page, hunting([run]));
+  await page.goto("/defensive/hunting/?run=7");
+  const other = page.getByRole("alert").filter({ hasText: "다른 대상 이름으로 기록된 9건" });
+  await expect(other).toContainText("이름별로 세지 못했습니다");
+  await expect(other).not.toContainText("빠졌습니다:");
 });

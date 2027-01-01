@@ -5,9 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/investigation"
@@ -20,13 +18,7 @@ import (
 const (
 	otherTargetBuckets = 200 // target names counted per index
 	otherTargetsListed = 5   // names reported
-	loggedFieldsCount  = 500 // fields counted per index
-	loggedFieldsListed = 80  // fields reported
 )
-
-// loggedFieldName is a field a hunt design can name; hunting.ValidateDesign
-// rejects any other.
-var loggedFieldName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,99}$`)
 
 // huntIndexGroups groups the log streams a hunt reads by index. Findings are
 // left out: they repeat records of the streams they watch.
@@ -42,6 +34,17 @@ func huntIndexGroups(c Config, sourcetypes []string) ([]*overviewGroup, error) {
 		}
 	}
 	return groups, nil
+}
+
+// otherTargetNames is a count by target name of one half of an index.
+type otherTargetNames struct {
+	Count   int `json:"doc_count"`
+	Targets *struct {
+		Buckets []struct {
+			Key   string `json:"key"`
+			Count int    `json:"doc_count"`
+		} `json:"buckets"`
+	} `json:"targets"`
 }
 
 // OtherTargetNames counts the records of the same logs and period that a search
@@ -63,25 +66,59 @@ func OtherTargetNames(ctx context.Context, c Config, auth Credentials, scope inv
 	}
 	out := &investigation.OtherTargets{Names: []investigation.TargetCount{}}
 	counts := map[string]int{}
+	// The scoped search itself decides which records it returns. Of those, only
+	// the names the parser drops are left out; of the others, all are.
+	returned := openSearchTargetClause(mapping.Target, scope.Target)
+	named := map[string]any{"exists": map[string]any{"field": mapping.Target}}
+	type counted struct {
+		indexes  []string
+		datasets []string
+	}
+	var before []counted
 	for _, g := range groups {
-		caps, _, err := overviewFieldCaps(ctx, c, auth, g.index, []string{mapping.Target, mapping.Target + ".keyword"})
+		caps, indexes, err := overviewFieldCaps(ctx, c, auth, g.index, []string{mapping.Target, mapping.Target + ".keyword"})
 		if err != nil {
 			return nil, err
 		}
 		name := overviewPick(caps, mapping.Target)
 		if name == "" {
-			return nil, fmt.Errorf("%w: %s 인덱스에서 대상 필드(%s)를 이름별로 셀 수 없습니다", ErrOpenSearchSearch, g.index, mapping.Target)
+			out.Unchecked = append(out.Unchecked, g.index)
+			continue
 		}
 		filter := []any{openSearchRange(c.TimestampField, scope.Start, scope.End)}
 		if datasets := g.filterDatasets(); len(datasets) > 0 {
 			filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
 		}
+		query := map[string]any{"filter": filter}
+		// Overlapping patterns hold the same records.
+		var again []any
+		for _, earlier := range before {
+			shared := slices.DeleteFunc(slices.Clone(indexes), func(index string) bool { return !slices.Contains(earlier.indexes, index) })
+			if len(shared) == 0 {
+				continue
+			}
+			same := map[string]any{"terms": map[string]any{"_index": shared}}
+			if len(earlier.datasets) > 0 {
+				same = map[string]any{"bool": map[string]any{"filter": []any{same, map[string]any{"terms": map[string]any{c.SourcetypeField: earlier.datasets}}}}}
+			}
+			again = append(again, same)
+		}
+		if len(again) > 0 {
+			query["must_not"] = again
+		}
+		before = append(before, counted{indexes, g.filterDatasets()})
 		body, err := json.Marshal(map[string]any{
 			"size": 0, "track_total_hits": false, "timeout": openSearchSearchTimeout,
-			"query": map[string]any{"bool": map[string]any{"filter": filter}},
+			"query": map[string]any{"bool": query},
 			"aggs": map[string]any{
-				"targets": overviewTerms(name, otherTargetBuckets),
-				"unnamed": map[string]any{"missing": map[string]any{"field": name}},
+				"scoped": map[string]any{
+					"filters": map[string]any{"filters": map[string]any{
+						"returned": returned,
+						"left":     map[string]any{"bool": map[string]any{"filter": []any{named}, "must_not": []any{returned}}},
+					}},
+					"aggs": map[string]any{"targets": overviewTerms(name, otherTargetBuckets)},
+				},
+				"unnamed": map[string]any{"filter": map[string]any{"bool": map[string]any{"must_not": []any{named}}}},
 			},
 		})
 		if err != nil {
@@ -96,30 +133,45 @@ func OtherTargetNames(ctx context.Context, c Config, auth Credentials, scope inv
 		}
 		var payload struct {
 			Aggregations struct {
-				Targets *struct {
-					Rest    int `json:"sum_other_doc_count"`
-					Buckets []struct {
-						Key   string `json:"key"`
-						Count int    `json:"doc_count"`
+				Scoped struct {
+					Buckets struct {
+						Returned otherTargetNames `json:"returned"`
+						Left     otherTargetNames `json:"left"`
 					} `json:"buckets"`
-				} `json:"targets"`
+				} `json:"scoped"`
 				Unnamed struct {
 					Count int `json:"doc_count"`
 				} `json:"unnamed"`
 			} `json:"aggregations"`
 		}
-		if json.Unmarshal(raw, &payload) != nil || payload.Aggregations.Targets == nil {
+		halves := &payload.Aggregations.Scoped.Buckets
+		if json.Unmarshal(raw, &payload) != nil || halves.Returned.Targets == nil || halves.Left.Targets == nil {
 			return nil, fmt.Errorf("%w: 대상 이름 집계 응답 형식이 올바르지 않습니다", ErrOpenSearchSearch)
 		}
 		out.Unnamed += payload.Aggregations.Unnamed.Count
-		out.Events += payload.Aggregations.Targets.Rest
-		out.More = out.More || payload.Aggregations.Targets.Rest > 0
-		for _, bucket := range payload.Aggregations.Targets.Buckets {
+		unlisted := halves.Left.Count
+		for _, bucket := range halves.Left.Targets.Buckets {
+			unlisted -= bucket.Count
+			if strings.TrimSpace(bucket.Key) == "" {
+				out.Unnamed += bucket.Count
+				continue
+			}
+			counts[investigation.TargetName(bucket.Key)] += bucket.Count
+			out.Events += bucket.Count
+		}
+		if unlisted > 0 {
+			out.Events += unlisted
+			out.More = true
+		}
+		for _, bucket := range halves.Returned.Targets.Buckets {
 			if !investigation.MatchTarget(bucket.Key, scope.Target) {
-				counts[bucket.Key] += bucket.Count
+				counts[investigation.TargetName(bucket.Key)] += bucket.Count
 				out.Events += bucket.Count
 			}
 		}
+	}
+	if len(before) == 0 {
+		return nil, fmt.Errorf("%w: 대상 필드(%s)를 이름별로 셀 수 있는 인덱스가 없습니다", ErrOpenSearchSearch, mapping.Target)
 	}
 	for name, events := range counts {
 		out.Names = append(out.Names, investigation.TargetCount{Name: name, Events: events})
@@ -158,13 +210,15 @@ func ResolveMapping(ctx context.Context, c Config, auth Credentials, mapping inv
 		}
 	}
 	present := map[string]bool{"_id": true} // every document has one
+	text := map[string]bool{}               // holds something other than a number in some log
 	for _, g := range groups {
 		caps, _, err := overviewFieldCaps(ctx, c, auth, g.index, names)
 		if err != nil {
 			return mapping, nil, err
 		}
-		for name := range caps {
+		for name, field := range caps {
 			present[name] = true
+			text[name] = text[name] || !field.numeric
 		}
 	}
 	out, changed := mapping, []string{}
@@ -182,115 +236,7 @@ func ResolveMapping(ctx context.Context, c Config, auth Credentials, mapping inv
 		}
 	}
 	use("이벤트 ID", &out.EventID, "_id")
-	use("응답 크기", &out.Bytes, outcomeSizeFields...)
+	// A record whose size is not a number is dropped whole.
+	use("응답 크기", &out.Bytes, slices.DeleteFunc(slices.Clone(outcomeSizeFields), func(name string) bool { return text[name] })...)
 	return out, changed, nil
-}
-
-// LoggedFields counts, for the records this hunt may read, which fields have a
-// value. A mapped field is reported under its common name, the one the parsed
-// record uses. It is nil without an error where the backend offers no such
-// count (Splunk).
-func LoggedFields(ctx context.Context, c Config, auth Credentials, scope investigation.Scope, mapping investigation.Mapping, sourcetypes []string) (*investigation.LoggedFields, error) {
-	c, err := Validate(c)
-	if err != nil {
-		return nil, err
-	}
-	if !IsOpenSearch(c) {
-		return nil, nil
-	}
-	groups, err := huntIndexGroups(c, sourcetypes)
-	if err != nil {
-		return nil, err
-	}
-	common := map[string]string{}
-	for name, field := range map[string]string{
-		"target": mapping.Target, "path": mapping.Path, "source_ip": mapping.SourceIP, "user": mapping.User, "session": mapping.Session,
-		"action": mapping.Action, "status": mapping.Status, "bytes": mapping.Bytes, "verification_id": mapping.VerificationID,
-		"event_kind": mapping.EventKind, "response_complete": mapping.ResponseComplete,
-	} {
-		if field != "" {
-			common[field] = name
-		}
-	}
-	out := &investigation.LoggedFields{Fields: map[string]int{}}
-	for _, g := range groups {
-		caps, _, err := overviewFieldCaps(ctx, c, auth, g.index, []string{"*"})
-		if err != nil {
-			return nil, err
-		}
-		var names []string
-		for name, field := range caps {
-			parent, isKeyword := strings.CutSuffix(name, ".keyword")
-			_, repeats := caps[parent]
-			if !field.object && !(isKeyword && repeats) && name != c.TimestampField && name != "timestamp" && loggedFieldName.MatchString(name) {
-				names = append(names, name)
-			}
-		}
-		// Mapped fields first, so a very wide index cannot push them out.
-		slices.SortFunc(names, func(a, b string) int {
-			_, mappedA := common[a]
-			_, mappedB := common[b]
-			if mappedA != mappedB {
-				if mappedA {
-					return -1
-				}
-				return 1
-			}
-			return cmp.Compare(a, b)
-		})
-		names = names[:min(len(names), loggedFieldsCount)]
-		aggs := map[string]any{}
-		for i, name := range names {
-			aggs[strconv.Itoa(i)] = map[string]any{"filter": map[string]any{"exists": map[string]any{"field": name}}}
-		}
-		body, err := json.Marshal(map[string]any{
-			"size": 0, "track_total_hits": true, "timeout": openSearchSearchTimeout,
-			"query": openSearchInvestigationBody(c, scope, mapping, g.filterDatasets(), nil, "")["query"],
-			"aggs":  aggs,
-		})
-		if err != nil {
-			return nil, err
-		}
-		raw, resp, err := openSearchSearch(ctx, c, auth, g.index, body)
-		if err != nil {
-			return nil, err
-		}
-		var payload struct {
-			Hits struct {
-				Total struct {
-					Value int `json:"value"`
-				} `json:"total"`
-			} `json:"hits"`
-			Aggregations map[string]struct {
-				Count int `json:"doc_count"`
-			} `json:"aggregations"`
-		}
-		if !resp.shardsComplete() || json.Unmarshal(raw, &payload) != nil || len(payload.Aggregations) != len(names) {
-			return nil, fmt.Errorf("%w: 필드별 기록 수를 끝까지 세지 못했습니다", ErrOpenSearchSearch)
-		}
-		out.Records += payload.Hits.Total.Value
-		for i, name := range names {
-			count := payload.Aggregations[strconv.Itoa(i)].Count
-			if known, ok := common[name]; ok {
-				name = known
-			}
-			if count > 0 {
-				out.Fields[name] += count
-			}
-		}
-	}
-	if len(out.Fields) > loggedFieldsListed {
-		names := make([]string, 0, len(out.Fields))
-		for name := range out.Fields {
-			names = append(names, name)
-		}
-		slices.SortFunc(names, func(a, b string) int { return cmp.Or(out.Fields[b]-out.Fields[a], cmp.Compare(a, b)) })
-		for _, name := range names[loggedFieldsListed:] {
-			delete(out.Fields, name)
-		}
-	}
-	if out.Records > 0 { // every record has a time and an ID
-		out.Fields["timestamp"], out.Fields["event_id"] = out.Records, out.Records
-	}
-	return out, nil
 }

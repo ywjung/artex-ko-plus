@@ -3,7 +3,6 @@ package securitysource
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -43,7 +42,7 @@ func BuildInvestigationFilteredSearch(c Config, scope investigation.Scope, mappi
 		search += " | where lower(tostring('" + mapping.EventKind + "')) = " + investigationLiteral(strings.ToLower(f.EventKind))
 	}
 	if f.PathContains != "" {
-		search += " | where match(tostring('" + mapping.Path + "'), " + investigationLiteral(regexp.QuoteMeta(f.PathContains)) + ")"
+		search += " | where match(tostring('" + mapping.Path + "'), " + investigationLiteral(investigation.PathPattern(f.PathContains)) + ")"
 	}
 	return search + suffix, nil
 }
@@ -93,7 +92,7 @@ func FetchInvestigationFiltered(ctx context.Context, c Config, auth Credentials,
 	// filtering is not an assertion that any matching behavior is malicious.
 	selected := make([]investigation.Event, 0, len(out.Events))
 	for _, event := range out.Events {
-		if filters.SourceIP != "" && event.SourceIP != filters.SourceIP || filters.User != "" && event.User != filters.User || filters.Session != "" && event.Session != filters.Session || filters.EventKind != "" && !strings.EqualFold(event.EventKind, filters.EventKind) || filters.PathContains != "" && !strings.Contains(event.Path, filters.PathContains) {
+		if filters.SourceIP != "" && event.SourceIP != filters.SourceIP || filters.User != "" && event.User != filters.User || filters.Session != "" && event.Session != filters.Session || filters.EventKind != "" && !strings.EqualFold(event.EventKind, filters.EventKind) || filters.PathContains != "" && !event.ShowsPath(filters.PathContains) {
 			continue
 		}
 		selected = append(selected, event)

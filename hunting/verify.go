@@ -3,6 +3,7 @@ package hunting
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -35,7 +36,8 @@ func eventWithin(event investigation.Event, scope investigation.Scope, targetCon
 	if event.Timestamp.Before(scope.Start) || !event.Timestamp.Before(scope.End) || (event.Target == "" && !targetConfirmed) || (event.Target != "" && !investigation.MatchTarget(event.Target, scope.Target)) {
 		return false
 	}
-	return scope.PathPrefix == "" || investigation.MatchPath(event.Path, scope.PathPrefix)
+	under, _ := investigation.UnderPath(event.Path, scope.PathPrefix)
+	return under
 }
 
 func rawLookup(fields map[string]any, path string) (any, bool) {
@@ -69,13 +71,14 @@ func scalarPresent(value any) bool {
 	}
 }
 
-func fieldPresent(event investigation.Event, mapping investigation.Mapping, name string) bool {
-	// Canonical values have already been normalized by the collection parser.
-	fields := []struct {
-		canonical string
-		mapped    string
-		present   bool
-	}{
+type canonicalField struct {
+	name, mapped string // in a parsed record, and in the logs
+	present      bool
+}
+
+// canonicalFields are the fields the collection parser has already normalized.
+func canonicalFields(event investigation.Event, mapping investigation.Mapping) []canonicalField {
+	return []canonicalField{
 		{"timestamp", mapping.Timestamp, !event.Timestamp.IsZero()},
 		{"event_id", mapping.EventID, event.ID != ""},
 		{"target", mapping.Target, event.Target != ""},
@@ -90,73 +93,77 @@ func fieldPresent(event investigation.Event, mapping investigation.Mapping, name
 		{"event_kind", mapping.EventKind, event.EventKind != ""},
 		{"response_complete", mapping.ResponseComplete, event.ResponseComplete != nil},
 	}
-	for _, field := range fields {
-		if name == field.canonical || field.mapped != "" && name == field.mapped {
+}
+
+func fieldPresent(event investigation.Event, mapping investigation.Mapping, name string) bool {
+	for _, field := range canonicalFields(event, mapping) {
+		if name == field.name || field.mapped != "" && name == field.mapped {
 			return field.present
 		}
 	}
-	var raw map[string]any
-	if json.Unmarshal([]byte(event.Raw), &raw) != nil {
-		return false
-	}
-	if value, ok := rawLookup(raw, name); ok {
-		return scalarPresent(value)
-	}
-	if original, ok := raw["_raw"].(string); ok {
-		var fallback map[string]any
-		if json.Unmarshal([]byte(original), &fallback) == nil {
-			value, ok := rawLookup(fallback, name)
-			return ok && scalarPresent(value)
-		}
-	}
-	return false
+	return parseOriginal(event).present(name)
 }
 
-func stageMatches(stage Stage, event investigation.Event) bool {
+// Matches reports whether a record may meet the stage's own kind and path
+// conditions. Without any, every record does. One that names no kind could be of
+// any, and one without a path has to mention it elsewhere.
+func (stage Stage) Matches(event investigation.Event) bool {
+	if len(stage.EventKinds) > 0 && event.EventKind != "" && !slices.ContainsFunc(stage.EventKinds, func(kind string) bool { return strings.EqualFold(kind, event.EventKind) }) {
+		return false
+	}
+	return len(stage.PathContains) == 0 || event.ShowsPath(stage.PathContains...)
+}
+
+// unnamed reports whether a record lacks a value the stage's condition names.
+func (stage Stage) unnamed(event investigation.Event) bool {
+	return len(stage.EventKinds) > 0 && event.EventKind == "" || len(stage.PathContains) > 0 && event.Path == ""
+}
+
+// condition words a stage's kind and path conditions, empty when it has none.
+func (stage Stage) condition() string {
+	parts := []string{}
 	if len(stage.EventKinds) > 0 {
-		match := false
-		for _, kind := range stage.EventKinds {
-			match = match || strings.EqualFold(kind, event.EventKind)
-		}
-		if !match {
-			return false
-		}
+		parts = append(parts, "기록 종류 "+firstOf(stage.EventKinds, "·"))
 	}
 	if len(stage.PathContains) > 0 {
-		match := false
-		for _, path := range stage.PathContains {
-			match = match || strings.Contains(event.Path, path)
-		}
-		if !match {
-			return false
-		}
+		parts = append(parts, "경로에 "+firstOf(stage.PathContains, " 또는 ")+" 포함")
 	}
-	return true
+	return strings.Join(parts, ", ")
+}
+
+// firstOf joins the first few values and counts the rest.
+func firstOf(values []string, separator string) string {
+	const listed = 5
+	if len(values) <= listed {
+		return strings.Join(values, separator)
+	}
+	return strings.Join(values[:listed], separator) + fmt.Sprintf(" 외 %d개", len(values)-listed)
 }
 
 // pathLiteral is text a logged path shows as written, never URL-encoded.
 var pathLiteral = regexp.MustCompile(`^[A-Za-z0-9/._~-]+$`)
 
 // conditionUnmet reports whether the stage's own kind and path conditions could
-// have matched these outside records and did not. A kind the logs never use, or
-// text that appears elsewhere in a record, leaves the question open.
+// have matched these outside records and did not. A kind the logs never use, a
+// log without paths, or text that appears elsewhere in a record leaves the
+// question open.
 func conditionUnmet(stage Stage, events map[string]investigation.Event) bool {
-	if len(stage.PathContains) == 0 {
+	if len(stage.PathContains) == 0 || slices.ContainsFunc(stage.PathContains, func(path string) bool { return !pathLiteral.MatchString(path) }) {
 		return false
 	}
-	ofKind := 0
+	withPath := 0
 	for _, event := range events {
-		if event.KnownARTEX || !stageMatches(Stage{EventKinds: stage.EventKinds}, event) {
+		if event.KnownARTEX || !(Stage{EventKinds: stage.EventKinds}).Matches(event) {
 			continue
 		}
-		ofKind++
-		for _, path := range stage.PathContains {
-			if !pathLiteral.MatchString(path) || strings.Contains(strings.ToLower(event.Raw), strings.ToLower(path)) {
-				return false
-			}
+		if investigation.TextContains(event.Raw, stage.PathContains...) {
+			return false
+		}
+		if event.Path != "" {
+			withPath++
 		}
 	}
-	return ofKind > 0
+	return withPath > 0
 }
 
 // Verify checks actual retained events, bounds and field availability, not just
@@ -245,6 +252,7 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 			outside++
 		}
 	}
+	witnesses := fieldWitnesses(slices.Collect(maps.Values(events)))
 	byStage := map[string][]Observation{}
 	stageIDs := map[string]bool{}
 	for _, stage := range design.Stages {
@@ -260,7 +268,8 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 	}
 	for _, stage := range design.Stages {
 		a := StageAssessment{StageID: stage.ID, Status: "insufficient_data", EvidenceRefs: []string{}, KnownVerificationRefs: []string{}, MissingFields: []string{}, Reasons: []string{}, Alternatives: append([]string{}, stage.BenignAlternatives...), NextSteps: []string{}}
-		observed, inferred, noMatch, knownMatch, statedGap := false, false, false, false, false
+		observed, inferred, noMatch, knownMatch, statedGap, doubt := false, false, false, false, false, false
+		misplaced, incomplete, lacking := []string{}, []string{}, []string{}
 		observationKeys := map[string]bool{}
 		for _, observation := range byStage[stage.ID] {
 			key, _ := json.Marshal(observation)
@@ -278,7 +287,10 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 					a.Reasons = append(a.Reasons, "AI가 인용하지 않은 원본을 일치하는 기록으로 표시했습니다.")
 				}
 			}
-			missing, accepted, known := []string{}, []string{}, false
+			// A hypothesis by definition has no record that shows the behaviour. It
+			// stands on the outside records it cites, as far as they fit the stage.
+			hypothesis := observation.Kind == "inferred" && len(observation.MatchingRefs) == 0
+			accepted, known, cited, left := []string{}, false, 0, 0
 			for _, ref := range observation.EvidenceRefs {
 				event, ok := events[ref]
 				if !ok {
@@ -291,22 +303,25 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 					known = known || slices.Contains(observation.MatchingRefs, ref)
 					continue
 				}
-				if !slices.Contains(observation.MatchingRefs, ref) {
+				cited++
+				if !hypothesis && !slices.Contains(observation.MatchingRefs, ref) {
 					continue
 				}
-				if !stageMatches(stage, event) {
-					bad = true
-					a.Reasons = append(a.Reasons, "인용 이벤트가 이 단계의 명시적 이벤트 종류·경로 조건과 다릅니다.")
-					continue
+				// A record that does not belong to the question, or lacks a field it
+				// needs, counts for nothing. The others still stand.
+				fits, lacks := stage.Matches(event), slices.DeleteFunc(slices.Clone(stage.RequiredFields), func(field string) bool { return fieldPresent(event, mappings[ref], field) })
+				switch {
+				case fits && len(lacks) == 0:
+					accepted = append(accepted, ref)
+				case hypothesis:
+				case !fits:
+					left++
+					misplaced = append(misplaced, ref)
+				default:
+					left++
+					incomplete, lacking = append(incomplete, ref), append(lacking, lacks...)
 				}
-				for _, field := range stage.RequiredFields {
-					if !fieldPresent(event, mappings[ref], field) {
-						missing = append(missing, field)
-					}
-				}
-				accepted = append(accepted, ref)
 			}
-			a.MissingFields = append(a.MissingFields, missing...)
 			a.Alternatives = append(a.Alternatives, observation.Alternatives...)
 			a.NextSteps = append(a.NextSteps, observation.NextSteps...)
 			if bad {
@@ -320,38 +335,50 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 			a.EvidenceRefs = append(a.EvidenceRefs, accepted...)
 			if len(accepted) == 0 {
 				knownMatch = knownMatch || known
-				noMatch = noMatch || observation.Kind == "observed"
-				continue
-			}
-			if len(missing) > 0 {
+				noMatch = noMatch || observation.Kind == "observed" && cited > 0
+				doubt = doubt || hypothesis && cited > 0 || left > 0
 				continue
 			}
 			observed = observed || observation.Kind == "observed"
 			inferred = inferred || observation.Kind == "inferred"
 		}
-		// Availability is checked even when the model never cites a record.
-		// What ARTEX's own requests left in the log shows what the log records;
-		// they are never evidence, and evidence must carry the fields itself.
-		candidates, reviewed, available := 0, 0, map[string]bool{}
-		for ref, event := range events {
-			for _, field := range stage.RequiredFields {
-				available[field] = available[field] || fieldPresent(event, mappings[ref], field)
-			}
-			if !event.KnownARTEX && stageMatches(stage, event) {
-				candidates++
-				if slices.Contains(in.ReviewedRefs[stage.ID], ref) {
-					reviewed++
-				}
-			}
+		if !observed && !inferred { // nothing else to show for the question
+			a.EvidenceRefs, a.MissingFields = append(a.EvidenceRefs, incomplete...), append(a.MissingFields, lacking...)
 		}
+		if n := len(unique(misplaced)); n > 0 {
+			a.Reasons = append(a.Reasons, fmt.Sprintf("AI가 이 행동을 보여 준다고 적은 기록 중 %d건은 이 질문의 조건(%s)에 맞지 않아 근거에서 뺐습니다.", n, stage.condition()))
+		}
+		if n := len(unique(incomplete)); n > 0 {
+			fields := unique(lacking)
+			sort.Strings(fields)
+			a.Reasons = append(a.Reasons, fmt.Sprintf("AI가 이 행동을 보여 준다고 적은 기록 중 %d건에는 필수 필드(%s)가 없어 판정에 쓰지 않았습니다.", n, strings.Join(fields, ", ")))
+		}
+		// Availability is checked even when the model never cites a record;
+		// evidence must carry the fields itself.
 		for _, field := range stage.RequiredFields {
-			if !available[field] {
+			if !slices.ContainsFunc(witnesses, func(event investigation.Event) bool { return fieldPresent(event, mappings[event.Ref], field) }) {
 				a.MissingFields = append(a.MissingFields, field)
 			}
 		}
+		candidates, reviewed, long, unnamed := 0, 0, 0, false
+		for ref, event := range events {
+			if event.KnownARTEX || !stage.Matches(event) {
+				continue
+			}
+			candidates++
+			unnamed = unnamed || stage.unnamed(event)
+			if slices.Contains(in.ReviewedRefs[stage.ID], ref) {
+				reviewed++
+			} else if _, size := investigation.Original(event.Raw); size > investigation.MaxReadBytes {
+				long++
+			}
+		}
+		unmet := complete && candidates == 0 && conditionUnmet(stage, events)
 		switch {
 		case integrityIssue || a.RejectedObservations > 0:
 			a.Reasons = append(a.Reasons, "원본 참조·범위 또는 AI 관측의 무결성 문제를 해결해야 합니다.")
+		case len(stage.RequiredFields) == 0:
+			a.Reasons = append(a.Reasons, "조사 설계가 이 질문에 필요한 필드를 정하지 못해 로그로 판정하지 않았습니다.")
 		case len(a.MissingFields) > 0:
 			a.Reasons = append(a.Reasons, "인용 근거 또는 수집된 로그에 이 단계의 필수 필드가 없습니다.")
 		case observed:
@@ -360,17 +387,29 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 		case inferred:
 			a.Status = "inferred"
 			a.Summary = "실제 근거를 연결한 AI 가설이 있습니다. 정상 대안과 추가 검증이 필요합니다."
-		case complete && noMatch && !statedGap && candidates > 0 && reviewed == candidates:
+		case complete && noMatch && !statedGap && !doubt && candidates > 0 && reviewed == candidates:
 			a.Status = "not_observed"
-			a.Summary = fmt.Sprintf("완료된 조회 범위의 외부 기록 %d건을 AI가 모두 원문으로 읽었지만, 이 질문이 묻는 행동을 보여 주는 기록은 없었습니다. 침해 부재를 뜻하지 않습니다.", candidates)
+			read := fmt.Sprintf("완료된 조회 범위의 외부 기록 %d건을", outside)
+			if candidates < outside {
+				fit := "맞는"
+				if unnamed {
+					fit = "맞거나 그 값이 적히지 않은"
+				}
+				read = fmt.Sprintf("완료된 조회 범위의 외부 기록 %d건 가운데 이 질문의 조건(%s)에 %s %d건을", outside, stage.condition(), fit, candidates)
+			}
+			a.Summary = read + " AI가 모두 원문으로 읽었지만, 이 질문이 묻는 행동을 보여 주는 기록은 없었습니다. 침해 부재를 뜻하지 않습니다."
 			if knownMatch {
 				a.Summary += " 같은 행동은 등록된 ARTEX 검증 요청에서만 보였습니다."
 			}
-		case complete && candidates == 0 && conditionUnmet(stage, events):
+		case unmet && !statedGap && !doubt:
 			a.Status = "not_observed"
-			a.Summary = "완료된 조회 범위에서 이 단계의 경로 조건에 맞는 외부 기록을 관측하지 못했습니다. 침해 부재를 뜻하지 않습니다."
+			a.Summary = fmt.Sprintf("완료된 조회 범위의 외부 기록 %d건에서 이 질문의 조건(%s)에 맞는 기록을 관측하지 못했습니다. 침해 부재를 뜻하지 않습니다.", outside, stage.condition())
 		case outside == 0 && len(events) > 0:
 			a.Reasons = append(a.Reasons, "조회 범위에 등록된 ARTEX 검증 요청만 있고 외부 기록이 없습니다.")
+		case doubt:
+			a.Reasons = append(a.Reasons, "AI가 의심되는 활동을 적었지만, 그 근거로 든 외부 기록이 이 질문의 조건에 맞지 않거나 필수 필드가 없어 판정에 쓰지 않았습니다.")
+		case unmet:
+			a.Reasons = append(a.Reasons, fmt.Sprintf("이 질문의 조건(%s)에 맞는 외부 기록은 없었지만, 답에 필요한 자료가 부족하다는 기록이 있어 미관측으로 판정하지 않았습니다.", stage.condition()))
 		case noMatch:
 			a.Reasons = append(a.Reasons, "AI가 인용한 외부 기록 가운데 이 질문이 묻는 행동을 직접 보여 주는 기록이 없습니다.")
 			if reviewed < candidates {
@@ -378,6 +417,9 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 			}
 		default:
 			a.Reasons = append(a.Reasons, "확인한 관측 또는 충분한 수집 범위가 없어 해당 질문의 결론을 내릴 수 없습니다.")
+		}
+		if a.Status == "insufficient_data" && long > 0 {
+			a.Reasons = append(a.Reasons, fmt.Sprintf("원문이 4,096바이트를 넘어 AI가 앞부분만 받을 수 있는 외부 기록이 %d건 있습니다. 이 기록은 JSON 내보내기에서 직접 확인하세요.", long))
 		}
 		if !complete {
 			a.Reasons = append(a.Reasons, "수집 범위·한도 또는 파싱 공백이 있어 미관측을 확정할 수 없습니다.")

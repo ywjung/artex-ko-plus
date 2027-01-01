@@ -67,6 +67,7 @@ export interface HuntingStage {
   success_criteria: string;
   benign_alternatives: string[] | null;
   source_ids: string[] | null;
+  /** The records the question is about; "not observed" speaks only of these. */
   event_kinds?: string[] | null;
   path_contains?: string[] | null;
   depends_on?: string[] | null;
@@ -139,6 +140,8 @@ export interface HuntingResult {
       names: { name: string; events: number }[] | null;
       more: boolean;
       unnamed: number;
+      /** Index patterns without a target field to count by. */
+      unchecked?: string[] | null;
     } | null;
     usage: {
       rounds: number;

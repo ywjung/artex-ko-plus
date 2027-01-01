@@ -14,6 +14,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/investigation"
 	"github.com/Autumn-27/artex/securitysource"
 )
 
@@ -38,7 +39,7 @@ func TestDefensiveCaseSplunkPreviewCallbackAndRevision(t *testing.T) {
 					return
 				}
 				query := r.FormValue("search")
-				for _, part := range []string{`index="test_index"`, `sourcetype="web"`, `app\\.example`, `"/ftp"`} {
+				for _, part := range []string{`index="test_index"`, `sourcetype="web"`, `app\\.example`, splunkText(investigation.PrefixPattern(in.Scope.PathPrefix))} {
 					if !strings.Contains(query, part) {
 						t.Errorf("query missing authorized scope %q: %s", part, query)
 					}
@@ -58,7 +59,7 @@ func TestDefensiveCaseSplunkPreviewCallbackAndRevision(t *testing.T) {
 				if n != 2 {
 					t.Errorf("unbounded remote calls: %d", n)
 				}
-				if !strings.Contains(query, `tostring('source_ip') = "192.0.2.44"`) || !strings.Contains(query, `followup\\.txt`) {
+				if !strings.Contains(query, `tostring('source_ip') = "192.0.2.44"`) || !strings.Contains(query, splunkText(investigation.PathPattern("followup.txt"))) {
 					t.Errorf("missing literal follow-up filters: %s", query)
 				}
 				fmt.Fprint(w, remoteBody)
@@ -95,6 +96,7 @@ func TestDefensiveCaseSplunkPreviewCallbackAndRevision(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { s.m.pg.Exec(`DELETE FROM defensive_cases WHERE id=$1`, base.ID) })
+			saveOldSplunkSearch(t, s, "defensive_cases", base.ID, in.Scope.PathPrefix)
 			p := &investigationSplunkRunProvider{revoked: revoke}
 			if revoke {
 				p.beforeSearch = func() error {

@@ -159,15 +159,24 @@ func buildInvestigationSearchForStreams(scope investigation.Scope, mapping inves
 		mapping.Action, mapping.Status, mapping.Bytes, mapping.VerificationID,
 		mapping.EventKind, mapping.ResponseComplete, "_time", "sourcetype", "source", "host", "index")
 	search := "search " + sourceClause + " | spath" + uniqueFields + " | where match(trim(tostring('" + mapping.Target + "')), " + investigationLiteral(targetPattern) + ")"
-	if scope.PathPrefix != "" && scope.PathPrefix != "/" {
-		prefix := strings.TrimRight(scope.PathPrefix, "/")
-		// Decode once, remove URL query/fragment, and compare at a path boundary.
-		// Protect literal '+' before urldecode because that function applies
-		// query-style decoding whereas the domain parser uses PathUnescape.
-		pathExpression := "urldecode(replace(replace(replace(tostring('" + mapping.Path + "'), \"(?i)^https?://[^/?#]*\", \"\"), \"[?#].*$\", \"\"), \"[+]\", \"%2B\"))"
-		search += " | where (" + pathExpression + " = " + investigationLiteral(prefix) + " OR substr(" + pathExpression + ", 1, " + strconv.Itoa(len([]rune(prefix))+1) + ") = " + investigationLiteral(prefix+"/") + ")"
+	if strings.Trim(scope.PathPrefix, "/") != "" {
+		search += splunkPathClause(mapping.Path, scope.PathPrefix)
 	}
 	return search + " | head " + strconv.Itoa(investigation.MaxRows+1), nil
+}
+
+// splunkPathClause asks for every request that may lie in a path scope, however
+// the client spelled it. The parser reads the path itself and decides.
+func splunkPathClause(field, prefix string) string {
+	return " | where match(tostring('" + field + "'), " + investigationLiteral(investigation.PrefixPattern(prefix)) + ")"
+}
+
+// splunkPathClauseBefore is what searches asked for when they knew one spelling
+// of a path only. Collections saved then carry it.
+func splunkPathClauseBefore(field, prefix string) string {
+	prefix = strings.TrimRight(prefix, "/")
+	path := "urldecode(replace(replace(replace(tostring('" + field + "'), \"(?i)^https?://[^/?#]*\", \"\"), \"[?#].*$\", \"\"), \"[+]\", \"%2B\"))"
+	return " | where (" + path + " = " + investigationLiteral(prefix) + " OR substr(" + path + ", 1, " + strconv.Itoa(len([]rune(prefix))+1) + ") = " + investigationLiteral(prefix+"/") + ")"
 }
 
 // SPL eval string literals use backslash escapes. Unlike search terms, regex

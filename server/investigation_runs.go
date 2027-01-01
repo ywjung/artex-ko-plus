@@ -236,13 +236,13 @@ func (s *Server) investigationRunSource(ctx context.Context, base *db.FindingInv
 	if err = json.Unmarshal(base.SourceSnapshot, &snapshot); err != nil {
 		return nil, nil, err
 	}
-	query, err := securitysource.BuildInvestigationSearch(source.Config, base.Scope, base.Mapping, snapshot.InvestigationSourcetypes)
+	same, err := securitysource.SameInvestigationSearch(source.Config, base.Scope, base.Mapping, snapshot.InvestigationSourcetypes, base.Collection.Query)
 	if err != nil {
 		return nil, nil, err
 	}
 	// Old default-source records are compatible. Old custom selections need a
 	// new evidence collection because their authorization isn't separately stored.
-	if query != base.Collection.Query {
+	if !same {
 		return nil, nil, fmt.Errorf("%w: 저장된 조회 범위가 달라졌습니다. 연결된 로그 근거를 다시 수집해 주세요", db.ErrDefenseInvalid)
 	}
 	return source, snapshot.InvestigationSourcetypes, nil

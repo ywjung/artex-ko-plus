@@ -158,7 +158,7 @@ func TestScopeAndBoundary(t *testing.T) {
 	for _, tt := range []struct {
 		path string
 		want bool
-	}{{"/ftp", true}, {"/ftp/a?next=1", true}, {"/ftp-other", false}, {"/ftp%2Fa", true}, {"/ftp%252Fa", false}, {"http://juice-shop:3000/ftp/a?q=x", true}} {
+	}{{"/ftp", true}, {"/ftp/a?next=1", true}, {"/ftp-other", false}, {"/ftp%2Fa", true}, {"/ftp%252Fa", false}, {"http://juice-shop:3000/ftp/a?q=x", true}, {"/ftp?to=http://x", true}} {
 		if got := MatchPath(tt.path, "/ftp"); got != tt.want {
 			t.Errorf("path %q=%v", tt.path, got)
 		}
@@ -233,6 +233,44 @@ func TestInvalidRowsCannotProduceFalseClean(t *testing.T) {
 		if a.Hypotheses[0].Status != "insufficient_data" {
 			t.Fatal("false clean", a)
 		}
+	}
+}
+
+// An attacker chooses how a path is written. A spelling the parser does not
+// know must neither remove the request nor make the whole search incomplete.
+func TestUnusualPathsAreKept(t *testing.T) {
+	for _, prefix := range []string{"", "/ftp"} {
+		s := testScope()
+		s.PathPrefix = prefix
+		for _, path := range []string{"/ftp/..%2f..%2fetc%2fpasswd%00.png", "/ftp/%0d%0aSet-Cookie:x=1", "/ftp/%u002e%u002e/etc", "/ftp/%%32%65%%32%65/etc", "/ftp/50%off", "/ftp?to=http://x", "//ftp/a", "/FTP/a", "/x/../ftp/a"} {
+			c, err := ParseFiles([]InputFile{{Name: "a.jsonl", Content: row("x", path, nil)}}, s, DefaultMapping(), true, false, nil)
+			if err != nil || !c.Complete || len(c.Events) != 1 || c.Events[0].Path != path {
+				t.Errorf("scope %q, path %q: %+v %v", prefix, path, c.Stats, err)
+			}
+		}
+	}
+	// "OPTIONS *" and CONNECT name no path. They are outside, not unreadable.
+	c := parse(t, row("x", "*", nil)+"\n"+row("y", "example.com:443", nil))
+	if !c.Complete || c.Stats.UnrelatedPath != 2 {
+		t.Errorf("%+v %v", c.Stats, c.Warnings)
+	}
+	c = parse(t, row("x", "/%"+strings.Repeat("25", 9)+"66tp/a", nil))
+	if c.Complete || c.Stats.InvalidEvents != 1 {
+		t.Errorf("a path nobody can read was taken as outside the scope: %+v", c.Stats)
+	}
+}
+
+// PostgreSQL's jsonb refuses U+0000, so one such letter in a logged field would
+// cost the whole investigation. The original keeps it.
+func TestNULLettersDoNotReachTheFields(t *testing.T) {
+	c := parse(t, row("x\x00y", "/ftp/a\x00b", map[string]any{"user": "a\x00b", "session": "s\x00", "source": "log\x00"}))
+	if len(c.Events) != 1 || !strings.Contains(c.Events[0].Raw, `\u0000`) {
+		t.Fatalf("%+v", c)
+	}
+	e := c.Events[0]
+	e.Raw = ""
+	if stored, _ := json.Marshal(e); strings.Contains(string(stored), `\u0000`) || e.User != "a\uFFFDb" {
+		t.Errorf("%s", stored)
 	}
 }
 func TestWindowFilteringAndEmptyComplete(t *testing.T) {
@@ -409,6 +447,24 @@ func TestTimelineSortedAndEveryRefExists(t *testing.T) {
 			if !refs[ref] {
 				t.Fatal("ungrounded ref", ref)
 			}
+		}
+	}
+}
+
+// What the logs call a server, in the words a scope takes.
+func TestTargetNameIsWhatAScopeAccepts(t *testing.T) {
+	for logged, want := range map[string]string{
+		"shop:3000": "shop:3000", " Shop.:3000 ": "shop:3000", "http://Shop:3000/cart/1?a=b": "shop:3000", "https://shop/x": "shop",
+		"http://[2001:DB8::1]:8443/": "[2001:db8::1]:8443", "[::1]": "[::1]", "10.0.0.7": "10.0.0.7", "http://user:secret@shop:3000/": "shop:3000",
+		"not a host": "not a host", "ftp://shop/": "ftp://shop/",
+	} {
+		if got := TargetName(logged); got != want {
+			t.Errorf("%q is %q, want %q", logged, got, want)
+		}
+	}
+	for _, logged := range []string{"Shop.:3000", "http://Shop:3000/cart/1", "https://shop/x", "http://[2001:DB8::1]:8443/"} {
+		if !MatchTarget(logged, TargetName(logged)) {
+			t.Errorf("a scope of %q does not find %q", TargetName(logged), logged)
 		}
 	}
 }

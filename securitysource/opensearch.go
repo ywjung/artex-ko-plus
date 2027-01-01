@@ -564,15 +564,7 @@ func openSearchPlanForStreams(c Config, scope investigation.Scope, mapping inves
 func openSearchInvestigationBody(c Config, scope investigation.Scope, mapping investigation.Mapping, datasets []string, f *InvestigationFilters, correlation string) map[string]any {
 	filter := []any{
 		openSearchRange(c.TimestampField, scope.Start, scope.End),
-		map[string]any{"simple_query_string": map[string]any{
-			"query":                               openSearchTargetQuery(scope.Target),
-			"fields":                              []string{mapping.Target},
-			"default_operator":                    "or",
-			"flags":                               "OR|PHRASE|PREFIX|ESCAPE|WHITESPACE",
-			"lenient":                             true,
-			"analyze_wildcard":                    false,
-			"auto_generate_synonyms_phrase_query": false,
-		}},
+		openSearchTargetClause(mapping.Target, scope.Target),
 	}
 	if len(datasets) > 0 {
 		filter = append(filter, map[string]any{"terms": map[string]any{c.SourcetypeField: datasets}})
@@ -612,10 +604,88 @@ func openSearchMatch(field, value string) map[string]any {
 	}}}
 }
 
-// openSearchTargetQuery narrows a search to the scoped host whether the target
+// openSearchTargetClause narrows a search to the scoped host whether the target
 // field is a keyword (bare host, host:port, or full URL), analyzed text, or an
 // ip. It is a deliberate superset: the shared parser applies the exact host and
 // port match afterwards, as it does for Splunk results.
+//
+// A keyword is compared letter by letter, and a Host header may hold any case.
+// Case-insensitive prefix and regexp queries fail on ip and numeric fields, so
+// the expression spells out both cases inside a lenient query.
+func openSearchTargetClause(field, target string) map[string]any {
+	should := []any{map[string]any{"simple_query_string": map[string]any{
+		"query":                               openSearchTargetQuery(target),
+		"fields":                              []string{field},
+		"default_operator":                    "or",
+		"flags":                               "OR|PHRASE|PREFIX|ESCAPE|WHITESPACE",
+		"lenient":                             true,
+		"analyze_wildcard":                    false,
+		"auto_generate_synonyms_phrase_query": false,
+	}}}
+	if pattern := openSearchTargetPattern(target); len(pattern) <= openSearchMaxPattern {
+		should = append(should, map[string]any{"query_string": map[string]any{"query": "/" + pattern + "/", "fields": []string{field}, "lenient": true}})
+	}
+	return map[string]any{"bool": map[string]any{"minimum_should_match": 1, "should": should}}
+}
+
+// openSearchMaxPattern is index.max_regex_length. A longer expression fails the
+// whole search, lenient or not.
+const openSearchMaxPattern = 1000
+
+// openSearchTargetPattern matches a whole logged name of the host in any case:
+// bare, with a port, or as a URL.
+func openSearchTargetPattern(target string) string {
+	parsed, _ := url.Parse("//" + target) // Scope validation succeeded.
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	var b strings.Builder
+	for _, r := range host {
+		switch {
+		case r >= 'a' && r <= 'z':
+			b.WriteString("[" + string(r) + string(unicode.ToUpper(r)) + "]")
+		case strings.ContainsRune(`.?+*|{}[]()"\#@&<>~/`, r):
+			b.WriteString(`\` + string(r))
+		default:
+			b.WriteRune(r)
+		}
+	}
+	authority := b.String()
+	if strings.Contains(host, ":") {
+		authority = `\[` + authority + `\]`
+	} else if net.ParseIP(host) == nil {
+		authority += `\.?`
+	}
+	return `([hH][tT][tT][pP][sS]?:\/\/)?` + authority + `([:\/?#].*)?`
+}
+
+// SameInvestigationSearch reports whether a stored search reads what the same
+// inputs would read now. Searches saved before they matched names in any case
+// (OpenSearch) or paths in any spelling (Splunk) differ only in that clause.
+func SameInvestigationSearch(c Config, scope investigation.Scope, mapping investigation.Mapping, sourcetypes []string, stored string) (bool, error) {
+	query, err := BuildInvestigationSearch(c, scope, mapping, sourcetypes)
+	if err != nil || query == stored {
+		return err == nil, err
+	}
+	if !IsOpenSearch(c) {
+		if strings.Trim(scope.PathPrefix, "/") == "" {
+			return false, nil
+		}
+		return strings.Replace(query, splunkPathClause(mapping.Path, scope.PathPrefix), splunkPathClauseBefore(mapping.Path, scope.PathPrefix), 1) == stored, nil
+	}
+	if c, err = Validate(c); err != nil {
+		return false, err
+	}
+	plan, _, err := openSearchInvestigationPlan(c, scope, mapping, sourcetypes, nil)
+	if err != nil {
+		return false, err
+	}
+	for _, search := range plan.Searches {
+		filter := search.Body["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
+		filter[1] = filter[1].(map[string]any)["bool"].(map[string]any)["should"].([]any)[0]
+	}
+	before, err := json.MarshalIndent(plan, "", "  ")
+	return err == nil && string(before) == stored, err
+}
+
 func openSearchTargetQuery(target string) string {
 	parsed, _ := url.Parse("//" + target) // Scope validation succeeded.
 	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")

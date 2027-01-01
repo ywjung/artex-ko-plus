@@ -1,6 +1,7 @@
 package hunting
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -86,7 +88,7 @@ func ValidateRequest(in Request) error {
 }
 
 func ValidateResearch(req Request, in Research) error {
-	if !strings.EqualFold(strings.TrimSpace(in.Term), req.ResearchName()) || !textValid(in.Summary, 1, 4000) || len(in.Sources) < 1 || len(in.Sources) > MaxResearchSources || len(in.Claims) < 1 || len(in.Claims) > 24 || !listValid(in.Warnings, 16, 1000) || !listValid(in.CVEs, 16, 32) {
+	if !strings.EqualFold(strings.TrimSpace(in.Term), req.ResearchName()) || !textValid(in.Summary, 1, 4000) || len(in.Sources) < 1 || len(in.Sources) > MaxResearchSources || len(in.Claims) < 1 || len(in.Claims) > 24 || !listValid(in.Warnings, 16, 1000) || !listValid(in.CVEs, MaxResearchCVEs, 32) {
 		return fmt.Errorf("%w: 출처를 확인한 리서치 요약과 주장 근거가 필요합니다", ErrInvalid)
 	}
 	for _, cve := range in.CVEs {
@@ -127,7 +129,7 @@ func ValidateDesign(in Design, research Research) error {
 	}
 	stages := map[string]Stage{}
 	for _, stage := range in.Stages {
-		if !idPattern.MatchString(stage.ID) || stages[stage.ID].ID != "" || !textValid(stage.AttackDescription, 1, 2000) || !textValid(stage.DetectionQuestion, 1, 2000) || !textValid(stage.SuccessCriteria, 1, 2000) || len(stage.RequiredFields) == 0 || !listValid(stage.RequiredFields, 16, 100) || len(stage.BenignAlternatives) == 0 || !listValid(stage.BenignAlternatives, 8, 1000) || len(stage.SourceIDs) == 0 || !listValid(stage.SourceIDs, MaxResearchSources, 64) || !listValid(stage.EventKinds, 12, 128) || !listValid(stage.PathContains, 12, 256) || !listValid(stage.DependsOn, MaxStages-1, 64) {
+		if !idPattern.MatchString(stage.ID) || stages[stage.ID].ID != "" || !textValid(stage.AttackDescription, 1, 2000) || !textValid(stage.DetectionQuestion, 1, 2000) || !textValid(stage.SuccessCriteria, 1, 2000) || !listValid(stage.RequiredFields, 16, 100) || len(stage.BenignAlternatives) == 0 || !listValid(stage.BenignAlternatives, 8, 1000) || len(stage.SourceIDs) == 0 || !listValid(stage.SourceIDs, MaxResearchSources, 64) || !listValid(stage.EventKinds, 12, 128) || !listValid(stage.PathContains, 12, 256) || !listValid(stage.DependsOn, MaxStages-1, 64) {
 			return fmt.Errorf("%w: 단계의 질문·필드·정상 대안·출처를 확인해 주세요", ErrInvalid)
 		}
 		for _, field := range stage.RequiredFields {
@@ -142,7 +144,8 @@ func ValidateDesign(in Design, research Research) error {
 		}
 		stages[stage.ID] = stage
 	}
-	visiting, visited := map[string]bool{}, map[string]bool{}
+	// A question without fields stays open, and so does one that waits for it.
+	visiting, visited, open := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var visit func(string) bool
 	visit = func(id string) bool {
 		if visiting[id] || stages[id].ID == "" {
@@ -151,11 +154,12 @@ func ValidateDesign(in Design, research Research) error {
 		if visited[id] {
 			return true
 		}
-		visiting[id] = true
+		visiting[id], open[id] = true, len(stages[id].RequiredFields) == 0
 		for _, dependency := range stages[id].DependsOn {
 			if !visit(dependency) {
 				return false
 			}
+			open[id] = open[id] || open[dependency]
 		}
 		visiting[id], visited[id] = false, true
 		return true
@@ -165,7 +169,23 @@ func ValidateDesign(in Design, research Research) error {
 			return fmt.Errorf("%w: 단계 의존 관계에 순환 또는 없는 단계가 있습니다", ErrInvalid)
 		}
 	}
+	if !slices.ContainsFunc(in.Stages, func(stage Stage) bool { return !open[stage.ID] }) {
+		return fmt.Errorf("%w: 필수 필드를 갖춰 조사할 수 있는 단계가 없습니다", ErrInvalid)
+	}
 	return nil
+}
+
+// What the record calls the status a run ended with, as the screen does (hunting.status in
+// web/messages/ko.json).
+var statusNames = map[string]string{
+	"completed":         "조사 실행 완료",
+	"partial":           "일부만 확인",
+	"insufficient_data": "자료 부족",
+	"budget_exhausted":  "실행 한도 도달",
+	"cancelled":         "사용자 중지",
+	"interrupted":       "실행 중단",
+	"model_error":       "모델 연결 오류",
+	"failed":            "실행 실패",
 }
 
 // Run has four bounded phases. Duplicate submission/concurrent-run admission
@@ -236,7 +256,7 @@ func Run(parent context.Context, req Request, deps Dependencies) (Result, error)
 			}
 		}
 		out.Status, out.Error, out.FinishedAt = status, message, time.Now().UTC()
-		terminal := Event{Sequence: int64(len(out.Events) + 1), Stage: out.Stage, Kind: "finished", Summary: "헌팅 실행 종료: " + status, At: out.FinishedAt}
+		terminal := Event{Sequence: int64(len(out.Events) + 1), Stage: out.Stage, Kind: "finished", Summary: "헌팅 실행 종료: " + cmp.Or(statusNames[status], status), At: out.FinishedAt}
 		out.Events = append(out.Events, terminal)
 		closed = true
 		if deps.Emit != nil && emitErr == nil {
@@ -259,7 +279,7 @@ func Run(parent context.Context, req Request, deps Dependencies) (Result, error)
 	out.Research, err = deps.Research(ctx, req)
 	if err != nil {
 		message := "리서치를 완료하지 못했습니다. 보존된 출처와 연결 상태를 확인해 주세요"
-		if errors.Is(err, ErrResearchUnresolved) && out.Research.Summary != "" {
+		if (errors.Is(err, ErrResearchUnresolved) || errors.Is(err, context.DeadlineExceeded)) && out.Research.Summary != "" {
 			message = out.Research.Summary // the adapter's own account of what to change
 		}
 		return finish("failed", message, err)
@@ -277,7 +297,13 @@ func Run(parent context.Context, req Request, deps Dependencies) (Result, error)
 	}
 	out.Design, err = deps.Design(ctx, req, out.Research)
 	if err != nil {
-		return finish("failed", "공격 가설·탐지 시나리오 생성을 완료하지 못했습니다", err)
+		message := "공격 가설·탐지 시나리오 생성을 완료하지 못했습니다"
+		for _, why := range []error{ErrDesignUnfinished, ErrDesignUnreadable} {
+			if errors.Is(err, why) {
+				message = why.Error()
+			}
+		}
+		return finish("failed", message, err)
 	}
 	if err = ValidateDesign(out.Design, out.Research); err != nil {
 		return finish("failed", "시나리오의 단계·필수 필드·출처를 검증하지 못했습니다", err)

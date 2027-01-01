@@ -191,7 +191,7 @@ func TestHuntLiveLLMAndSplunk(t *testing.T) {
 	if before != after {
 		t.Fatal("existing scenario data changed")
 	}
-	if run.Status != "completed" && run.Status != "insufficient_data" {
+	if run.Status != "completed" && run.Status != "partial" && run.Status != "insufficient_data" {
 		t.Fatalf("live pipeline ended %s; inspect private evidence", run.Status)
 	}
 	if len(result.Research.Sources) == 0 || len(result.Design.Stages) == 0 || len(result.Investigation.Collections) == 0 || len(result.Verification.Stages) != len(result.Design.Stages) || result.Investigation.Usage.ModelCalls < 2 || result.Investigation.Usage.RemoteQueries < 1 {

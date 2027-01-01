@@ -45,6 +45,16 @@ func huntError(w http.ResponseWriter, err error) {
 		writeErr(w, 400, "헌팅 입력·로그 연결·허용 범위를 확인해 주세요")
 	}
 }
+
+// huntRefusal is what a refused request has to change, without the names of
+// the checks that refused it.
+func huntRefusal(err error) string {
+	text := err.Error()
+	for _, check := range []error{hunting.ErrInvalid, investigation.ErrInvalid} {
+		text = strings.TrimPrefix(text, check.Error()+": ")
+	}
+	return text
+}
 func huntID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -210,7 +220,11 @@ func (s *Server) createHunt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Term = strings.TrimSpace(in.Term)
-	if !in.ScopeConfirmed || in.SourceID <= 0 || in.ExpectedSourceRevision <= 0 || len([]rune(in.Term)) < 2 || len([]rune(in.Term)) > 200 || strings.ContainsAny(in.Term, "\x00\r\n") {
+	if strings.ContainsAny(in.Term, "\x00\r\n") {
+		writeErr(w, 400, "조사 질문은 줄을 바꾸지 말고 한 줄로 입력해 주세요")
+		return
+	}
+	if !in.ScopeConfirmed || in.SourceID <= 0 || in.ExpectedSourceRevision <= 0 || len([]rune(in.Term)) < 2 || len([]rune(in.Term)) > 200 {
 		writeErr(w, 400, "취약점과 허용한 로그 조회 범위를 확인해 주세요")
 		return
 	}
@@ -226,7 +240,7 @@ func (s *Server) createHunt(w http.ResponseWriter, r *http.Request) {
 		in.Mapping = investigation.DefaultMapping()
 	}
 	if normalized, err := hunting.NormalizeRequest(in.Request); err != nil {
-		huntError(w, err)
+		writeErr(w, 400, huntRefusal(err))
 		return
 	} else {
 		in.Request = normalized
@@ -241,7 +255,7 @@ func (s *Server) createHunt(w http.ResponseWriter, r *http.Request) {
 	ready := s.llmOn && provider != nil
 	s.cfgMu.Unlock()
 	if !ready {
-		writeErr(w, 503, "자율 헌팅에는 활성 LLM 연결이 필요합니다")
+		writeErr(w, 503, "자율 헌팅에는 활성 LLM 연결이 필요합니다. 시스템 → LLM 설정을 확인해 주세요")
 		return
 	}
 	on, _, _, _, _ := s.m.WebSearch()
@@ -346,17 +360,26 @@ func (s *Server) executeHunt(ctx context.Context, cancel context.CancelFunc, h *
 		}
 		return persistErr
 	}
-	in, logged, fieldNotes := s.prepareHuntFields(ctx, in)
+	in, fieldNotes := s.prepareHuntFields(ctx, in)
 	researcher := s.huntResearcher()
+	// The records are read before the design, so that it asks what they can
+	// answer. The investigation then starts from the same ones.
+	var first *investigation.Collection
 	deps := hunting.Dependencies{Research: researcher.Run, Design: func(ctx context.Context, r hunting.Request, research hunting.Research) (hunting.Design, error) {
-		return generateHuntDesign(ctx, provider, r, research, logged)
+		collection, err := s.collectHunt(ctx, r, huntFirstSearch(r))
+		if err != nil {
+			fieldNotes = append(fieldNotes, hunting.Event{Stage: "hunting", Kind: "logged_fields_unchecked", Summary: "어떤 필드에 값이 있는지 세지 못해, 이 로그로 답할 수 없는 질문이 섞였을 수 있습니다"})
+			return generateHuntDesign(ctx, provider, r, research, nil)
+		}
+		first = &collection
+		return generateHuntDesign(ctx, provider, r, research, hunting.LoggedFields(collection))
 	}, Investigate: func(ctx context.Context, r hunting.Request, d hunting.Design, emit func(hunting.Event) error) (hunting.InvestigationResult, error) {
 		for _, note := range fieldNotes {
 			if err := emit(note); err != nil {
 				return hunting.InvestigationResult{Status: "interrupted"}, err
 			}
 		}
-		found, err := s.investigateHunt(ctx, h.ID, r, d, provider, cfg, emit)
+		found, err := s.investigateHunt(ctx, h.ID, r, d, first, provider, cfg, emit)
 		for _, note := range fieldNotes {
 			if note.Kind == "mapping_unchecked" {
 				found.Gaps = append(found.Gaps, note.Summary)

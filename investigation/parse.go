@@ -97,6 +97,27 @@ func MatchTarget(eventTarget, scopeTarget string) bool {
 	eh, ep, eok := eventTargetParts(eventTarget)
 	return eok && eh == h && (p == "" || ep == p)
 }
+
+// TargetName writes a logged target the way a scope takes it: the host, with
+// the port when the log names one. A value no scope takes stays as logged.
+func TargetName(logged string) string {
+	logged = strings.TrimSpace(logged)
+	name := logged
+	if u, err := url.Parse(logged); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		name = u.Host
+	}
+	host, port, ok := targetParts(name)
+	if !ok {
+		return logged
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return host
+}
 func eventTargetParts(eventTarget string) (string, string, bool) {
 	v := strings.TrimSpace(eventTarget)
 	scheme := ""
@@ -123,7 +144,7 @@ func eventTargetParts(eventTarget string) (string, string, bool) {
 	return eh, ep, true
 }
 func normalizedPath(path string) (string, bool) {
-	if strings.Contains(path, "://") {
+	if !strings.HasPrefix(path, "/") && strings.Contains(path, "://") {
 		u, e := url.Parse(path)
 		if e != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return "", false
@@ -137,6 +158,9 @@ func normalizedPath(path string) (string, bool) {
 	}
 	return p, true
 }
+
+// MatchPath compares a path that is written the ordinary way, such as one scope
+// inside another. UnderPath reads what a client sent.
 func MatchPath(path, prefix string) bool {
 	p, ok := normalizedPath(path)
 	if !ok {
@@ -273,11 +297,12 @@ func ParseFiles(files []InputFile, s Scope, m Mapping, coverageConfirmed, target
 				return nil
 			}
 			if path != "" {
-				if _, valid := normalizedPath(path); !valid {
+				under, readable := UnderPath(path, s.PathPrefix)
+				if !readable {
 					bad(f.Name, line, "요청 경로를 해석할 수 없습니다")
 					return nil
 				}
-				if !MatchPath(path, s.PathPrefix) {
+				if !under {
 					out.Stats.UnrelatedPath++
 					return nil
 				}
@@ -585,6 +610,11 @@ func readRows(f InputFile, visit func(map[string]any, string, int) error) error 
 	}
 	return nil
 }
+
+// withoutNUL replaces U+0000, which PostgreSQL's jsonb refuses. The original of
+// the record still shows it.
+func withoutNUL(s string) string { return strings.ReplaceAll(s, "\x00", "\uFFFD") }
+
 func decodeObject(s string) (map[string]any, error) {
 	d := json.NewDecoder(strings.NewReader(s))
 	d.UseNumber()
@@ -611,6 +641,9 @@ func decodeValue(d *json.Decoder, depth int) (any, error) {
 	}
 	delim, ok := t.(json.Delim)
 	if !ok {
+		if s, isText := t.(string); isText {
+			return withoutNUL(s), nil
+		}
 		return t, nil
 	}
 	switch delim {
@@ -626,7 +659,7 @@ func decodeValue(d *json.Decoder, depth int) (any, error) {
 				return nil, errors.New("JSON 필드 이름이 올바르지 않습니다")
 			}
 			if _, exists := m[key]; exists {
-				return nil, errors.New("중복 JSON 필드가 있습니다: " + key)
+				return nil, errors.New("중복 JSON 필드가 있습니다: " + withoutNUL(key))
 			}
 			v, e := decodeValue(d, depth+1)
 			if e != nil {

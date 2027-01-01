@@ -124,6 +124,15 @@ function updateRunQuery(id: string) {
   window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
+// What is wrong with the period of a hunt, by the name of its message.
+function periodError(from: Date, until: Date) {
+  const [start, end] = [from.getTime(), until.getTime()];
+  if (!Number.isFinite(start) || !Number.isFinite(end) || from.getUTCFullYear() < 1970) return "periodMissing" as const;
+  if (end <= start) return "periodOrder" as const;
+  if (end > Date.now()) return "periodFuture" as const;
+  return end - start > 31 * 86400000 ? ("periodLong" as const) : undefined;
+}
+
 export default function HuntingPage() {
   const t = useTranslations("hunting.page");
   const huntingStatusLabel = useHuntingStatusLabel();
@@ -430,15 +439,9 @@ export default function HuntingPage() {
       setError(t("error.termTooLong"));
       return;
     }
-    if (
-      !Number.isFinite(from.getTime()) ||
-      !Number.isFinite(until.getTime()) ||
-      from.getUTCFullYear() < 1970 ||
-      until <= from ||
-      until.getTime() > Date.now() ||
-      until.getTime() - from.getTime() > 31 * 86400000
-    ) {
-      setError(t("error.range"));
+    const period = periodError(from, until);
+    if (period) {
+      setError(t(`error.${period}`));
       return;
     }
     if (!selectedSource?.enabled || !selectedSource.credential_set || kindsMissing || !scopeConfirmed) {
@@ -474,7 +477,7 @@ export default function HuntingPage() {
       return;
     }
     const input: HuntingRequest & { scope_confirmed: true } = {
-      term: term.trim() || name,
+      term: term.trim().replace(/\s*[\r\n]+\s*/g, " ") || name, // a run's name is one line
       research_term: name,
       research_urls: urls,
       source_id: selectedSource.id,
@@ -675,11 +678,6 @@ export default function HuntingPage() {
                 </CardHeader>
                 <CollapsibleContent>
                   <CardContent className="pb-5">
-                    {error ? (
-                      <Alert variant="destructive" className="mb-4">
-                        <AlertDescription>{error}</AlertDescription>
-                      </Alert>
-                    ) : null}
                     {fromSiem ? (
                       <Alert className="mb-4">
                         <AlertDescription className="text-xs">{t("form.fromSiem")}</AlertDescription>
@@ -690,6 +688,7 @@ export default function HuntingPage() {
                         event.preventDefault();
                         void create();
                       }}
+                      onChange={() => setError("")}
                     >
                       <fieldset disabled={!!busy || loading} className="space-y-5 disabled:opacity-70">
                         <div className="space-y-2">
@@ -700,7 +699,6 @@ export default function HuntingPage() {
                             onChange={(event) => setResearchTerm(event.target.value)}
                             required
                             minLength={2}
-                            maxLength={200}
                             placeholder={t("form.researchTermPlaceholder")}
                             aria-describedby={`${fieldId}-research-term-hint`}
                           />
@@ -714,7 +712,6 @@ export default function HuntingPage() {
                             id={`${fieldId}-term`}
                             value={term}
                             onChange={(event) => setTerm(event.target.value)}
-                            maxLength={200}
                             rows={2}
                             placeholder={t("form.termPlaceholder")}
                           />
@@ -906,6 +903,11 @@ export default function HuntingPage() {
                           <span>{t("form.confirm")}</span>
                         </label>
                         <p className="text-muted-foreground text-xs leading-relaxed">{t("form.costNote")}</p>
+                        {error ? (
+                          <Alert variant="destructive">
+                            <AlertDescription>{error}</AlertDescription>
+                          </Alert>
+                        ) : null}
                         <div className="flex flex-wrap gap-2">
                           <Button
                             type="submit"

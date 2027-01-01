@@ -2,6 +2,7 @@ package hunting
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +157,27 @@ func TestVerifyDuplicateObservationsAndPartialStagesDoNotInventCompletion(t *tes
 	}
 }
 
+// Nothing says which field would answer such a question, so neither a record nor its
+// absence does.
+func TestVerifyLeavesAQuestionWithoutFieldsOpen(t *testing.T) {
+	for want, fixture := range map[string]func() (Request, Design, InvestigationResult){
+		"evidence_observed": func() (Request, Design, InvestigationResult) {
+			return testRequest(), testDesign(), testInvestigation(testRequest())
+		},
+		"not_observed": absenceFixture,
+	} {
+		req, design, in := fixture()
+		open, same := design.Stages[0], in.Observations[0]
+		open.ID, open.RequiredFields, same.StageID = "stage-2", nil, "stage-2"
+		design.Stages, in.Observations = append(design.Stages, open), append(in.Observations, same)
+		in.ReviewedRefs = map[string][]string{"stage-1": in.ReviewedRefs["stage-1"], "stage-2": in.ReviewedRefs["stage-1"]}
+		out, err := Verify(req, design, in)
+		if err != nil || out.Status != "partial" || out.Stages[0].Status != want || out.Stages[1].Status != "insufficient_data" || !strings.Contains(strings.Join(out.Stages[1].Reasons, " "), "필드를 정하지 못") {
+			t.Errorf("%s: %v %s %+v", want, err, out.Status, out.Stages)
+		}
+	}
+}
+
 // absenceFixture is a finished search of two outside requests, both read in
 // full, for a question that names no path of its own.
 func absenceFixture() (Request, Design, InvestigationResult) {
@@ -294,6 +316,277 @@ func TestVerifyAConditionTheLogsCannotMeetIsNotAbsence(t *testing.T) {
 			out, err := Verify(req, design, in)
 			if err != nil || out.Stages[0].Status != test.status {
 				t.Fatalf("%+v %v", out, err)
+			}
+		})
+	}
+}
+
+// The client chooses how to write a path. An encoded request for the very path
+// a question names must neither pass for "never requested" nor be thrown out as
+// evidence.
+func TestVerifyAnEncodedPathStillMeetsTheStageCondition(t *testing.T) {
+	for _, path := range []string{"/%61dmin/users", "/ADMIN/users", "/x/..%2fadmin/users", "//admin/users", "/..%c0%afadmin"} {
+		t.Run(path, func(t *testing.T) {
+			req, design, in := absenceFixture()
+			design.Stages[0].PathContains = []string{"/admin"}
+			in.Collections[0].Events[1].Path = path
+			observations := in.Observations
+			in.Observations, in.ReviewedRefs = nil, nil
+			out, err := Verify(req, design, in)
+			if err != nil || out.Stages[0].Status != "insufficient_data" {
+				t.Fatalf("nobody read the request: %+v %v", out, err)
+			}
+			in.Observations = observations
+			in.Observations[0].MatchingRefs = []string{"sha256:source:2"}
+			if out, err = Verify(req, design, in); err != nil || out.Stages[0].Status != "evidence_observed" || out.Stages[0].RejectedObservations != 0 {
+				t.Fatalf("the request itself was refused: %+v %v", out, err)
+			}
+		})
+	}
+}
+
+// A log without paths cannot say that a path was never requested.
+func TestVerifyALogWithoutPathsLeavesAPathQuestionOpen(t *testing.T) {
+	req, design, in := absenceFixture()
+	design.Stages[0].PathContains, design.Stages[0].RequiredFields = []string{"/admin"}, []string{"timestamp", "target"}
+	in.Observations, in.ReviewedRefs = nil, nil
+	req.Scope.PathPrefix, in.Collections[0].Scope.PathPrefix = "", ""
+	for i := range in.Collections[0].Events {
+		in.Collections[0].Events[i].Path = ""
+		in.Collections[0].Events[i].Raw = `{"target":"lab.example","message":"login"}`
+	}
+	if out, err := Verify(req, design, in); err != nil || out.Stages[0].Status != "insufficient_data" {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+// A record that names no kind, or keeps its path under another name, may be the
+// very one a question asks about. Nobody can say "not observed" before it has
+// been read, and it counts as evidence when it shows the behaviour.
+func TestVerifyARecordWithoutItsKindOrPathIsNotLeftOut(t *testing.T) {
+	for _, test := range []struct {
+		name, path, kind, raw string
+	}{
+		{"no_kind", "/admin/export", "", `{"target":"lab.example","path":"/admin/export"}`},
+		{"no_path", "", "web", `{"target":"lab.example","request_uri":"/%61dmin/export","event_kind":"web"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req, design, in := absenceFixture()
+			stage := &design.Stages[0]
+			stage.EventKinds, stage.PathContains, stage.RequiredFields = []string{"web"}, []string{"/admin"}, []string{"timestamp", "target"}
+			read, blank := in.Collections[0].Events[0], in.Collections[0].Events[1]
+			read.Path, read.Raw = "/admin/login", `{"target":"lab.example","path":"/admin/login","event_kind":"web"}`
+			blank.Ref, blank.ID, blank.Path, blank.EventKind, blank.Raw = "sha256:source:3", "event-3", test.path, test.kind, test.raw
+			in.Collections[0].Events = []investigation.Event{read, in.Collections[0].Events[1], blank} // the second asks for /search
+			in.Observations[0].EvidenceRefs = []string{read.Ref}
+			in.ReviewedRefs["stage-1"] = []string{read.Ref}
+			out, err := Verify(req, design, in)
+			if err != nil || out.Stages[0].Status != "insufficient_data" || !strings.Contains(strings.Join(out.Stages[0].Reasons, " "), "2건 중 1건") {
+				t.Fatalf("nobody read the other request: %+v %v", out.Stages[0], err)
+			}
+			in.ReviewedRefs["stage-1"] = []string{read.Ref, blank.Ref}
+			if out, err = Verify(req, design, in); err != nil || out.Stages[0].Status != "not_observed" || !strings.Contains(out.Stages[0].Summary, "그 값이 적히지 않은 2건") {
+				t.Fatalf("both were read: %+v %v", out.Stages[0], err)
+			}
+			in.Observations[0].EvidenceRefs, in.Observations[0].MatchingRefs = []string{blank.Ref}, []string{blank.Ref}
+			if out, err = Verify(req, design, in); err != nil || out.Stages[0].Status != "evidence_observed" || out.Stages[0].RejectedObservations != 0 {
+				t.Fatalf("the request itself was refused: %+v %v", out.Stages[0], err)
+			}
+		})
+	}
+	// Another log's record without a path does not show the text, so it is not
+	// one of the records to read.
+	stage := Stage{PathContains: []string{"/admin"}}
+	if stage.Matches(investigation.Event{Raw: `{"message":"login"}`}) {
+		t.Error("a record that never mentions the path has to be read")
+	}
+}
+
+func TestVerifyAPathNeverRequestedYieldsToAStatedGap(t *testing.T) {
+	req, design, in := absenceFixture()
+	design.Stages[0].PathContains = []string{"/admin"}
+	in.ReviewedRefs = nil
+	in.Observations = []Observation{{StageID: "stage-1", Kind: "insufficient_data", Summary: "관리 화면은 다른 서버의 로그에 남습니다.", NextSteps: []string{"관리 서버 로그 연결"}}}
+	out, err := Verify(req, design, in)
+	reasons := strings.Join(out.Stages[0].Reasons, " ")
+	if err != nil || out.Stages[0].Status != "insufficient_data" || !strings.Contains(reasons, "/admin") {
+		t.Fatalf("%+v %v", out, err)
+	}
+	// The app writes such a gap too, for a stage it did not start.
+	if strings.Contains(reasons, "AI가") {
+		t.Fatalf("the reason names an author it does not know: %s", reasons)
+	}
+}
+
+// A hypothesis has, by definition, no record that shows the behaviour itself.
+// It stands on the records it cites and is neither lost nor turned into "not
+// observed".
+func TestVerifyAHypothesisWithoutAMatchingRecordIsKept(t *testing.T) {
+	req, design, in := absenceFixture()
+	guess := Observation{StageID: "stage-1", Kind: "inferred", Summary: "짧은 간격의 요청이 자동화 도구일 수 있습니다.", EvidenceRefs: []string{"sha256:source:2"}, MatchingRefs: []string{}, Alternatives: []string{"새로 고침"}}
+	in.Observations = append(in.Observations, guess)
+	out, err := Verify(req, design, in)
+	if err != nil || out.Stages[0].Status != "inferred" || len(out.Stages[0].EvidenceRefs) != 1 || out.Stages[0].EvidenceRefs[0] != "sha256:source:2" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	// What it cites is outside this question, so there is no hypothesis to show;
+	// still, somebody saw something, and "nothing" would be the wrong answer.
+	design.Stages[0].PathContains = []string{".php"}
+	if out, err = Verify(req, design, in); err != nil || out.Stages[0].Status != "insufficient_data" || out.Stages[0].RejectedObservations != 0 || len(out.Stages[0].MissingFields) != 0 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	// ARTEX's own requests are no reason to doubt that others did nothing.
+	in.Collections[0].Events[1].KnownARTEX = true
+	if out, err = Verify(req, design, in); err != nil || out.Stages[0].Status != "not_observed" {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+// Saying that ARTEX's own requests do not show the behaviour is not a statement
+// about anybody else's.
+func TestVerifyAbsenceMustBeSaidAboutOutsideRecords(t *testing.T) {
+	req, design, in := absenceFixture()
+	in.Collections[0].Events[0].KnownARTEX = true
+	in.Observations[0].EvidenceRefs = []string{"sha256:source:1"}
+	in.ReviewedRefs["stage-1"] = []string{"sha256:source:2"}
+	if out, err := Verify(req, design, in); err != nil || out.Stages[0].Status != "insufficient_data" {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+// ARTEX's requests show what a log records only for the log they were kept in.
+func TestVerifyAVerificationRequestVouchesOnlyForItsOwnLog(t *testing.T) {
+	source := func(sourcetype, index string) string {
+		raw, _ := json.Marshal([]string{"splunk-events.jsonl", sourcetype, "", "", index})
+		return string(raw)
+	}
+	for _, test := range []struct {
+		name, own, others, status string
+	}{
+		{"another_log", source("juice:audit", "a"), source("nginx:access", "a"), "insufficient_data"},
+		{"another_index", source("", "audit-2026.12.30"), source("", "nginx-2026.12.30"), "insufficient_data"},
+		{"same_log", source("juice:audit", "a"), source("juice:audit", "b"), "not_observed"},
+		{"next_day", source("", "audit-2026.12.30"), source("", "audit-2026.12.31"), "not_observed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req, design, in := absenceFixture()
+			design.Stages[0].RequiredFields = []string{"timestamp", "target", "body_fields"}
+			events := in.Collections[0].Events
+			events[0].KnownARTEX, events[0].Source = true, test.own
+			events[0].Raw = `{"target":"lab.example","path":"/login","body_fields":"email=a@lab.example","event_kind":"web"}`
+			events[1].Source = test.others
+			out, err := Verify(req, design, in)
+			if err != nil || out.Stages[0].Status != test.status {
+				t.Fatalf("%+v %v", out, err)
+			}
+		})
+	}
+}
+
+// Only the records that fit the question's own condition were read, and the
+// answer has to say so.
+func TestVerifyAbsenceNamesTheConditionItWasReadUnder(t *testing.T) {
+	req, design, in := absenceFixture()
+	design.Stages[0].EventKinds, design.Stages[0].PathContains = []string{"web"}, []string{".php"}
+	in.Observations[0].EvidenceRefs = []string{"sha256:source:1"}
+	in.ReviewedRefs["stage-1"] = []string{"sha256:source:1"}
+	out, err := Verify(req, design, in)
+	if err != nil || out.Stages[0].Status != "not_observed" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	for _, part := range []string{"외부 기록 2건", "1건", ".php", "web"} {
+		if !strings.Contains(out.Stages[0].Summary, part) {
+			t.Errorf("%q is missing in %q", part, out.Stages[0].Summary)
+		}
+	}
+}
+
+// Reading more records does not help when one of them is too long to be read.
+func TestVerifySaysThatARecordIsTooLongToRead(t *testing.T) {
+	req, design, in := absenceFixture()
+	in.Collections[0].Events[1].Raw = `{"target":"lab.example","path":"/search","event_kind":"web","body":"` + strings.Repeat("x", investigation.MaxReadBytes) + `"}`
+	in.ReviewedRefs["stage-1"] = in.ReviewedRefs["stage-1"][:1]
+	out, err := Verify(req, design, in)
+	reasons := strings.Join(out.Stages[0].Reasons, " ")
+	if err != nil || out.Stages[0].Status != "insufficient_data" || !strings.Contains(reasons, "4,096바이트") || !strings.Contains(reasons, "1건") {
+		t.Fatalf("%+v %v", out, err)
+	}
+
+	// Only the wrapping makes this one long, and the AI is given it without.
+	line, _ := json.Marshal(map[string]string{"target": "lab.example", "path": "/search", "event_kind": "web", "body": strings.Repeat(`"`, 1500)})
+	stored, _ := json.Marshal(map[string]string{"_raw": string(line)})
+	in.Collections[0].Events[1].Raw = string(stored)
+	out, err = Verify(req, design, in)
+	reasons = strings.Join(out.Stages[0].Reasons, " ")
+	if err != nil || out.Stages[0].Status != "insufficient_data" || strings.Contains(reasons, "4,096바이트") || len(stored) <= investigation.MaxReadBytes {
+		t.Fatalf("%d bytes: %+v %v", len(stored), out, err)
+	}
+}
+
+// A stage may fix up to 40 paths; the verdict names the first few of them.
+func TestVerifyNamesOnlyTheFirstConditions(t *testing.T) {
+	req, design, in := absenceFixture()
+	stage := &design.Stages[0]
+	stage.PathContains = nil
+	for i := range 12 {
+		stage.PathContains = append(stage.PathContains, fmt.Sprintf("/absent-%02d", i))
+	}
+	in.Observations[0].EvidenceRefs = []string{"sha256:source:1"}
+	in.ReviewedRefs["stage-1"] = []string{"sha256:source:1"}
+	out, err := Verify(req, design, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary := out.Stages[0].Summary; !strings.Contains(summary, "/absent-04 외 7개") || strings.Contains(summary, "/absent-05") {
+		t.Errorf("%q", summary)
+	}
+}
+
+// A record that does not belong to the question, or that lacks a field it needs,
+// counts for nothing. It takes nothing away from the records that do show the
+// behaviour.
+func TestVerifyJudgesEveryCitedRecordByItself(t *testing.T) {
+	const first, second = "sha256:source:1", "sha256:source:2"
+	observe := func(refs ...string) Observation {
+		return Observation{StageID: "stage-1", Kind: "observed", Summary: "내보내기 요청이 있습니다.", EvidenceRefs: refs, MatchingRefs: refs}
+	}
+	for _, test := range []struct {
+		name         string
+		path         string // the condition of the question
+		observations []Observation
+		status       string
+		reason       string
+		linked       []string
+		missing      []string
+	}{
+		{"both are whole", "", []Observation{observe(first, second)}, "evidence_observed", "", []string{first, second}, nil},
+		{"one is outside the condition", "/index.php", []Observation{observe(first, second)}, "evidence_observed", "1건", []string{first}, nil},
+		{"one is outside the condition, said on its own", "/index.php", []Observation{observe(first), observe(second)}, "evidence_observed", "1건", []string{first}, nil},
+		{"only the one outside the condition", "/index.php", []Observation{observe(second)}, "insufficient_data", "1건", nil, nil},
+		{"one lacks a field", "user", []Observation{observe(first, second)}, "evidence_observed", "1건", []string{first}, nil},
+		{"one lacks a field, said on its own", "user", []Observation{observe(second), observe(first)}, "evidence_observed", "1건", []string{first}, nil},
+		// The operator can still open the record that was not enough.
+		{"only the one that lacks a field", "user", []Observation{observe(second)}, "insufficient_data", "1건", []string{second}, []string{"user"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req, design, in := absenceFixture()
+			if test.path == "user" {
+				design.Stages[0].RequiredFields = []string{"path", "user"}
+				in.Collections[0].Events[0].User = "admin"
+			} else if test.path != "" {
+				design.Stages[0].PathContains = []string{test.path}
+			}
+			in.Observations = test.observations
+			out, err := Verify(req, design, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stage := out.Stages[0]
+			if stage.Status != test.status || stage.RejectedObservations != 0 || !strings.Contains(strings.Join(stage.Reasons, "\n"), test.reason) {
+				t.Errorf("%+v", stage)
+			}
+			if want := fmt.Sprint(test.linked, test.missing); fmt.Sprint(stage.EvidenceRefs, stage.MissingFields) != want {
+				t.Errorf("linked and missing: %v %v, want %s", stage.EvidenceRefs, stage.MissingFields, want)
 			}
 		})
 	}

@@ -82,7 +82,7 @@ func TestOllamaRateLimitCoversQuietCalls(t *testing.T) {
 	if _, _, _, err := prov.Complete(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(withoutThinking(context.Background()), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(WithoutThinking(context.Background()), 300*time.Millisecond)
 	defer cancel()
 	if _, _, _, err := prov.Complete(ctx, req); err == nil {
 		t.Fatal("a second call within the minute got past the limit")

@@ -88,6 +88,7 @@ func TestInvestigatorWorkerPreviewsAreBoundedAuditableAndCitable(t *testing.T) {
 	if payload.Question != r.opts.Question || len(payload.Previews) != 2 {
 		t.Fatalf("payload=%+v", payload)
 	}
+	r.delivered()
 	for _, p := range payload.Previews {
 		if !p.Truncated || !p.Ambiguous || len(p.Raw) > 1250 || !r.rawSeen[p.Ref] {
 			t.Fatal("raw clipping/provenance/seen boundary missing")

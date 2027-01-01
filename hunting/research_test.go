@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +112,68 @@ func TestResearchBundledCVEsRemainDistinctLiteratureClaims(t *testing.T) {
 	result, err := r.Run(context.Background(), Request{Term: "ExampleShell", ResearchURLs: []string{"https://advisory.example.com/post"}})
 	if err != nil || len(result.Sources) != 1 || len(result.CVEs) != 2 || len(result.Claims) != 1 || !strings.Contains(strings.Join(result.Warnings, " "), "식별자별") {
 		t.Fatalf("bundled identity must retain separate CVEs: result=%+v error=%v", result, err)
+	}
+}
+
+// A weakness page lists the products it was found in: more identifiers than a
+// run keeps must not end a run whose sources were read.
+func TestResearchKeepsABoundedNumberOfCVEs(t *testing.T) {
+	var ids []string
+	for i := range 20 {
+		ids = append(ids, fmt.Sprintf("CVE-20%02d-10001", 7+i))
+	}
+	body := `<title>Cross-site scripting</title><p>Cross-site scripting was found in ` + strings.Join(ids, ", ") + `. Each product has its own conditions and patches.</p>`
+	r, _ := researchFixture(t, body)
+	urls := []string{"https://advisory.example.com/cwe-79"}
+	in := Request{Term: "Cross-site scripting", ResearchURLs: urls}
+	result, err := r.Run(t.Context(), in)
+	if err != nil || !slices.Equal(result.CVEs, ids[4:]) || !strings.Contains(strings.Join(result.Warnings, " "), "CVE 20개 가운데 최근 16개") {
+		t.Fatalf("the most recent identifiers are kept, and the cut told: %v %v %v", result.CVEs, result.Warnings, err)
+	}
+	if err := ValidateResearch(in, result); err != nil {
+		t.Fatal(err)
+	}
+	in.Term = ids[0]
+	if result, err = r.Run(t.Context(), in); err != nil || !slices.Equal(result.CVEs, ids[:1]) {
+		t.Fatalf("the identifier asked about is the one kept: %v %v", result.CVEs, err)
+	}
+}
+
+// Within a year the later identifiers have more digits, so they are not in the
+// order of their letters.
+func TestResearchKeepsTheNewestCVEsOfAYear(t *testing.T) {
+	var ids []string
+	for i := range 16 {
+		ids = append(ids, fmt.Sprintf("CVE-2024-%d", 9001+i))
+	}
+	ids = append(ids, "CVE-2024-50001", "CVE-2024-50002", "CVE-2024-123456", "CVE-2025-1001")
+	r, _ := researchFixture(t, `<title>Cross-site scripting</title><p>Cross-site scripting was found in `+strings.Join(ids, ", ")+`.</p>`)
+	queries := []string{}
+	r.Search = func(_ context.Context, query string) ([]string, error) {
+		queries = append(queries, query)
+		return nil, nil
+	}
+	in := Request{Term: "Cross-site scripting", ResearchURLs: []string{"https://advisory.example.com/cwe-79"}}
+	result, err := r.Run(t.Context(), in)
+	if err != nil || !slices.Equal(result.CVEs, ids[4:]) {
+		t.Fatalf("%v %v", result.CVEs, err)
+	}
+	if len(queries) != 3 || !strings.HasPrefix(queries[2], strings.Join(ids[16:], " ")+" ") {
+		t.Fatalf("official documents were looked up for others: %q", queries)
+	}
+}
+
+// "XSS" is as good a name for a weakness as "Cross-site scripting".
+func TestResearchTakesTheShortNameOfAWeakness(t *testing.T) {
+	for _, term := range []string{"XSS", "SQLi"} {
+		r, _ := researchFixture(t, `<title>`+term+`</title><p>`+term+` lets an attacker change what the application sends.</p>`)
+		if result, err := r.Run(t.Context(), Request{Term: term, ResearchURLs: []string{"https://advisory.example.com/cwe"}}); err != nil || len(result.Sources) != 1 {
+			t.Errorf("%s: %s %v", term, result.Summary, err)
+		}
+	}
+	r, _ := researchFixture(t, "unused fixture")
+	if result, _ := r.Run(t.Context(), Request{Term: "PHP"}); !strings.Contains(result.Summary, "PHP") || !strings.Contains(result.Summary, "자료 검색어") {
+		t.Errorf("the summary does not say which name is too wide: %s", result.Summary)
 	}
 }
 
@@ -310,6 +374,33 @@ func TestResearchLooksForTheNameNotTheQuestion(t *testing.T) {
 	}
 	if !strings.Contains(result.Summary, "1개") || !strings.Contains(result.Summary, question) || !strings.Contains(result.Summary, "자료 검색어") {
 		t.Fatalf("the summary does not say why the page was left out: %s", result.Summary)
+	}
+}
+
+// Korean attaches particles to a name, so a page that uses the name in a
+// sentence would otherwise look like one that never mentions it.
+func TestResearchFindsANameWithAKoreanParticle(t *testing.T) {
+	for _, tc := range []struct {
+		term, text string
+		want       bool
+	}{
+		{"SQL 인젝션", "SQL 인젝션은 입력값으로 질의문을 바꾸는 공격이다.", true},
+		{"SQL 인젝션", "막으려면 SQL 인젝션을 이해해야 한다.", true},
+		{"SQL 인젝션", "SQL 인젝션이란 무엇인가", true},
+		{"SQL injection", "SQL injection의 원인", true},
+		{"경로 탐색", "경로 탐색으로 상위 폴더의 파일을 읽는다.", true},
+		{"Log4Shell", "Log4Shell은 원격 코드 실행 취약점이다.", true},
+		{"Log4Shell", "이번 사고는 Log4Shell에서", true},
+		{"경로 탐색", "경로 탐색기로 폴더를 연다.", false},
+		{"Log4j", "Log4j2 is a different package.", false},
+		{"PHP2", "PHP2은행", false},
+	} {
+		if got := researchMentions(tc.text, tc.term); got != tc.want {
+			t.Errorf("%q in %q: %v", tc.term, tc.text, got)
+		}
+	}
+	if at := researchTermPosition("이 글은 SQL 인젝션은", "SQL 인젝션"); at != strings.Index("이 글은 SQL 인젝션은", "SQL") {
+		t.Fatalf("the excerpt starts at the name: %d", at)
 	}
 }
 

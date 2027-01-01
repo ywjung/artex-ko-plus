@@ -16,6 +16,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/investigation"
 	"github.com/Autumn-27/artex/securitysource"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -136,6 +137,29 @@ func investigationSplunkRunRef(value any) string {
 	return ""
 }
 
+// splunkText is a pattern as it stands inside a quoted SPL string.
+func splunkText(pattern string) string {
+	return strings.ReplaceAll(pattern, `\`, `\\`)
+}
+
+// saveOldSplunkSearch gives a saved collection the search it would have had
+// before paths were matched in any spelling. Runs still start from it.
+func saveOldSplunkSearch(t *testing.T, s *Server, table string, id int64, prefix string) {
+	t.Helper()
+	var query string
+	if err := s.m.pg.QueryRow(`SELECT payload->'collection'->>'query' FROM `+table+` WHERE id=$1`, id).Scan(&query); err != nil {
+		t.Fatal(err)
+	}
+	const path = `urldecode(replace(replace(replace(tostring('path'), "(?i)^https?://[^/?#]*", ""), "[?#].*$", ""), "[+]", "%2B"))`
+	old := strings.Replace(query, ` | where match(tostring('path'), "`+splunkText(investigation.PrefixPattern(prefix))+`")`, fmt.Sprintf(` | where (%s = "%s" OR substr(%s, 1, %d) = "%s/")`, path, prefix, path, len(prefix)+1, prefix), 1)
+	if old == query {
+		t.Fatalf("the saved search has no path clause: %s", query)
+	}
+	if _, err := s.m.pg.Exec(`UPDATE `+table+` SET payload=jsonb_set(payload,'{collection,query}',to_jsonb($2::text)) WHERE id=$1`, id, old); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestInvestigationRunSplunkCallbackEvidenceAndRevision(t *testing.T) {
 	for _, revoke := range []bool{false, true} {
 		t.Run(fmt.Sprintf("revision_changed_%t", revoke), func(t *testing.T) {
@@ -157,7 +181,7 @@ func TestInvestigationRunSplunkCallbackEvidenceAndRevision(t *testing.T) {
 					return
 				}
 				query := r.FormValue("search")
-				for _, part := range []string{`index="test_index"`, `sourcetype="web"`, `app\\.example`, `"/ftp"`} {
+				for _, part := range []string{`index="test_index"`, `sourcetype="web"`, `app\\.example`, splunkText(investigation.PrefixPattern(in.Scope.PathPrefix))} {
 					if !strings.Contains(query, part) {
 						t.Errorf("query missing authorized scope %q: %s", part, query)
 					}
@@ -177,7 +201,7 @@ func TestInvestigationRunSplunkCallbackEvidenceAndRevision(t *testing.T) {
 				if n != 2 {
 					t.Errorf("unbounded remote calls: %d", n)
 				}
-				if !strings.Contains(query, `tostring('source_ip') = "192.0.2.44"`) || !strings.Contains(query, `followup\\.txt`) {
+				if !strings.Contains(query, `tostring('source_ip') = "192.0.2.44"`) || !strings.Contains(query, splunkText(investigation.PathPattern("followup.txt"))) {
 					t.Errorf("missing literal follow-up filters: %s", query)
 				}
 				fmt.Fprint(w, remoteBody)
@@ -209,6 +233,7 @@ func TestInvestigationRunSplunkCallbackEvidenceAndRevision(t *testing.T) {
 			if err = json.Unmarshal(w.Body.Bytes(), &base); err != nil {
 				t.Fatal(err)
 			}
+			saveOldSplunkSearch(t, s, "finding_investigations", base.ID, in.Scope.PathPrefix)
 			p := &investigationSplunkRunProvider{revoked: revoke}
 			if revoke {
 				p.beforeSearch = func() error {

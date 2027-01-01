@@ -18,6 +18,7 @@ const EngineVersion = "autonomous-hunting-v1"
 const (
 	MaxStages             = 4
 	MaxResearchSources    = 8
+	MaxResearchCVEs       = 16
 	MaxCollections        = 16
 	MaxEvidenceEvents     = 8000
 	MaxEvidenceBytes      = 32 << 20
@@ -31,6 +32,11 @@ var (
 	ErrInvalid   = errors.New("헌팅 입력 또는 근거 형식이 올바르지 않습니다")
 	ErrBudget    = errors.New("헌팅 실행 한도를 소진했습니다")
 	ErrRunClosed = errors.New("헌팅 실행이 이미 종료되었습니다")
+	// ErrDesignUnfinished: the model used up its output before the design was
+	// whole.
+	ErrDesignUnfinished = errors.New("모델이 출력 한도 안에 조사 설계를 끝내지 못했습니다. 다시 실행하거나 다른 모델을 골라 주세요")
+	// ErrDesignUnreadable: the model's reply held no design as JSON.
+	ErrDesignUnreadable = errors.New("모델의 조사 설계가 정해진 형식이 아니어서 읽지 못했습니다. 다시 실행하거나 다른 모델을 골라 주세요")
 )
 
 // Term is what the person wants to know. ResearchTerm is the name of the
@@ -139,8 +145,9 @@ type InvestigationResult struct {
 	// search covered the whole requested scope. Missing this flag never permits
 	// an absence conclusion from a narrowed follow-up search.
 	ScopeCoverageConfirmed bool `json:"scope_coverage_confirmed"`
-	// ReviewedRefs lists, per stage, the records whose whole original the model
-	// was given. "Not seen" is only accepted for records it could have seen.
+	// ReviewedRefs lists, per stage, the outside records whose whole original had
+	// reached the model when it last recorded what they show. "Not seen" is only
+	// accepted for records it had seen before saying so.
 	ReviewedRefs map[string][]string `json:"reviewed_refs,omitempty"`
 	// OtherTargets counts records of the same logs and period that this hunt
 	// left out because they name another target.

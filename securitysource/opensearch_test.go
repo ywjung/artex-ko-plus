@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -259,6 +260,41 @@ func TestOpenSearchStreamProbe(t *testing.T) {
 	}
 }
 
+// Collections saved before searches also matched names in other letters stay
+// usable: they read the same logs, period and fields.
+func TestSavedOpenSearchCollectionsStayComparable(t *testing.T) {
+	c, _ := openSearchFixture(t, func(http.ResponseWriter, *http.Request) {})
+	scope, mapping := historicalScope(), investigation.DefaultMapping()
+	now, err := BuildInvestigationSearch(c, scope, mapping, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validated, err := Validate(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := openSearchInvestigationPlan(validated, scope, mapping, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, search := range plan.Searches {
+		filter := search.Body["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
+		filter[1] = map[string]any{"simple_query_string": map[string]any{
+			"query": `"juice\-shop" | juice\-shop:* | http://juice\-shop* | https://juice\-shop* | juice\-shop.*`, "fields": []string{"target"}, "default_operator": "or",
+			"flags": "OR|PHRASE|PREFIX|ESCAPE|WHITESPACE", "lenient": true, "analyze_wildcard": false, "auto_generate_synonyms_phrase_query": false,
+		}}
+	}
+	before, _ := json.MarshalIndent(plan, "", "  ")
+	wider := scope
+	wider.Start = wider.Start.Add(-time.Hour)
+	widened, _ := BuildInvestigationSearch(c, wider, mapping, nil)
+	for stored, want := range map[string]bool{now: true, string(before): true, widened: false, "": false} {
+		if got, err := SameInvestigationSearch(c, scope, mapping, nil, stored); err != nil || got != want {
+			t.Errorf("%v %v, want %v: %.200s", got, err, want, stored)
+		}
+	}
+}
+
 func TestOpenSearchInvestigationQueryIsDeterministicAndLiteral(t *testing.T) {
 	c, _ := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) { t.Error("building a query must not touch the network") })
 	scope := historicalScope()
@@ -302,6 +338,30 @@ func TestOpenSearchInvestigationQueryIsDeterministicAndLiteral(t *testing.T) {
 		if got := openSearchTargetQuery(target); got != want {
 			t.Errorf("target %q = %s, want %s", target, got, want)
 		}
+	}
+	// A keyword field compares letters as they were logged; a Host header can
+	// hold any case.
+	for _, target := range []string{"juice-shop:3000", "juice-shop", "10.0.0.5:8080", "[2001:db8::1]:3000"} {
+		scope.Target = target
+		query := openSearchTargetClause("target", target)["bool"].(map[string]any)["should"].([]any)[1].(map[string]any)["query_string"].(map[string]any)
+		text := query["query"].(string)
+		pattern := regexp.MustCompile("^(?:" + strings.Trim(text, "/") + ")$")
+		for _, logged := range []string{"juice-shop:3000", "Juice-Shop:3000", "HTTP://juice-shop:3000/", "https://JUICE-SHOP.:3000/x?a=1", "http://Juice-Shop?x=1", "JUICE-SHOP.", "juice-shopping:3000", "evil-juice-shop:3000", "other:3000", "10.0.0.5:8080", "HTTP://10.0.0.5:8080/", "10.0.0.50:8080", "[2001:DB8::1]:3000", "http://[2001:db8::1]:3000/", "[2001:db8::2]:3000"} {
+			if investigation.MatchTarget(logged, target) && !pattern.MatchString(logged) {
+				t.Errorf("scope %s does not reach records logged as %s", target, logged)
+			}
+			if !investigation.MatchTarget(logged, strings.TrimSuffix(strings.TrimSuffix(target, ":3000"), ":8080")) && pattern.MatchString(logged) {
+				t.Errorf("scope %s reads records of %s", target, logged)
+			}
+		}
+		if query["lenient"] != true || !strings.HasPrefix(text, "/") || !strings.HasSuffix(text, "/") {
+			t.Errorf("%v", query)
+		}
+	}
+	// A longer expression fails the whole search, lenient or not.
+	label := strings.Repeat("a", 63)
+	if should := openSearchTargetClause("target", strings.Join([]string{label, label, label, label[:61]}, "."))["bool"].(map[string]any)["should"].([]any); len(should) != 1 {
+		t.Errorf("a name of 253 letters keeps its expression: %v", should)
 	}
 	if got := simpleQueryEscape(`a+b|c-d"e*f(g)h~i\j k`); got != `a\+b\|c\-d\"e\*f\(g\)h\~i\\j\ k` {
 		t.Errorf("operators not escaped: %s", got)

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,40 @@ func TestRunIndependentFourPhasesPreserveResearchAndDesignSnapshots(t *testing.T
 	}
 	if !research || !design {
 		t.Fatal("phase snapshots were not preserved before querying")
+	}
+}
+
+func TestTheRecordEndsWithTheNameOfTheStatus(t *testing.T) {
+	raw, err := os.ReadFile("../web/messages/ko.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var screen struct {
+		Hunting struct{ Status map[string]string }
+	}
+	if err := json.Unmarshal(raw, &screen); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"completed", "insufficient_data", "budget_exhausted", "model_error", "interrupted", "failed"} {
+		deps := testDependencies()
+		deps.Investigate = func(_ context.Context, req Request, _ Design, _ func(Event) error) (InvestigationResult, error) {
+			out := testInvestigation(req)
+			out.Status = status
+			if status == "insufficient_data" {
+				out.Observations, out.Gaps = nil, []string{"원본 로그가 없습니다"}
+			}
+			return out, nil
+		}
+		result, _ := Run(t.Context(), testRequest(), deps)
+		name := screen.Hunting.Status[status]
+		if last := result.Events[len(result.Events)-1]; result.Status != status || name == "" || last.Summary != "헌팅 실행 종료: "+name {
+			t.Errorf("%s: a run that ended as %s is recorded as %q, on the screen it is %q", status, result.Status, last.Summary, name)
+		}
+	}
+	for status, name := range statusNames {
+		if screen.Hunting.Status[status] != name {
+			t.Errorf("%s is %q in the record and %q on the screen", status, name, screen.Hunting.Status[status])
+		}
 	}
 }
 
@@ -251,6 +286,34 @@ func TestValidateDesignRejectsInventedSourcesAndCyclicStageGraph(t *testing.T) {
 	}
 }
 
+// Where the design could name no field, the logs have no answer. That is no reason to leave
+// its other questions unasked.
+// A question without fields stays open, and one that waits for it is never asked.
+func TestValidateDesignNeedsAQuestionThatCanBeAnswered(t *testing.T) {
+	stage := func(id string, fields []string, deps ...string) Stage {
+		s := testDesign().Stages[0]
+		s.ID, s.RequiredFields, s.DependsOn = id, fields, deps
+		return s
+	}
+	path := []string{"path"}
+	for name, test := range map[string]struct {
+		stages []Stage
+		valid  bool
+	}{
+		"one of two has fields":            {[]Stage{stage("a", path), stage("b", nil)}, true},
+		"none has fields":                  {[]Stage{stage("a", []string{}), stage("b", nil)}, false},
+		"the one with fields waits":        {[]Stage{stage("a", nil), stage("b", path, "a")}, false},
+		"it waits for one that waits":      {[]Stage{stage("c", path, "b"), stage("b", path, "a"), stage("a", nil)}, false},
+		"another with fields waits for no": {[]Stage{stage("a", nil), stage("b", path, "a"), stage("c", path)}, true},
+	} {
+		design := testDesign()
+		design.Stages = test.stages
+		if err := ValidateDesign(design, testResearch(testRequest())); (err == nil) != test.valid || err != nil && !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestNormalizeRequestRequiresBoundedSourceAndDoesNotMutateInput(t *testing.T) {
 	req := testRequest()
 	req.Mapping = investigation.Mapping{}
@@ -308,6 +371,16 @@ func TestRunKeepsTheQuestionApartFromTheResearchTerm(t *testing.T) {
 	}
 }
 
+func TestRunSaysWhyThereIsNoDesign(t *testing.T) {
+	for _, why := range []error{ErrDesignUnfinished, ErrDesignUnreadable} {
+		deps := testDependencies()
+		deps.Design = func(context.Context, Request, Research) (Design, error) { return Design{}, why }
+		if result, err := Run(t.Context(), testRequest(), deps); err == nil || result.Status != "failed" || result.Error != why.Error() {
+			t.Errorf("%s %q %v", result.Status, result.Error, err)
+		}
+	}
+}
+
 func TestRunReportsWhyResearchFoundNothing(t *testing.T) {
 	deps := testDependencies()
 	deps.Research = func(context.Context, Request) (Research, error) {
@@ -316,5 +389,14 @@ func TestRunReportsWhyResearchFoundNothing(t *testing.T) {
 	result, err := Run(context.Background(), testRequest(), deps)
 	if !errors.Is(err, ErrResearchUnresolved) || result.Status != "failed" || result.Error != "공개 자료 2개를 읽었지만 이름이 없습니다." {
 		t.Fatalf("%q %v", result.Error, err)
+	}
+	// Research out of its own time says so too, whatever it had read by then.
+	deps.Research = func(_ context.Context, req Request) (Research, error) {
+		research := testResearch(req)
+		research.Summary = "공개 자료 조사 한도에 도달했습니다."
+		return research, context.DeadlineExceeded
+	}
+	if result, _ = Run(context.Background(), testRequest(), deps); result.Status != "failed" || result.Error != "공개 자료 조사 한도에 도달했습니다." {
+		t.Fatalf("%s %q", result.Status, result.Error)
 	}
 }

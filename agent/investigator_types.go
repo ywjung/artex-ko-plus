@@ -24,6 +24,10 @@ type InvestigationSearch struct {
 	Offset       int                 `json:"offset,omitempty"`
 }
 
+// InvestigatorRoundCalls is what a round takes: one call for the plan and up to
+// three for the work.
+const InvestigatorRoundCalls = 4
+
 type InvestigatorBudget struct {
 	MaxRounds      int `json:"max_rounds"`
 	MaxModelCalls  int `json:"max_model_calls"`
@@ -49,6 +53,11 @@ type InvestigatorOptions struct {
 	// behaviour Question asks about, and reports which originals were read in
 	// full. Without it "I looked and it is not there" reads like a finding.
 	AskMatching bool
+	// Fits tells which records meet the conditions Question itself states, when
+	// it states any. Only those have to be read to say something is not there.
+	Fits func(investigation.Event) bool
+	// Logged says which fields hold values, when the caller has counted them.
+	Logged *investigation.LoggedFields
 }
 
 type InvestigatorIntent struct {
@@ -67,7 +76,7 @@ type InvestigatorObservation struct {
 	Kind         string   `json:"kind"` // observed, inferred, or insufficient_data
 	Summary      string   `json:"summary"`
 	EvidenceRefs []string `json:"evidence_refs"`
-	MatchingRefs []string `json:"matching_refs,omitempty"` // with AskMatching
+	MatchingRefs []string `json:"matching_refs,omitzero"` // with AskMatching; empty means none showed the behaviour
 	Alternatives []string `json:"alternatives"`
 	NextSteps    []string `json:"next_steps"`
 	KnownARTEX   bool     `json:"known_artex"`
@@ -78,6 +87,7 @@ type InvestigatorDecision struct {
 	Action       string   `json:"action"` // investigate, complete, insufficient_data
 	Reason       string   `json:"reason"`
 	EvidenceRefs []string `json:"evidence_refs"`
+	NeededLogs   []string `json:"needed_logs,omitempty"`
 }
 
 type InvestigatorProgress struct {
@@ -120,8 +130,8 @@ type InvestigatorReport struct {
 	NextSteps    []string                  `json:"next_steps"`
 	Trace        []InvestigatorProgress    `json:"trace"`
 	Searches     []InvestigationSearch     `json:"searches"`
-	// ReviewedRefs are the records whose whole original reached the model
-	// (with AskMatching).
+	// ReviewedRefs are the records whose whole original had reached the model
+	// when it last recorded what it saw in outside records (with AskMatching).
 	ReviewedRefs []string `json:"reviewed_refs,omitempty"`
 	// Additional evidence retains original bytes locally for audit/export; it is
 	// never inserted wholesale into the LLM prompt.

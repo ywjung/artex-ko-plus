@@ -48,7 +48,7 @@ func TestClosedLoopRuleSearchBoundsAndEscapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mandatory := range []string{`search index="security" (sourcetype="app:audit")`, `match(trim(tostring('target'))`,
-		` = "/ftp"`, `mvcount('artex_verification_id') = 1 AND 'artex_verification_id' = "` + testCorrelation + `"`,
+		`match(tostring('path'), "`, `mvcount('artex_verification_id') = 1 AND 'artex_verification_id' = "` + testCorrelation + `"`,
 		`case(isnull('rule_id') OR mvcount('rule_id') != 1`, `"_aegis_shadow_baseline"=case`, `"_aegis_shadow_candidate"=case`} {
 		if !strings.Contains(search, mandatory) {
 			t.Errorf("missing bound/typed evaluation: %s", mandatory)

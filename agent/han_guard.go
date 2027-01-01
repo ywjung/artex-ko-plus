@@ -123,7 +123,7 @@ func guardKorean(ctx context.Context, prov llm.Provider, s string) string {
 func koComplete(ctx context.Context, prov llm.Provider, system, s string) (string, bool) {
 	start := time.Now()
 	run := ctx
-	ctx, cancel := context.WithTimeout(withoutThinking(ctx), koGuardTimeout)
+	ctx, cancel := context.WithTimeout(WithoutThinking(ctx), koGuardTimeout)
 	defer cancel()
 	msg, stop, _, err := prov.Complete(ctx, llm.CompletionRequest{
 		System:    []string{system},

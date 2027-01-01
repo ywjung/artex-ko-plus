@@ -19,7 +19,7 @@ func TestTaskTemplateHTTPCRUD(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer m.Close()
+	t.Cleanup(func() { _ = m.Close() }) // after what the test cleans up
 	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
 	defer s.Close()
 	h := s.Handler()
@@ -90,7 +90,7 @@ func TestConversationPatchReturnsPinState(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer m.Close()
+	t.Cleanup(func() { _ = m.Close() }) // after what the test cleans up
 	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
 	defer s.Close()
 	conversation, err := m.pg.CreateConversation("mainagent", "pin through http", nil)

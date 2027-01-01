@@ -273,21 +273,68 @@ func (s *ExplorationStore) SetNodeState(id int64, state string) error {
 
 // UpdateGoalPayload rewrites a goal node's payload text (and optional vulnclass);
 // scoped to kind='goal' so it can never mutate an intent/fact by id. Returns an
-// error if no such goal exists in this exploration.
+// error if no such goal exists in this exploration. A goal with another text is open
+// again and has no proof yet.
 func (s *ExplorationStore) UpdateGoalPayload(id int64, text, vulnclass string) error {
 	payload := map[string]any{"text": text}
 	if vulnclass != "" {
 		payload["vulnclass"] = vulnclass
 	}
 	raw, _ := json.Marshal(payload)
-	res, err := s.db.Exec(`UPDATE exploration_nodes SET payload=$1 WHERE id=$2 AND exploration_id=$3 AND kind='goal'`, string(raw), id, s.expID)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer tx.Rollback()
+	var old string
+	err = tx.QueryRow(`SELECT COALESCE(payload->>'text','') FROM exploration_nodes
+		WHERE id=$1 AND exploration_id=$2 AND kind='goal' FOR UPDATE`, id, s.expID).Scan(&old)
+	if err == sql.ErrNoRows {
 		return fmt.Errorf("목표가 없습니다")
+	} else if err != nil {
+		return err
 	}
-	return nil
+	if _, err := tx.Exec(`UPDATE exploration_nodes SET payload=$1 WHERE id=$2`, string(raw), id); err != nil {
+		return err
+	}
+	if old != text {
+		if _, err := tx.Exec(`DELETE FROM exploration_edges WHERE exploration_id=$1 AND rel=$2 AND dst_id=$3`, s.expID, RelProves, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE exploration_nodes SET state='open', content_version=content_version+1 WHERE id=$1`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ProveGoal records what proves a goal, and that the goal is met by it unless it is to stay
+// open. The proof is one of the text that was judged: a goal that has another one by now is
+// left as it is, and ok is false.
+func (s *ExplorationStore) ProveGoal(goal int64, text string, proof int64, met bool) (ok bool, err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var now string
+	err = tx.QueryRow(`SELECT COALESCE(payload->>'text','') FROM exploration_nodes
+		WHERE id=$1 AND exploration_id=$2 AND kind='goal' FOR UPDATE`, goal, s.expID).Scan(&now)
+	if err == sql.ErrNoRows || err == nil && now != text {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`INSERT INTO exploration_edges(exploration_id, src_id, rel, dst_id) VALUES ($1,$2,$3,$4)
+		ON CONFLICT (exploration_id, src_id, rel, dst_id) DO NOTHING`, s.expID, proof, RelProves, goal); err != nil {
+		return false, err
+	}
+	if met {
+		if _, err := tx.Exec(`UPDATE exploration_nodes SET state='met', blocked_reason=NULL, content_version=content_version+1 WHERE id=$1`, goal); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
 }
 
 // DeleteGoal hard-deletes a goal node; scoped to kind='goal' so it can never drop
@@ -578,6 +625,14 @@ func (s *ExplorationStore) CancelIntent(id int64) (IntentCleanup, error) {
 		if _, err := tx.Exec(`DELETE FROM findings WHERE node_id=$1`, fid); err != nil {
 			return out, err
 		}
+	}
+
+	// The tests of these intents stay deleted: without them the task would hand them out again.
+	if _, err := tx.Exec(`UPDATE explorations SET removed_tests=removed_tests || (
+		SELECT COALESCE(jsonb_agg(DISTINCT test), '[]') FROM exploration_nodes n, LATERAL jsonb_array_elements_text(
+			CASE WHEN jsonb_typeof(n.payload->'wstg_tests')='array' THEN n.payload->'wstg_tests' ELSE '[]' END) test
+		WHERE n.id=ANY($2)) WHERE id=$1`, s.expID, intentIDs); err != nil {
+		return out, err
 	}
 
 	// 删节点(边随 CASCADE 清理)。逐个删并核对行数,防并发改动。
@@ -1164,6 +1219,18 @@ func (s *ExplorationStore) NextIntents(limit int, maxWait time.Duration) ([]*Nod
 WHERE exploration_id=$1 AND kind='intent' AND state='open'
 ORDER BY CASE WHEN created_at < now()-make_interval(secs => $3) THEN created_at END ASC NULLS LAST, priority DESC, id ASC LIMIT $2`,
 		s.expID, limit, maxWait.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanNodes(rows)
+}
+
+// StartedIntents returns open intents that a worker had begun, in the order of Frontier.
+func (s *ExplorationStore) StartedIntents(limit int) ([]*Node, error) {
+	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='intent' AND state='open' AND COALESCE(owner,'')<>''
+ORDER BY priority DESC, id ASC LIMIT $2`, s.expID, limit)
 	if err != nil {
 		return nil, err
 	}

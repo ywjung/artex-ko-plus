@@ -69,7 +69,8 @@ type ToolSet struct {
 	// auto-scope hook (insertAssets) is skipped, and add_task_scope/list_untested_assets
 	// are filtered out of the agent's tool list. The scope field stays regardless.
 	coverageDisabled bool
-	coverTests       bool // tasks.cover_tests: go through every test of the guide (test_gaps.go)
+	coverTests       bool             // tasks.cover_tests: go through every test of the guide (test_gaps.go)
+	goalTexts        map[int64]string // what the planner's round judges (rememberGoals); nil elsewhere
 	// ownerNode is the exploration node that writes attach to: assets this run
 	// touches get anchored to it as lineage/provenance (NOT visibility — the asset
 	// graph is global and shared). Worker = its claimed intent; planner = begin root.
@@ -98,9 +99,10 @@ type ToolSet struct {
 	// resumeTask, if set, revives the task after a graph change that should make a
 	// stopped task run again (currently: set_goals adds a goal). It flips a terminal/
 	// paused task back to running and (re)starts the engine loops — a plain notify()
-	// can't, because the planner's terminal gate swallows wakes. Wired ONLY for the
+	// can't, because the planner's terminal gate swallows wakes. It is given the ids of the
+	// goals or intents that were added. Wired ONLY for the
 	// main agent (human steering); nil for the goals decomposer and workers.
-	resumeTask func()
+	resumeTask func(added []int64)
 	// notifyGoal, if set, wakes the planner AND records ONE "人新增了 N 个目标：…" trigger
 	// for a whole set_goals call (batch-aware — one call, one trigger, not one per goal)
 	// so the next round spells out the added goals (instead of the planner having to
@@ -132,7 +134,7 @@ func (t *ToolSet) SetNotifyHint(fn func([]string)) { t.notifyHint = fn }
 
 // SetResumeTask wires the task-revive callback (see ToolSet.resumeTask). Set only by
 // the main-agent chat, so runtime-added goals can pull a finished task back to running.
-func (t *ToolSet) SetResumeTask(fn func()) { t.resumeTask = fn }
+func (t *ToolSet) SetResumeTask(fn func(added []int64)) { t.resumeTask = fn }
 
 // SetNotify wires the planner-wake callback (see ToolSet.notify). Set by callers
 // that hold the task handle (main-agent chat, cross-task orchestration).
@@ -1272,7 +1274,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 
 			ids := make([]int64, len(items))
 			errs := map[string]string{}
-			createdAny := false
+			var created []int64
 			for i, it := range items {
 				id, err := t.addOneIntent(it)
 				if err != nil {
@@ -1280,15 +1282,15 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 					continue
 				}
 				ids[i] = id
-				createdAny = true
+				created = append(created, id)
 			}
 
 			// 人经主 agent 直投意图 → 若任务已 done（无 open 目标的 goalless 分支），把它
 			// 拉回 running，worker 才能领这条意图执行。resumeTask 仅由主 agent 的 Chat 接入
 			// (SetResumeTask)；planner 的 ToolSet 为 nil，故 planner 自己调 add_intent 时此段
 			// no-op，不影响其正常产意图。意图节点已在上面建好(open)，复活时不会被误判抽干。
-			if createdAny && t.resumeTask != nil {
-				t.resumeTask()
+			if len(created) > 0 && t.resumeTask != nil {
+				t.resumeTask(created)
 			}
 
 			if !batch { // 单条：保持原返回
@@ -1301,7 +1303,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			if len(errs) > 0 {
 				out["errors"] = errs
 			}
-			if !createdAny {
+			if len(created) == 0 {
 				b, _ := json.Marshal(out)
 				return actool.Errorf(string(b)), nil
 			}
@@ -1316,6 +1318,28 @@ func (t *ToolSet) listGoals() actool.CoreTool {
 			g, _ := t.ts.ListByKind(db.KindGoal, 100)
 			return jsonResult(g)
 		})
+}
+
+func goalText(goal *db.Node) string {
+	var p struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(goal.Payload, &p)
+	return p.Text
+}
+
+// rememberGoals keeps the goals as a round begins with them: the user may edit one while
+// the model judges what it read (see proveGoal).
+func (t *ToolSet) rememberGoals() error {
+	goals, err := t.ts.ListByKind(db.KindGoal, 1000)
+	if err != nil {
+		return err
+	}
+	t.goalTexts = make(map[int64]string, len(goals))
+	for _, goal := range goals {
+		t.goalTexts[goal.ID] = goalText(goal)
+	}
+	return nil
 }
 
 func (t *ToolSet) proveGoal() actool.CoreTool {
@@ -1340,17 +1364,34 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if err != nil || goalNode == nil || goalNode.Kind != db.KindGoal {
 				return actool.Errorf("goal_id는 이 작업의 목표 노드여야 합니다(연결된 작업의 목표는 읽기 전용)"), nil
 			}
+			text, known := t.goalTexts[goal]
+			if !known {
+				text = goalText(goalNode)
+			}
 			evidenceNode, err := t.ts.GetNodeWithSources(ev)
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id는 이 작업 또는 직접 연결된 작업의 사실/취약점 노드여야 합니다"), nil
 			}
-			_ = t.ts.Link(ev, db.RelProves, goal)
-			if held, err := t.holdLastGoal(ctx, goal); err != nil {
+			held, err := t.holdLastGoal(ctx, goal)
+			if err != nil {
 				return actool.Errorf("목표 상태를 확인하지 못했습니다: " + err.Error()), nil
-			} else if held != "" {
+			}
+			proven, err := t.ts.ProveGoal(goal, text, ev, held == "")
+			if err != nil {
+				return actool.Errorf("목표 상태를 저장하지 못했습니다: " + err.Error()), nil
+			}
+			if !proven {
+				if goalNode, err = t.ts.GetNode(goal); err != nil || goalNode == nil {
+					return actool.Errorf(fmt.Sprintf("goal %d 는 더 이상 없습니다", goal)), nil
+				}
+				if known {
+					t.goalTexts[goal] = goalText(goalNode)
+				}
+				return actool.Errorf(fmt.Sprintf("goal %d 는 이번 라운드 도중 사용자가 고쳤습니다. 지금의 목표: %q. 근거가 이 목표를 증명하는지 다시 판단하고, 그럴 때만 prove_goal 을 다시 호출하세요", goal, goalText(goalNode))), nil
+			}
+			if held != "" {
 				return actool.Text(held), nil
 			}
-			_ = t.ts.SetNodeState(goal, "met")
 			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
 			// 任务完成（置 GoalMet），无需再依赖模型显式调 goal_met。
 			if goals, err := t.ts.ListByKind(db.KindGoal, 1000); err == nil && len(goals) > 0 {
@@ -1807,6 +1848,7 @@ func (t *ToolSet) setGoals() actool.CoreTool {
 			ids := make([]int64, len(items))
 			errs := map[string]string{}
 			var addedTexts []string
+			var added []int64
 			for i, it := range items {
 				id, err := t.addOneGoal(it)
 				if err != nil {
@@ -1814,7 +1856,7 @@ func (t *ToolSet) setGoals() actool.CoreTool {
 					continue
 				}
 				ids[i] = id
-				addedTexts = append(addedTexts, strings.TrimSpace(it.Text))
+				added, addedTexts = append(added, id), append(addedTexts, strings.TrimSpace(it.Text))
 			}
 			if len(addedTexts) > 0 {
 				// 唤醒 planner(整批一次)。优先 notifyGoal:一次 set_goals 记一条「人新增了
@@ -1829,7 +1871,7 @@ func (t *ToolSet) setGoals() actool.CoreTool {
 				// 主 agent 运行时新增目标 → 把已完成/暂停的任务拉回 running 继续跑(终态门会
 				// 吞掉普通 notify,必须显式复活)。仅 mainagent 接了此回调;拆解器/worker 为 nil。
 				if t.resumeTask != nil {
-					t.resumeTask()
+					t.resumeTask(added)
 				}
 			}
 

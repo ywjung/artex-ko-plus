@@ -699,6 +699,17 @@ func TestTaskLLMResolutionReportsDatabaseFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { // over another connection: left here, the next server on this database would run the task
+		other, err := NewManager(t.TempDir(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer other.Close()
+		other.LoadExisting()
+		if _, err := other.DeleteTask(task.ID, DeleteTaskOptions{}); err != nil {
+			t.Error(err)
+		}
+	}()
 	if err := m.pg.Close(); err != nil {
 		t.Fatal(err)
 	}

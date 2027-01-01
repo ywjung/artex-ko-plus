@@ -32,6 +32,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
+import { nodeText } from "@/lib/node-text";
 import { pollWhileVisible } from "@/lib/poll";
 import type {
   AssetInterceptKind,
@@ -987,7 +988,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             {running.slice(0, 6).map((i) => (
               <div key={i.id} className="flex items-center gap-2 text-sm">
                 <StatusBadge domain="intent" value={i.state} />
-                <span className="min-w-0 flex-1 truncate">{i.payload}</span>
+                <span className="min-w-0 flex-1 truncate">{nodeText(i.payload, ["summary"])}</span>
               </div>
             ))}
             {running.length === 0 && <p className="text-sm text-muted-foreground">{t("running.empty")}</p>}
@@ -1062,7 +1063,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             {blocked.slice(0, 20).map((i) => (
               <div key={i.id} className="flex items-center gap-2 text-sm">
                 <StatusBadge domain="intent" value={i.state} />
-                <span className="min-w-0 flex-1 truncate">{i.payload}</span>
+                <span className="min-w-0 flex-1 truncate">{nodeText(i.payload, ["summary"])}</span>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1107,7 +1108,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             {exhausted.slice(0, 20).map((i) => (
               <div key={i.id} className="flex items-center gap-2 text-sm">
                 <StatusBadge domain="intent" value={i.state} />
-                <span className="min-w-0 flex-1 truncate">{i.payload}</span>
+                <span className="min-w-0 flex-1 truncate">{nodeText(i.payload, ["summary"])}</span>
                 <Button
                   size="sm"
                   variant="ghost"

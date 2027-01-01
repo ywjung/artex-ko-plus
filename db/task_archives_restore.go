@@ -119,7 +119,7 @@ AND NOT EXISTS (
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE explorations SET description='',goal='',status='open' WHERE id=$1`, expID); err != nil {
+	if _, err := tx.Exec(`UPDATE explorations SET description='',goal='',status='open',removed_tests='[]' WHERE id=$1`, expID); err != nil {
 		return err
 	}
 	// first_run_at, completed_at and verification_id stay: the requests of an archived
@@ -314,6 +314,7 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
 func restoreExplorationStub(tx *sql.Tx, raw json.RawMessage, expID int64) error {
 	_, err := tx.Exec(`UPDATE explorations current SET
  description=archived.description,goal=archived.goal,status=archived.status,
+ removed_tests=COALESCE(archived.removed_tests,'[]'),
  created_at=archived.created_at,updated_at=archived.updated_at
 FROM json_populate_record(NULL::explorations,$2::json) archived
 WHERE current.id=$1 AND archived.id=$1`, expID, string(firstArchiveRow(raw)))

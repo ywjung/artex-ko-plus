@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +38,8 @@ func (t *ToolSet) SetCoverTests(on bool) { t.coverTests = on }
 type testGaps struct {
 	Untested []wstg.Test // not tried, or given to a worker that did not come to it
 	Active   []string    // in the hands of a worker, or waiting for one
+	Paused   []string    // in an intent that the user paused
+	Removed  []string    // in an intent that the user deleted
 	Done     int
 }
 
@@ -54,6 +57,10 @@ func loadTestGaps(ts *db.ExplorationStore) (testGaps, error) {
 			g.Done++
 		case progress.Active[test.Code]:
 			g.Active = append(g.Active, test.Code)
+		case progress.Paused[test.Code]:
+			g.Paused = append(g.Paused, test.Code)
+		case progress.Removed[test.Code]:
+			g.Removed = append(g.Removed, test.Code+" "+test.Name)
 		case progress.Tries[test.Code] < testTries:
 			g.Untested = append(g.Untested, test)
 		}
@@ -71,7 +78,8 @@ func (g testGaps) overview() map[string]any {
 			}
 		}
 	}
-	return map[string]any{"untested": untested, "in_progress": g.Active, "tested": g.Done, "total": len(wstg.Tests)}
+	return map[string]any{"untested": untested, "in_progress": g.Active, "paused_by_user": g.Paused, "deleted_by_user": g.Removed,
+		"tested": g.Done, "total": len(wstg.Tests)}
 }
 
 // readTests reads the numbers of tests as models write them: a list, or a text with commas.
@@ -99,12 +107,13 @@ const coverTestsGuide = "\n\n【시험 항목 고루 보기(이 작업의 설정
 	"이 작업은 한두 가지를 깊게 파는 것보다 시험 항목을 고루 보는 것이 먼저입니다. graph_overview 의 tests.untested 가 아직 아무도 시험하지 않은 항목입니다.\n" +
 	"- 매 라운드 먼저 tests.untested 를 보고, 같은 화면이나 API 에서 함께 확인할 수 있는 항목을 3~5개씩 묶어 의도로 내세요. add_intent 의 tests 에 그 번호를 그대로 적으세요. 대상에서 이미 알아낸 경로와 기능을 summary 에 구체적으로 적으세요.\n" +
 	"- tests.untested 가 남아 있는 동안에는 이미 확인한 취약점을 다른 방법으로 다시 확인하는 의도, 실패한 시험을 되풀이하는 의도를 만들지 마세요. 확인한 취약점을 발판으로 해야만 갈 수 있는 새 시험은 괜찮습니다.\n" +
+	"- tests.deleted_by_user 는 사용자가 의도를 지운 항목입니다. 다시 맡기지 마세요. 삭제 사유가 중복처럼 그 시험을 하지 말라는 뜻이 아닐 때만 다시 낼 수 있습니다. tests.paused_by_user 는 사용자가 멈춰 둔 항목이므로 다른 의도로 만들지 마세요.\n" +
 	"- 작업의 범위와 제약은 그대로 지키세요. 허용되지 않은 항목은 시험하지 않습니다.\n" +
 	"- 목표를 증명했으면 prove_goal 을 호출하세요. 안 본 항목과 시간이 남아 있으면 마지막 목표는 열린 채로 두고 근거만 기록됩니다(goals 의 proven_by). 그런 목표를 다시 증명하려 하지 말고 남은 항목의 의도를 만드세요."
 
-// gapsWorthTime says whether tests are left that there is still time for. Near the end it
-// waits for the workers that still run: they are writing down what they found, and the end
-// of the task would stop them.
+// gapsWorthTime says whether the task goes on for the tests: some are left that there is
+// still time for, or a worker still runs. It may be writing down what it found, and the
+// end of the task would stop it.
 func (t *ToolSet) gapsWorthTime(ctx context.Context) (testGaps, bool) {
 	if !t.coverTests {
 		return testGaps{}, false
@@ -115,10 +124,22 @@ func (t *ToolSet) gapsWorthTime(ctx context.Context) (testGaps, bool) {
 	}
 	if clock.DeadlineUnix > 0 && time.Until(time.Unix(clock.DeadlineUnix, 0)) < clock.WrapUp+gapMinLeft {
 		running, err := t.ts.CountRunningIntents()
-		return testGaps{}, err == nil && running > 0
+		return testGaps{}, err != nil || running > 0
 	}
 	gaps, err := loadTestGaps(t.ts)
-	return gaps, err == nil && gaps.left()
+	if err != nil || gaps.left() || len(gaps.Paused) > 0 {
+		return gaps, true
+	}
+	active, err := t.ts.HasActiveIntent()
+	return gaps, err != nil || active
+}
+
+// waitsFor is what a task without a test to hand out waits for.
+func (g testGaps) waitsFor() string {
+	if len(g.Active) == 0 && len(g.Paused) > 0 {
+		return "남은 시험 항목은 사용자가 일시정지한 의도에 있습니다. 재개하거나 삭제할 때까지 기다립니다."
+	}
+	return "맡긴 의도를 워커가 마칠 때까지 기다립니다."
 }
 
 // keepLooking tells the planner why the task does not end yet.
@@ -131,7 +152,7 @@ func (g testGaps) keepLooking() string {
 	if len(names) > 0 {
 		return text + " 아직 시험하지 않은 항목: " + strings.Join(names, ", ") + ". add_intent 의 tests 에 번호를 적어 의도를 만드세요."
 	}
-	return text + " 남은 항목은 모두 워커가 시험하고 있습니다. 결과를 기다리세요."
+	return text + " " + g.waitsFor() + " 이번 라운드는 그대로 끝내고 결과를 기다리세요."
 }
 
 // holdLastGoal keeps the last goal open while tests are left, for a task without an open
@@ -153,51 +174,82 @@ func (t *ToolSet) holdLastGoal(ctx context.Context, goal int64) (string, error) 
 	return fmt.Sprintf("goal %d 의 근거를 기록했습니다. ", goal) + gaps.keepLooking(), nil
 }
 
-// closeProvenGoals ends the goals that were proven and kept open for the tests left. It
-// says whether every goal of the task is met by it.
-func (t *ToolSet) closeProvenGoals() (bool, error) {
+// A heldGoal was proven and kept open for the tests left.
+type heldGoal struct {
+	*db.Node
+	proof int64
+}
+
+// heldGoals are the goals that are held. all says that no other goal is open.
+func (t *ToolSet) heldGoals() (held []heldGoal, all bool, err error) {
 	goals, err := t.ts.ListByKind(db.KindGoal, 1000)
-	if err != nil || len(goals) == 0 {
-		return false, err
+	if err != nil {
+		return nil, false, err
 	}
 	proven, err := t.ts.ProvenGoals()
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	all, closed := true, false
+	all = true
 	for _, goal := range goals {
 		switch {
 		case goal.State == "met":
 		case len(proven[goal.ID]) > 0:
-			if err := t.ts.SetNodeState(goal.ID, "met"); err != nil {
-				return false, err
-			}
-			closed = true
+			held = append(held, heldGoal{goal, proven[goal.ID][0]})
 		default:
 			all = false
 		}
 	}
-	if all && closed {
-		t.GoalMet = true
-		t.Reason = fmt.Sprintf("목표 %d개가 모두 증명되었고, 남은 시간에 시험할 항목이 없습니다", len(goals))
+	return held, all, nil
+}
+
+// closeProvenGoals ends the goals that were kept open. It says whether every goal of the
+// task is met by it.
+func (t *ToolSet) closeProvenGoals() (bool, error) {
+	held, all, err := t.heldGoals()
+	if err != nil || len(held) == 0 {
+		return false, err
 	}
-	return all && closed, nil
+	for _, goal := range held {
+		met, err := t.ts.ProveGoal(goal.ID, goalText(goal.Node), goal.proof, true)
+		if err != nil {
+			return false, err
+		}
+		all = all && met // or the user has just edited it
+	}
+	if all {
+		t.GoalMet = true
+		t.Reason = "목표가 모두 증명되었고, 남은 시간에 시험할 항목이 없습니다"
+	}
+	return all, nil
 }
 
 // addGapIntents gives the workers the tests left when the planner made nothing for them
 // to do, so that none of them waits while tests are left. The planner's own intents have
-// a higher priority and go first.
-func (t *ToolSet) addGapIntents(ctx context.Context) (int, error) {
+// a higher priority and go first. news says that an intent has just ended: when that was
+// because no model answered, another one would only fail as well. The next heartbeat tries
+// again with those that failed, and with a new one: a model that always refuses the others
+// may take it.
+func (t *ToolSet) addGapIntents(ctx context.Context, news bool) (int, error) {
 	gaps, worth := t.gapsWorthTime(ctx)
-	if !worth || len(gaps.Untested) == 0 {
+	if !worth {
 		return 0, nil
 	}
 	if open, err := t.ts.CountOpenIntents(); err != nil || open > 0 {
 		return 0, err
 	}
+	if none, err := t.ts.LastIntentHadNoModel(); err != nil || none && news {
+		return 0, err
+	}
+	again, err := t.ts.ReopenIntentsByBlockedReason(db.IntentBlockedLLMDown, db.IntentBlockedLLMQuota)
+	if err != nil {
+		return 0, err
+	} else if again > 0 {
+		log.Printf("[planner] task %d 모델이 답하지 않아 막혔던 의도 %d개를 다시 맡깁니다", t.taskID, again)
+	}
 	made := 0
 	for _, bundle := range bundleTests(gaps.Untested) {
-		if made == gapIntents {
+		if made == max(gapIntents-int(again), 1) {
 			break
 		}
 		names, codes := make([]string, len(bundle)), make([]json.RawMessage, len(bundle))
@@ -216,6 +268,14 @@ func (t *ToolSet) addGapIntents(ctx context.Context) (int, error) {
 		made++
 	}
 	return made, nil
+}
+
+func (t *ToolSet) fillQueue(ctx context.Context, news bool) {
+	if n, err := t.addGapIntents(ctx, news); err != nil {
+		log.Printf("[planner] task %d 안 본 시험 항목의 의도를 만들지 못했습니다: %v", t.taskID, err)
+	} else if n > 0 {
+		log.Printf("[planner] task %d 안 본 시험 항목으로 의도 %d개를 만들었습니다", t.taskID, n)
+	}
 }
 
 // bundleTests packs the tests by area. The areas with the most left come first, and small

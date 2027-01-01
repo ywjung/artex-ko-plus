@@ -209,6 +209,9 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	if task.Status != "running" || task.Paused || task.Queued {
 		t.Fatalf("task was not revived through admission: %+v", task)
 	}
+	if !s.engine.addedLeft(task, 0) {
+		t.Errorf("a task that ends would not go on with it: %v", err)
+	}
 	activity, _, err := store.ActivityList(&intentID, 0, 50)
 	if err != nil {
 		t.Fatal(err)

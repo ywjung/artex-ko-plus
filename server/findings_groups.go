@@ -175,7 +175,7 @@ func (s *Server) deepenFinding(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	queued, err := s.admitTask(t, "resume")
+	queued, err := s.admitTask(t, "resume", intentID)
 	if err != nil {
 		if rollbackErr := t.Store.DiscardOpenIntent(intentID); rollbackErr != nil {
 			err = errors.Join(err, fmt.Errorf("discard follow-up intent %d: %w", intentID, rollbackErr))

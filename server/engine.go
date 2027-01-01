@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -103,6 +104,22 @@ func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
 	return reason == harness.ReasonModelError && !isTaskLLMRuntimeError(err) && isRetryableStreamError(err)
 }
 
+// modelWait is how long an intent that no model answers is tried again. One that has
+// failed for a day fails for a reason of its own, and must not keep its task from ending.
+const modelWait = 24 * time.Hour
+
+// noModelReason is why the intent was blocked, if no model answered it.
+func noModelReason(intent *db.Node, reason harness.TerminalReason, err error) string {
+	switch {
+	case isTaskLLMChainExhausted(err):
+		return db.IntentBlockedLLMQuota
+	case reason == harness.ReasonModelError && !requestTooLong(err) && time.Since(intent.CreatedAt) < modelWait:
+		return db.IntentBlockedLLMDown
+	default:
+		return ""
+	}
+}
+
 // Engine drives the event-driven exploration loop with real LLM agents
 // (docs §4.3/§4.4): on asset/exploration-graph change (debounced) it wakes the
 // planner, which reads the route, queries assets, judges goals and emits intents;
@@ -160,8 +177,10 @@ type Engine struct {
 	settling     sync.Map // taskID -> bool, 任务已进入收尾时序(停止派/领新意图)
 	deadline     sync.Map // taskID -> int64 unix, 绝对截止时刻(首次运行时盖章;0/缺省=不限)
 	stamped      sync.Map // taskID -> bool, first_run_at 是否已盖章(本进程内只盖一次)
-	inflight     sync.Map // taskID -> *int64, 在跑的 planner.Plan + worker.Execute 计数(用于 drain)
-	coordStarted sync.Map // taskID -> *deadlineRun, 当前在岗的 deadline 协调器(Run/reload 去重)
+	addedMu      sync.Mutex
+	added        map[string][]int64 // taskID -> the intents and goals that were added, in turn (noteAdded)
+	inflight     sync.Map           // taskID -> *int64, 在跑的 planner.Plan + worker.Execute 计数(用于 drain)
+	coordStarted sync.Map           // taskID -> *deadlineRun, 当前在岗的 deadline 协调器(Run/reload 去重)
 
 	// resolve returns a task's dedicated planner/worker (wired by the server as the
 	// authoritative task-router). nil,nil means this task is deliberately unavailable
@@ -171,6 +190,7 @@ type Engine struct {
 	// readiness reports whether a global LLM provider is configured — the signal behind
 	// Ready()/the llm_configured indicator. Wired once at startup; nil → not ready.
 	readiness func() bool
+	takeUp    func(t *Task) // makes a finished task run again (SetTakeUp)
 }
 
 type taskRuntime struct {
@@ -303,6 +323,9 @@ func (e *Engine) StopTask(taskID string) {
 	e.settling.Delete(taskID)
 	e.deadline.Delete(taskID)
 	e.stamped.Delete(taskID)
+	e.addedMu.Lock()
+	delete(e.added, taskID)
+	e.addedMu.Unlock()
 	e.inflight.Delete(taskID)
 	e.coordStarted.Delete(taskID)
 	e.deleteMu.Lock()
@@ -695,6 +718,8 @@ func (e *Engine) Broadcaster() *Broadcaster { return e.bc }
 // 건드리지 않는다. 포맷 인자(%d)는 원형 보존. [[G132]]
 const (
 	goallessTaskDoneSummary = "모든 목표를 달성했고 직접 투입한 의도의 실행도 끝나, 작업을 종료합니다"
+	metWhileWritingSummary  = "목표를 달성했습니다. 실행 중인 워커가 찾은 것을 기록하면 작업을 끝냅니다"
+	addedWhileEndingSummary = "작업이 끝나는 동안 할 일이 추가되어, 이어서 진행합니다"
 	plannerRoundSummaryFmt  = "%d차 계획 수립"
 )
 
@@ -780,6 +805,66 @@ func (e *Engine) appendActivity(t *Task, r db.Activity) (int64, error) {
 // SetReadiness wires the global "an LLM provider is configured" predicate (read by
 // Ready() / the llm_configured indicator). Called once at startup.
 func (e *Engine) SetReadiness(fn func() bool) { e.readiness = fn }
+
+// SetTakeUp installs what makes a finished task run again. Called once at startup.
+func (e *Engine) SetTakeUp(fn func(t *Task)) { e.takeUp = fn }
+
+// noteAdded notes the intents and goals that were added to the task. Whoever adds one calls
+// it before looking at the task's state, and the engine reads the notes after writing the
+// task's end: so one of the two always sees the other.
+func (e *Engine) noteAdded(taskID string, ids ...int64) {
+	e.addedMu.Lock()
+	defer e.addedMu.Unlock()
+	if e.added == nil {
+		e.added = map[string][]int64{}
+	}
+	e.added[taskID] = append(e.added[taskID], ids...)
+}
+
+func (e *Engine) addedCount(taskID string) int {
+	e.addedMu.Lock()
+	defer e.addedMu.Unlock()
+	return len(e.added[taskID])
+}
+
+// addedLeft says whether any of what was added to the task after the first n is left to do.
+// What cannot be read counts as left: the user's work is not to get lost over it.
+func (e *Engine) addedLeft(t *Task, n int) bool {
+	e.addedMu.Lock()
+	added := e.added[t.ID]
+	added = slices.Clone(added[min(n, len(added)):])
+	e.addedMu.Unlock()
+	for _, id := range added {
+		node, err := t.Store.GetNode(id)
+		if err != nil {
+			log.Printf("[engine] task %s 끝나는 동안 추가된 일(#%d)을 확인하지 못해 남은 일로 봅니다: %v", t.ID, id, err)
+			return true
+		}
+		if node != nil && (node.State == "open" || node.State == "running") {
+			return true
+		}
+	}
+	return false
+}
+
+// goalMet stops the workers of a task whose goals are met. It holds when the planner began
+// the round that found so, and how much had been added to the task by then.
+type goalMet struct {
+	since time.Time
+	added int
+}
+
+func (goalMet) Error() string { return agent.AbortGoalMet.Error() }
+func (goalMet) Unwrap() error { return agent.AbortGoalMet }
+
+// goOn takes up a task that has just ended if work that was added since is left to do. The
+// task was still running then, and waited for no other round.
+func (e *Engine) goOn(t *Task, since int) {
+	if e.addedLeft(t, since) && e.takeUp != nil {
+		e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: addedWhileEndingSummary})
+		e.takeUp(t)
+	}
+}
 
 // SetAgentResolver installs a per-task planner/worker resolver (wired by the server).
 // Called once at startup before any task loop runs, so no lock is needed on reads.
@@ -929,6 +1014,11 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		if e.isSettling(t.ID) {
 			return
 		}
+		// Only the time for writing down is left: the goals are judged when the last worker
+		// has ended, which wakes the planner, for the end of the task stops the others.
+		if e.workersWrite(t) {
+			return
+		}
 		// A queued diagnostic task can arrive here with a buffered Resume
 		// notification even though Run skipped its initial planner kick. Let
 		// its first Worker settle before planning from the collected evidence.
@@ -941,6 +1031,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		// met→cancelExec 杀掉用户经主 agent 直投的意图。是否结束改由 frontier 决定：
 		// 还有 open/running 意图 → 保持 running、静默等待；意图已全部跑干 → 落 done。
 		// 整段纯 Go、不触发任何 LLM 调用，也不打规划轮 marker。
+		round := goalMet{since: time.Now(), added: e.addedCount(t.ID)} // what comes later may be added to a task that ends (goOn)
 		if open, err := t.Store.HasOpenGoal(); err == nil && !open {
 			t.drainTriggers() // 丢弃累积的 done/finding 触发，避免 goalless 长会话里无界增长
 			if active, err := t.Store.HasActiveIntent(); err == nil && !active {
@@ -951,6 +1042,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				} else if won {
 					e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
 						Summary: goallessTaskDoneSummary})
+					e.goOn(t, round.added)
 				}
 			}
 			return // goalless 分支永不进入 planner.Plan
@@ -985,6 +1077,15 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			log.Printf("[planner] task %s 계획 수립 오류: %v", t.ID, err)
 		case met:
 			log.Printf("[planner] task %s 목표 달성 판정: %s", t.ID, reason)
+			// The round may have begun before the time for writing down.
+			if e.workersWrite(t) {
+				e.emitActivity(t, db.Activity{Worker: "planner", Kind: "text", Summary: metWhileWritingSummary})
+				for e.workersWrite(t) && !sleepCtx(ectx, 500*time.Millisecond) {
+				}
+				if interrupted(ctx, ectx) {
+					return // the task goes on later, and ends once its intents have
+				}
+			}
 			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
 			if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
 				log.Printf("[planner] task %s 완료 상태 저장 실패: %v", t.ID, err)
@@ -992,7 +1093,8 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			// 任务已判完成 → 立刻取消在跑的 worker：它们手头的意图跑出来也没意义了。
 			// 下一轮 worker 循环撞终态门就不再领新意图;被取消的这批走下方"任务已完成"分支
 			// 归为 stopped(而非 blocked)。
-			e.cancelExec(t.ID, agent.AbortGoalMet)
+			e.cancelExec(t.ID, round)
+			e.goOn(t, round.added)
 		default:
 			log.Printf("[planner] task %s 계획 수립 완료", t.ID)
 		}
@@ -1081,7 +1183,7 @@ func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker
 // must already hold one task-operation admission for the whole sequence so a delete
 // cannot observe quiescence between the LLM return and the final DB writes.
 func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *agent.Worker, intent *db.Node, requestID, message string) bool {
-	hasChatMessage := message != ""
+	hasChatMessage, began := message != "", time.Now()
 	e.stampFirstRun(t) // 首次真正执行 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
 	e.touch(t.ID)
 	emit := func(r db.Activity) { e.emitActivity(t, r) }
@@ -1212,11 +1314,17 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	// 任务已判完成(done via 常规路径)→ 上面 cancelExec 取消了本 run。意图结果已无意义,
 	// 标 stopped(不是 blocked),别污染已完成任务的意图状态。
-	if ectx.Err() != nil && isTerminalStatus(e.m.TaskStatus(t.ID)) {
-		if err := transitionIntentState(t.Store, intent.ID, "running", "stopped"); err != nil {
-			log.Printf("[worker %s] task %s 의도 #%d 종료 상태(stopped) 저장 실패: %v", name, t.ID, intent.ID, err)
+	if ectx.Err() != nil && (isTerminalStatus(e.m.TaskStatus(t.ID)) || errors.Is(context.Cause(ectx), agent.AbortGoalMet)) {
+		// The planner did not know of what was added in its last round, and the task goes on
+		// with that. An intent taken up in that round may be it, and waits for the task.
+		to, met := "stopped", goalMet{}
+		if errors.As(context.Cause(ectx), &met) && began.After(met.since) && e.addedLeft(t, met.added) {
+			to = "open"
 		}
-		log.Printf("[worker %s] task %s 의도 #%d 작업이 이미 완료되어 취소(stopped)", name, t.ID, intent.ID)
+		if err := transitionIntentState(t.Store, intent.ID, "running", to); err != nil {
+			log.Printf("[worker %s] task %s 의도 #%d 종료 상태(%s) 저장 실패: %v", name, t.ID, intent.ID, to, err)
+		}
+		log.Printf("[worker %s] task %s 의도 #%d 작업이 이미 완료되어 취소(%s)", name, t.ID, intent.ID, to)
 		e.touch(t.ID)
 		return true
 	}
@@ -1235,10 +1343,10 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	// terminal分流：撞步数上限 ≠ 完成。max_turns→exhausted（规划者据此知道这个方向
 	// 试过但没真正做完、需换角度，而非当成已覆盖永久跳过）；出错→blocked；正常→done。
-	state := "done"
+	state, noModel := "done", ""
 	switch {
 	case err != nil:
-		state = "blocked"
+		state, noModel = "blocked", noModelReason(intent, reason, err)
 	case reason == harness.ReasonMaxTurns:
 		state = "exhausted"
 		log.Printf("[worker %s] intent %d 단계 수 상한 도달(exhausted), 이번 기록 %s", name, intent.ID, wrote)
@@ -1246,15 +1354,19 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		state = "exhausted"
 		log.Printf("[worker %s] intent %d 실행 시간 초과(exhausted), 마무리 후 기록 %s", name, intent.ID, wrote)
 	}
-	if state == "blocked" && isTaskLLMChainExhausted(err) {
-		_ = t.Store.SetIntentBlockedReason(intent.ID, db.IntentBlockedLLMQuota)
-	} else {
-		if stateErr := transitionIntentState(t.Store, intent.ID, "running", state); stateErr != nil {
-			log.Printf("[worker %s] task %s 의도 #%d 종료 상태 %s 저장 실패: %v", name, t.ID, intent.ID, state, stateErr)
-		}
+	if stateErr := transitionIntentState(t.Store, intent.ID, "running", state); stateErr != nil {
+		log.Printf("[worker %s] task %s 의도 #%d 종료 상태 %s 저장 실패: %v", name, t.ID, intent.ID, state, stateErr)
+	} else if noModel != "" {
+		_ = t.Store.SetIntentBlockedReason(intent.ID, noModel)
 	}
 	log.Printf("[worker %s] task %s 의도 #%d 종료: %s (기록 %s)", name, t.ID, intent.ID, state, wrote)
 	e.touch(t.ID)
+	// Nothing was tried, and another intent would only fail as well: a planner whose own
+	// model answers would hand out one after the other. The heartbeat wakes it. A task
+	// without a goal has no planner to wait for, and may end.
+	if open, err := t.Store.HasOpenGoal(); noModel != "" && (open || err != nil) {
+		return true
+	}
 	t.NotifyDone(intent.ID) // results changed the graph -> wake the planner (with the just-finished intent id)
 	return true
 }
@@ -1301,6 +1413,7 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 		// task_control.go 의 errIntentCtrlStateConflictFmt 를 재사용해 단일 출처를 유지한다.
 		return fmt.Errorf(errIntentCtrlStateConflictFmt, db.ErrIntentStateConflict)
 	}
+	e.noteAdded(t.ID, intentID)
 	node.State, node.Owner = "running", "chat"
 	// Record the human turn as a visible activity BEFORE the run starts, so it is
 	// ordered ahead of any worker step and never appears without the run happening.
@@ -1316,14 +1429,26 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 	return nil
 }
 
+// workersWrite says that the task has only the time left that is kept for writing down
+// what was found, and that workers are at it, for all that is known.
+func (e *Engine) workersWrite(t *Task) bool {
+	left, limited := e.testTimeLeft(t)
+	if !limited || left > 0 {
+		return false
+	}
+	running, err := t.Store.CountRunningIntents()
+	return err != nil || running > 0
+}
+
 // interrupted says whether the run was stopped by something after which it goes on: a
-// pause, or the end of the app, which cancels the worker's loop and names no cause.
+// pause, or the end of the app, which ends the loop as well.
 func interrupted(loop, run context.Context) bool {
 	if run.Err() == nil {
 		return false
 	}
 	cause := context.Cause(run)
-	return taskExecutionPaused(cause) || loop.Err() != nil && errors.Is(cause, context.Canceled)
+	return taskExecutionPaused(cause) ||
+		loop.Err() != nil && (errors.Is(cause, context.Canceled) || errors.Is(cause, agent.AbortShutdown))
 }
 
 func taskExecutionPaused(cause error) bool {
@@ -1350,13 +1475,15 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 }
 
 func (e *Engine) claimNext(t *Task, name string) *db.Node {
-	if left, limited := e.testTimeLeft(t); limited && left <= 0 {
-		return nil // what is left of the task is for writing down what was found
-	}
 	var fr []*db.Node
-	if t.CoverTests {
+	switch left, limited := e.testTimeLeft(t); {
+	case limited && left <= 0:
+		// What is left of the task is for writing down what was found. An intent that a pause
+		// or a restart stopped may have something.
+		fr, _ = t.Store.StartedIntents(20)
+	case t.CoverTests:
 		fr, _ = t.Store.NextIntents(20, maxWait)
-	} else {
+	default:
 		fr, _ = t.Store.Frontier(20)
 	}
 	for _, in := range fr {

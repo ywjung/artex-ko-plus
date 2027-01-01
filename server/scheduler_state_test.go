@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -204,5 +205,49 @@ func TestSchedulerSeedsMissingFiredGoalSetInsteadOfReplaying(t *testing.T) {
 	got := f.queued()
 	if !containsMessage(got, "scheduler-unseeded-new-goal") || containsMessage(got, "scheduler-unseeded-old-goal") {
 		t.Fatalf("after seeding the tick queued %q; want the new goal and not the old one", got)
+	}
+}
+
+// TestEditedGoalFiresAgain: a goal keeps its id when it gets another text, and meeting that
+// one is news.
+func TestEditedGoalFiresAgain(t *testing.T) {
+	f := newSchedulerFixture(t)
+	f.s.engine = NewEngine(f.s.m)
+	goal, err := f.task.Store.AddGoal(map[string]any{"text": "scheduler-first-text"}, "system")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sc.fireGoals(nil)
+	triggers := []*db.AgentTrigger{{OnGoalMet: true, AgentKey: schedulerTestAgent, GoalMessage: "look"}}
+	meet := func() []string {
+		t.Helper()
+		if _, err := f.s.m.pg.Exec(`UPDATE exploration_nodes SET state='met' WHERE id=$1`, goal); err != nil {
+			t.Fatal(err)
+		}
+		f.sc.fireGoals(triggers)
+		return f.queued()
+	}
+	edit := func(text string) {
+		t.Helper()
+		req, rec := httptest.NewRequest("PUT", "/", strings.NewReader(`{"text":"`+text+`"}`)), httptest.NewRecorder()
+		req.SetPathValue("id", f.task.ID)
+		req.SetPathValue("gid", strconv.FormatInt(goal, 10))
+		if f.s.editGoal(rec, req); rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body)
+		}
+	}
+	if got := meet(); !containsMessage(got, "scheduler-first-text") {
+		t.Fatalf("the goal is met, and the tick queued %q", got)
+	}
+	edit("scheduler-first-text")
+	if got := meet(); len(got) != 0 {
+		t.Errorf("the text is the same, and the tick queued %q", got)
+	}
+	edit("scheduler-second-text")
+	if got := meet(); !containsMessage(got, "scheduler-second-text") {
+		t.Errorf("the edited goal is met, and the tick queued %q", got)
+	}
+	if got := meet(); len(got) != 0 {
+		t.Errorf("the next tick queued %q again", got)
 	}
 }

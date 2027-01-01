@@ -2,13 +2,18 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
-const IntentBlockedLLMQuota = "llm_quota_exhausted"
+// Why an intent is blocked that would go on with a model that answers.
+const (
+	IntentBlockedLLMQuota = "llm_quota_exhausted"
+	IntentBlockedLLMDown  = "llm_unavailable"
+)
 
 // TaskLLMProfile is one ordered entry in a task's explicit failover chain.
 type TaskLLMProfile struct {
@@ -566,10 +571,22 @@ WHERE id=$2 AND exploration_id=$3 AND kind='intent'`, reason, id, s.expID)
 	return err
 }
 
-func (s *ExplorationStore) ReopenIntentsByBlockedReason(reason string) (int64, error) {
+// LastIntentHadNoModel says whether no model answered the intent that ended last.
+func (s *ExplorationStore) LastIntentHadNoModel() (bool, error) {
+	var none bool
+	err := s.db.QueryRow(`SELECT blocked_reason IS NOT NULL FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='intent' AND state IN ('done','exhausted','stopped','blocked')
+ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT 1`, s.expID).Scan(&none)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return none, err
+}
+
+func (s *ExplorationStore) ReopenIntentsByBlockedReason(reasons ...string) (int64, error) {
 	res, err := s.db.Exec(`UPDATE exploration_nodes
 SET state='open', blocked_reason=NULL, completed_at=NULL
-WHERE exploration_id=$1 AND kind='intent' AND state='blocked' AND blocked_reason=$2`, s.expID, reason)
+WHERE exploration_id=$1 AND kind='intent' AND state='blocked' AND blocked_reason=ANY($2)`, s.expID, reasons)
 	if err != nil {
 		return 0, err
 	}

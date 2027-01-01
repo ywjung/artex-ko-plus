@@ -83,3 +83,23 @@ func checkOllamaContextBudget(cfg agent.Config, req llm.CompletionRequest) error
 	return fmt.Errorf("Ollama context length budget exceeded (conservative estimate): input %d tokens (system %d, messages %d, tools %d, framing %d) + reserved output %d > configured context %d; reduce request size or align Ollama num_ctx and ARTEX context_window_k",
 		estimate.input(), estimate.system, estimate.messages, estimate.tools, estimate.overhead, estimate.output, window)
 }
+
+// minOllamaReply is what a request has to leave for the reply. With less, the agent library
+// is told that the request is too long, and shortens the conversation.
+const minOllamaReply = 4096
+
+// fitOllamaContext is checkOllamaContextBudget for a profile that may leave the length of a
+// reply open. The agent library asks for 32768 tokens then, more than the whole window that
+// an Ollama profile starts with (32K), so the reply gets what the request leaves.
+func fitOllamaContext(cfg agent.Config, req llm.CompletionRequest) (llm.CompletionRequest, error) {
+	if cfg.IsOllama() && cfg.MaxTokens <= 0 {
+		estimate, err := estimateOllamaBudget(req)
+		if err != nil {
+			return req, err
+		}
+		if left := cfg.CompactionWindow() - estimate.input(); left < req.MaxTokens {
+			req.MaxTokens = max(left, minOllamaReply)
+		}
+	}
+	return req, checkOllamaContextBudget(cfg, req)
+}

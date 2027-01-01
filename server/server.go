@@ -174,6 +174,8 @@ type Server struct {
 	triggerActive map[string]int
 	triggerCfg    map[string]triggerBehavior
 
+	firedGoals sync.Mutex // held from reading the goals that triggers ran for until they are stored
+
 	// profChatAgents caches a per-profile ChatAgent (chat page), keyed by profile id.
 	// Built lazily on first use; invalidated when any profile is saved/activated/deleted
 	// so edits take effect.
@@ -285,6 +287,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		b := s.agentsForTask(t)
 		return b.pl, b.wk
 	})
+	s.engine.SetTakeUp(func(t *Task) { s.reviveTask(t) })
 	// Global readiness (Ready()/llm_configured): a global active LLM provider is
 	// installed. Task-level runnability is separate (ReadyFor → the resolver above).
 	s.engine.SetReadiness(func() bool {
@@ -1561,7 +1564,7 @@ func (s *Server) rerunIntent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, errIntentNotRerunnable)
 		return
 	}
-	queued, err := s.admitTask(t, "resume")
+	queued, err := s.admitTask(t, "resume", iid)
 	if err != nil {
 		if rollbackErr := restoreRerunIntent(t, before); rollbackErr != nil {
 			err = fmt.Errorf("%w; restore intent %d after admission failure: %v", err, iid, rollbackErr)
@@ -1591,11 +1594,11 @@ func (s *Server) rerunBlocked(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	before := make([]*db.Node, 0)
+	before, ids := make([]*db.Node, 0), []int64{}
 	for _, intent := range intents {
 		if intent.State == "blocked" {
 			copy := *intent
-			before = append(before, &copy)
+			before, ids = append(before, &copy), append(ids, intent.ID)
 		}
 	}
 	n, err := t.Store.ReopenBlockedIntents()
@@ -1605,7 +1608,7 @@ func (s *Server) rerunBlocked(w http.ResponseWriter, r *http.Request) {
 	}
 	queued := false
 	if n > 0 {
-		queued, err = s.admitTask(t, "resume")
+		queued, err = s.admitTask(t, "resume", ids...)
 		if err != nil {
 			rollbackErrors := make([]string, 0)
 			for _, intent := range before {
@@ -4275,7 +4278,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 				s.engine.emitActivity(t, rec)
 			}
 			maTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
-			resume := func() { s.reviveTask(t) } // set_goals 新增目标 → 把任务拉回 running
+			resume := func(added []int64) { s.reviveTask(t, added...) } // set_goals 新增目标 → 把任务拉回 running
 			// 把上传附件的【绝对路径】清单拼进发给 agent 的消息,它据此用 Read/Bash 打开文件。
 			// taskDir = agent 的工作目录(CWD),与 chatUpload 落盘、ensureRunDir 一致。
 			taskDir := filepath.Join(s.m.dir, "tasks", t.ID)

@@ -1,10 +1,17 @@
 package server
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"iter"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -55,5 +62,140 @@ func TestCheckOllamaContextBudgetOnlyAppliesToOllama(t *testing.T) {
 	large := llm.CompletionRequest{Messages: []llm.Message{llm.UserText(strings.Repeat("large", 100000))}}
 	if err := checkOllamaContextBudget(agent.Config{ProviderID: "openai", ContextWindowK: 32}, large); err != nil {
 		t.Fatalf("non-Ollama request was rejected: %v", err)
+	}
+}
+
+// TestOllamaReplyFitsTheWindow: a profile without an output limit leaves it to the agent
+// library how long a reply may be.
+func TestOllamaReplyFitsTheWindow(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		profile agent.Config
+		chars   int // of the message
+		reply   int // that the request asks for
+		want    int // -1: what the window has left, 0: refused
+	}{
+		"more than the window":           {agent.Config{ProviderID: "ollama", ContextWindowK: 32}, 20_000, 32768, -1},
+		"more than is left":              {agent.Config{ProviderID: "ollama", ContextWindowK: 64}, 140_000, 32768, -1},
+		"a wide window":                  {agent.Config{ProviderID: "ollama", ContextWindowK: 128}, 20_000, 32768, 32768},
+		"a remote server":                {agent.Config{ProviderID: "ollama-remote", ContextWindowK: 32}, 20_000, 32768, -1},
+		"no room for a reply":            {agent.Config{ProviderID: "ollama", ContextWindowK: 32}, 112_000, 32768, 0},
+		"a limit of the user":            {agent.Config{ProviderID: "ollama", ContextWindowK: 32, MaxTokens: 4096}, 20_000, 4096, 4096},
+		"a limit of the user, too large": {agent.Config{ProviderID: "ollama", ContextWindowK: 32, MaxTokens: 32768}, 20_000, 32768, 0},
+		"another provider":               {agent.Config{ProviderID: "openai", ContextWindowK: 32}, 20_000, 32768, 32768},
+	} {
+		req := llm.CompletionRequest{Messages: []llm.Message{llm.UserText(strings.Repeat("a", c.chars))}, MaxTokens: c.reply}
+		got, err := fitOllamaContext(c.profile, req)
+		if c.want == 0 {
+			if err == nil || !strings.Contains(err.Error(), "context length") {
+				t.Errorf("%s: sent with %d tokens for the reply: %v", name, got.MaxTokens, err)
+			}
+			continue
+		}
+		if c.want < 0 {
+			estimate, _ := estimateOllamaBudget(req)
+			c.want = c.profile.CompactionWindow() - estimate.input()
+		}
+		if err != nil || got.MaxTokens != c.want {
+			t.Errorf("%s: %d tokens for the reply, want %d (%v)", name, got.MaxTokens, c.want, err)
+		}
+	}
+}
+
+// askedProvider keeps how many tokens it was asked for.
+type askedProvider struct{ asked []int }
+
+func (p *askedProvider) Stream(_ context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	p.asked = append(p.asked, req.MaxTokens)
+	return func(yield func(llm.StreamEvent, error) bool) {
+		_ = yield(llm.StreamEvent{Type: llm.SETextDelta, Text: "ok"}, nil) && yield(llm.StreamEvent{Type: llm.SEMessageStop}, nil)
+	}
+}
+
+func (p *askedProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	return accumulateStreamForTest(ctx, p.Stream, req)
+}
+
+// TestTaskRunsOnAnOllamaProfileAsItIs: with the values that the settings screen starts from
+// (0 and 0), no request of a task ever reached the model.
+func TestTaskRunsOnAnOllamaProfileAsItIs(t *testing.T) {
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer m.Close()
+	local := agent.ConfigFrom("ollama", "test-model", "", "", "")
+	id, err := m.pg.SaveProfile(&db.LLMProfile{Name: fmt.Sprint("local-", time.Now().UnixNano()), Format: "ollama", Model: "test-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.pg.SetAgentLLMProfile("planner", nil); _ = m.pg.DeleteProfile(id) }()
+	for _, source := range []string{"the active profile", "the task's profile", "the agent's profile"} {
+		model, opts := &askedProvider{}, db.TaskCreateOptions{}
+		s := &Server{m: m, provByProfile: map[int64]*provEntry{id: {prov: model, cfg: local}}}
+		switch source {
+		case "the active profile":
+			s.llmOn, s.llmProv, s.llmCfg = true, model, local
+		case "the task's profile":
+			opts.LLMProfileIDs = []int64{id}
+		case "the agent's profile":
+			if err := m.pg.SetAgentLLMProfile("planner", &id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		task, err := m.CreateTaskWithOptions("local model", "fixture", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime := &taskLLMRuntime{s: s, taskID: task.ID, agentKey: "planner"}
+		for _, whole := range []bool{false, true} {
+			answer, err := agentcore.Run(t.Context(), agentcore.Options{Provider: runtime, MaxTokens: runtime.maxTokens(), NonStreaming: whole}, "점검해 줘")
+			if err != nil || answer != "ok" {
+				t.Errorf("%s, whole=%v: %q, %v", source, whole, answer, err)
+			}
+		}
+		if len(model.asked) != 2 || model.asked[0] < 20_000 || model.asked[0] >= 32_000 || model.asked[1] != model.asked[0] {
+			t.Errorf("%s: the model was asked for replies of %v tokens, in a window of 32000", source, model.asked)
+		}
+		_, _ = m.DeleteTask(task.ID, DeleteTaskOptions{})
+	}
+}
+
+// TestNextProfileGetsWhatFits: the profile that takes over in the middle of a request may
+// have a smaller window than the one that the request was made for.
+func TestNextProfileGetsWhatFits(t *testing.T) {
+	t.Parallel()
+	local := agent.Config{ProviderID: "ollama", ContextWindowK: 32}
+	for _, whole := range []bool{false, true} {
+		for name, c := range map[string]struct {
+			chars int
+			fits  bool
+		}{"a short conversation": {20_000, true}, "a long one": {200_000, false}} {
+			cloud, model := &scriptedLLMProvider{err: errors.New("openai: status 402: insufficient_quota")}, &askedProvider{}
+			active := taskLLMSelection{profileID: 11, provider: cloud}
+			hooks := taskLLMStreamHooks{
+				current: func() (taskLLMSelection, error) { return active, nil },
+				exhaust: func(taskLLMSelection, error) (db.TaskLLMTransition, error) {
+					active = taskLLMSelection{profileID: 22, provider: model, cfg: local}
+					return db.TaskLLMTransition{PreviousProfileID: 11, NextProfileID: &active.profileID, Advanced: true}, nil
+				},
+			}
+			req := llm.CompletionRequest{Messages: []llm.Message{llm.UserText(strings.Repeat("a", c.chars))}, MaxTokens: 32768}
+			var err error
+			if whole {
+				_, _, _, err = completeTaskLLM(t.Context(), "7", req, hooks)
+			} else {
+				_, err = collectTaskLLMStream(streamTaskLLM(t.Context(), "7", req, hooks))
+			}
+			if !c.fits {
+				if err == nil || !strings.Contains(err.Error(), "context length") || len(model.asked) != 0 {
+					t.Errorf("%s, whole=%v: sent for %v tokens, %v", name, whole, model.asked, err)
+				}
+				continue
+			}
+			if err != nil || len(model.asked) != 1 || model.asked[0] >= 32_000 || model.asked[0] < 20_000 {
+				t.Errorf("%s, whole=%v: the model was asked for %v tokens in a window of 32000 (%v)", name, whole, model.asked, err)
+			}
+		}
 	}
 }

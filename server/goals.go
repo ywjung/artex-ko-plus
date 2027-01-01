@@ -122,8 +122,12 @@ func (s *Server) runningTaskCount(excludeID string) int {
 
 // admitTask is the single admission path for new, resumed, rerun and follow-up
 // work. It atomically either starts the task or appends it to the persistent FIFO
-// queue. mode is bootstrap for a freshly-created task and resume otherwise.
-func (s *Server) admitTask(t *Task, mode string) (queued bool, err error) {
+// queue. mode is bootstrap for a freshly-created task and resume otherwise. added are the
+// intents and goals it is to go on with.
+func (s *Server) admitTask(t *Task, mode string, added ...int64) (queued bool, err error) {
+	if t != nil {
+		s.engine.noteAdded(t.ID, added...)
+	}
 	return s.admitTaskWhen(t, mode, false)
 }
 
@@ -379,11 +383,11 @@ func (s *Server) reconcileConcurrency() {
 //
 // 为什么必须显式复活:planner/worker 循环的终态门(engine.go)会吞掉普通 notify——光改
 // 图 + Notify 唤不醒已判完成的任务;重启后终态任务的 goroutine 也可能已不在,故还要 Run。
-func (s *Server) reviveTask(t *Task) {
+func (s *Server) reviveTask(t *Task, added ...int64) {
 	if t == nil {
 		return
 	}
-	if _, err := s.admitTask(t, "resume"); err != nil {
+	if _, err := s.admitTask(t, "resume", added...); err != nil {
 		log.Printf("[revive] task %s 재개 실패: %v", t.ID, err)
 	}
 }

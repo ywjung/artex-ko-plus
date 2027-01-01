@@ -42,34 +42,43 @@ type TaskTestRecords struct {
 
 // TestProgress is which tests of the guide a task has tried (wstg.Tests), by their code.
 type TestProgress struct {
-	Done   map[string]bool // a fact says it was tested
-	Active map[string]bool // in an intent that has not ended
-	Tries  map[string]int  // intents that ended with it
+	Done    map[string]bool // a fact says it was tested
+	Active  map[string]bool // in an intent that has not ended, or that no model answered
+	Paused  map[string]bool // in an intent the user paused
+	Removed map[string]bool // in an intent the user deleted
+	Tries   map[string]int  // intents that ended with it
 }
 
 // TestProgress reads what the facts and the intents of the task say of the tests.
 func (s *ExplorationStore) TestProgress() (*TestProgress, error) {
-	rows, err := s.db.Query(`SELECT n.kind, n.state IN ('open','running','paused'), test, count(DISTINCT n.id)
+	rows, err := s.db.Query(`SELECT CASE WHEN n.kind=$2 THEN 'done' WHEN n.state='deleted' THEN 'removed' WHEN n.state='paused' THEN 'paused'
+			WHEN n.state IN ('open','running') OR n.state='blocked' AND n.blocked_reason IS NOT NULL THEN 'active' ELSE 'tried' END,
+			test, count(DISTINCT n.id)
 		FROM exploration_nodes n, LATERAL jsonb_array_elements_text(
 			CASE WHEN jsonb_typeof(n.payload->'wstg_tests')='array' THEN n.payload->'wstg_tests' ELSE '[]' END) test
-		WHERE n.exploration_id=$1 AND n.kind IN ($2,$3) AND n.state NOT IN ('dismissed','deleted') GROUP BY 1,2,3`, s.expID, KindFact, KindIntent)
+		WHERE n.exploration_id=$1 AND n.kind IN ($2,$3) AND n.state<>'dismissed' GROUP BY 1,2
+		UNION ALL
+		SELECT 'removed', test, 1 FROM explorations e, LATERAL jsonb_array_elements_text(e.removed_tests) test WHERE e.id=$1`, s.expID, KindFact, KindIntent)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := &TestProgress{Done: map[string]bool{}, Active: map[string]bool{}, Tries: map[string]int{}}
+	out := &TestProgress{Done: map[string]bool{}, Active: map[string]bool{}, Paused: map[string]bool{}, Removed: map[string]bool{}, Tries: map[string]int{}}
 	for rows.Next() {
-		var kind, test string
-		var active bool
+		var is, test string
 		var n int
-		if err := rows.Scan(&kind, &active, &test, &n); err != nil {
+		if err := rows.Scan(&is, &test, &n); err != nil {
 			return nil, err
 		}
-		switch {
-		case kind == KindFact:
+		switch is {
+		case "done":
 			out.Done[test] = true
-		case active:
+		case "active":
 			out.Active[test] = true
+		case "paused":
+			out.Paused[test] = true
+		case "removed":
+			out.Removed[test] = true
 		default:
 			out.Tries[test] = n
 		}

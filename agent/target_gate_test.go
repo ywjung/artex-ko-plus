@@ -69,7 +69,7 @@ func TestPlannerAndMainAgentKeepAwayFromBlockedAssets(t *testing.T) {
 			if who == "planner" {
 				_, _, err = NewPlanner(provider, "test-model", dir, nil, 0, 4).Plan(ctx, expID, d.Assets(), d.Exploration(expID), "시험", nil, nil)
 			} else {
-				_, err = NewMainAgent(provider, "test-model", dir, nil, 0, 4).Chat(ctx, expID, 0, d.Assets(), d.Exploration(expID), "시험", "실행", nil, func() {}, func() {}, func([]string) {}, func([]string) {})
+				_, err = NewMainAgent(provider, "test-model", dir, nil, 0, 4).Chat(ctx, expID, 0, d.Assets(), d.Exploration(expID), "시험", "실행", nil, func() {}, func([]int64) {}, func([]string) {}, func([]string) {})
 			}
 			if err != nil {
 				t.Fatal(err)

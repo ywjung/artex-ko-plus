@@ -175,6 +175,17 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.CancelIntent(intentWithTests(t, store, "open", "ATHN-03")); err != nil {
+		t.Fatal(err)
+	}
+	removed := func() bool {
+		t.Helper()
+		progress, err := store.TestProgress()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return progress.Removed["ATHN-03"]
+	}
 	if err := store.Anchor(nodeID, assetID); err != nil {
 		t.Fatal(err)
 	}
@@ -238,8 +249,8 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if err := d.QueryRow(`SELECT count(*) FROM llm_usage WHERE task_id=$1`, fmt.Sprint(task.ID)).Scan(&usage); err != nil {
 		t.Fatal(err)
 	}
-	if nodes != 0 || assets != 0 || usage != 0 {
-		t.Fatalf("hot compaction left nodes=%d assets=%d usage=%d", nodes, assets, usage)
+	if nodes != 0 || assets != 0 || usage != 0 || removed() {
+		t.Fatalf("hot compaction left nodes=%d assets=%d usage=%d removed test=%v", nodes, assets, usage, removed())
 	}
 	ready, err := d.GetTaskArchive(archive.ID)
 	if err != nil || ready == nil || ready.State != ArchiveReady {
@@ -294,8 +305,8 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if err := d.QueryRow(`SELECT count(*) FROM llm_usage WHERE task_id=$1`, fmt.Sprint(task.ID)).Scan(&usage); err != nil {
 		t.Fatal(err)
 	}
-	if nodes < 2 || assets != 1 || usage != 1 {
-		t.Fatalf("restore incomplete nodes=%d assets=%d usage=%d", nodes, assets, usage)
+	if nodes < 2 || assets != 1 || usage != 1 || !removed() {
+		t.Fatalf("restore incomplete nodes=%d assets=%d usage=%d removed test=%v", nodes, assets, usage, removed())
 	}
 	var restoredRawRequest, restoredRawResponse string
 	if err := d.QueryRow(`SELECT COALESCE(raw_request,''),COALESCE(raw_response,'') FROM llm_records WHERE task_id=$1`, fmt.Sprint(task.ID)).

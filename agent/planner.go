@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 
@@ -412,15 +413,29 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	if origin, _ := ts.OriginFactID(); origin > 0 {
 		tsx.SetOwnerNode(origin) // planner-side anchors default to the task root (origin fact)
 	}
+	if err := tsx.rememberGoals(); err != nil {
+		return false, "", err
+	}
+	news := slices.ContainsFunc(triggers, func(e TriggerEvent) bool { return e.Kind == "done" })
 	// Goals proven earlier and kept open for the tests left: done once those are, or the
-	// time is up. Nothing is left to judge then.
-	if tsx.coverTests {
-		if _, worth := tsx.gapsWorthTime(ctx); !worth {
+	// time is up. Nothing is left to judge then, nor to plan while the last of them are in
+	// the hands of a worker. Only what the user has just said is for the model: a hint, or
+	// why an intent was deleted.
+	told := slices.ContainsFunc(triggers, func(e TriggerEvent) bool { return e.Kind == "hint" || e.Kind == "cancelled" })
+	if tsx.coverTests && (!told || taskClockFrom(ctx).Final) {
+		gaps, worth := tsx.gapsWorthTime(ctx)
+		if !worth {
 			if all, err := tsx.closeProvenGoals(); err != nil {
 				log.Printf("[planner] task %d 증명된 목표를 닫지 못했습니다: %v", taskID, err)
 			} else if all {
 				return true, tsx.Reason, nil
 			}
+		} else if held, all, err := tsx.heldGoals(); err == nil && all && len(held) > 0 && len(gaps.Untested) == 0 {
+			tsx.fillQueue(ctx, news)
+			if emit != nil {
+				emit(db.Activity{Worker: "planner", Kind: "text", Summary: "목표는 증명되었습니다. " + gaps.waitsFor()})
+			}
+			return false, "", nil
 		}
 	}
 	// 领域工具 + 基础默认工具集（Read/Write/Edit/MultiEdit/LS/Glob/Grep/Bash）
@@ -564,10 +579,11 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 			}
 		})
 	if tsx.coverTests && !tsx.GoalMet && ctx.Err() == nil {
-		if n, gapErr := tsx.addGapIntents(ctx); gapErr != nil {
-			log.Printf("[planner] task %d 안 본 시험 항목의 의도를 만들지 못했습니다: %v", taskID, gapErr)
-		} else if n > 0 {
-			log.Printf("[planner] task %d 안 본 시험 항목으로 의도 %d개를 만들었습니다", taskID, n)
+		tsx.fillQueue(ctx, news)
+		if _, worth := tsx.gapsWorthTime(ctx); !worth {
+			if _, err := tsx.closeProvenGoals(); err != nil {
+				log.Printf("[planner] task %d 증명된 목표를 닫지 못했습니다: %v", taskID, err)
+			}
 		}
 	}
 	return tsx.GoalMet, tsx.Reason, err

@@ -258,6 +258,7 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, run *deadlineRun) {
 		return
 	}
 	log.Printf("[deadline] task %s 시간 초과 상한 도달, 마무리 단계 진입", t.ID)
+	added := e.addedCount(t.ID)
 
 	// ④ 等在跑 worker/planner drain(在跑 run 因夹逼的 MaxDuration 自行进收尾);
 	// 超过 grace 仍未清空 → 硬 cancel 该任务 exec ctx(settling-aware 分支正确归类)。
@@ -280,8 +281,12 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, run *deadlineRun) {
 		}
 	}
 
+	if isTerminalStatus(e.m.TaskStatus(t.ID)) {
+		return // the goals were met while the workers were writing
+	}
+
 	// ⑤ 终局一轮 planner(任务超时词,最后目标判定,不产新意图)。
-	met := e.runFinalPlannerRound(ctx, t)
+	met := goalsMet(t) || e.runFinalPlannerRound(ctx, t)
 	if !e.onDeadlineDuty(t.ID, run) || !e.beginTaskOperation(t.ID) {
 		return
 	}
@@ -299,9 +304,20 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, run *deadlineRun) {
 		log.Printf("[deadline] task %s 종료 상태 저장 실패: %v", t.ID, err)
 	case won:
 		log.Printf("[deadline] task %s 마무리 완료, 종료 상태=%s", t.ID, status)
+		e.goOn(t, added)
 	default:
 		log.Printf("[deadline] task %s 마무리 시점에 이미 종료 상태라 기존 상태 유지", t.ID)
 	}
+}
+
+// goalsMet says that the task has goals and that none is left to judge.
+func goalsMet(t *Task) bool {
+	goals, err := t.Store.ListByKind(db.KindGoal, 1)
+	if err != nil || len(goals) == 0 {
+		return false
+	}
+	open, err := t.Store.HasOpenGoal()
+	return err == nil && !open
 }
 
 // runFinalPlannerRound drives exactly ONE terminal planner round with the

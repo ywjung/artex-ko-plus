@@ -179,6 +179,8 @@ func (sc *Scheduler) fireGoals(triggers []*db.AgentTrigger) {
 			want = append(want, tr)
 		}
 	}
+	sc.s.firedGoals.Lock()
+	defer sc.s.firedGoals.Unlock()
 	events, err := sc.pg.MetGoals()
 	if err != nil || len(events) == 0 {
 		return
@@ -419,6 +421,17 @@ func (sc *Scheduler) firedGoalSet() (fired map[int64]bool, ok bool) {
 		}
 	}
 	return fired, true
+}
+
+// forgetGoal lets the triggers run once more for a goal that got another text, which makes
+// it open again. Its id stays the same.
+func (sc *Scheduler) forgetGoal(id int64) {
+	sc.s.firedGoals.Lock()
+	defer sc.s.firedGoals.Unlock()
+	if fired, ok := sc.firedGoalSet(); ok && fired[id] {
+		delete(fired, id)
+		sc.saveFiredGoalSet(fired)
+	}
 }
 
 func (sc *Scheduler) saveFiredGoalSet(set map[int64]bool) {

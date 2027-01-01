@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
+import { nodeText } from "@/lib/node-text";
 import { pollWhileVisible } from "@/lib/poll";
 import { type Tone, toneClasses, toneDot } from "@/lib/status";
 import type { Edge, ExploreKind, FindingAsset, TaskNode } from "@/lib/types";
@@ -131,22 +132,7 @@ const SUMMARY_FIELDS: Record<string, string[]> = {
   digest: ["body", "summary"],
 };
 
-function summaryOf(n: TaskNode): string {
-  const raw = n.payload ?? "";
-  if (!raw.trim()) return "";
-  for (const field of SUMMARY_FIELDS[viewKind(n)] ?? []) {
-    try {
-      const obj: unknown = JSON.parse(raw);
-      if (obj && typeof obj === "object") {
-        const v = (obj as Record<string, unknown>)[field];
-        if (typeof v === "string" && v.trim()) return v;
-      }
-    } catch {
-      return raw; // 非 JSON payload:原样播报
-    }
-  }
-  return raw;
-}
+const summaryOf = (n: TaskNode) => nodeText(n.payload, SUMMARY_FIELDS[viewKind(n)] ?? []);
 
 function prettyPayload(raw: string | undefined, emptyLabel: string): string {
   if (!raw?.trim()) return emptyLabel;

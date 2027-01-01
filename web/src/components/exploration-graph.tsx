@@ -29,6 +29,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { nodeText } from "@/lib/node-text";
 import { type Tone, toneClasses } from "@/lib/status";
 import type { Edge, ExploreKind, TaskNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -148,24 +149,7 @@ const summaryFields: Record<ExploreKind, string[]> = {
   digest: ["body"],
 };
 
-function nodeSummary(n: TaskNode): string {
-  const raw = n.payload ?? "";
-  const fields = summaryFields[viewKind(n)] ?? [];
-  if (fields.length && raw.trim()) {
-    try {
-      const obj: unknown = JSON.parse(raw);
-      if (obj && typeof obj === "object") {
-        for (const f of fields) {
-          const v = (obj as Record<string, unknown>)[f];
-          if (typeof v === "string" && v.trim()) return v;
-        }
-      }
-    } catch {
-      /* 非 JSON：原样显示 */
-    }
-  }
-  return raw;
-}
+const nodeSummary = (n: TaskNode) => nodeText(n.payload, summaryFields[viewKind(n)] ?? []);
 
 // digestMemberIds reads the fact/intent ids a digest folds from its payload
 // (member_ids.{facts,intents}); ids are numbers in JSON, node ids are strings.

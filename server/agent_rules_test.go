@@ -89,7 +89,7 @@ func TestInterceptRulesCoverPlannerAndMainAgent(t *testing.T) {
 			if who == "planner" {
 				_, _, err = agent.NewPlanner(model, "test-model", dir, nil, 0, 4).Plan(ctx, id, m.assets, task.Store, "시험", nil, emit)
 			} else {
-				_, err = agent.NewMainAgent(model, "test-model", dir, nil, 0, 4).Chat(ctx, id, 0, m.assets, task.Store, "시험", "실행", emit, func() {}, func() {}, func([]string) {}, func([]string) {})
+				_, err = agent.NewMainAgent(model, "test-model", dir, nil, 0, 4).Chat(ctx, id, 0, m.assets, task.Store, "시험", "실행", emit, func() {}, func([]int64) {}, func([]string) {}, func([]string) {})
 			}
 			done <- err
 		}()

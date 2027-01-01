@@ -217,7 +217,12 @@ func (s *Server) applyIntentControl(ctx context.Context, t *Task, iid int64, act
 		if !changed {
 			return out, fmt.Errorf(errIntentCtrlStateConflictFmt, db.ErrIntentStateConflict)
 		}
+		// A paused intent does not keep its task from ending.
+		s.engine.noteAdded(t.ID, iid)
 		t.Notify()
+		if isTerminalStatus(s.m.TaskStatus(t.ID)) {
+			s.reviveTask(t)
+		}
 		out.State = "open"
 	case "cancel":
 		// 삭제는 두 가지 모드를 지원한다:

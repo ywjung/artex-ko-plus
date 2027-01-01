@@ -90,9 +90,9 @@ type taskLLMSelection struct {
 	profileID int64
 	revision  int64
 	provider  llm.Provider
-	// retry 是这次选中的配置解析出来的重试参数(profile 覆盖 → 全局策略 → 内置默认)。
-	// 同 provider 安全窗口重试按它走,所以换了 profile 就换一套重试节奏。
-	retry agent.RetryConfig
+	// cfg 是这次选中的配置。同 provider 安全窗口重试按它的 Retry(profile 覆盖 → 全局策略
+	// → 内置默认)走,所以换了 profile 就换一套重试节奏。
+	cfg agent.Config
 }
 
 type taskLLMStreamHooks struct {
@@ -123,7 +123,7 @@ func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
 	t, _ := r.s.m.Task(r.taskID)
 	sel := taskLLMSelection{task: t, revision: pt.LLMChainRevision}
 	if prov, cfg, ok := r.s.agentBindingProvider(r.agentKey); ok {
-		sel.provider, sel.retry = prov, cfg.Retry
+		sel.provider, sel.cfg = prov, cfg
 		return sel, nil
 	}
 	if len(pt.LLMProfileIDs) > 0 {
@@ -135,14 +135,14 @@ func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
 		if !ok {
 			return sel, fmt.Errorf("LLM profile #%d is missing or invalid", sel.profileID)
 		}
-		sel.provider, sel.retry = prov, cfg.Retry
+		sel.provider, sel.cfg = prov, cfg
 		return sel, nil
 	}
 	prov, cfg, ok := r.s.globalProvider()
 	if !ok {
 		return sel, fmt.Errorf("task %s has no available fallback LLM provider", r.taskID)
 	}
-	sel.provider, sel.retry = prov, cfg.Retry
+	sel.provider, sel.cfg = prov, cfg
 	return sel, nil
 }
 
@@ -221,13 +221,6 @@ func (r *taskLLMRuntime) streamHooks() taskLLMStreamHooks {
 
 func (r *taskLLMRuntime) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	ctx = llmrec.WithTaskID(ctx, r.taskID)
-	if cfg, ok := r.activeCfg(); ok {
-		if err := checkOllamaContextBudget(cfg, req); err != nil {
-			return func(yield func(llm.StreamEvent, error) bool) {
-				yield(llm.StreamEvent{}, &taskLLMError{taskID: r.taskID, cause: err})
-			}
-		}
-	}
 	return streamTaskLLM(ctx, r.taskID, req, r.streamHooks())
 }
 
@@ -238,11 +231,6 @@ func (r *taskLLMRuntime) Stream(ctx context.Context, req llm.CompletionRequest) 
 // streaming path needs is unnecessary here).
 func (r *taskLLMRuntime) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	ctx = llmrec.WithTaskID(ctx, r.taskID)
-	if cfg, ok := r.activeCfg(); ok {
-		if err := checkOllamaContextBudget(cfg, req); err != nil {
-			return llm.Message{}, "", llm.Usage{}, &taskLLMError{taskID: r.taskID, cause: err}
-		}
-	}
 	return completeTaskLLM(ctx, r.taskID, req, r.streamHooks())
 }
 
@@ -252,6 +240,10 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 		if err != nil {
 			return llm.Message{}, "", llm.Usage{}, err
 		}
+		sent, err := fitOllamaContext(selection.cfg, req)
+		if err != nil {
+			return llm.Message{}, "", llm.Usage{}, &taskLLMError{taskID: taskID, cause: err}
+		}
 		var (
 			msg     llm.Message
 			sr      string
@@ -260,9 +252,9 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 		)
 		// 同 provider 安全窗口重试:非流式调用要么整体成功、要么整体失败,没有
 		// 中途已交付输出的问题,所以任何瞬时失败都可原样重试。
-		retries, backoffOf := sameProviderRetryPolicy(selection.retry)
+		retries, backoffOf := sameProviderRetryPolicy(selection.cfg.Retry)
 		for attempt := 0; ; attempt++ {
-			msg, sr, usage, callErr = selection.provider.Complete(ctx, req)
+			msg, sr, usage, callErr = selection.provider.Complete(ctx, sent)
 			if callErr != nil && ctx.Err() == nil &&
 				attempt < retries && isRetryableStreamError(callErr) {
 				backoff := backoffOf(attempt)
@@ -304,10 +296,15 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 				yield(llm.StreamEvent{}, err)
 				return
 			}
+			sent, err := fitOllamaContext(selection.cfg, req)
+			if err != nil {
+				yield(llm.StreamEvent{}, &taskLLMError{taskID: taskID, cause: err})
+				return
+			}
 			committed := false
 			var pending []llm.StreamEvent
 			var streamErr error
-			retries, backoffOf := sameProviderRetryPolicy(selection.retry)
+			retries, backoffOf := sameProviderRetryPolicy(selection.cfg.Retry)
 			// 同 provider 安全窗口重试:committed 之前(还没向调用方交付任何输出)
 			// 的瞬时失败可以原样重放,不会重复模型输出或工具执行。committed 之后、
 			// ctx 取消、或确定性/额度错误则跳出,交给下方原有的透传/故障转移逻辑。
@@ -315,7 +312,7 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 				committed = false
 				pending = nil
 				streamErr = nil
-				for event, err := range selection.provider.Stream(ctx, req) {
+				for event, err := range selection.provider.Stream(ctx, sent) {
 					if err != nil {
 						streamErr = err
 						break
@@ -447,13 +444,10 @@ func isRetryableStreamError(err error) bool {
 	if isQuotaExhaustedError(err) {
 		return false
 	}
-	s := strings.ToLower(err.Error())
-	if strings.Contains(s, "too long") || strings.Contains(s, "context length") ||
-		strings.Contains(s, "context_length") || strings.Contains(s, "context window") ||
-		strings.Contains(s, "context mismatch") || strings.Contains(s, "maximum context") ||
-		strings.Contains(s, "status 413") {
+	if requestTooLong(err) {
 		return false
 	}
+	s := strings.ToLower(err.Error())
 	for _, code := range []string{"status 400", "status 401", "status 403", "status 404", "status 422"} {
 		if strings.Contains(s, code) {
 			return false
@@ -462,6 +456,16 @@ func isRetryableStreamError(err error) bool {
 	// 其余(传输 reset/EOF/timeout、408/429/5xx、流内 error 事件如 anthropic
 	// overloaded_error 等)一律视为瞬时,允许重试。
 	return true
+}
+
+// requestTooLong says that a model refused the request for its length, which no waiting
+// mends.
+func requestTooLong(err error) bool {
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "too long") || strings.Contains(s, "context length") ||
+		strings.Contains(s, "context_length") || strings.Contains(s, "context window") ||
+		strings.Contains(s, "context mismatch") || strings.Contains(s, "maximum context") ||
+		strings.Contains(s, "status 413")
 }
 
 // CompactionWindow mirrors current()'s precedence so the context window always

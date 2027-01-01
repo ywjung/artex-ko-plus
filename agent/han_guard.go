@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,8 +22,9 @@ import (
 // model to re-render it in Korean while keeping technical fragments verbatim.
 //
 // Scope: user-facing fields only — record_fact summary/detail, report_finding
-// name/summary, the free-form chat / main-agent reply, and the prose of a
-// finding's report (ReportLineFixer). It is NEVER applied to
+// name/summary, the free-form chat / main-agent reply, the prose of a finding's
+// report (ReportLineFixer) and the texts of a hunt's result (HuntSentenceFixer).
+// It is NEVER applied to
 // the model's internal reasoning (intentionally Chinese) or to evidence/commands/
 // payloads/URLs (must stay byte-for-byte). Internal reasoning never reaches here.
 
@@ -152,6 +154,54 @@ func koComplete(ctx context.Context, prov llm.Provider, system, s string) (strin
 // koReportSystem is for one line of a finding's report that is Korean already
 // but for some Chinese words.
 const koReportSystem = "당신은 한국어 교정자입니다. 입력은 한국어 보안 보고서의 한 줄이고, 중국어(한자) 낱말이 섞여 있습니다. 한자로 쓰인 낱말과 문장을 뜻이 같은 자연스러운 한국어로 바꾸고, 뒤에 붙는 조사를 맞게 고치세요. 고칠 한자를 하나도 남기지 마세요. 나머지는 그대로 두세요: `백틱` 안의 코드, 따옴표로 인용한 중국어 원문, URL, 경로, 숫자, 영문 이름, **굵게** 표시는 글자 하나도 바꾸지 마세요. 뜻을 더하거나 빼지 말고, 설명 없이 고친 한 줄만 출력하세요."
+
+// koHuntSystem is for one sentence of a hunt's result. A local model left the
+// words alone that it was not told of one by one, read Chinese out by its sound,
+// and lost a denial.
+const koHuntSystem = "당신은 한국어 교정자입니다. 보안 로그 조사 결과에서 뽑은 한 문장과, 그 문장에 잘못 섞인 다른 나라 낱말을 받습니다. 그 낱말을 모두 문맥에 맞는 쉬운 한국어로 바꾸고, 붙어 있는 조사와 띄어쓰기를 맞게 고치세요. 한자를 소리대로 읽어 적지 말고 뜻을 옮기세요. 아니다·없다는 뜻(非, 不, 未, 无)을 빠뜨리지 마세요. 나머지는 글자, 숫자, 문장 부호 하나도 바꾸지 마세요. 영문 낱말과 다른 오타도 그대로 둡니다.\n받은 문장을 되풀이하거나 풀이, 까닭, 다른 안을 쓰지 말고, 고친 문장만 한 줄로 출력하세요.\n\n보기\n문장: 侵害 여부는 응답 크기로 알 수 없다.\n낱말: 侵害\n출력: 침해 여부는 응답 크기로 알 수 없다."
+
+// koHuntWords are words that came up often in hunts and that a local model got
+// wrong or read out by their sound.
+var koHuntWords = [][2]string{
+	{"应用", "애플리케이션"}, {"字段", "필드"}, {"出站", "아웃바운드"}, {"受影响", "영향을 받는"}, {"试探", "탐색"},
+	{"告警", "경보"}, {"与否", "여부"}, {"可疑", "의심스러운"}, {"此类", "이러한"}, {"分区", "파티션"}, {"多变", "다양한"},
+}
+
+// HuntSentenceFixer gives the function that puts the given words of a sentence
+// into Korean. The sentences of a hunt share koGuardBatchBudget: once it is
+// spent, when ctx ends, and on any failure the answer is empty. After three
+// failures in a row the model is not asked again. Nothing checks the answer here;
+// hunting.InKorean does.
+func HuntSentenceFixer(ctx context.Context, prov llm.Provider) func(sentence string, words []string) string {
+	deadline, failures := time.Now().Add(koGuardBatchBudget), 0
+	return func(sentence string, words []string) string {
+		ctx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		if ctx.Err() != nil || failures == 3 {
+			return ""
+		}
+		unique := []string{}
+		for _, word := range words {
+			if !slices.Contains(unique, word) {
+				unique = append(unique, word)
+			}
+		}
+		ask, meanings := "문장: "+sentence+"\n낱말: "+strings.Join(unique, ", "), []string{}
+		for _, known := range koHuntWords {
+			if strings.Contains(strings.Join(unique, " "), known[0]) {
+				meanings = append(meanings, known[0]+" "+known[1])
+			}
+		}
+		if len(meanings) > 0 {
+			ask += "\n뜻: " + strings.Join(meanings, ", ")
+		}
+		out, ok := koComplete(ctx, prov, koHuntSystem, ask)
+		if failures++; ok {
+			failures = 0
+		}
+		return out
+	}
+}
 
 type koModelKey struct{}
 

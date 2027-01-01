@@ -176,6 +176,23 @@ func (d *DB) FinishHunt(ctx context.Context, id int64, status string, result jso
 	n, err := r.RowsAffected()
 	return n == 1, err
 }
+
+// SaveHuntResult keeps what a running hunt has found before it ends, so that a
+// stop or a restart in between does not lose it.
+func (d *DB) SaveHuntResult(ctx context.Context, id int64, result json.RawMessage) error {
+	result, err := investigationRunObject(result, 20<<20)
+	if err != nil {
+		return err
+	}
+	r, err := d.ExecContext(ctx, `UPDATE defensive_hunts SET result=$2,updated_at=clock_timestamp() WHERE id=$1 AND status='running'`, id, result)
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil || n == 1 {
+		return err
+	}
+	return ErrHuntInactive
+}
 func (d *DB) CancelHunt(ctx context.Context, id int64) (*Hunt, error) {
 	_, err := d.ExecContext(ctx, `UPDATE defensive_hunts SET status='cancelled',error='사용자가 헌팅을 중단했습니다',updated_at=clock_timestamp() WHERE id=$1 AND status IN ('queued','running')`, id)
 	if err != nil {

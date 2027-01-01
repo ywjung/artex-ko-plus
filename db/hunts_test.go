@@ -28,8 +28,17 @@ func TestHuntDurableAdmissionCancellationAndRecovery(t *testing.T) {
 	if err = d.AppendHuntEvent(t.Context(), h.ID, "research_completed", json.RawMessage(`{"source":"fixture","excerpt":"immutable evidence"}`)); err != nil {
 		t.Fatal(err)
 	}
+	if err = d.SaveHuntResult(t.Context(), h.ID, json.RawMessage(`{"stage":"verification"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if running, err := d.GetHunt(t.Context(), h.ID); err != nil || running.Status != "running" || string(running.Result) != `{"stage": "verification"}` {
+		t.Fatal("a result saved early", running, err)
+	}
 	if _, err = d.CancelHunt(t.Context(), h.ID); err != nil {
 		t.Fatal(err)
+	}
+	if err = d.SaveHuntResult(t.Context(), h.ID, json.RawMessage(`{"false":"late result"}`)); !errors.Is(err, ErrHuntInactive) {
+		t.Fatal("late worker overwrote the result", err)
 	}
 	if ok, err := d.FinishHunt(t.Context(), h.ID, "completed", json.RawMessage(`{"false":"late verdict"}`), ""); err != nil || ok {
 		t.Fatal("late worker overwrote cancellation", ok, err)
@@ -38,7 +47,7 @@ func TestHuntDurableAdmissionCancellationAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	sealed, err := d.GetHunt(t.Context(), h.ID)
-	if err != nil || sealed.Status != "cancelled" || len(sealed.Events) != 1 {
+	if err != nil || sealed.Status != "cancelled" || len(sealed.Events) != 1 || string(sealed.Result) != `{"stage": "verification"}` {
 		t.Fatal(sealed, err)
 	}
 	h2, _, err := d.CreateHunt(t.Context(), in)

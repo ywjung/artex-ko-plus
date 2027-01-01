@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -394,7 +395,56 @@ func (s *Server) executeHunt(ctx context.Context, cancel context.CancelFunc, h *
 		serviceErr = s.ctx.Err()
 	}
 	message := huntExecutionFailure(&result, runErr, persistErr, provider.exhausted(), ctx.Err(), serviceErr)
+	s.huntInKorean(ctx, h.ID, in, &result, base)
 	s.finishHunt(h.ID, result.Status, result, message)
+}
+
+// huntInKorean corrects the sentences of a finished hunt in which the model left
+// words of another script. It asks the model itself, outside the hunt's budget
+// and with a time of its own, as the hunt may have used up both. Until then the
+// result is stored the way the model wrote it: whoever stops the hunt now, or the
+// service, keeps it. A hunt that cannot take it has been stopped before.
+func (s *Server) huntInKorean(ctx context.Context, id int64, in hunting.Request, result *hunting.Result, base llm.Provider) {
+	parent := s.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	own, stop := context.WithCancel(parent)
+	defer stop()
+	s.huntMu.Lock()
+	if s.huntCancel == nil {
+		s.huntCancel = map[int64]context.CancelFunc{}
+	}
+	s.huntCancel[id] = stop
+	s.huntMu.Unlock()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return // stopped before the line above, by the person or for a failure to save
+	}
+	fix := agent.HuntSentenceFixer(own, base)
+	var first sync.Once
+	fixed, left := hunting.InKorean(result, func(sentence string, words []string) string {
+		first.Do(func() {
+			early := *result
+			early.Events = nil
+			raw, _ := json.Marshal(early)
+			saving, done := context.WithTimeout(own, 10*time.Second)
+			defer done()
+			err := s.m.pg.SaveHuntResult(saving, id, raw)
+			if errors.Is(err, db.ErrHuntInactive) {
+				stop()
+				return
+			}
+			if err != nil {
+				log.Printf("[hunting] %d: the result could not be stored before its wording was corrected: %v", id, err)
+			}
+			note, _ := json.Marshal(hunting.Event{Sequence: int64(len(result.Events) + 1), Stage: result.Stage, Kind: "wording", Summary: "결과 문장에 섞인 다른 나라 글자를 한국어로 고칩니다. 고치기 전 문장은 실행 기록과 JSON 내보내기에 남습니다", At: time.Now().UTC()})
+			_ = s.m.pg.AppendHuntEvent(saving, id, "wording", note)
+		})
+		return fix(sentence, words)
+	}, in.Term, in.ResearchTerm, in.Scope.Target, in.Scope.PathPrefix)
+	if left > 0 {
+		log.Printf("[hunting] %d: %d sentences corrected, %d left with letters of another script", id, fixed, left)
+	}
 }
 
 // Keep the existing persistence/budget/shutdown precedence while making a

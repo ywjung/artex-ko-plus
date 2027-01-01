@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/Autumn-27/norma/llm"
 )
@@ -19,13 +21,21 @@ type fakeKoProvider struct {
 	reply   string
 	stop    string
 	err     error
+	slow    time.Duration
 	calls   int
 	lastReq llm.CompletionRequest
 }
 
-func (p *fakeKoProvider) Complete(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+func (p *fakeKoProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	p.calls++
 	p.lastReq = req
+	if p.slow > 0 {
+		select {
+		case <-time.After(p.slow):
+		case <-ctx.Done():
+			return llm.Message{}, "", llm.Usage{}, ctx.Err()
+		}
+	}
 	if p.err != nil {
 		return llm.Message{}, "", llm.Usage{}, p.err
 	}
@@ -197,6 +207,70 @@ func TestReportLineFixer(t *testing.T) {
 	if got := ReportLineFixer(withKoModel(ctx, prov))(line); got != line || prov.calls != calls {
 		t.Errorf("a run that ended still asked the model: %q", got)
 	}
+}
+
+func TestHuntSentenceFixer(t *testing.T) {
+	sentence, words := "성공与否를 알 수 없고 与否도 모른다", []string{"与否", "与否"}
+	prov := &fakeKoProvider{reply: " 성공 여부를 알 수 없고 여부도 모른다\n"}
+	if got := HuntSentenceFixer(context.Background(), prov)(sentence, words); got != "성공 여부를 알 수 없고 여부도 모른다" {
+		t.Fatalf("got %q", got)
+	}
+	if asked := messagesText(prov.lastReq); prov.lastReq.System[0] != koHuntSystem || asked != "문장: "+sentence+"\n낱말: 与否\n뜻: 与否 여부" {
+		t.Fatalf("asked %q", asked)
+	}
+	// A meaning goes along only with its word: the model used those it was given
+	// for others, too.
+	HuntSentenceFixer(context.Background(), prov)("수집窗外的 기록", []string{"窗外的"})
+	if asked := messagesText(prov.lastReq); asked != "문장: 수집窗外的 기록\n낱말: 窗外的" {
+		t.Fatalf("asked %q", asked)
+	}
+	for _, failing := range []*fakeKoProvider{{err: errors.New("down")}, {reply: "성공", stop: "max_tokens"}, {}} {
+		if got := HuntSentenceFixer(context.Background(), failing)(sentence, words); got != "" {
+			t.Errorf("failure gave %q", got)
+		}
+	}
+	// A model that is down is not asked for every sentence of the hunt.
+	down := &fakeKoProvider{err: errors.New("down")}
+	for fix, n := HuntSentenceFixer(context.Background(), down), 0; n < 9; n++ {
+		fix(sentence, words)
+	}
+	if down.calls != 3 {
+		t.Errorf("a model that is down was asked %d times", down.calls)
+	}
+	now := &fakeKoProvider{reply: "성공"}
+	fix := HuntSentenceFixer(context.Background(), now)
+	for n := range 9 { // every third answer comes
+		if now.err = errors.New("busy"); n%3 == 2 {
+			now.err = nil
+		}
+		fix(sentence, words)
+	}
+	if now.calls != 9 {
+		t.Errorf("a model that fails now and then was asked %d times of 9", now.calls)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	fix, calls := HuntSentenceFixer(ctx, prov), prov.calls
+	cancel()
+	if got := fix(sentence, words); got != "" || prov.calls != calls {
+		t.Errorf("a stopped hunt still asked the model: %q", got)
+	}
+}
+
+// All sentences of a hunt share one budget, so a slow model does not hold up the
+// result for a minute with each.
+func TestHuntSentenceFixerSharesItsTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slow, start := &fakeKoProvider{reply: "성공", slow: 40 * time.Second}, time.Now()
+		fix, answers := HuntSentenceFixer(t.Context(), slow), 0
+		for range 9 {
+			if fix("성공与否", []string{"与否"}) != "" {
+				answers++
+			}
+		}
+		if took := time.Since(start); took != koGuardBatchBudget || answers != 2 || slow.calls != 3 {
+			t.Errorf("%d answers of %d calls in %s", answers, slow.calls, took)
+		}
+	})
 }
 
 // A failed rewrite leaves the Chinese in place, so the log has to say so, without

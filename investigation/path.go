@@ -79,6 +79,13 @@ func foldOverlong(s string) string {
 	return b.String()
 }
 
+// PlainText is a record the way TextContains reads it, for a caller that looks for
+// many texts in the same records.
+func PlainText(record string) string {
+	text, _ := plainPath(record)
+	return text
+}
+
 // TextContains reports whether a record shows one of the texts, whatever case,
 // encoding or repeated separators it is written with.
 func TextContains(record string, texts ...string) bool {

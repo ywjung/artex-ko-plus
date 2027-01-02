@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -183,5 +185,40 @@ func TestHTTPToolTruncatesLargeBody(t *testing.T) {
 	out := res.Flatten()
 	if len(out) >= 40000 {
 		t.Fatalf("oversized http body was not truncated: len=%d", len(out))
+	}
+}
+
+// An interpreter that cannot be run is refused when it is saved. Later every script tool
+// would fail with it, far from the setting.
+func TestPythonInterpreterThatCannotRunIsRefused(t *testing.T) {
+	f := newNotifyFixture(t)
+	before, _, _ := f.pg.GetSetting(settingPythonInterp)
+	t.Cleanup(func() { _ = f.pg.SetSetting(settingPythonInterp, before) })
+	runs, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(t.TempDir(), "python3")
+	if err := os.WriteFile(plain, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saved := ""
+	for _, c := range []struct {
+		path string
+		code int
+	}{{runs, 200}, {"/no/such/python", 400}, {plain, 400}, {filepath.Dir(plain), 400}, {"", 200}} {
+		body, _ := json.Marshal(map[string]string{"python_interpreter": c.path})
+		r := f.request("PUT", "/api/settings", string(body))
+		if r.Code != c.code {
+			t.Errorf("%q: %d %.200s", c.path, r.Code, r.Body)
+		}
+		if c.code == 200 {
+			saved = c.path
+		} else if !strings.Contains(r.Body.String(), "실행할 수 없") || !strings.Contains(r.Body.String(), c.path) {
+			t.Errorf("%q: %.200s", c.path, r.Body)
+		}
+		if got, _, err := f.pg.GetSetting(settingPythonInterp); err != nil || got != saved {
+			t.Errorf("after %q: saved is %q %v, want %q", c.path, got, err, saved)
+		}
 	}
 }

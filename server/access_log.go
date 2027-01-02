@@ -145,15 +145,16 @@ func (s *Server) logAccess(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		sw := &statusWriter{ResponseWriter: w}
+		sw, unset := &statusWriter{ResponseWriter: w}, http.StatusInternalServerError // 처리기가 panic 으로 끝나면 답이 나가지 않는다
 		defer func() {
 			status := sw.status
 			if status == 0 {
-				status = http.StatusOK
+				status = unset
 			}
 			s.recordAccess(r, "api", r.Method+" "+r.URL.Path, status)
 		}()
 		next.ServeHTTP(sw, r)
+		unset = http.StatusOK
 	})
 }
 

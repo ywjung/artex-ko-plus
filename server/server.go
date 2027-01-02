@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -66,8 +67,9 @@ const (
 	errAssetStoreDisabled = "자산 저장소가 활성화되어 있지 않습니다"
 	errAssetIDRequired    = "asset_id가 필요합니다"
 
-	// 파이썬 인터프리터 탐지 (pgDetectPython)
-	errPythonNotDetected = "python을 찾을 수 없습니다(python3·python 모두 PATH에 없습니다)"
+	// 파이썬 인터프리터 (pgDetectPython · putSettings)
+	errPythonNotDetected  = "python을 찾을 수 없습니다(python3·python 모두 PATH에 없습니다)"
+	errPythonCannotRunFmt = "실행할 수 없는 경로입니다. Docker로 설치했으면 앱 컨테이너 안의 경로를 적으세요: %s"
 
 	// 알림 전역 설정 (링크 기준 주소·요약 주기 — web notify.global 라벨과 동일 표기)
 	errNotifyBaseURLScheme = "링크 기준 주소는 http:// 또는 https://로 시작해야 합니다"
@@ -3464,10 +3466,7 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
-		case l, ok := <-ch:
-			if !ok {
-				return
-			}
+		case l := <-ch:
 			if l.Seq <= since {
 				continue
 			}
@@ -4006,7 +4005,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		go s.reconcileConcurrency()
 	}
 	if req.PythonInterp != nil {
-		if err := s.m.pg.SetSetting(settingPythonInterp, strings.TrimSpace(*req.PythonInterp)); err != nil {
+		path := strings.TrimSpace(*req.PythonInterp)
+		if path != "" {
+			if _, err := exec.LookPath(path); err != nil {
+				writeErr(w, 400, fmt.Sprintf(errPythonCannotRunFmt, path))
+				return
+			}
+		}
+		if err := s.m.pg.SetSetting(settingPythonInterp, path); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

@@ -76,7 +76,15 @@ export default function SystemSettingsPage() {
   const sendMode = useChatSendMode();
   const sendModeOptions = useChatSendModeOptions();
 
-  const apply = React.useCallback((s: Settings) => {
+  // Every answer holds all the settings: what was typed into another field and is not saved
+  // yet stays in it.
+  const answered = React.useRef<Settings>(undefined);
+
+  const apply = React.useCallback((s: Settings, saved?: keyof Settings) => {
+    const before = answered.current;
+    answered.current = s;
+    const take = (key: keyof Settings, shown: (settings: Settings) => string) => (typed: string) =>
+      !before || key === saved || typed === shown(before) ? shown(s) : typed;
     setTrafficCapture(!!s.traffic_capture);
     setAutoRetest(!!s.auto_retest_on_done);
     setAgentTrafficBinding(!!s.agent_traffic_binding);
@@ -84,19 +92,17 @@ export default function SystemSettingsPage() {
     setBackend(s.web_search_backend || "ddgs");
     setBraveKeySet(!!s.brave_key_set);
     setTavilyKeySet(!!s.tavily_key_set);
-    setProxyInput(s.web_search_proxy ?? "");
+    setProxyInput(take("web_search_proxy", (x) => x.web_search_proxy ?? ""));
     setGlobalProxy(s.global_proxy ?? "");
-    setGlobalProxyInput(s.global_proxy ?? "");
-    setPyInterp(s.python_interpreter ?? "");
-    setWorkers(String(s.workers ?? 3));
-    const days = s.finding_due_days;
-    if (days)
-      setDueDays({
-        critical: String(days.critical),
-        high: String(days.high),
-        medium: String(days.medium),
-        low: String(days.low),
-      });
+    setGlobalProxyInput(take("global_proxy", (x) => x.global_proxy ?? ""));
+    setPyInterp(take("python_interpreter", (x) => x.python_interpreter ?? ""));
+    setWorkers(take("workers", (x) => String(x.workers ?? 3)));
+    setDueDays((typed) => {
+      const days = { ...typed };
+      for (const severity of DUE_SEVERITIES)
+        days[severity] = take("finding_due_days", (x) => String(x.finding_due_days?.[severity] ?? ""))(typed[severity]);
+      return days;
+    });
     setInjectPlanner(s.constraints_inject_planner !== false);
     setInjectWorker(s.constraints_inject_worker !== false);
     setNoaCompaction(!!s.noa_compaction);
@@ -112,7 +118,7 @@ export default function SystemSettingsPage() {
     api
       .setSettings({ workers: n })
       .then((s) => {
-        apply(s);
+        apply(s, "workers");
         toast.success(t("toast.workersSaved"));
       })
       .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))
@@ -129,7 +135,7 @@ export default function SystemSettingsPage() {
     api
       .setSettings({ finding_due_days: Object.fromEntries(days) as Record<Severity, number> })
       .then((s) => {
-        apply(s);
+        apply(s, "finding_due_days");
         toast.success(t("dueDays.saved"));
       })
       .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))
@@ -141,7 +147,7 @@ export default function SystemSettingsPage() {
     api
       .setSettings({ python_interpreter: pyInterp.trim() })
       .then((s) => {
-        apply(s);
+        apply(s, "python_interpreter");
         toast.success(t("toast.pythonSaved"));
       })
       .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))
@@ -292,7 +298,7 @@ export default function SystemSettingsPage() {
     api
       .setSettings({ web_search_proxy: proxyInput.trim() })
       .then((s) => {
-        apply(s);
+        apply(s, "web_search_proxy");
         toast.success(proxyInput.trim() ? t("toast.proxySaved") : t("toast.proxyCleared"));
       })
       .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))
@@ -304,7 +310,7 @@ export default function SystemSettingsPage() {
     api
       .setSettings({ global_proxy: globalProxyInput.trim() })
       .then((s) => {
-        apply(s);
+        apply(s, "global_proxy");
         toast.success(globalProxyInput.trim() ? t("toast.globalProxySaved") : t("toast.globalProxyCleared"));
       })
       .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))

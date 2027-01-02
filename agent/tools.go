@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/targetgate"
 	"github.com/Autumn-27/artex/wstg"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -1209,7 +1210,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 				return 0, fmt.Errorf("asset_id %d 이(가) 존재하지 않습니다. asset_ids에는 list_assets가 반환한 자산 id를 사용해야 하며, graph_overview/node_detail의 탐색 노드 id는 사용할 수 없습니다", id)
 			}
 		}
-		hits, err := t.as.CheckAssetsIntercept(t.taskID, anchors)
+		hits, err := t.as.CheckAssetsIntercept(t.taskID, anchors, targetgate.Spellings)
 		if err != nil {
 			return 0, fmt.Errorf("자산 차단 검증 실패: %w", err)
 		}

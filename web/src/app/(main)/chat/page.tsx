@@ -57,6 +57,7 @@ import { useSideQuestions } from "@/hooks/use-side-questions";
 import { mergeActivities } from "@/lib/activity-merge";
 import { api } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
+import { isEnter } from "@/lib/enter-key";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { isBtwCommand } from "@/lib/side-questions";
 import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
@@ -941,7 +942,7 @@ const ConversationItem = React.memo(function ConversationItem({
             if (!cancelRenameRef.current) onCommitRename(conv.id, renameText);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") onCommitRename(conv.id, renameText);
+            if (isEnter(e)) onCommitRename(conv.id, renameText);
             if (e.key === "Escape") {
               e.preventDefault();
               cancelRenameRef.current = true;

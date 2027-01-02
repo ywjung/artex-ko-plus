@@ -2,11 +2,14 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,6 +122,68 @@ func (r blockRules) TaskInterceptRulesSplit(taskID int64) (block, allow []db.Ass
 	return r.own[taskID], nil, nil
 }
 
+func startRecorder(t *testing.T, gate *targetgate.Gate) *traffic.Traffic {
+	t.Helper()
+	addr := freeAddress(t)
+	recorder, err := traffic.Open(t.TempDir(), addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	judgeBy(recorder, gate)
+	go func() { _ = recorder.Start() }()
+	for range 100 {
+		if c, err := net.Dial("tcp", addr); err == nil {
+			c.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return recorder
+}
+
+// TestURLRulesOfATask: the proxy reads what goes through a tunnel as long as a rule of the
+// task needs the path, also where it would rather pass the host on unread.
+func TestURLRulesOfATask(t *testing.T) {
+	target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/odd" {
+			fmt.Fprint(w, "from the target")
+			return
+		}
+		if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			fmt.Fprint(c, "HTTP/1.1 200 OK\r\nno colon in this line\r\n\r\n")
+			_ = c.Close()
+		}
+	}))
+	target.StartTLS()
+	defer target.Close()
+	gate := targetgate.New(blockRules{own: map[int64][]db.AssetInterceptRule{7: {{Enabled: true, Kind: "fuzzy_url", Pattern: "/admin"}}}}, nil)
+	recorder := startRecorder(t, gate)
+	ask := func(task int64, path string) (int, string) {
+		through, err := url.Parse(recorder.ProxyAddrFor(task))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(through), DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+		res, err := c.Get(target.URL + path)
+		if err != nil {
+			return 0, err.Error()
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	ask(8, "/odd")
+	for range 2 {
+		if code, body := ask(7, "/admin"); code != http.StatusForbidden || !strings.Contains(body, "자산 차단 규칙") {
+			t.Errorf("a task with the rule: %d %q", code, body)
+		}
+		if code, body := ask(8, "/admin"); code != 200 || body != "from the target" {
+			t.Errorf("a task without it: %d %q", code, body)
+		}
+		ask(7, "/odd")
+	}
+}
+
 // TestRedirectsToBlockedTargets: a target decides where it sends a request on to, so that
 // place is judged like the first one, by the rules of the task as well.
 func TestRedirectsToBlockedTargets(t *testing.T) {
@@ -152,22 +217,7 @@ func TestRedirectsToBlockedTargets(t *testing.T) {
 	}
 	gate := targetgate.New(blockRules{own: map[int64][]db.AssetInterceptRule{7: rules}}, nil)
 
-	addr := freeAddress(t)
-	recorder, err := traffic.Open(t.TempDir(), addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder.SetBlock(func(ctx context.Context, taskID int64, method, address string) string {
-		return gate.CheckRequest(ctx, taskID, method, address).Reason
-	})
-	go func() { _ = recorder.Start() }()
-	for range 100 {
-		if c, err := net.Dial("tcp", addr); err == nil {
-			c.Close()
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	recorder := startRecorder(t, gate)
 
 	m := diagnosticManagerFixture(t)
 	m.targets, m.traffic = gate, recorder
@@ -223,6 +273,36 @@ func TestRedirectsToBlockedTargets(t *testing.T) {
 	var noted int
 	if err := m.pg.QueryRow(`SELECT count(*) FROM intercept_pending WHERE tool_name='probe' AND status='denied'`).Scan(&noted); err != nil || noted == 0 {
 		t.Errorf("%d refusals are on record (%v)", noted, err)
+	}
+}
+
+// TestHTTPToolJudgesTheAddress: without the recording proxy the tool connects by itself. What
+// counts is where the name leads then, not only what was known of it before.
+func TestHTTPToolJudgesTheAddress(t *testing.T) {
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, "from the target")
+	}))
+	defer target.Close()
+	_, port, _ := net.SplitHostPort(target.Listener.Addr().String())
+	m := diagnosticManagerFixture(t)
+	closed := []db.AssetInterceptRule{{Enabled: true, Kind: "exact_ip", Pattern: "127.0.0.1"}, {Enabled: true, Kind: "exact_ip", Pattern: "::1"}}
+	// With a global proxy, names are not looked up here: nothing is known of localhost before.
+	m.targets = targetgate.New(blockRules{own: map[int64][]db.AssetInterceptRule{7: closed}}, func() bool { return true })
+	s := &Server{m: m}
+	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM intercept_pending WHERE tool_name='probe'`) })
+	spec, _ := json.Marshal(map[string]string{"url": "http://localhost:" + port + "/"})
+	for task, want := range map[int64]string{7: "자산 차단 규칙", 8: "from the target"} {
+		hits.Store(0)
+		res, err := s.runHTTPTool(agent.WithRunInfo(t.Context(), agent.RunInfo{TaskID: task}), "probe", spec, map[string]any{}, nil)
+		if err != nil || !strings.Contains(res.Flatten(), want) || (hits.Load() == 0) != (task == 7) {
+			t.Errorf("task %d: %d requests, %s (%v)", task, hits.Load(), res.Flatten(), err)
+		}
+	}
+	var noted int
+	if err := m.pg.QueryRow(`SELECT count(*) FROM intercept_pending WHERE tool_name='probe' AND status='denied'`).Scan(&noted); err != nil || noted != 1 {
+		t.Errorf("%d refusals are on record, want 1 (%v)", noted, err)
 	}
 }
 

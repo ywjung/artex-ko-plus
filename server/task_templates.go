@@ -19,7 +19,7 @@ const maxTaskTemplateRequestBytes = 512 << 10
 const (
 	errTaskTemplateRequestTooLarge = "요청 본문이 너무 큽니다"
 	errTaskTemplateNameConflict    = "이미 존재하는 템플릿 이름입니다"
-	errTaskTemplateRuleInvalid     = "가로채기/허용 규칙이 올바르지 않습니다: "
+	errTaskTemplateRuleInvalid     = "작업 수준 차단 / 허용 규칙이 올바르지 않습니다: "
 	errTaskTemplateNoFields        = "name, description, goal, category_id, intercept_rules 중 하나 이상을 제공해야 합니다"
 	errTaskTemplateFieldTooLongFmt = "%s 항목은 최대 %d자까지 입력할 수 있습니다"
 )

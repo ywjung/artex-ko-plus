@@ -136,7 +136,7 @@ func (p *bedrockConverseProvider) Complete(ctx context.Context, request llm.Comp
 		return llm.Message{}, "", llm.Usage{}, err
 	}
 	defer func() { <-p.semaphore }()
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	call, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 
 	body, err := converseRequestBody(request, p.config.MaxTokens)
@@ -144,7 +144,7 @@ func (p *bedrockConverseProvider) Complete(ctx context.Context, request llm.Comp
 		return llm.Message{}, "", llm.Usage{}, err
 	}
 	endpoint := strings.TrimRight(p.config.BaseURL, "/") + "/model/" + url.PathEscape(p.config.Model) + "/converse"
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	httpRequest, err := http.NewRequestWithContext(call, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return llm.Message{}, "", llm.Usage{}, err
 	}
@@ -153,12 +153,12 @@ func (p *bedrockConverseProvider) Complete(ctx context.Context, request llm.Comp
 	httpRequest.Header.Set("Accept", "application/json")
 	response, err := p.client.Do(httpRequest)
 	if err != nil {
-		return llm.Message{}, "", llm.Usage{}, fmt.Errorf("bedrock-converse: %w", err)
+		return llm.Message{}, "", llm.Usage{}, fmt.Errorf("bedrock-converse: %w", ownLimit(ctx, err))
 	}
 	defer response.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if err != nil {
-		return llm.Message{}, "", llm.Usage{}, fmt.Errorf("bedrock-converse: read response: %w", err)
+		return llm.Message{}, "", llm.Usage{}, fmt.Errorf("bedrock-converse: read response: %w", ownLimit(ctx, err))
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return llm.Message{}, "", llm.Usage{}, fmt.Errorf("bedrock-converse: status %d: %s", response.StatusCode, truncateMarketplaceError(raw))

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,7 +71,7 @@ func ClosedLoopRuleFields(mapping investigation.Mapping) []string {
 		"transaction_complete", "request_target", "query_string",
 		// The audit log of the practice proxy (scripts/practice-audit-proxy.mjs) and
 		// the normalized copies its ingest pipeline adds.
-		"path_norm", "query", "query_norm", "body_fields", "body_fields_norm", "user_agent"} {
+		"path_norm", "path_sql", "query", "query_norm", "query_sql", "body_fields", "body_fields_norm", "body_fields_sql", "user_agent"} {
 		if f != "" && fieldName.MatchString(f) && !closedLoopReservedField(f, mapping) {
 			set[f] = true
 		}
@@ -307,8 +308,10 @@ func FetchClosedLoopRules(ctx context.Context, c Config, auth Credentials, q Que
 		out.warn("반환된 이벤트 중 범위·필드·한도를 확인할 수 없는 항목이 있습니다")
 	}
 	out.Truncated += collection.Stats.Truncated
-	if collection.Stats.UnrelatedTarget+collection.Stats.UnrelatedPath+collection.Stats.OutsideWindow > 0 {
-		out.warn("설정된 대상·경로·시각 범위 밖의 이벤트가 반환됐습니다")
+	// The path condition of the search finds every spelling of a path and with them some
+	// other paths (splunkPathClause). Those of the same run are expected and left out.
+	if collection.Stats.UnrelatedTarget+collection.Stats.OutsideWindow > 0 {
+		out.warn("설정된 대상·시각 범위 밖의 이벤트가 반환됐습니다")
 	}
 	seen := map[string]string{}
 	auditPairs := make(map[string]bool)
@@ -396,13 +399,17 @@ func closedLoopExport(ctx context.Context, c Config, auth Credentials, scope inv
 	r.Header.Set("Accept", "application/json")
 	h := client(c)
 	defer h.CloseIdleConnections()
-	res, err := h.Do(r)
+	res, late, err := send(h, r)
 	if err != nil {
 		out.ErrorCode = "connection_failed"
 		out.warn("Splunk 연결 또는 조회 요청이 완료되지 않았습니다")
 		if ctx.Err() != nil {
 			out.ErrorCode = "request_cancelled"
 			return nil, ctx.Err()
+		}
+		if late {
+			out.ErrorCode = "search_timeout"
+			return nil, fmt.Errorf("%w: %w", ErrSplunkSearch, ErrTooSlow)
 		}
 		return nil, errors.New("Splunk 연결에 실패했습니다. 주소·인증서·네트워크를 확인해 주세요")
 	}
@@ -423,6 +430,10 @@ func closedLoopExport(ctx context.Context, c Config, auth Credentials, scope inv
 	if err != nil {
 		out.ErrorCode = "response_interrupted"
 		out.warn("Splunk 응답을 끝까지 읽지 못했습니다. 저장된 응답은 일부입니다")
+		if timedOut(err) {
+			out.ErrorCode = "search_timeout"
+			return body, fmt.Errorf("%w: %w", ErrSplunkSearch, ErrTooSlow)
+		}
 		return body, errors.New("Splunk 응답을 끝까지 읽지 못했습니다")
 	}
 	if !utf8.Valid(body) || bytes.ContainsRune(body, 0) {
@@ -516,6 +527,32 @@ func closedLoopScalarOK(value any) (string, bool) {
 	return "", false
 }
 
+// closedLoopValues are the values a condition is held against: the one value of its field,
+// or, for a copy without SQL comments, each way the ingest pipeline has read the request
+// (UNCOMMENTED in scripts/opensearch-setup.py). Any of those may match, as in a detector.
+// Splunk has no such copies of its own; compileClosedLoopRule takes several values for unknown.
+func closedLoopValues(field string, value any) ([]string, bool) {
+	readings, several := value.([]any)
+	switch field {
+	case "path_sql", "query_sql", "body_fields_sql":
+	default:
+		several = false
+	}
+	if !several {
+		text, ok := closedLoopScalarOK(value)
+		return []string{text}, ok
+	}
+	out := make([]string, 0, len(readings))
+	for _, reading := range readings {
+		text, ok := reading.(string)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, text)
+	}
+	return out, len(out) > 0
+}
+
 func matchClosedLoopRule(fields, fallback map[string]any, rule closedloop.Rule) string {
 	unknown := false
 	for _, branch := range rule.Any {
@@ -525,20 +562,21 @@ func matchClosedLoopRule(fields, fallback map[string]any, rule closedloop.Rule) 
 				branchUnknown = true
 				continue
 			}
-			value, ok := closedLoopScalarOK(closedLoopValue(fields, fallback, cond.Field))
+			values, ok := closedLoopValues(cond.Field, closedLoopValue(fields, fallback, cond.Field))
 			if !ok {
 				branchUnknown = true
 				continue
 			}
-			expected := cond.Value
-			if !cond.CaseSensitive {
-				value, expected = strings.ToLower(value), strings.ToLower(expected)
-			}
-			hit := value == expected
-			if cond.Op == "contains" {
-				hit = strings.Contains(value, expected)
-			}
-			branchFalse = branchFalse || !hit
+			branchFalse = branchFalse || !slices.ContainsFunc(values, func(value string) bool {
+				expected := cond.Value
+				if !cond.CaseSensitive {
+					value, expected = strings.ToLower(value), strings.ToLower(expected)
+				}
+				if cond.Op == "contains" {
+					return strings.Contains(value, expected)
+				}
+				return value == expected
+			})
 		}
 		if !branchFalse && !branchUnknown {
 			return "match"
@@ -555,9 +593,9 @@ func closedLoopTruncationField(field string) string {
 	switch field {
 	case "path", "request_target", "query_string", "query", "user_agent":
 		return field + "_truncated"
-	case "path_norm":
+	case "path_norm", "path_sql":
 		return "path_truncated"
-	case "query_norm":
+	case "query_norm", "query_sql":
 		return "query_truncated"
 	}
 	return ""

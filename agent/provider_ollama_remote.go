@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -224,31 +225,44 @@ func (p *remoteOllamaProvider) begin(ctx context.Context) (context.Context, func
 	release, err := p.gate.acquire(wait, p.options.MaxConcurrent)
 	cancelWait()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, ownLimit(ctx, err)
 	}
 	call, cancel := context.WithTimeout(ctx, time.Duration(p.options.RequestTimeoutSeconds)*time.Second)
 	return call, func() { cancel(); release() }, nil
 }
 func (p *remoteOllamaProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
-	ctx, finish, err := p.begin(ctx)
+	call, finish, err := p.begin(ctx)
 	if err != nil {
 		return llm.Message{}, "", llm.Usage{}, err
 	}
 	defer finish()
-	return p.Provider.Complete(ctx, req)
+	msg, stop, usage, err := p.Provider.Complete(call, req)
+	return msg, stop, usage, ownLimit(ctx, err)
 }
 func (p *remoteOllamaProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	return func(yield func(llm.StreamEvent, error) bool) {
-		ctx, finish, err := p.begin(ctx)
+		call, finish, err := p.begin(ctx)
 		if err != nil {
 			yield(llm.StreamEvent{}, err)
 			return
 		}
 		defer finish()
-		for event, err := range p.Provider.Stream(ctx, req) {
-			if !yield(event, err) {
+		for event, err := range p.Provider.Stream(call, req) {
+			if !yield(event, ownLimit(ctx, err)) {
 				return
 			}
 		}
 	}
+}
+
+// ErrModelTime is a limit of a model profile on the time of a call.
+var ErrModelTime = errors.New("the model request took too much time")
+
+// ownLimit is the error of a call that a limit of its provider may have ended. Whoever calls
+// takes an expired deadline for its own, and would ask no other profile.
+func ownLimit(caller context.Context, err error) error {
+	if caller.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", ErrModelTime, err)
 }

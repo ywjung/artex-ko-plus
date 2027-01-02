@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -27,6 +28,7 @@ import (
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/ollamaendpoint"
 	"github.com/Autumn-27/artex/report"
+	"github.com/Autumn-27/artex/targetgate"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
@@ -48,12 +50,12 @@ const (
 	errTaskDeletingIntentRerun   = "작업을 삭제하는 중이라 의도를 재실행할 수 없습니다"
 	errIntentNotRerunnable       = "재실행할 수 있는 상태가 아닙니다(blocked·exhausted·stopped 만 재실행할 수 있습니다)"
 
-	// 작업 생성 (createTask) — 소스 작업·기업·분류·작업 수준 가로채기 규칙 검증
+	// 작업 생성 (createTask) — 소스 작업·기업·분류·작업 단위 차단 / 허용 규칙 검증
 	errCreateTaskSourceLimit     = "소스 작업은 최대 %d개까지 연결할 수 있습니다"
 	errCreateTaskSourceInvalid   = "소스 작업 id가 올바르지 않거나 중복되었습니다"
 	errCreateTaskSourceNotFound  = "소스 작업 #%d를 찾을 수 없습니다"
 	errCreateTaskCompanyLimit    = "연결 기업이 올바르지 않습니다: 유효한 기업은 최대 %d개까지 선택할 수 있습니다"
-	errCreateTaskInterceptRules  = "작업 수준 가로채기 규칙이 올바르지 않습니다: "
+	errCreateTaskInterceptRules  = "작업 단위 자산 차단 / 허용 규칙이 올바르지 않습니다: "
 	errCreateTaskCategoryInvalid = "작업 분류를 찾을 수 없거나 올바르지 않습니다"
 	errCreateTaskCompanyInvalid  = "연결 기업을 찾을 수 없거나 올바르지 않습니다"
 
@@ -65,8 +67,9 @@ const (
 	errAssetStoreDisabled = "자산 저장소가 활성화되어 있지 않습니다"
 	errAssetIDRequired    = "asset_id가 필요합니다"
 
-	// 파이썬 인터프리터 탐지 (pgDetectPython)
-	errPythonNotDetected = "python을 찾을 수 없습니다(python3·python 모두 PATH에 없습니다)"
+	// 파이썬 인터프리터 (pgDetectPython · putSettings)
+	errPythonNotDetected  = "python을 찾을 수 없습니다(python3·python 모두 PATH에 없습니다)"
+	errPythonCannotRunFmt = "실행할 수 없는 경로입니다. Docker로 설치했으면 앱 컨테이너 안의 경로를 적으세요: %s"
 
 	// 알림 전역 설정 (링크 기준 주소·요약 주기 — web notify.global 라벨과 동일 표기)
 	errNotifyBaseURLScheme = "링크 기준 주소는 http:// 또는 https://로 시작해야 합니다"
@@ -115,6 +118,11 @@ type Server struct {
 	offensiveDiagnosticMu  sync.Mutex
 
 	listenAddr string // where the app listens (cfgMu), see SetListenAddr
+
+	// What ownServices last read from the database. It holds for as long as that cannot be read.
+	ownMu     sync.Mutex
+	ownModels []string
+	ownLogs   []targetgate.Endpoint
 
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
@@ -3458,10 +3466,7 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
-		case l, ok := <-ch:
-			if !ok {
-				return
-			}
+		case l := <-ch:
 			if l.Seq <= since {
 				continue
 			}
@@ -4000,7 +4005,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		go s.reconcileConcurrency()
 	}
 	if req.PythonInterp != nil {
-		if err := s.m.pg.SetSetting(settingPythonInterp, strings.TrimSpace(*req.PythonInterp)); err != nil {
+		path := strings.TrimSpace(*req.PythonInterp)
+		if path != "" {
+			if _, err := exec.LookPath(path); err != nil {
+				writeErr(w, 400, fmt.Sprintf(errPythonCannotRunFmt, path))
+				return
+			}
+		}
+		if err := s.m.pg.SetSetting(settingPythonInterp, path); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

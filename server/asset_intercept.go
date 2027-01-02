@@ -5,22 +5,32 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/targetgate"
 )
 
 // 자산 가로채기 규칙 검증기(validateAssetInterceptRuleReq)가 돌려주는 사용자 노출
-// 오류 네 가지다. 호출처는 전역 규칙 CRUD 핸들러(assetInterceptCreateRule·
+// 오류다. 호출처는 전역 규칙 CRUD 핸들러(assetInterceptCreateRule·
 // assetInterceptUpdateRule)와 작업 수준 검증기(validateTaskInterceptRuleReq)뿐이고,
 // 모두 writeErr 로 HTTP 400 을 돌려주는 사용자 전용 경로다(에이전트 도구를 거치지
-// 않는다). 필드명과 kind 열거값(pattern·exact_ip·cidr·kind)은 클라이언트가 그대로
-// 주고받는 와이어 식별자라 번역하지 않고 원문을 유지한다.
+// 않는다). 유형은 화면에 나오는 이름으로 적는다. 화면에서는 생기지 않는 마지막 오류만
+// 와이어 식별자(kind)를 그대로 쓴다.
 const (
-	errAssetInterceptPatternEmpty      = "패턴을 입력하세요"
-	errAssetInterceptInvalidExactIPFmt = "exact_ip 는 올바른 IP 주소여야 합니다: %s"
-	errAssetInterceptInvalidCIDRFmt    = "cidr 는 올바른 네트워크 대역이어야 합니다(예: 192.168.0.0/16): %s"
+	errAssetInterceptPatternEmpty      = "대조 내용을 입력하세요"
+	errAssetInterceptSpaceFmt          = "빈칸이 든 값은 어떤 주소와도 맞지 않습니다: %s"
+	errAssetInterceptStarFmt           = "* 는 쓸 수 없습니다. 유형을 부분 일치로 고르고, 주소에 들어 있는 글자만 적으세요(예: *.example.com 대신 example.com): %s"
+	errAssetInterceptInvalidDomainFmt  = "도메인 하나만 적으세요(예: example.com). http://, 포트, 경로는 빼야 합니다: %s"
+	errAssetInterceptDomainDotFmt      = "점으로 시작하는 값은 도메인(부분 일치)에만 쓸 수 있습니다: %s"
+	errAssetInterceptDomainIsIPFmt     = "IP 주소는 유형을 IP(완전 일치)로 골라 적으세요: %s"
+	errAssetInterceptInvalidURLFmt     = "주소 전체를 적으세요(예: https://example.com/login). 일부만 적으려면 유형을 URL(부분 일치)로 고르세요: %s"
+	errAssetInterceptPartIPPortFmt     = "포트는 빼고 IP 주소만 적으세요(예: 203.0.113.5). 포트까지 가려 막으려면 유형을 URL(부분 일치)로 고르세요: %s"
+	errAssetInterceptInvalidPartIPFmt  = "IP 주소의 앞부분을 적으세요(예: 203.0.113.). 대역은 유형을 CIDR 대역으로 골라 적습니다: %s"
+	errAssetInterceptInvalidExactIPFmt = "IP(완전 일치)에는 IP 주소 하나를 적습니다(예: 203.0.113.10): %s"
+	errAssetInterceptInvalidCIDRFmt    = "CIDR 대역은 192.168.0.0/16 형태로 적습니다: %s"
 	errAssetInterceptInvalidKindFmt    = "kind 값이 올바르지 않습니다: %s"
 )
 
@@ -164,28 +174,63 @@ type assetInterceptRuleReq struct {
 	Note    string `json:"note"`
 }
 
-// validateAssetInterceptRuleReq normalizes and validates a rule. It trims the
-// pattern and, for the strictly-formatted kinds (exact_ip / cidr), rejects
-// malformed values; fuzzy kinds and domain/url patterns are left as free text
-// (the enforcement layer decides how to interpret them).
+var (
+	reWholeURL = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://[^/?#\\]`)
+	rePartOfIP = regexp.MustCompile(`^[0-9A-Fa-f.:]+$`)
+)
+
+// validateAssetInterceptRuleReq normalizes and validates a rule. It trims the pattern and
+// refuses one that can match no address: such a rule is shown as switched on and keeps
+// nothing back.
 func validateAssetInterceptRuleReq(req *assetInterceptRuleReq) error {
 	req.Pattern = strings.TrimSpace(req.Pattern)
+	if req.Kind == "exact_domain" {
+		req.Pattern = strings.TrimRight(req.Pattern, ".") // names are compared without it
+	}
 	if req.Pattern == "" {
 		return errors.New(errAssetInterceptPatternEmpty)
 	}
+	refuse := func(format string) error { return fmt.Errorf(format, req.Pattern) }
 	switch req.Kind {
-	case "exact_domain", "exact_url", "fuzzy_domain", "fuzzy_ip", "fuzzy_url":
-		// free-form, no format check
 	case "exact_ip":
 		if net.ParseIP(req.Pattern) == nil {
-			return fmt.Errorf(errAssetInterceptInvalidExactIPFmt, req.Pattern)
+			return refuse(errAssetInterceptInvalidExactIPFmt)
 		}
+		return nil
 	case "cidr":
 		if _, _, err := net.ParseCIDR(req.Pattern); err != nil {
-			return fmt.Errorf(errAssetInterceptInvalidCIDRFmt, req.Pattern)
+			return refuse(errAssetInterceptInvalidCIDRFmt)
 		}
+		return nil
+	case "exact_domain", "exact_url", "fuzzy_domain", "fuzzy_ip", "fuzzy_url":
 	default:
 		return fmt.Errorf(errAssetInterceptInvalidKindFmt, req.Kind)
 	}
+	if strings.ContainsFunc(req.Pattern, unicode.IsSpace) {
+		return refuse(errAssetInterceptSpaceFmt)
+	}
+	if strings.Contains(req.Pattern, "*") {
+		return refuse(errAssetInterceptStarFmt)
+	}
+	switch {
+	case req.Kind == "exact_url" && !reWholeURL.MatchString(req.Pattern):
+		return refuse(errAssetInterceptInvalidURLFmt)
+	case req.Kind == "fuzzy_ip" && !rePartOfIP.MatchString(req.Pattern):
+		return refuse(errAssetInterceptInvalidPartIPFmt)
+	case req.Kind == "fuzzy_ip" && strings.Contains(req.Pattern, ".") && strings.Contains(req.Pattern, ":"):
+		return refuse(errAssetInterceptPartIPPortFmt)
+	case !strings.HasSuffix(req.Kind, "_domain"):
+		return nil
+	case net.ParseIP(req.Pattern) != nil:
+		return refuse(errAssetInterceptDomainIsIPFmt)
+	case strings.ContainsFunc(req.Pattern, notInName):
+		return refuse(errAssetInterceptInvalidDomainFmt)
+	case req.Kind == "exact_domain" && req.Pattern[0] == '.':
+		return refuse(errAssetInterceptDomainDotFmt)
+	}
 	return nil
+}
+
+func notInName(r rune) bool {
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && !strings.ContainsRune("-_.", r)
 }

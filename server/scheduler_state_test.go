@@ -208,6 +208,58 @@ func TestSchedulerSeedsMissingFiredGoalSetInsteadOfReplaying(t *testing.T) {
 	}
 }
 
+// TestTriggerTurnedOnDoesNotReplay: while no trigger is on, what happens is passed over as
+// well. The next trigger that is turned on does not run for all of it at once.
+func TestTriggerTurnedOnDoesNotReplay(t *testing.T) {
+	f := newSchedulerFixture(t)
+	pg := f.s.m.pg
+	on, err := pg.ListEnabledTriggers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := func(id int64, enabled bool) {
+		t.Helper()
+		if _, err := pg.Exec(`UPDATE agent_triggers SET enabled=$2 WHERE id=$1`, id, enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tr := range on {
+		turn(tr.ID, false)
+		t.Cleanup(func() { turn(tr.ID, true) })
+	}
+	trigger, err := pg.CreateTrigger(&db.AgentTrigger{AgentKey: schedulerTestAgent, Enabled: false, OnFinding: true, OnGoalMet: true, OnToolCall: true,
+		ToolNames: []string{"report_finding"}, FindingMessage: "look", GoalMessage: "look", ToolCallMessage: "look"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pg.DeleteTrigger(trigger.ID) })
+	happens := func(what string) {
+		t.Helper()
+		if _, err := f.task.Store.AddNode(db.KindFinding, map[string]any{"summary": "finding " + what}, 5, "confirmed", "worker", nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.task.Store.AddNode(db.KindGoal, map[string]any{"text": "goal " + what}, 5, "met", "planner", nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.task.Store.AppendActivity(db.Activity{Worker: "w", Kind: "tool_result", Tool: "report_finding", Detail: "call " + what}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.sc.init()
+	happens("while it is off")
+	f.sc.step()
+	turn(trigger.ID, true)
+	f.sc.step()
+	if got := f.queued(); len(got) != 0 {
+		t.Errorf("turned on, it runs for %q", got)
+	}
+	happens("while it is on")
+	f.sc.step()
+	if got := f.queued(); len(got) != 3 {
+		t.Errorf("it runs for %q", got)
+	}
+}
+
 // TestEditedGoalFiresAgain: a goal keeps its id when it gets another text, and meeting that
 // one is news.
 func TestEditedGoalFiresAgain(t *testing.T) {

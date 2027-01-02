@@ -38,6 +38,7 @@ import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { isEnter } from "@/lib/enter-key";
 import type { Agent, MCPServer, MissingSkill, SkillCall, SkillItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -694,7 +695,7 @@ export default function SkillsPage() {
           value={newEntryName}
           onChange={(e) => setNewEntryName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (isEnter(e)) {
               cancelRef.current = false;
               void commitCreate();
             }
@@ -1219,7 +1220,10 @@ export default function SkillsPage() {
 
       {/* ── 新建 Skill 对话框 ── */}
       <Sheet open={newOpen} onOpenChange={setNewOpen}>
-        <SheetContent side="right" className="flex w-full flex-col gap-0 data-[side=right]:sm:max-w-xl">
+        <SheetContent
+          side="right"
+          className="flex flex-col gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+        >
           <SheetHeader className="px-4 pt-4">
             <SheetTitle>{t("newSkill")}</SheetTitle>
           </SheetHeader>

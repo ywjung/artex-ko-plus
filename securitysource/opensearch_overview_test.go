@@ -536,6 +536,7 @@ func TestOpenSearchOverviewInvalid(t *testing.T) {
 		"custom none":   {c, OverviewRequest{Range: "custom", Now: day(1)}},
 		"custom long":   {c, OverviewRequest{Range: "custom", Now: day(32), Start: day(0)}},
 		"custom back":   {c, OverviewRequest{Range: "custom", Now: day(0), Start: day(1)}},
+		"custom ahead":  {c, OverviewRequest{Range: "custom", Now: time.Now().Add(2 * time.Hour), Start: time.Now().Add(time.Hour)}},
 		"bad config":    {Config{Type: TypeOpenSearch, BaseURL: "https://search.example.test:9200", Streams: []LogStream{{Index: "a,b", Kind: "audit"}}}, OverviewRequest{}},
 	} {
 		if _, err := OpenSearchOverview(t.Context(), tc.c, Credentials{}, tc.req); !errors.Is(err, ErrInvalid) {
@@ -544,6 +545,35 @@ func TestOpenSearchOverviewInvalid(t *testing.T) {
 	}
 	if zone := overviewZone(-210 * time.Minute); zone != "-03:30" {
 		t.Errorf("zone = %s", zone)
+	}
+}
+
+// Today is chosen up to midnight. The hours to come hold no logs, so the period counts up
+// to now: an attack of a minute ago is still going on, and today so far is compared with
+// as long a time before.
+func TestOpenSearchOverviewPeriodNotOver(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	seen := now.Add(-time.Minute)
+	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_field_caps"):
+			_, _ = w.Write(overviewCaps(map[string]string{"@timestamp": "date", "path": "keyword", "source_ip": "ip"}))
+		case strings.HasSuffix(r.URL.Path, "/findings/_search"):
+			_, _ = w.Write(osFindings(overviewFinding("f1", seen, "SQL injection", []string{"high"}, overviewFindingDoc("web", "a1", seen, "10.0.0.7", "/s"))))
+		default:
+			_, _ = w.Write(overviewSearch(0, map[string]any{"previous": map[string]any{"doc_count": 0}}))
+		}
+	})
+	c.Streams = []LogStream{{Index: "web", Kind: "audit"}, {Index: "web", Kind: "alert", Findings: "artex_web"}}
+	got, err := OpenSearchOverview(t.Context(), c, auth, OverviewRequest{Range: "custom", Start: now.Add(-15 * time.Hour), Now: now.Add(9 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Detections == nil || len(got.Detections.Incidents) != 1 || !got.Detections.Incidents[0].Ongoing {
+		t.Errorf("incidents: %+v", got.Detections)
+	}
+	if p := got.Logs.Baseline.Previous; p.End.Sub(p.Start) > 15*time.Hour+10*time.Second {
+		t.Errorf("15 hours are compared with the %s before", p.End.Sub(p.Start))
 	}
 }
 

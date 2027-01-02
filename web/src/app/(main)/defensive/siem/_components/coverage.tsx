@@ -25,6 +25,8 @@ import {
 import { coverageColumns, coverageCounts, navigatorLayer, techniqueURL } from "@/lib/siem-coverage";
 import { cn } from "@/lib/utils";
 
+import { HEADER_STACKED } from "./parts";
+
 // MITRE ATT&CK coverage of the detectors' rules, and how far each technique
 // is proven (securitysource/opensearch_coverage.go).
 
@@ -136,7 +138,7 @@ export function CoverageCard({
 
   return (
     <Card className="gap-3" data-testid="siem-coverage">
-      <CardHeader>
+      <CardHeader className={HEADER_STACKED}>
         <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
           <LayoutGridIcon className="size-4" />
           {t("title")}

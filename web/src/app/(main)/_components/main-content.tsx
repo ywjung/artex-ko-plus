@@ -81,7 +81,8 @@ export function MainContent({ children }: { children: ReactNode }) {
           </div>
           <div className="flex items-center gap-2">
             {version && (
-              <span className="hidden whitespace-nowrap font-medium text-muted-foreground text-xs tabular-nums sm:inline">
+              // Beside the open sidebar a tablet has no room for it; the settings say it too.
+              <span className="hidden whitespace-nowrap font-medium text-muted-foreground text-xs tabular-nums sm:max-md:inline lg:inline">
                 {t("version", { version })}
               </span>
             )}

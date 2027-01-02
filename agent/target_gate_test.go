@@ -81,7 +81,7 @@ func TestPlannerAndMainAgentKeepAwayFromBlockedAssets(t *testing.T) {
 				t.Error("an ordinary command must still run")
 			}
 			rows, err := d.ListTaskIntercepts(label)
-			if err != nil || len(rows) != 1 || rows[0].Status != "denied" || rows[0].AgentName != who || rows[0].DecisionSource != "rule" || rows[0].RuleName != "도메인(정확히 일치): blocked.example" {
+			if err != nil || len(rows) != 1 || rows[0].Status != "denied" || rows[0].AgentName != who || rows[0].DecisionSource != "rule" || rows[0].RuleName != "도메인(완전 일치): blocked.example" {
 				t.Errorf("approval history: %+v (%v)", rows, err)
 			}
 		})

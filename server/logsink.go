@@ -178,19 +178,17 @@ func (s *logSinkT) recent(since int64, limit int) (lines []LogLine, cursor int64
 	return lines, cursor
 }
 
+// subscribe returns the lines to come, until the function that it returns as well is called.
+// The channel stays open after that: add may still be sending to it.
 func (s *logSinkT) subscribe() (<-chan LogLine, func()) {
 	ch := make(chan LogLine, 256)
 	s.mu.Lock()
 	s.subs[ch] = struct{}{}
 	s.mu.Unlock()
-	var once sync.Once
 	return ch, func() {
-		once.Do(func() {
-			s.mu.Lock()
-			delete(s.subs, ch)
-			s.mu.Unlock()
-			close(ch)
-		})
+		s.mu.Lock()
+		delete(s.subs, ch)
+		s.mu.Unlock()
 	}
 }
 

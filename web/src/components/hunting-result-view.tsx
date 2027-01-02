@@ -20,6 +20,7 @@ import {
 } from "@/lib/hunting-api";
 import { HUNTING_PHASES, type HuntingPhaseId } from "@/lib/hunting-progress";
 import type { InvestigationCollection, InvestigationEvent } from "@/lib/investigation-api";
+import { type InvestigationStepText, investigationStep, withoutMarks } from "@/lib/investigation-step";
 
 type Translator = ReturnType<typeof useTranslations>;
 
@@ -140,6 +141,24 @@ function normalizedEvents(run: HuntingRun, t: Translator): HuntingEvent[] {
   });
 }
 
+// The model's own calls and answers are in the log as it wrote them. Told is
+// what they did; the raw text goes with the details.
+function toldStep(event: HuntingEvent): { step: InvestigationStepText; raw: string } | null {
+  const payload = object(event.payload);
+  if (!event.kind.startsWith("investigator_") || !payload) return null;
+  const usage = event.kind === "investigator_usage" ? object(payload.usage) : null;
+  const raw = typeof payload.detail === "string" && payload.detail ? payload.detail : event.summary;
+  const step = investigationStep({
+    kind: event.kind.slice("investigator_".length),
+    tool: typeof payload.tool === "string" ? payload.tool : undefined,
+    summary: event.summary,
+    detail: raw,
+    is_error: payload.is_error === true,
+    usage: usage ? { model_calls: Number(usage.model_calls) || 0, queries: Number(usage.queries) || 0 } : undefined,
+  });
+  return step && { step, raw: usage ? "" : raw };
+}
+
 function latestSnapshot<T>(events: HuntingEvent[], kind: string): T | undefined {
   for (let index = events.length - 1; index >= 0; index--) {
     if (events[index].kind === kind && object(events[index].payload)) return events[index].payload as T;
@@ -236,6 +255,7 @@ export function HuntingResultView({
 }) {
   const t = useTranslations("hunting.result");
   const tp = useTranslations("hunting.progress");
+  const ts = useTranslations("investigationStep");
   const statusLabel = useHuntingStatusLabel();
   const result = run.result;
   const events = React.useMemo(() => normalizedEvents(run, t), [run, t]);
@@ -693,25 +713,31 @@ export function HuntingResultView({
         <div className="mt-4 max-h-80 overflow-auto">
           {events.length ? (
             <ol className="space-y-3">
-              {events.map((event, index) => (
-                <li key={`${event.sequence}-${index}`} className="space-y-1 border-sky-500/30 border-l-2 pl-3">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <Badge variant="outline">
-                      {mappedLabel(t, STAGE_LABEL_KEYS, event.stage) || event.stage || event.kind}
-                    </Badge>
-                    <span className="text-muted-foreground">{new Date(event.at).toLocaleString()}</span>
-                  </div>
-                  <p className="whitespace-pre-wrap break-words text-sm">{event.summary}</p>
-                  {event.detail ? (
-                    <details className="text-xs">
-                      <summary className="cursor-pointer text-muted-foreground">{t("log.detail")}</summary>
-                      <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3">
-                        {event.detail}
-                      </pre>
-                    </details>
-                  ) : null}
-                </li>
-              ))}
+              {events.map((event, index) => {
+                const told = toldStep(event);
+                const detail = [event.detail, told?.raw].filter(Boolean).join("\n\n");
+                return (
+                  <li key={`${event.sequence}-${index}`} className="space-y-1 border-sky-500/30 border-l-2 pl-3">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <Badge variant="outline">
+                        {mappedLabel(t, STAGE_LABEL_KEYS, event.stage) || event.stage || event.kind}
+                      </Badge>
+                      <span className="text-muted-foreground">{new Date(event.at).toLocaleString()}</span>
+                    </div>
+                    <p className="whitespace-pre-wrap break-words text-sm">
+                      {told ? ts(told.step.key, told.step.values) : withoutMarks(event.summary)}
+                    </p>
+                    {detail ? (
+                      <details className="text-xs">
+                        <summary className="cursor-pointer text-muted-foreground">{t("log.detail")}</summary>
+                        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3">
+                          {detail}
+                        </pre>
+                      </details>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ol>
           ) : (
             <p className="text-muted-foreground text-sm">

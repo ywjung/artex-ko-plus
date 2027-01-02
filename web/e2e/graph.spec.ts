@@ -58,10 +58,10 @@ const task = {
   created_at: "2026-12-21T03:30:00Z",
 };
 
-async function open(page: Page) {
+async function open(page: Page, more: { nodes: TaskNode[]; edges: Edge[] } = { nodes: [], edges: [] }) {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  const graph = { nodes, edges };
+  const graph = { nodes: [...nodes, ...more.nodes], edges: [...edges, ...more.edges] };
   const api = await fakeApi(page, (call) => {
     if (call.path === "/exploration/graph") return { json: graph };
     if (call.path === "/tasks/7") return { json: task };
@@ -103,6 +103,44 @@ test("the whole graph is in view, with room around it", async ({ page }) => {
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
+
+for (const [screen, width, height] of [
+  ["a desktop", 1440, 900],
+  ["a phone", 390, 844],
+] as const) {
+  test(`on ${screen} nothing that lies over the graph covers a card`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    // Enough intents for a column that is as high as the canvas.
+    const ids = Array.from({ length: 12 }, (_, i) => String(20 + i));
+    const { canvas } = await open(page, {
+      nodes: ids.map((id) => node({ id, type: "intent", state: "done" }, { summary: `화면 ${id}을 살핀다` })),
+      edges: ids.map((id) => ({ src: "1", dst: id, rel: "derived_from" })),
+    });
+    await expect(canvas.locator(".react-flow__node")).toHaveCount(19);
+    // The legend, the small map and the zoom buttons, and the cards under each of them.
+    const covered = () =>
+      canvas.evaluate((el) => {
+        const cards = [...el.querySelectorAll(".react-flow__node")];
+        return [...el.querySelectorAll(".react-flow__panel")]
+          .map((panel) => [panel, panel.getBoundingClientRect()] as const)
+          .filter(([, over]) => over.width > 0 && over.height > 0)
+          .flatMap(([panel, over]) =>
+            cards
+              .filter((card) => {
+                const under = card.getBoundingClientRect();
+                return (
+                  under.left < over.right &&
+                  under.right > over.left &&
+                  under.top < over.bottom &&
+                  under.bottom > over.top
+                );
+              })
+              .map((card) => `${panel.className} ${card.getAttribute("data-id")}`),
+          );
+      });
+    await expect.poll(covered).toEqual([]);
+  });
+}
 
 for (const theme of ["light", "dark"] as const) {
   test(`in the app's ${theme} theme the graph's colours are the app's, not the system's`, async ({
@@ -153,6 +191,12 @@ test("a click on a card opens its details, and from a digest those of the cards 
   await card("9").click();
   await expect(details.getByRole("heading", { name: "취약점" })).toBeVisible();
   await expect(details).toContainText("비밀번호 없이 들어간다");
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+
+  // What the card says is readable on its own, not only inside the raw data.
+  await card("5").click();
+  await expect(details.getByText("로그인 요청을 바꿔 본다", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(details).toBeHidden();
 

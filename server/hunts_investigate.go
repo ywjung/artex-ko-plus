@@ -220,7 +220,7 @@ func (s *Server) collectHunt(ctx context.Context, in hunting.Request, q agent.In
 	}
 	collection, err := securitysource.FetchInvestigationFiltered(ctx, source.Config, auth, q.Scope, in.Mapping, in.Sourcetypes, ids, securitysource.InvestigationFilters{SourceIP: q.SourceIP, User: q.User, Session: q.Session, EventKind: q.EventKind, PathContains: q.PathContains})
 	if err != nil {
-		return empty, err
+		return empty, huntReadError{err}
 	}
 	boundInvestigationMarkers(&collection, runs)
 	// CoverageConfirmed stays as the fetcher set it: the search returned all it
@@ -228,6 +228,15 @@ func (s *Server) collectHunt(ctx context.Context, in hunting.Request, q agent.In
 	collection.TargetScopeConfirmed = true
 	return collection, nil
 }
+
+// huntReadError is what the log platform answered instead of records, in words that are meant
+// for the person.
+type huntReadError struct{ error }
+
+func (e huntReadError) Unwrap() error { return e.error }
+
+// huntReadAgain is how long a hunt waits before it asks a log platform once more.
+var huntReadAgain = 3 * time.Second
 
 // huntFirstSearch reads the whole scope of a hunt.
 func huntFirstSearch(in hunting.Request) agent.InvestigationSearch {
@@ -261,6 +270,7 @@ func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Reque
 	out := hunting.InvestigationResult{Status: "completed", Summary: "단계별 로그 조사를 진행했습니다. 조사 상태와 근거 판정을 확인하세요", Collections: []investigation.Collection{}, Observations: []hunting.Observation{}}
 	queryCache := map[string]investigation.Collection{}
 	remoteCalls := int64(0)
+	kept := 0 // bytes of the evidence in the record of this run
 	var searchMu sync.Mutex
 	// One read-only adapter is shared by bootstrap and all planner/worker stages.
 	search := func(queryCtx context.Context, q agent.InvestigationSearch) (investigation.Collection, error) {
@@ -306,6 +316,12 @@ func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Reque
 		}
 		keepFirstCopies(out.Collections, &collection)
 		proof, _ := json.Marshal(investigationQueryProof{q, collection})
+		// A further answer that does not fit is refused, and the run goes on with
+		// what it has. Its record needs some room for the rest of the run.
+		if kept += len(proof); len(out.Collections) > 0 && (len(proof) > hunting.MaxEvidenceEventBytes || kept > hunting.MaxEventBytes-2<<20) {
+			kept -= len(proof)
+			return empty, agent.ErrInvestigationBudget
+		}
 		if err = emit(hunting.Event{Stage: "hunting", Kind: "evidence_collection", Summary: fmt.Sprintf("허용 범위에서 원문 %d건 수집", len(collection.Events)), Payload: proof}); err != nil {
 			return empty, err
 		}
@@ -354,8 +370,12 @@ func (s *Server) investigateHunt(ctx context.Context, id int64, in hunting.Reque
 			out.Observations = append(out.Observations, hunting.Observation{StageID: stage.ID, Kind: "insufficient_data", Summary: "선행 단계의 직접 근거가 부족하여 후속 가설 조사를 보류했습니다", NextSteps: []string{"선행 단계의 로그·필드·정상 대안을 확인하세요"}})
 			continue
 		}
-		if len(stage.RequiredFields) == 0 {
-			out.Observations = append(out.Observations, hunting.Observation{StageID: stage.ID, Kind: "insufficient_data", Summary: "조사 설계가 이 질문에 필요한 필드를 정하지 못해 조사하지 않았습니다", NextSteps: []string{"질문에 답할 수 있는 로그와 필드를 확인한 뒤 다시 헌팅하세요"}})
+		if why := stage.Unasked(); why != "" {
+			next := "질문에 답할 수 있는 로그와 필드를 확인한 뒤 다시 헌팅하세요"
+			if len(stage.RequiredFields) > 0 {
+				next = "이 질문을 다룬 공개 자료 URL을 넣어 다시 헌팅하세요"
+			}
+			out.Observations = append(out.Observations, hunting.Observation{StageID: stage.ID, Kind: "insufficient_data", Summary: why + " 조사하지 않았습니다", NextSteps: []string{next}})
 			continue
 		}
 		calls, _, _ := provider.snapshot()
@@ -477,7 +497,7 @@ func huntShare(left int, later []hunting.Stage, asked map[string]string) int {
 	sharing := 1
 	for _, stage := range later {
 		switch waits, blocked := huntWaits(stage, asked); {
-		case blocked, len(stage.RequiredFields) == 0:
+		case blocked, stage.Unasked() != "":
 		case waits:
 			left -= agent.InvestigatorRoundCalls
 		default:
@@ -503,7 +523,7 @@ func keepFirstCopies(earlier []investigation.Collection, next *investigation.Col
 		if e.ID == e.Ref { // the logs name no ID
 			e.ID = ""
 		}
-		return record{e.Timestamp.UTC().Format(time.RFC3339Nano), e.ID, e.Raw}
+		return record{e.Timestamp.UTC().Format(time.RFC3339Nano), e.ID, withoutSerial(e.Raw)}
 	}
 	have := map[record][]investigation.Event{}
 	seen := map[string]bool{}
@@ -520,6 +540,18 @@ func keepFirstCopies(earlier []investigation.Collection, next *investigation.Col
 			next.Events[i], have[key(e)] = copies[0], copies[1:]
 		}
 	}
+}
+
+// withoutSerial leaves out the number that Splunk gives a row within the results
+// of one search.
+func withoutSerial(raw string) string {
+	var row map[string]json.RawMessage
+	if !strings.Contains(raw, `"_serial"`) || json.Unmarshal([]byte(raw), &row) != nil {
+		return raw
+	}
+	delete(row, "_serial")
+	rest, _ := json.Marshal(row)
+	return string(rest)
 }
 
 // Later stages can inspect earlier query results without repeating a remote

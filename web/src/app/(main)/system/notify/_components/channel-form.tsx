@@ -128,7 +128,7 @@ export function ConfigField({
       {maskedTail ? t("masked.savedTail", { tail: maskedTail }) : t("masked.saved")}
     </p>
   ) : (
-    def.help && <p className="text-muted-foreground text-xs">{t(def.help)}</p>
+    def.help && <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">{t(def.help)}</p>
   );
 
   return (

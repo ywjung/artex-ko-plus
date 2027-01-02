@@ -17,6 +17,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/wstg"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -435,6 +436,9 @@ func TestNoModelReason(t *testing.T) {
 		{fresh, harness.ReasonModelError, errors.New("dial tcp 127.0.0.1:11434: connect: connection refused"), db.IntentBlockedLLMDown},
 		{fresh, harness.ReasonModelError, errors.New("openai: status 401: invalid api key"), db.IntentBlockedLLMDown},
 		{fresh, harness.ReasonModelError, errors.New("openai: status 400: Model Not Exist"), db.IntentBlockedLLMDown},
+		{fresh, harness.ReasonModelError, fmt.Errorf("context length exceeded (%w)", llmpool.ErrCooling), db.IntentBlockedLLMDown},
+		{fresh, harness.ReasonPromptTooLong, fmt.Errorf("context length exceeded (%w)", llmpool.ErrCooling), db.IntentBlockedLLMDown},
+		{old, harness.ReasonPromptTooLong, fmt.Errorf("context length exceeded (%w)", llmpool.ErrCooling), ""},
 		{fresh, harness.ReasonModelError, errors.New("openai: status 400: maximum context length is 32768 tokens"), ""},
 		{old, harness.ReasonModelError, errors.New("openai: status 500: crash"), ""},
 		{old, harness.ReasonModelError, quota, db.IntentBlockedLLMQuota},
@@ -553,14 +557,36 @@ func TestWorkerModelDown(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.Run(ctx, task)
-		for round := 1; round <= 2; round++ {
-			eventually(t, "the worker fails", func() bool { return intentStates(t, task)["blocked"] >= round })
+		for rounds := 2; rounds <= 3; rounds++ { // one intent may be refused for what it says, two are not
+			eventually(t, "the worker fails", func() bool { return intentStates(t, task)["blocked"] >= rounds })
 			time.Sleep(500 * time.Millisecond)
-			if n, states := asked.Load(), intentStates(t, task); n != int64(2*round) || states["blocked"] != round {
-				t.Fatalf("round %d: the planner's model was asked %d times, intents %v", round, n, states)
+			if n, states := asked.Load(), intentStates(t, task); n != int64(2*rounds) || states["blocked"] != rounds {
+				t.Fatalf("%d rounds: the planner's model was asked %d times, intents %v", rounds, n, states)
 			}
 			task.Notify() // the heartbeat
 		}
+	})
+	t.Run("but refuses one intent only", func(t *testing.T) {
+		var asked, refused atomic.Int64
+		ctx, e, task := newEngineTask(t, db.TaskCreateOptions{}, func(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+			if id := intentIn(req); refused.CompareAndSwap(0, id) || refused.Load() == id {
+				return llm.Message{}, "", llm.Usage{}, errors.New("openai: status 400: the prompt was filtered by the content management policy")
+			}
+			return says("끝")
+		}, func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+			if n := asked.Add(1); n%2 == 1 && n < 6 {
+				return calls("add_intent", map[string]any{"summary": fmt.Sprint("다른 방법 ", n), "priority": 5})
+			}
+			return says("기다린다")
+		})
+		if _, err := task.Store.AddGoal(map[string]any{"text": "x"}, "system"); err != nil {
+			t.Fatal(err)
+		}
+		e.Run(ctx, task)
+		eventually(t, "the others are done without the heartbeat", func() bool {
+			states := intentStates(t, task)
+			return states["blocked"] == 1 && states["done"] == 2
+		})
 	})
 	t.Run("without one the task ends with its last intent", func(t *testing.T) {
 		ctx, e, task := newEngineTask(t, db.TaskCreateOptions{}, down, nil)
@@ -568,6 +594,143 @@ func TestWorkerModelDown(t *testing.T) {
 		e.Run(ctx, task)
 		eventually(t, "the task ends", func() bool { return e.m.TaskStatus(task.ID) == "done" })
 	})
+}
+
+// TestHintWaitsForTheModel: the goal is proven, and a worker has the last tests. The planner
+// has nothing to ask its model then but what the user has just said. If no model answers, the
+// next round asks again, and only then.
+func TestHintWaitsForTheModel(t *testing.T) {
+	const hint = "관리자 화면의 내보내기 기능을 꼭 확인해 줘"
+	var codes []string
+	for _, test := range wstg.Tests {
+		codes = append(codes, test.Code)
+	}
+	var asked, heard atomic.Int64
+	ctx, e, task := newEngineTask(t, db.TaskCreateOptions{CoverTests: true}, func(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		<-ctx.Done()
+		return llm.Message{}, "", llm.Usage{}, ctx.Err()
+	}, func(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		if asked.Add(1) == 1 {
+			return llm.Message{}, "", llm.Usage{}, errors.New("openai: status 503: overloaded")
+		}
+		if raw, _ := json.Marshal(req.Messages); strings.Contains(string(raw), hint) {
+			heard.Add(1)
+		}
+		return says("살펴봤다")
+	})
+	goal, err := task.Store.AddGoal(map[string]any{"text": "x"}, "system")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fact, err := task.Store.AddNode(db.KindFact, map[string]any{"summary": "근거", "wstg_tests": codes[:len(codes)-2]}, 5, "confirmed", "w", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Store.Link(fact, db.RelProves, goal); err != nil {
+		t.Fatal(err)
+	}
+	addIntent(t, task, codes[len(codes)-2:]...)
+	e.Run(ctx, task)
+	eventually(t, "a worker has the last tests", func() bool { return intentStates(t, task)["running"] == 1 })
+	if _, err := task.Store.AddNode(db.KindHint, map[string]any{"text": hint}, 0, "active", "human", nil); err != nil {
+		t.Fatal(err)
+	}
+	task.NotifyHint([]string{hint})
+	eventually(t, "no model answers", func() bool { return asked.Load() == 1 && e.inflightCount(task.ID) == 1 })
+	task.Notify() // the heartbeat
+	eventually(t, "the model hears of it", func() bool { return heard.Load() > 0 })
+	for range 2 {
+		task.Notify()
+		time.Sleep(300 * time.Millisecond)
+	}
+	if heard.Load() != 1 || asked.Load() != 2 {
+		t.Errorf("the model was asked %d times, and heard the hint %d times", asked.Load(), heard.Load())
+	}
+}
+
+// TestHintOutlivesTheLastTest: a hint comes in, the planner's model fails, and the last test
+// is done meanwhile. The goals are not closed before a model has heard the hint.
+func TestHintOutlivesTheLastTest(t *testing.T) {
+	const hint = "관리자 화면의 내보내기 기능을 꼭 확인해 줘"
+	codes := []string{}
+	for _, test := range wstg.Tests {
+		codes = append(codes, test.Code)
+	}
+	var asked, heard atomic.Int64
+	var store *db.ExplorationStore
+	work := make(chan struct{})
+	release := sync.OnceFunc(func() { close(work) })
+	t.Cleanup(release)
+	ctx, e, task := newEngineTask(t, db.TaskCreateOptions{CoverTests: true}, func(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		select {
+		case <-work:
+			return doesTests(store, intentIn(req))
+		case <-ctx.Done():
+			return llm.Message{}, "", llm.Usage{}, ctx.Err()
+		}
+	}, func(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		if asked.Add(1) == 1 {
+			release()
+			for ctx.Err() == nil {
+				if nodes, _ := store.ListByKind(db.KindIntent, 10); len(nodes) == 1 && nodes[0].State == "done" {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			return llm.Message{}, "", llm.Usage{}, errors.New("openai: status 503: overloaded")
+		}
+		if raw, _ := json.Marshal(req.Messages); strings.Contains(string(raw), hint) {
+			heard.Add(1)
+		}
+		return says("살펴봤다")
+	})
+	store = task.Store
+	goal, err := store.AddGoal(map[string]any{"text": "x"}, "system")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fact, err := store.AddNode(db.KindFact, map[string]any{"summary": "근거", "wstg_tests": codes[:len(codes)-2]}, 5, "confirmed", "w", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Link(fact, db.RelProves, goal); err != nil {
+		t.Fatal(err)
+	}
+	addIntent(t, task, codes[len(codes)-2:]...)
+	e.Run(ctx, task)
+	eventually(t, "a worker has the last tests", func() bool { return intentStates(t, task)["running"] == 1 })
+	if _, err := store.AddNode(db.KindHint, map[string]any{"text": hint}, 0, "active", "human", nil); err != nil {
+		t.Fatal(err)
+	}
+	task.NotifyHint([]string{hint})
+	eventually(t, "the model hears of it, and the task ends", func() bool { return e.m.TaskStatus(task.ID) == "done" })
+	if heard.Load() == 0 {
+		t.Errorf("the task has ended after %d calls, and no model has heard the hint", asked.Load())
+	}
+}
+
+// TestHintWithoutAModel: a hint that no model hears does not keep the tests from the workers,
+// whose own model answers.
+func TestHintWithoutAModel(t *testing.T) {
+	var store *db.ExplorationStore
+	ctx, e, task := newEngineTask(t, db.TaskCreateOptions{CoverTests: true}, func(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		return doesTests(store, intentIn(req))
+	}, func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		return llm.Message{}, "", llm.Usage{}, errors.New("openai: status 402: insufficient credits")
+	})
+	store = task.Store
+	if _, err := store.AddGoal(map[string]any{"text": "x"}, "system"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddNode(db.KindHint, map[string]any{"text": "힌트"}, 0, "active", "human", nil); err != nil {
+		t.Fatal(err)
+	}
+	task.NotifyHint([]string{"힌트"})
+	e.Run(ctx, task)
+	eventually(t, "the workers do tests", func() bool { return intentStates(t, task)["done"] > 0 })
+	if status := e.m.TaskStatus(task.ID); status != "running" {
+		t.Errorf("the task is %s, and no model has heard the hint", status)
+	}
 }
 
 // lastRound is a task of an hour in a server. Its one worker works until released, and its
@@ -579,6 +742,8 @@ type lastRound struct {
 	goal           int64
 	asked          atomic.Int64 // how often the planner's model was asked
 	judge, release func()
+	planner        atomic.Pointer[answer]  // answers for the planner's model from now on
+	closeApp       context.CancelCauseFunc // as the signal does that ends the app
 }
 
 func newLastRound(t *testing.T) *lastRound {
@@ -590,9 +755,9 @@ func newLastRound(t *testing.T) *lastRound {
 	t.Cleanup(func() { _ = m.Close() })
 	dir, written, judge, r := t.TempDir(), make(chan struct{}), make(chan struct{}), new(lastRound)
 	r.judge, r.release = sync.OnceFunc(func() { close(judge) }), sync.OnceFunc(func() { close(written) })
-	ctx, stop := context.WithCancel(context.Background())
-	r.ctx, r.s = ctx, New(ctx, m, dir, dir, dir)
-	t.Cleanup(func() { r.judge(); r.release(); stop(); r.s.Close() })
+	ctx, stop := context.WithCancelCause(context.Background())
+	r.ctx, r.closeApp, r.s = ctx, stop, New(ctx, m, dir, dir, dir)
+	t.Cleanup(func() { r.judge(); r.release(); stop(nil); r.s.Close() })
 	if r.task, err = m.CreateTaskWithOptions("끝나는 작업", "http://lab.local", db.TaskCreateOptions{TimeoutSeconds: 3600}); err != nil {
 		t.Fatal(err)
 	}
@@ -604,7 +769,10 @@ func newLastRound(t *testing.T) *lastRound {
 		case <-ctx.Done():
 			return llm.Message{}, "", llm.Usage{}, ctx.Err()
 		}
-	}, func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	}, func(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		if planner := r.planner.Load(); planner != nil {
+			return (*planner)(ctx, req)
+		}
 		if r.asked.Add(1) > 1 {
 			return says("기다린다")
 		}
@@ -709,6 +877,30 @@ func (r *lastRound) intent(t *testing.T, id int64) string {
 	return n.State
 }
 
+// stored is the task as the next start of the app finds it.
+func (r *lastRound) stored(t *testing.T) (state string) {
+	t.Helper()
+	err := r.s.m.PG().QueryRow(`SELECT status || CASE WHEN paused THEN ', paused' ELSE '' END || CASE WHEN deadline_at IS NULL THEN ', with new time' ELSE '' END FROM tasks WHERE id=$1`, r.task.ID).Scan(&state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// holds makes the planner's model think until its request is given up. asked tells when it
+// was asked.
+func (r *lastRound) holds() (asked chan struct{}) {
+	asked = make(chan struct{})
+	once := sync.OnceFunc(func() { close(asked) })
+	thinks := answer(func(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		once()
+		<-ctx.Done()
+		return llm.Message{}, "", llm.Usage{}, ctx.Err()
+	})
+	r.planner.Store(&thinks)
+	return asked
+}
+
 // hasNewTime says that the task runs with its time from the start.
 func (r *lastRound) hasNewTime() bool {
 	return r.status() == "running" && time.Until(time.Unix(r.s.engine.taskDeadline(r.task), 0)) > 50*time.Minute
@@ -786,18 +978,67 @@ func TestAddedWhileEnding(t *testing.T) {
 		end()
 		eventually(t, "the task goes on", r.hasNewTime)
 	})
+	// No worker starts anything in the time for writing down, and the planner waits for
+	// those who write. So nothing of this has had its time.
+	for what, add := range map[string]func(t *testing.T, r *lastRound){
+		"a goal":    func(t *testing.T, r *lastRound) { r.addGoal(t) },
+		"an intent": func(t *testing.T, r *lastRound) { r.addIntent(t) },
+	} {
+		t.Run(what+" in the time for writing down", func(t *testing.T) {
+			r := newLastRound(t)
+			r.goal = -1 // the planner proves nothing
+			r.judge()
+			r.s.engine.deadline.Store(r.task.ID, time.Now().Add(3*time.Minute).Unix())
+			add(t, r)
+			r.timesUp(t)()
+			eventually(t, "the task goes on", r.hasNewTime)
+		})
+	}
+	t.Run("an intent before the round that ends the task in the time for writing down", func(t *testing.T) {
+		r := newLastRound(t)
+		goal := r.goal
+		r.goal = -1 // not in this round
+		r.judge()
+		eventually(t, "the round ends", func() bool { return r.asked.Load() == 2 })
+		r.s.engine.deadline.Store(r.task.ID, time.Now().Add(3*time.Minute).Unix())
+		added := r.addIntent(t)
+		r.goal = goal
+		r.asked.Store(0)
+		r.release() // the next one begins when the last worker has ended
+		eventually(t, "it is done and the task ends", func() bool { return r.intent(t, added) == "done" && r.status() == "done" })
+	})
+	// The last worker gets no answer, and is cut off. The goal is met, so the task ends, and
+	// goes on with its time from the start. What handled the old deadline judges nothing.
+	t.Run("a goal after the deadline, and the last worker never ends", func(t *testing.T) {
+		r := endingTask(t)
+		r.s.engine.drainGrace = time.Second
+		end := r.timesUp(t)
+		r.addGoal(t)
+		eventually(t, "the task goes on", r.hasNewTime)
+		end()
+		rows, _, err := r.task.Store.ActivityLatest(200)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if strings.HasPrefix(row.Summary, "작업 시간 초과 마무리·최종 판정") {
+				t.Error("the task has begun anew, and is judged for the end of its time")
+			}
+		}
+	})
 	t.Run("an intent that is done before the round ends", func(t *testing.T) {
 		r := newLastRound(t)
 		r.endsWithout(t, r.addIntent(t))
 	})
 	// It has had its time, and the planner knew of it.
-	t.Run("an intent from before the deadline", func(t *testing.T) {
+	t.Run("an intent from before the time for writing down", func(t *testing.T) {
 		r := newLastRound(t)
 		id := addIntent(t, r.task)
 		if ok, err := r.task.Store.ClaimIntent(id, "nobody"); err != nil || !ok {
 			t.Fatal(ok, err)
 		}
 		r.s.reviveTask(r.task, id)
+		r.s.engine.added[r.task.ID][0].at = time.Now().Add(-6 * time.Minute)
 		end := r.timesUp(t)
 		r.goal = -1 // the planner proves nothing
 		end()
@@ -924,6 +1165,364 @@ func TestPauseWhileEnding(t *testing.T) {
 	if status := r.status(); status != "done" || r.asked.Load() != before {
 		t.Errorf("the task is %s, and the model was asked %d times more", status, r.asked.Load()-before)
 	}
+}
+
+// TestPauseWithWorkAdded: the user adds something to a task that is about to end, and then
+// pauses the task. It stays paused, and what was added waits.
+func TestPauseWithWorkAdded(t *testing.T) {
+	pause := func(t *testing.T, r *lastRound) {
+		t.Helper()
+		if _, err := r.s.applyTaskControl(r.task, "pause"); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the workers stop", func() bool { return intentStates(t, r.task)["running"] == 0 })
+	}
+	t.Run("in the round that ends the task", func(t *testing.T) {
+		r := newLastRound(t)
+		last := r.holds() // the first answer, which proves the goal, is on its way
+		r.judge()
+		<-last
+		added := r.addIntent(t)
+		eventually(t, "the idle worker takes it", func() bool { return r.intent(t, added) == "running" })
+		pause(t, r)
+		time.Sleep(1500 * time.Millisecond) // an idle worker looks for work every 0.8 seconds
+		if stored, state := r.stored(t), r.intent(t, added); stored != "running, paused" || state != "open" {
+			t.Errorf("the task is %s, and what was added is %s", stored, state)
+		}
+		r.planner.Store(nil)
+		r.release()
+		if _, err := r.s.applyTaskControl(r.task, "resume"); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "it is done and the task ends", func() bool { return r.intent(t, added) == "done" && r.status() == "done" })
+	})
+	// resumed lets the paused task go on. What was added gets its time then.
+	resumed := func(t *testing.T, r *lastRound, added int64) {
+		t.Helper()
+		if stored, states := r.stored(t), intentStates(t, r.task); stored != "running, paused, with new time" || states["running"] != 0 {
+			t.Fatalf("the task is %s with %v", stored, states)
+		}
+		if _, err := r.s.applyTaskControl(r.task, "resume"); err != nil {
+			t.Fatal(err)
+		}
+		if added != 0 {
+			eventually(t, "it is done", func() bool { return r.intent(t, added) == "done" })
+		}
+		eventually(t, "the task has its time", func() bool { return r.s.engine.taskDeadline(r.task) > time.Now().Add(50*time.Minute).Unix() })
+		if status := r.status(); status != "running" || r.s.engine.isSettling(r.task.ID) {
+			t.Errorf("the task is %s, and still ending: %v", status, r.s.engine.isSettling(r.task.ID))
+		}
+	}
+	t.Run("a goal after the deadline", func(t *testing.T) {
+		r := newLastRound(t)
+		r.goal = -1 // the planner proves nothing
+		r.judge()
+		end := r.timesUp(t)
+		r.addGoal(t)
+		pause(t, r)
+		end()
+		resumed(t, r, 0)
+	})
+	t.Run("an intent after the deadline", func(t *testing.T) {
+		r := newLastRound(t)
+		r.goal = -1
+		end := r.timesUp(t) // the last round has not begun
+		added := r.addIntent(t)
+		pause(t, r)
+		end()
+		resumed(t, r, added)
+	})
+	t.Run("in the time for writing down", func(t *testing.T) {
+		r := newLastRound(t)
+		r.goal = -1
+		r.judge()
+		r.s.engine.deadline.Store(r.task.ID, time.Now().Add(3*time.Minute).Unix())
+		added := r.addIntent(t)
+		pause(t, r)
+		r.timesUp(t)() // while the task is paused
+		resumed(t, r, added)
+	})
+	t.Run("nothing was added", func(t *testing.T) {
+		r := newLastRound(t)
+		r.goal = -1
+		r.judge()
+		end := r.timesUp(t)
+		pause(t, r)
+		end()
+		if stored := r.stored(t); stored != "timeout, paused" && stored != "timeout" {
+			t.Errorf("the task is %s", stored)
+		}
+	})
+}
+
+// TestTriedAgainWhileWriting: an intent that is to run again is not started in the time for
+// writing down, no more than a new one is. The task gets new time for it.
+func TestTriedAgainWhileWriting(t *testing.T) {
+	for how, c := range map[string]struct {
+		state string
+		again func(t *testing.T, r *lastRound, id int64)
+	}{
+		"it had failed": {"blocked", func(t *testing.T, r *lastRound, id int64) {
+			r.handle(t, r.s.rerunIntent, "", "iid", strconv.FormatInt(id, 10))
+		}},
+		"all that had failed": {"blocked", func(t *testing.T, r *lastRound, _ int64) { r.handle(t, r.s.rerunBlocked, "") }},
+		"it was paused": {"paused", func(t *testing.T, r *lastRound, id int64) {
+			if _, err := r.s.applyIntentControl(r.ctx, r.task, id, "resume", "", ""); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(how, func(t *testing.T) {
+			r := newLastRound(t)
+			r.goal = -1 // the planner proves nothing
+			r.judge()
+			id := addIntent(t, r.task)
+			eventually(t, "a worker takes it", func() bool { return r.intent(t, id) == "running" })
+			r.release() // from now on a worker is done at once
+			eventually(t, "the workers end", func() bool { return intentStates(t, r.task)["done"] == 2 })
+			if err := r.task.Store.SetIntentState(id, c.state); err != nil {
+				t.Fatal(err)
+			}
+			r.s.engine.deadline.Store(r.task.ID, time.Now().Add(3*time.Minute).Unix())
+			c.again(t, r, id)
+			time.Sleep(1500 * time.Millisecond) // an idle worker looks for work every 0.8 seconds
+			if state := r.intent(t, id); state != "open" {
+				t.Fatalf("it is %s in the time for writing down", state)
+			}
+			r.timesUp(t)()
+			eventually(t, "it is done in the new time", func() bool { return r.intent(t, id) == "done" })
+			if status, deadline := r.status(), r.s.engine.taskDeadline(r.task); status != "running" || deadline < time.Now().Add(50*time.Minute).Unix() {
+				t.Errorf("the task is %s until %v", status, time.Unix(deadline, 0))
+			}
+		})
+	}
+}
+
+// refuse makes the database fail for the changes of the task that meet the condition, until
+// works is called.
+func (r *lastRound) refuse(t *testing.T, condition string) (works func()) {
+	t.Helper()
+	pg := r.s.m.PG()
+	for _, q := range []string{
+		`CREATE OR REPLACE FUNCTION refuse_the_end() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN
+			IF NEW.id = ` + r.task.ID + ` AND ` + condition + ` THEN RAISE EXCEPTION 'the disk is full'; END IF; RETURN NEW; END $f$`,
+		`DROP TRIGGER IF EXISTS refuse_the_end ON tasks`,
+		`CREATE TRIGGER refuse_the_end BEFORE UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION refuse_the_end()`,
+	} {
+		if _, err := pg.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	works = sync.OnceFunc(func() {
+		if _, err := pg.Exec(`DROP FUNCTION refuse_the_end() CASCADE`); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(works)
+	return works
+}
+
+// TestTheEndIsStoredLater: the database may fail just as the task ends. It ends once the
+// database works again, and what the user adds is not left lying.
+func TestTheEndIsStoredLater(t *testing.T) {
+	control := func(t *testing.T, r *lastRound, action string) {
+		t.Helper()
+		if _, err := r.s.applyTaskControl(r.task, action); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// refused gives a task whose end is refused, and lets it end.
+	refused := func(t *testing.T, r *lastRound, condition string, end func()) (works func(), ended chan struct{}) {
+		t.Helper()
+		works, ended = r.refuse(t, condition), make(chan struct{})
+		go func() { defer close(ended); end() }()
+		eventually(t, "the last round is over", func() bool { return r.asked.Load() > 1 && r.s.engine.inflightCount(r.task.ID) == 0 })
+		time.Sleep(500 * time.Millisecond)
+		return works, ended
+	}
+	const theEnd = `NEW.status IN ('done','timeout')`
+	t.Run("nothing was added", func(t *testing.T) {
+		r := newLastRound(t)
+		r.goal = -1 // the planner proves nothing
+		works, ended := refused(t, r, theEnd, r.timesUp(t))
+		if stored := r.stored(t); stored != "running" {
+			t.Fatalf("the task is %s", stored)
+		}
+		works()
+		eventually(t, "the task ends", func() bool { return r.stored(t) == "timeout" })
+		<-ended
+	})
+	t.Run("an intent was added, and the user pauses the task meanwhile", func(t *testing.T) {
+		r := newLastRound(t)
+		r.goal = -1
+		end := r.timesUp(t)
+		added := r.addIntent(t)
+		works, ended := refused(t, r, theEnd, end)
+		control(t, r, "pause")
+		works()
+		<-ended
+		control(t, r, "resume")
+		eventually(t, "it is done", func() bool { return r.intent(t, added) == "done" })
+	})
+	t.Run("the new time of a paused task", func(t *testing.T) {
+		r := newLastRound(t)
+		r.goal = -1
+		end := r.timesUp(t)
+		added := r.addIntent(t)
+		control(t, r, "pause")
+		works, ended := refused(t, r, `OLD.deadline_at IS NOT NULL AND NEW.deadline_at IS NULL`, end)
+		works()
+		<-ended
+		control(t, r, "resume")
+		eventually(t, "it is done", func() bool { return r.intent(t, added) == "done" })
+	})
+}
+
+// TestResumeWhileEnding: the user resumes a paused task just as it gets new time for what was
+// added. Its deadline is watched all the same.
+func TestResumeWhileEnding(t *testing.T) {
+	r := newLastRound(t)
+	r.goal = -1
+	end := r.timesUp(t)
+	added := r.addIntent(t)
+	if _, err := r.s.applyTaskControl(r.task, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	// The row of the task is held for a moment, so that the resume is being stored when the
+	// last round ends.
+	resumed := make(chan error, 1)
+	var once sync.Once
+	last := answer(func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		once.Do(func() {
+			tx, err := r.s.m.PG().Begin()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if _, err := tx.Exec(`SELECT 1 FROM tasks WHERE id=$1 FOR NO KEY UPDATE`, r.task.ID); err != nil {
+				t.Error(err)
+			}
+			go func() { _, err := r.s.applyTaskControl(r.task, "resume"); resumed <- err }()
+			time.Sleep(300 * time.Millisecond)
+			time.AfterFunc(700*time.Millisecond, func() { _ = tx.Rollback() })
+		})
+		return says("기다린다")
+	})
+	r.planner.Store(&last)
+	end()
+	if err := <-resumed; err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "what was added is done", func() bool { return r.intent(t, added) == "done" })
+	eventually(t, "the deadline is watched", func() bool { _, watched := r.s.engine.coordStarted.Load(r.task.ID); return watched })
+	r.s.engine.deadline.Store(r.task.ID, time.Now().Add(-time.Minute).Unix())
+	eventually(t, "the task ends", func() bool { return r.status() == "timeout" })
+}
+
+// TestCloseWhileEnding: the app ends just before the task does.
+func TestCloseWhileEnding(t *testing.T) {
+	// outOfTime gives a task without workers at work, whose planner has proven nothing. What
+	// handles the end of its time has begun to.
+	outOfTime := func(t *testing.T) (r *lastRound, settled chan struct{}) {
+		r = newLastRound(t)
+		r.goal = -1
+		r.judge()
+		r.release()
+		eventually(t, "the worker ends", func() bool { return intentStates(t, r.task)["done"] == 1 })
+		r.s.engine.settling.Store(r.task.ID, true) // no other round begins
+		eventually(t, "the rounds are over", func() bool { return r.s.engine.inflightCount(r.task.ID) == 0 })
+		r.s.engine.settling.Delete(r.task.ID)
+		judging, run := r.holds(), new(deadlineRun)
+		settled = make(chan struct{})
+		r.s.engine.coordStarted.Store(r.task.ID, run)
+		r.s.engine.deadline.Store(r.task.ID, time.Now().Unix())
+		go func() { defer close(settled); r.s.engine.settleTask(r.ctx, r.task, run) }()
+		<-judging
+		return r, settled
+	}
+	// That is no verdict. The next start asks again.
+	t.Run("the model still judges the goals", func(t *testing.T) {
+		r, settled := outOfTime(t)
+		r.closeApp(agent.AbortShutdown)
+		<-settled
+		if stored := r.stored(t); stored != "running" {
+			t.Errorf("the task is %s, and nobody has judged it", stored)
+		}
+	})
+	// Only this process knows that it came too late to be judged with the others.
+	t.Run("the model still judges the goals, and one was added", func(t *testing.T) {
+		r, settled := outOfTime(t)
+		r.addGoal(t)
+		r.closeApp(agent.AbortShutdown)
+		<-settled
+		if stored := r.stored(t); stored != "running, with new time" {
+			t.Errorf("the task is %s", stored)
+		}
+	})
+	t.Run("a worker still writes, and a goal was added", func(t *testing.T) {
+		r := newLastRound(t)
+		r.goal = -1
+		r.judge()
+		end := r.timesUp(t)
+		r.addGoal(t)
+		r.closeApp(agent.AbortShutdown)
+		end()
+		if stored := r.stored(t); stored != "running, with new time" {
+			t.Errorf("the task is %s", stored)
+		}
+	})
+	// Nobody starts it before the deadline, and the next start would not know of it.
+	for what, added := range map[string]bool{"an intent was added": true, "nothing was added": false} {
+		t.Run("in the time for writing down, "+what, func(t *testing.T) {
+			r := newLastRound(t)
+			r.goal = -1
+			r.judge()
+			if _, err := r.s.m.PG().Exec(`UPDATE tasks SET deadline_at=now()+interval '3 minutes' WHERE id=$1`, r.task.ID); err != nil {
+				t.Fatal(err)
+			}
+			r.s.engine.deadline.Store(r.task.ID, time.Now().Add(3*time.Minute).Unix())
+			want := "running"
+			if added {
+				r.addIntent(t)
+				want = "running, with new time"
+			}
+			r.closeApp(agent.AbortShutdown)
+			r.s.engine.Shutdown()
+			if stored := r.stored(t); stored != want {
+				t.Errorf("the task is %s", stored)
+			}
+		})
+	}
+	// No run begins with new time once the app ends: it would be over before the next start.
+	t.Run("in the time for writing down, an intent was added, and the planner wakes again", func(t *testing.T) {
+		r := newLastRound(t)
+		r.goal = -1
+		if _, err := r.s.m.PG().Exec(`UPDATE tasks SET deadline_at=now()+interval '3 minutes' WHERE id=$1`, r.task.ID); err != nil {
+			t.Fatal(err)
+		}
+		r.s.engine.deadline.Store(r.task.ID, time.Now().Add(3*time.Minute).Unix())
+		r.addIntent(t)
+		r.closeApp(agent.AbortShutdown)
+		eventually(t, "it gets new time", func() bool { return r.stored(t) == "running, with new time" })
+		r.s.engine.stampFirstRun(r.ctx, r.task)
+		r.judge()
+		r.s.engine.Shutdown()
+		if stored := r.stored(t); stored != "running, with new time" {
+			t.Errorf("the task is %s", stored)
+		}
+	})
+	// Its workers would go on for nothing at the next start.
+	t.Run("the goal is met, and the planner says so", func(t *testing.T) {
+		r := newLastRound(t)
+		last := r.holds()
+		r.judge()
+		<-last
+		r.closeApp(agent.AbortShutdown)
+		eventually(t, "the round ends", func() bool { return r.s.engine.inflightCount(r.task.ID) == 0 })
+		if status := r.status(); status != "done" {
+			t.Errorf("the task is %s", status)
+		}
+	})
 }
 
 // TestAddedStaysWhenItCannotBeRead: the database may fail just as the task ends. What was

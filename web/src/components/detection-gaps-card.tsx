@@ -38,8 +38,8 @@ function GapRow({ source, gap }: { source: string; gap: DetectionGap }) {
   const trace = traceHref(source, gap);
   const defense = defenseHref(gap.finding_id);
   return (
-    <TableRow>
-      <TableCell className="min-w-40 max-w-xs whitespace-normal pl-6">
+    <TableRow className="max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:px-4">
+      <TableCell className="whitespace-normal max-xl:w-full xl:min-w-40 xl:max-w-xs xl:pl-6">
         <Link className="font-medium hover:underline" href={defense}>
           {gap.name || gap.vulnclass}
         </Link>
@@ -51,7 +51,7 @@ function GapRow({ source, gap }: { source: string; gap: DetectionGap }) {
       <TableCell>
         <StatusBadge domain="severity" value={gap.severity} dot />
       </TableCell>
-      <TableCell className="max-w-64 whitespace-normal break-all font-mono text-xs">
+      <TableCell className="whitespace-normal break-all font-mono text-xs max-xl:min-w-0 max-xl:flex-1 max-xl:basis-[calc(100%-6rem)] xl:max-w-64">
         {gap.log_paths.map((path) => (
           <p key={path}>{path}</p>
         ))}
@@ -60,7 +60,7 @@ function GapRow({ source, gap }: { source: string; gap: DetectionGap }) {
         {t("requests", { count: gap.requests, succeeded: gap.succeeded })}
         {gap.last ? <p className="text-xs text-muted-foreground">{new Date(gap.last).toLocaleString()}</p> : null}
       </TableCell>
-      <TableCell className="pr-6">
+      <TableCell className="max-xl:ml-auto xl:pr-6">
         <div className="flex flex-wrap justify-end gap-2">
           {trace ? (
             <Button asChild size="sm" variant="ghost">
@@ -197,8 +197,8 @@ export function DetectionGapsCard() {
         ) : null}
       </CardContent>
       {data?.gaps.length ? (
-        <Table aria-busy={loading}>
-          <TableHeader>
+        <Table aria-busy={loading} className="max-xl:block">
+          <TableHeader className="max-xl:hidden">
             <TableRow>
               <TableHead className="pl-6">{t("finding")}</TableHead>
               <TableHead>{t("severity")}</TableHead>
@@ -207,7 +207,7 @@ export function DetectionGapsCard() {
               <TableHead className="pr-6 text-right">{t("next")}</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className="max-xl:block">
             {data.gaps.map((gap) => (
               <GapRow key={gap.finding_id} source={sourceId} gap={gap} />
             ))}

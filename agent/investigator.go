@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -41,6 +42,7 @@ type investigatorRun struct {
 	pending            map[string]bool // originals the next request brings; whole or clipped
 	rawSeen            map[string]bool
 	fullSeen           map[string]bool // originals given whole, not clipped
+	saidRaw, saidFull  map[string]bool // the two as they were at the last observation
 	clipped            map[string]bool // originals too long to be given whole
 	stage              string
 	round              int
@@ -67,7 +69,7 @@ func investigatorBudget(b InvestigatorBudget) InvestigatorBudget {
 }
 
 func newInvestigatorRun(opts InvestigatorOptions, b InvestigatorBudget) *investigatorRun {
-	return &investigatorRun{opts: opts, events: map[string]investigation.Event{}, seen: map[string]bool{}, pending: map[string]bool{}, rawSeen: map[string]bool{}, fullSeen: map[string]bool{}, clipped: map[string]bool{}, queryKeys: map[string]int{}, queryTotals: map[string]int{}, report: InvestigatorReport{Version: InvestigatorVersion, Status: "running", StartedAt: time.Now().UTC(), Scope: opts.Collection.Scope, Budget: b}}
+	return &investigatorRun{opts: opts, events: map[string]investigation.Event{}, seen: map[string]bool{}, pending: map[string]bool{}, rawSeen: map[string]bool{}, fullSeen: map[string]bool{}, saidRaw: map[string]bool{}, saidFull: map[string]bool{}, clipped: map[string]bool{}, queryKeys: map[string]int{}, queryTotals: map[string]int{}, report: InvestigatorReport{Version: InvestigatorVersion, Status: "running", StartedAt: time.Now().UTC(), Scope: opts.Collection.Scope, Budget: b}}
 }
 
 // delivered counts the originals a sent request carried as read. Tool results
@@ -82,6 +84,20 @@ func (r *investigatorRun) delivered() {
 		}
 	}
 	clear(r.pending)
+}
+
+// said keeps what has been read so far, because an observation rests on it.
+func (r *investigatorRun) said() {
+	r.saidRaw, r.saidFull = maps.Clone(r.rawSeen), maps.Clone(r.fullSeen)
+	r.provider.saved()
+}
+
+// forget ends a session. What it has read and then said nothing about is unread
+// again: the next session is another conversation, and "it is not there" may not
+// rest on records that the one saying so was never given.
+func (r *investigatorRun) forget() {
+	clear(r.pending)
+	r.rawSeen, r.fullSeen = maps.Clone(r.saidRaw), maps.Clone(r.saidFull)
 }
 
 // RunInvestigation reuses ARTEX's agentcore session/harness/provider/capture
@@ -257,7 +273,7 @@ func (r *investigatorRun) runSession(ctx context.Context, stage string, turns in
 	defer func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		clear(r.pending)
+		r.forget()
 	}()
 	session := agentcore.NewSession(agentcore.Options{Provider: r.provider, SystemPrompt: []string{investigatorRules}, Tools: tools, PermissionMode: acperm.ModeBypass, DisableBackgroundTasks: true, MaxTurns: turns, MaxDuration: time.Duration(r.report.Budget.TimeoutSeconds) * time.Second, NonStreaming: r.opts.NonStreaming, MaxTokens: r.provider.maxOutput, Transcript: r.opts.Transcript, SessionID: id})
 	defer session.Close()
@@ -323,6 +339,8 @@ func (r *investigatorRun) emit(p InvestigatorProgress) {
 }
 func (r *investigatorRun) emitLocked(p InvestigatorProgress) {
 	p.At = time.Now().UTC()
+	// PostgreSQL refuses U+0000, which a model writes when it quotes a request.
+	p.Summary, p.Detail = strings.ReplaceAll(p.Summary, "\x00", "\uFFFD"), strings.ReplaceAll(p.Detail, "\x00", "\uFFFD")
 	if p.Stage == "" {
 		p.Stage = r.stage
 	}

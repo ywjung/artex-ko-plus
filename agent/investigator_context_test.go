@@ -129,6 +129,22 @@ func TestInvestigatorUnknownLocalKindAndEmptyPagesDoNotConsumeQueries(t *testing
 	}
 }
 
+// A log connection finds a kind however it is spelled, and the collected records
+// carry it in lower case. What it has found must not be told as nothing.
+func TestAKindIsFoundHoweverItIsSpelled(t *testing.T) {
+	r := certTestRun(t)
+	alert := r.events["ref-one"]
+	alert.Ref, alert.ID, alert.EventKind = "ref-alert", "event-alert", "alert"
+	r.opts.Search = func(ctx context.Context, q InvestigationSearch) (investigation.Collection, error) {
+		return investigation.Collection{Scope: q.Scope, Events: []investigation.Event{alert}, Complete: true}, nil
+	}
+	for _, input := range []string{`{"remote":true,"event_kind":"Alert"}`, `{"event_kind":"ALERT"}`} {
+		if out := certCall(t, r.searchTool(), input); out.IsError || !strings.Contains(out.Flatten(), `"total_matches":1`) || !strings.Contains(out.Flatten(), "ref-alert") {
+			t.Errorf("%s: %s", input, out.Flatten())
+		}
+	}
+}
+
 func TestInvestigatorEmptyRemoteScopeStopsButIncompleteAndFilteredDoNot(t *testing.T) {
 	for _, tc := range []struct {
 		complete bool

@@ -22,6 +22,7 @@ detection:
       - "/etc/passwd"
       - "etc/passwd"
       - "/etc/shadow"
+      - "/proc/self/"
       - "win.ini"
       - "boot.ini"
       - "php://"

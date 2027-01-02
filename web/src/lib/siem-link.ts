@@ -15,6 +15,7 @@ export interface SiemLink {
   source?: string;
   range?: SiemRange;
   custom?: SiemWindow; // a directly-chosen window (range=custom); excludes range
+  badPeriod?: true; // the address named a period that cannot be used
   index?: string;
   trace?: SiemTraceRequest; // present when a trace is open, even with no condition
   report?: string; // a kept report to show, from its notice; not part of the view
@@ -56,7 +57,8 @@ function instant(value: string | null): string | undefined {
 }
 
 // parseSiemLink reads what it can from a query string; anything malformed is
-// left out rather than sent on.
+// left out rather than sent on. A period left out changes every number on the
+// screen, so that one is told (badPeriod).
 export function parseSiemLink(search: string): SiemLink {
   const params = new URLSearchParams(search);
   const link: SiemLink = {};
@@ -68,10 +70,10 @@ export function parseSiemLink(search: string): SiemLink {
     const end = instant(params.get("end"));
     if (start && end && Date.parse(end) > Date.parse(start) && Date.parse(end) - Date.parse(start) <= CUSTOM_MAX_MS) {
       link.custom = { start, end };
-    }
+    } else link.badPeriod = true;
   } else if (known(RANGE_MS, range)) {
     link.range = range;
-  }
+  } else if (range !== null) link.badPeriod = true;
   const index = params.get("index");
   if (index && index.length <= 255) link.index = index;
   const report = params.get("report");

@@ -329,7 +329,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
 
   return (
     <Tabs defaultValue="prompt" className="flex min-h-0 flex-1 flex-col">
-      <TabsList className="mx-4 mt-2 w-fit">
+      <TabsList className="mx-4 mt-2 h-auto! w-fit max-w-[calc(100%-2rem)] flex-wrap">
         <TabsTrigger value="prompt">{tr("tab.prompt")}</TabsTrigger>
         <TabsTrigger value="wrapup">{tr("tab.wrapup")}</TabsTrigger>
         <TabsTrigger value="mcp">MCP</TabsTrigger>

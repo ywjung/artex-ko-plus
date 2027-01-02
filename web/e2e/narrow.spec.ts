@@ -112,12 +112,12 @@ test("on a phone a finding's details fit the screen, however long a line of its 
 });
 
 // Everything a person presses in a row, none of it past the right edge of the phone.
-async function onScreen(row: Locator) {
+async function onScreen(row: Locator, width = PHONE.width) {
   const buttons = await row.getByRole("button").or(row.getByRole("switch")).all();
   expect(buttons.length).toBeGreaterThan(0);
   for (const button of buttons) {
     const box = await button.boundingBox();
-    expect((box?.x ?? 0) + (box?.width ?? 9999)).toBeLessThanOrEqual(PHONE.width);
+    expect((box?.x ?? 0) + (box?.width ?? 9999)).toBeLessThanOrEqual(width);
   }
 }
 
@@ -168,6 +168,190 @@ test("on a phone a rule for every task shows what it matches, its switch and its
   expect(await hidden(page)).toBeLessThanOrEqual(1);
 });
 
+test("on a phone a rule for commands shows what it matches, its switch and its buttons", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const rule = { enabled: true, match_target: "tool_input", match_type: "regex", message: "", timeout_enabled: false };
+  const rules = [
+    {
+      ...rule,
+      id: 1,
+      priority: 10,
+      name: "[내장] 디스크 포맷과 파티션 지우기",
+      action: "deny",
+      pattern: "mkfs|wipefs",
+    },
+    { ...rule, id: 2, priority: 20, name: "ask", action: "ask", pattern: `rm\\s+-rf\\s+(${"/var/lib|".repeat(20)}/)` },
+  ];
+  await fakeApi(page, (call) => (call.path === "/intercept/rules" ? { json: { rules } } : handle(call)));
+  await page.goto("/system/intercept/");
+  for (const { name, pattern, priority } of rules) {
+    const row = page.getByRole("row").filter({ hasText: pattern });
+    for (const text of [name, pattern]) {
+      const shown = row.getByText(text, { exact: true });
+      await expect(shown).toBeVisible();
+      expect(await shown.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1); // not cut
+    }
+    await expect(row.getByText(`우선순위 ${priority}`).filter({ visible: true })).toHaveCount(1);
+    await onScreen(row);
+  }
+  expect(await hidden(page)).toBeLessThanOrEqual(1);
+});
+
+// The menu takes its part of the width as well.
+for (const width of [768, 1024, 1280, 1366]) {
+  test(`at ${width}px a rule for commands keeps its name, its switch and its buttons`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const rule = {
+      enabled: true,
+      match_target: "tool_input",
+      match_type: "regex",
+      message: "",
+      timeout_enabled: false,
+    };
+    const rules = [
+      {
+        ...rule,
+        id: 1,
+        priority: 10,
+        name: "[내장] 디스크 포맷과 파티션 지우기",
+        action: "deny",
+        pattern: "mkfs|wipefs",
+      },
+      {
+        ...rule,
+        id: 2,
+        priority: 20,
+        name: "ask",
+        action: "ask",
+        pattern: `rm\\s+-rf\\s+(${"/var/lib|".repeat(20)}/)`,
+      },
+      {
+        ...rule,
+        id: 3,
+        priority: 30,
+        name: "[내장] Python HTTP 클라이언트 DELETE(requests/httpx/aiohttp)",
+        action: "deny",
+        pattern: "(requests|httpx|aiohttp)\\.delete",
+      },
+    ];
+    await fakeApi(page, (call) => (call.path === "/intercept/rules" ? { json: { rules } } : handle(call)));
+    await page.goto("/system/intercept/");
+    for (const { name, pattern } of rules) {
+      const row = page.getByRole("row").filter({ hasText: pattern });
+      const shown = row.getByText(name, { exact: true });
+      expect(await shown.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await onScreen(row, width);
+    }
+    expect(await hidden(page)).toBeLessThanOrEqual(1);
+  });
+}
+
+for (const width of [768, 1024]) {
+  test(`at ${width}px a rule for every task keeps its switch and its buttons`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const rule = { enabled: true, builtin: false, created_at: "", updated_at: "" };
+    const rules = [
+      { ...rule, id: 1, kind: "exact_url", pattern: `https://shop.example/${"orders/".repeat(20)}`, note: "결제 금지" },
+      { ...rule, id: 2, kind: "fuzzy_domain", pattern: ".go.kr", note: "", builtin: true },
+    ];
+    await fakeApi(page, (call) => {
+      if (call.path === "/asset-intercept/network") return { json: { on: true, frames: true } };
+      return call.path === "/asset-intercept/rules" ? { json: { rules } } : handle(call);
+    });
+    await page.goto("/system/intercept/assets/");
+    for (const { pattern } of rules) {
+      const row = page.getByRole("row").filter({ hasText: pattern });
+      await expect(row).toBeVisible();
+      await onScreen(row, width);
+    }
+    expect(await hidden(page)).toBeLessThanOrEqual(1);
+  });
+}
+
+test("on a tablet the name of a file is not broken into pieces", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const entry = { path: "x", dir: false, size: 1234567, mtime: "2027-01-02T03:04:05Z" };
+  const names = ["nuclei-output-host.docker.internal-20270102.json", "결과 정리.md"];
+  const entries = names.map((name) => ({ ...entry, name, path: name }));
+  await fakeApi(page, (call) =>
+    call.path === "/workspace/list" ? { json: { path: "", parent: "", entries } } : handle(call),
+  );
+  await page.goto("/function/workspace/");
+  for (const name of names) {
+    const shown = page.getByText(name, { exact: true });
+    await expect(shown).toBeVisible();
+    expect(await shown.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(45); // two lines
+  }
+});
+
+// The side window takes the whole width of a phone, and nothing in it sticks out.
+for (const device of ["phone", "desktop"] as const) {
+  for (const [what, url, button, width] of [
+    ["a notification channel", "/system/notify/", "채널 추가", 512],
+    ["a file", "/function/workspace/", "report.md", 672],
+    ["a rule for every task", "/system/intercept/assets/", "규칙 추가", 448],
+    ["the order of the models", "/system/llm/", "순환 설정", 512],
+  ] as const) {
+    test(`on a ${device} the window of ${what} is as wide as it is to be`, async ({ page }) => {
+      await page.setViewportSize(device === "phone" ? PHONE : { width: 1440, height: 900 });
+      const kinds = [{ kind: "webhook", label: "Webhook" }];
+      await fakeApi(page, (call) => {
+        if (call.path === "/notify/meta") {
+          const stats = { channels: 0, channels_on: 0, pending: 0, failed: 0, sent_today: 0, backlog_age_ms: 0 };
+          const meta = { enabled: true, kinds, public_base_url: "", digest_interval_min: "30", defaults: {}, stats };
+          return { json: meta };
+        }
+        if (call.path === "/notify/channels") return { json: { channels: [] } };
+        if (call.path === "/asset-intercept/network") return { json: { on: true, frames: true } };
+        if (call.path === "/asset-intercept/rules") return { json: { rules: [] } };
+        if (call.path === "/llm/pool") return { json: { enabled: false, bind_fallback: false, chain: [] } };
+        if (call.path === "/workspace/list") {
+          const report = { name: "report.md", path: "report.md", dir: false, size: 12, mtime: "2027-01-02T03:04:05Z" };
+          return { json: { path: "", parent: "", entries: [report] } };
+        }
+        if (call.path === "/workspace/read") {
+          return { json: { path: "report.md", size: 12, binary: false, too_large: false, content: "# report" } };
+        }
+        return handle(call);
+      });
+      await page.goto(url);
+      await page.getByRole("button", { name: button }).first().click();
+      const win = page.getByRole("dialog");
+      await expect(win).toBeVisible();
+      await win.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+      const sizes = await win.evaluate((el) => {
+        const own = el.getBoundingClientRect();
+        const rights = [...el.querySelectorAll("p, label, input, textarea, button")].map(
+          (child) => child.getBoundingClientRect().right,
+        );
+        return { width: Math.round(own.width), out: Math.max(...rights) - own.right };
+      });
+      expect(sizes.width).toBe(device === "phone" ? PHONE.width : width);
+      expect(sizes.out).toBeLessThanOrEqual(0);
+    });
+  }
+}
+
+test("on a phone a file shows its name and its buttons", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const entry = { dir: false, size: 1234567, mtime: "2027-01-02T03:04:05Z" };
+  const entries = [
+    { ...entry, name: "task_7", path: "task_7", dir: true },
+    { ...entry, name: "결과 정리.md", path: "결과 정리.md" },
+    { ...entry, name: `${"nuclei-output-".repeat(8)}.json`, path: "nuclei.json" },
+  ];
+  await fakeApi(page, (call) =>
+    call.path === "/workspace/list" ? { json: { path: "", parent: "", entries } } : handle(call),
+  );
+  await page.goto("/function/workspace/");
+  for (const { name } of entries) {
+    const row = page.getByRole("row").filter({ hasText: name });
+    await expect(row.getByText(name, { exact: true })).toBeVisible();
+    await onScreen(row);
+  }
+  expect(await hidden(page)).toBeLessThanOrEqual(1);
+});
+
 test("on a phone a rule for a new task has room for what it matches", async ({ page }) => {
   await page.setViewportSize(PHONE);
   await fakeApi(page, handle);
@@ -180,6 +364,16 @@ test("on a phone a rule for a new task has room for what it matches", async ({ p
   await pattern.scrollIntoViewIfNeeded();
   expect((await pattern.boundingBox())?.width).toBeGreaterThan(120);
   await onScreen(pattern.locator("xpath=.."));
+});
+
+test("on a phone the name of the open task is readable", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await fakeApi(page, handle);
+  await page.goto("/function/tasks/detail/?id=7");
+  // Beside the buttons it had room for one letter.
+  const name = page.getByRole("heading", { level: 1 });
+  await expect(name).toBeVisible();
+  expect((await name.boundingBox())?.width).toBeGreaterThan(300);
 });
 
 test("on a phone nothing in the bar at the top wraps", async ({ page }) => {
@@ -201,4 +395,30 @@ test("on a phone nothing in the bar at the top wraps", async ({ page }) => {
     return counts;
   });
   expect(Math.max(0, ...lines)).toBeLessThanOrEqual(1);
+});
+
+test("the bar at the top has room for all it shows at every width", async ({ page }) => {
+  // The version of an app built here, the longest there is.
+  await fakeApi(page, (call) =>
+    call.path === "/health"
+      ? { json: { ok: true, db: "ok", service: "artex", version: "20270102-de4efae-dirty" } }
+      : handle(call),
+  );
+  await page.goto("/function/findings/");
+  for (const width of [390, 640, 768, 900, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const bar = page.locator("header").first();
+    await expect(bar).toBeVisible();
+    const crowded = await bar.evaluate((header) => {
+      const shown = [...header.querySelectorAll("button, a, span")]
+        .filter((e) => !e.parentElement?.closest("button, a") && e.getClientRects().length && e.textContent !== "")
+        .map((e) => ({ text: e.textContent, box: e.getBoundingClientRect() }))
+        .sort((a, b) => a.box.left - b.box.left);
+      const limit = header.getBoundingClientRect().right - 8;
+      return shown
+        .filter((e, i) => e.box.right > limit || (i > 0 && e.box.left < shown[i - 1].box.right + 4))
+        .map((e) => e.text);
+    });
+    expect(crowded, `${width}px`).toEqual([]);
+  }
 });

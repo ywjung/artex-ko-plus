@@ -1,6 +1,9 @@
 package traffic
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateProxyURL(t *testing.T) {
 	ok := []string{
@@ -8,6 +11,8 @@ func TestValidateProxyURL(t *testing.T) {
 		"https://proxy.example.com:3128",
 		"socks5://10.0.0.1:1080",
 		"socks5://user:pass@10.0.0.1:1080",
+		"http://user:P%5Ess%23@proxy.example.com:3128/",
+		"http://proxy.example.com",
 	}
 	for _, raw := range ok {
 		if _, err := ValidateProxyURL(raw); err != nil {
@@ -24,6 +29,54 @@ func TestValidateProxyURL(t *testing.T) {
 		if _, err := ValidateProxyURL(raw); err == nil {
 			t.Errorf("ValidateProxyURL(%q) expected error, got nil", raw)
 		}
+	}
+}
+
+// The person is told what to change, without the address: it can hold a password.
+func TestValidateProxyURLSaysWhatToChange(t *testing.T) {
+	const encode = "%XX"
+	for raw, want := range map[string]string{
+		"http://user:P^sshh@proxy:8080":       encode,
+		"http://user:P sshh@proxy:8080":       encode,
+		"http://user:P%sshh@proxy:8080":       encode,
+		"http://user:비밀sshh@proxy:8080\x7f":   encode,
+		"http://user:P#sshh@proxy:8080":       encode,
+		"http://user:P/sshh@proxy:8080":       encode,
+		"http://user:P?sshh@proxy:8080":       encode,
+		"http://user:12/sshh@proxy:8080":      encode, // read as host "user", port 12
+		"http://user:12#sshh@proxy:8080":      encode,
+		"http://user:12?sshh@proxy:8080":      encode,
+		"user:sshh@proxy:8080":                "http://",
+		"proxy.example.com:8080":              "http://",
+		"ftp://user:sshh@proxy:21":            "ftp",
+		"http://user:sshh@":                   "호스트",
+		"http://user:sshh@:8080":              "호스트",
+		"http://user:sshh@proxy:99999":        "포트",
+		"http://user:sshh@proxy:0":            "포트",
+		"socks5://user:sshh@proxy.test:65536": "포트",
+	} {
+		_, err := ValidateProxyURL(raw)
+		if err == nil {
+			t.Errorf("ValidateProxyURL(%q) accepted", raw)
+			continue
+		}
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("ValidateProxyURL(%q) = %v, want it to mention %q", raw, err, want)
+		}
+		for _, no := range []string{"sshh", "parse ", "net/url"} {
+			if strings.Contains(err.Error(), no) {
+				t.Errorf("ValidateProxyURL(%q) = %v, which has %q", raw, err, no)
+			}
+		}
+	}
+}
+
+// An address stored before the check knew of this keeps its effect at the next start. Nothing
+// gets through it, and that is better than going out without the proxy.
+func TestStoredProxyIsNotDropped(t *testing.T) {
+	tr := &Traffic{}
+	if err := tr.SetUpstreamProxy("http://user:pass@10.0.0.1:99999"); err != nil || tr.upstream.Load() == nil {
+		t.Fatalf("upstream = %v, %v; traffic would go out directly", tr.upstream.Load(), err)
 	}
 }
 

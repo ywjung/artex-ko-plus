@@ -26,6 +26,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const docs = JSON.parse(readFileSync(join(here, "..", "data", "help-docs.json"), "utf8"));
 const tasks = JSON.parse(readFileSync(join(here, "..", "data", "help-tasks.json"), "utf8"));
 const flow = JSON.parse(readFileSync(join(here, "..", "data", "help-flow.json"), "utf8"));
+const cases = JSON.parse(readFileSync(join(here, "..", "data", "help-cases.json"), "utf8"));
+const screenWords = JSON.parse(readFileSync(join(here, "..", "..", "messages", "ko.json"), "utf8"));
 const docsDir = join(here, "..", "..", "..", "docs");
 
 test("heading anchors follow GitHub for Korean headings", () => {
@@ -139,7 +141,7 @@ test("no guide shows the asterisks of its bold text", { skip: !existsSync(docsDi
 test("the first help screen links to sections and pictures that exist", { skip: !existsSync(docsDir) }, () => {
   const guides = new Map(docs.map((doc) => [doc.id, readFileSync(join(docsDir, doc.file), "utf8")]));
   assert.ok(flow.length > 0);
-  for (const task of [...flow, ...tasks]) {
+  for (const task of [...flow, ...cases, ...tasks]) {
     const anchors = helpHeadings(guides.get(task.doc) ?? "").map((heading) => heading.slug);
     assert.ok(anchors.includes(task.hash), `${task.title}: ${task.doc}#${task.hash}`);
   }
@@ -147,6 +149,46 @@ test("the first help screen links to sections and pictures that exist", { skip: 
   for (const doc of docs.filter((item) => item.image)) {
     assert.ok(guides.get(doc.id).includes(`](guide-images/${doc.image})`), `${doc.id}: ${doc.image}`);
   }
+});
+
+test("the first help screen lists every case of the follow-along guide, in order", {
+  skip: !existsSync(docsDir),
+}, () => {
+  const guide = docs.find((doc) => doc.id === "scenarios");
+  assert.ok(guide, "the follow-along guide is not listed");
+  const written = helpHeadings(readFileSync(join(docsDir, guide.file), "utf8")).filter(
+    (heading) => heading.depth === 2 && heading.text.startsWith("CASE "),
+  );
+  assert.ok(written.length > 1);
+  assert.deepEqual(
+    cases.map((item) => [item.doc, item.title, item.hash]),
+    written.map((heading) => [guide.id, heading.text, heading.slug]),
+  );
+});
+
+// The log source that scripts/opensearch-start.sh registers: a name, not a word of the screen.
+const PRACTICE_SOURCE = "실습 OpenSearch";
+
+// The numbered steps are followed word for word, so a button or field that is renamed in the
+// app has to be renamed there too.
+test("the follow-along steps name what the screens really show", { skip: !existsSync(docsDir) }, () => {
+  const shown = new Set();
+  const collect = (value) => {
+    if (typeof value === "string") {
+      shown.add(value);
+    } else {
+      Object.values(value).forEach(collect);
+    }
+  };
+  collect(screenWords);
+  // `{n}건` on the screen is `N건` in a guide, which also leaves out a remark such as ` · 선택`.
+  const names = new Set([...shown].flatMap((text) => [text, text.replace(/\{\w+\}/g, "N"), text.split(" · ")[0]]));
+  const guide = docs.find((doc) => doc.id === "scenarios");
+  const steps = readFileSync(join(docsDir, guide.file), "utf8").match(/^\d+\. .*$/gm);
+  const bold = steps.flatMap((step) => [...step.matchAll(/\*\*(.+?)\*\*/g)].flatMap((match) => match[1].split(" → ")));
+  assert.ok(bold.length > 50, "the steps name no screen");
+  const unknown = bold.filter((name) => !names.has(name) && name !== PRACTICE_SOURCE);
+  assert.deepEqual([...new Set(unknown)], []);
 });
 
 test("a page maps to the most specific screen section", () => {
@@ -229,6 +271,13 @@ test("search finds sections by heading and by text, headings first", () => {
     "proxy",
   );
   assert.equal(listed.snippet, "Requests pass the proxy. a b one two");
+
+  // An asterisk in code is part of a name, not emphasis.
+  const [named] = searchHelp(
+    [{ id: "e", title: "E", text: "## Pattern\nPick `practice-juice-shop-*` and **then** save." }],
+    "pick",
+  );
+  assert.equal(named.snippet, "Pick practice-juice-shop-* and then save.");
 
   // Text above the first heading belongs to the guide's top section.
   assert.deepEqual(

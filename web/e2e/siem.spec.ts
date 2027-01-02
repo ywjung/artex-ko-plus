@@ -1013,6 +1013,27 @@ test.describe("SIEM 개요", () => {
     await expect(page.getByRole("dialog")).toContainText(/요청 추이 · .+부터 30분/);
   });
 
+  test("기간에 잘린 막대는 잘린 만큼의 길이로 부른다", async ({ page }) => {
+    // The bars are half an hour each, and the period ends ten minutes into the last but one.
+    const end = iso(NOW - 50 * MIN);
+    const base: SiemOverview = {
+      ...overview,
+      end,
+      logs: overview.logs ? { ...overview.logs, timeline: overview.logs.timeline.slice(0, 47) } : null,
+    };
+    await open(
+      page,
+      `?source=1&range=custom&start=${encodeURIComponent(iso(START))}&end=${encodeURIComponent(end)}`,
+      undefined,
+      base,
+    );
+    const chart = page.getByRole("application", { name: "요청 추이" });
+    await chart.focus();
+    for (let i = 0; i < 46; i++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toContainText("요청 추이 · 12/21 20:00:00부터 10분");
+  });
+
   test("자동 보고서를 켜면 지난주 보고서를 보관하고, 열기 전까지 새 것으로 알리며, 지울 수 있다", async ({ page }) => {
     // A notice's link opens the list.
     const { api } = await open(page, "?source=1&range=24h&report=12");
@@ -1549,6 +1570,203 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  // Every table of the screen, with rows as long as a real log's.
+  const RULE = "Backup or confidential file probe through an encoded path";
+  const AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0";
+  const PATH = `/rest/products/search?q=${"%27%20OR%201%3D1".repeat(6)}`;
+  const HIT = "/ftp/encrypt.pyc%2500.md/legal/acquisitions.md/old.bak";
+  const full = (): SiemOverview => {
+    const o = structuredClone(overview);
+    if (!o.logs || !o.detections) throw new Error("fixture has no logs");
+    o.logs.baseline = {
+      since: iso(START - 7 * 24 * 60 * MIN),
+      requests: 9000,
+      previous: {
+        start: iso(START - 24 * 60 * MIN),
+        end: iso(START),
+        total: 1210345,
+        sources: 12,
+        client_errors: 84,
+        server_errors: 2,
+        auth_failures: 1,
+      },
+      new_sources: [],
+      new_paths: [],
+      new_user_agents: [],
+    };
+    o.logs.recent = Array.from({ length: 3 }, (_, i) => ({
+      time: iso(NOW - i * MIN),
+      index: "web-audit",
+      method: "DELETE",
+      path: PATH,
+      status: "500",
+      source_ip: `203.0.113.${200 + i}`,
+      user_agent: AGENT,
+      action: "blocked",
+      origin: "unverified" as const,
+    }));
+    o.fields = { ...o.fields, run: "artex_verification_id" };
+    o.logs.run_list = [
+      {
+        id: "3f2b8c1e-5d4a-4f6b-9a7c-0123456789ab",
+        events: 1234,
+        first: iso(NOW - 90 * MIN),
+        last: iso(NOW - MIN),
+        actions: [
+          { key: "success", count: 1200 },
+          { key: "blocked", count: 34 },
+        ],
+        origin: "artex",
+      },
+    ];
+    o.detections.groups = o.detections.groups.map((g, i) => ({
+      ...g,
+      rule: RULE,
+      source_ip: `203.0.113.${200 + i}`,
+      paths: [{ key: HIT, count: 3 }],
+    }));
+    o.detections.recent = [
+      { time: iso(NOW), index: "web-audit", rule: RULE, level: "critical", source_ip: "203.0.113.200", path: PATH },
+    ];
+    return o;
+  };
+  const SCREENS = [390, 768, 1024, 1280, 1440];
+
+  for (const width of SCREENS) {
+    test(`${width}px에서 표를 옆으로 밀지 않아도 내용과 단추가 모두 보인다`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, undefined, undefined, full());
+      await expect(triageCard(page)).toBeVisible();
+      const wide = await page.locator("main [data-slot=table-container]").evaluateAll((all) =>
+        all
+          .filter((e) => e.scrollWidth > e.clientWidth + 1)
+          .map((e) => {
+            const card = e.closest("[data-slot=card]")?.querySelector("[data-slot=card-title]")?.textContent;
+            return `${card}: ${e.scrollWidth - e.clientWidth}px`;
+          }),
+      );
+      expect(wide).toEqual([]);
+
+      await triageCard(page).getByRole("button", { name: /^전체/ }).click();
+      const row = triageCard(page).locator("tbody tr").filter({ hasText: "203.0.113.200" });
+      await expect(row).toHaveCount(1);
+      for (const text of [RULE, "203.0.113.200", "새 2", "다시 탐지됨"]) {
+        await expect(row.getByText(text).filter({ visible: true }).first(), text).toBeInViewport({ ratio: 1 });
+      }
+      for (const button of await row.getByRole("button").all()) await expect(button).toBeInViewport({ ratio: 1 });
+
+      // What a narrow table leaves out of its columns is still in the row.
+      const events = page.locator("[data-slot=card]").filter({
+        has: page.locator("[data-slot=card-title]", { hasText: /^최근 이벤트$/ }),
+      });
+      const event = events.locator("tbody tr").first();
+      for (const text of ["DELETE", "500", "203.0.113.200", "Mozilla/5.0", "blocked"]) {
+        await expect(event.getByText(text).filter({ visible: true }).first(), text).toBeVisible();
+      }
+      const run = page.locator("main tbody tr").filter({ hasText: "3f2b8c1e-5d4a-4f6b-9a7c-0123456789ab" });
+      for (const text of ["1,234", "success 1200 · blocked 34", "ARTEX 진단"]) {
+        await expect(run.getByText(text).filter({ visible: true }), text).toHaveCount(1);
+      }
+      // A wide window has the room for what a rule was hit on.
+      if (width >= 1280) {
+        const hit = row.getByText(HIT);
+        expect(await hit.evaluate((e) => [e.textContent, e.scrollWidth - e.clientWidth])).toEqual([HIT, 0]);
+      }
+    });
+  }
+
+  test("숫자 카드의 비교 문구가 창 너비와 관계없이 끝까지 보인다", async ({ page }) => {
+    await open(page, undefined, undefined, full());
+    const compared = page.getByText(/^직전 24시간 /);
+    await expect(compared).toHaveCount(4);
+    for (const width of [...SCREENS, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      const cut = await compared.evaluateAll((all) =>
+        all.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent),
+      );
+      expect(cut, `${width}px`).toEqual([]);
+      // Where a line has room for both, the change stands beside the count it belongs to.
+      const apart = await compared.evaluateAll((all) =>
+        all
+          .filter((e) => {
+            const text = e.firstChild as Text;
+            const range = document.createRange();
+            range.setStart(text, text.data.search(/\S+\s·/));
+            range.setEnd(text, text.data.length);
+            const lines = [...range.getClientRects()].map((box) => box.width);
+            return lines.length > 1 && lines.reduce((sum, width) => sum + width) < e.clientWidth - 4;
+          })
+          .map((e) => e.textContent),
+      );
+      expect(apart, `${width}px`).toEqual([]);
+    }
+  });
+
+  test("추적 창의 작은 제목은 그 조건을 빼면 사라진다", async ({ page }) => {
+    await open(page);
+    await page.getByTestId("siem-attackers").getByRole("button", { name: "추적" }).first().click();
+    const sheet = page.locator("[data-slot=sheet-content]");
+    const subtitle = sheet.locator("[data-slot=sheet-description]");
+    await expect(subtitle).toContainText("10.0.0.7");
+    // Narrowing it further keeps what it was opened for.
+    await sheet.getByLabel("응답 종류").selectOption("4xx");
+    await expect(subtitle).toContainText("10.0.0.7");
+    await sheet
+      .locator("[data-slot=badge]")
+      .filter({ hasText: "10.0.0.7" })
+      .getByRole("button", { name: "조건 빼기" })
+      .click();
+    await expect(subtitle).not.toContainText("10.0.0.7");
+  });
+
+  // Where the logs name accounts too, the trace has the most columns. What an attack wrote
+  // into the address is what one looks for there.
+  for (const width of [390, 1280, 1920]) {
+    test(`${width}px에서 추적 창의 요청은 주소에 적힌 공격 값까지 보인다`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.clock.setFixedTime(NOW);
+      const event: SiemEvent = {
+        ...traceEvents[0],
+        path: "/rest/products/search",
+        query: `q=${"%20".repeat(8)}%27))%20UNION%20SELECT%20id,email,password%20FROM%20Users--`,
+        user: "admin@juice-sh.op",
+        user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        action: "blocked",
+      };
+      const answer = siemApi([], new Map(), { enabled: false, blocks: [] }, overview);
+      await fakeApi(page, (call) =>
+        call.path === "/purple/sources/1/trace"
+          ? { json: { ...trace(call, [event]), total: 1, fields: { ...fields, user: "user" } } }
+          : answer(call),
+      );
+      await page.goto("/defensive/siem/?source=1&range=24h&trace=1&source_ip=10.0.0.7");
+      const row = page.locator("[data-slot=sheet-content] tbody tr");
+      const path = row.locator("p").filter({ hasText: "FROM%20Users--" });
+      await expect(path).toBeVisible();
+      expect(await path.evaluate((e) => [e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth])).toEqual([
+        0, 0,
+      ]);
+      for (const text of ["10.0.0.7", "admin@juice-sh.op", "Mozilla/5.0", "blocked"]) {
+        await expect(row.getByText(text).filter({ visible: true }), text).toHaveCount(1);
+      }
+    });
+  }
+
+  for (const [what, period] of [
+    ["31일을 넘는", "range=custom&start=2026-11-01T00:00:00Z&end=2026-12-21T00:00:00Z"],
+    ["읽을 수 없는", "range=custom&start=yesterday&end=2026-12-21T00:00:00Z"],
+    ["모르는", "range=2y"],
+  ]) {
+    test(`주소에 적힌 기간이 ${what} 것이면 다른 기간을 보인다고 알린다`, async ({ page }) => {
+      await open(page, `?source=1&${period}`);
+      const told = page.getByRole("alert").filter({ hasText: "주소에 적힌 기간" });
+      await expect(told).toContainText("24시간");
+      // It is about the address; choosing a period settles it.
+      await page.getByRole("button", { name: "7일", exact: true }).click();
+      await expect(told).toHaveCount(0);
+    });
+  }
+
   test("공유 링크는 고정한 구간과 조건으로 추적을 연다", async ({ page }) => {
     const from = iso(SPIKE);
     const to = iso(SPIKE + 30 * MIN);
@@ -1564,6 +1782,131 @@ test.describe("SIEM 개요", () => {
     expect(call?.query.get("from")).toBe(from);
     expect(call?.query.get("to")).toBe(to);
     expect(api.unexpected).toEqual([]);
+  });
+
+  for (const [screen, width] of [
+    ["넓은 화면", 1440],
+    ["휴대폰 너비", 390],
+  ] as const) {
+    test(`${screen}에서 추적 창을 끝까지 내려도 닫기 단추가 보인다`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, "?source=1&range=24h&trace=1&source_ip=10.0.0.7");
+      const sheet = page.locator("[data-slot=sheet-content]");
+      const close = sheet.getByRole("button", { name: "닫기" });
+      await expect(close).toBeInViewport({ ratio: 1 });
+      await sheet.locator("tbody tr").last().scrollIntoViewIfNeeded();
+      await expect(sheet.locator("tbody tr").last()).toBeInViewport();
+      await expect(close).toBeInViewport({ ratio: 1 });
+      await close.click();
+      await expect(sheet).toBeHidden();
+    });
+  }
+
+  test("휴대폰 너비에서 카드의 설명이 단추 옆에 눌리지 않고, 단추는 카드 안에 있다", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 844 });
+    await open(page);
+    for (const id of ["siem-incidents", "siem-triage", "siem-coverage"]) {
+      const card = page.getByTestId(id);
+      await expect(card).toBeVisible();
+      const { width = 0, x = 0 } = (await card.boundingBox()) ?? {};
+      const described = await card.locator("[data-slot=card-description]").first().boundingBox();
+      expect(described?.width, id).toBeGreaterThan(width * 0.8);
+      for (const button of await card.locator("[data-slot=card-action]").getByRole("button").all()) {
+        const box = await button.boundingBox();
+        expect((box?.x ?? 0) + (box?.width ?? 9999), id).toBeLessThanOrEqual(x + width);
+      }
+    }
+  });
+
+  test("추적 창은 열자마자도, 조건을 뺀 뒤에도 키보드로 내려 볼 수 있다", async ({ page }) => {
+    await open(page, "?source=1&range=24h&trace=1&source_ip=10.0.0.7&path=%2Flogin");
+    const sheet = page.locator("[data-slot=sheet-content]");
+    const body = sheet.getByRole("region", { name: "추적한 요청" });
+    const down = () => body.evaluate((el) => el.scrollTop);
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    await page.keyboard.press("PageDown");
+    await expect.poll(down).toBeGreaterThan(100);
+    await page.keyboard.press("Home");
+    await expect.poll(down).toBe(0);
+    await sheet.getByRole("button", { name: "조건 빼기" }).first().click();
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    await page.keyboard.press("PageDown");
+    await expect.poll(down).toBeGreaterThan(100);
+  });
+
+  test("추적 창에서 키보드로 고르고, 더 보고, 닫아도 하던 자리에 남는다", async ({ page }) => {
+    await open(page);
+    const start = page.getByRole("button", { name: "추적", exact: true }).first();
+    await start.focus();
+    await page.keyboard.press("Enter");
+    const sheet = page.locator("[data-slot=sheet-content]");
+    const body = sheet.getByRole("region", { name: "추적한 요청" });
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    await sheet.getByRole("button", { name: "더 보기" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(sheet.locator("tbody tr")).toHaveCount(150);
+    await expect(body).toBeFocused(); // the button is gone
+    const status = sheet.getByLabel("응답 종류");
+    await status.focus();
+    const chosen = await status.locator("option").evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value));
+    for (const value of chosen.slice(1, 3)) {
+      await page.keyboard.press("ArrowDown");
+      await expect(status).toHaveValue(value);
+      await expect(sheet.locator("tbody tr")).toHaveCount(100);
+      await expect(status).toBeFocused();
+    }
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(start).toBeFocused();
+  });
+
+  test("더 볼 요청이 남았으면 더 보기에 머물러 이어서 누를 수 있다", async ({ page }) => {
+    const answer = siemApi([], new Map(), { enabled: false, blocks: [] }, overview);
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.clock.setFixedTime(NOW);
+    const api = await fakeApi(page, (call) => {
+      const events = traceEvents.slice(0, 100);
+      const next = traceEvents[99].time;
+      if (call.path === "/purple/sources/1/trace") return { json: { ...trace(call, events, next), total: 350 } };
+      if (call.path === "/purple/sources/1/trace/events") return { json: { events, next, warnings: [] } };
+      return answer(call);
+    });
+    await page.route(
+      (url) => url.pathname.endsWith("/trace/events"),
+      async (route) => {
+        await held;
+        await route.fallback();
+      },
+    );
+    await page.goto("/defensive/siem/?source=1&range=24h&trace=1&source_ip=10.0.0.7");
+    const sheet = page.locator("[data-slot=sheet-content]");
+    const rows = sheet.locator("tbody tr");
+    await expect(rows).toHaveCount(100);
+    const more = sheet.getByRole("button", { name: "더 보기" });
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(sheet.getByRole("button", { name: /불러오는 중/ })).toBeFocused();
+    await page.keyboard.press("Enter"); // asks for nothing more while it waits
+    release();
+    await expect(rows).toHaveCount(200);
+    await expect(more).toBeFocused();
+    expect(api.calls.filter((c) => c.path === "/purple/sources/1/trace/events")).toHaveLength(1);
+    await page.keyboard.press("Enter");
+    await expect(rows).toHaveCount(300);
+    await expect(more).toBeFocused();
+  });
+
+  test("차트에서 키보드로 연 추적을 닫으면 차트로 돌아간다", async ({ page }) => {
+    await open(page);
+    const chart = page.getByRole("application", { name: "요청 추이" });
+    await chart.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    const sheet = page.locator("[data-slot=sheet-content]");
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(chart).toBeFocused();
   });
 
   test("조건에 맞는 요청이 없는 추적은 그렇게 알리고 화면은 그대로 쓸 수 있다", async ({ page }) => {
@@ -1925,3 +2268,155 @@ for (const look of LOOKS) {
     expect(await dimTexts(page)).toEqual([]);
   });
 }
+
+// What was asked for one connection must not change the view of the next, however late the
+// answer is. Both have the same anomalies and the same queue; the second has another total.
+test.describe("연결을 바꾼 뒤에 온 답", () => {
+  const muted = (id: number, kind: SiemAnomalyMute["kind"], subject: string): SiemAnomalyMute[] => [
+    { id, source_id: id, kind, subject, reason: "", created_at: iso(NOW), until: iso(NOW + 24 * 60 * MIN) },
+  ];
+  const blocks = (passed: number): SiemPracticeBlocks => ({
+    enabled: true,
+    blocks: [practiceBlock({ effect: { total: 9, blocked: 9 - passed, passed } })],
+  });
+
+  // Does something at the first connection and chooses the second. What it returns lets the
+  // answer to the held request through.
+  async function change(page: Page, held: RegExp, act?: () => Promise<void>, shown = true, refused?: RegExp) {
+    const asked = (request: { method(): string; url(): string }) => `${request.method()} ${request.url()}`;
+    const { promise: waiting, resolve: answer } = Promise.withResolvers<void>();
+    const first = siemApi(muted(7, "auth_failures", "10.0.0.7"), new Map(), blocks(0), overview);
+    const second = siemApi(muted(9, "attack_tool", "sqlmap/1.8"), new Map(), blocks(5), {
+      ...overview,
+      logs: overview.logs && { ...overview.logs, total: 2222 },
+    });
+    await page.clock.setFixedTime(NOW);
+    const api = await fakeApi(page, (call) => {
+      if (call.path === "/purple/sources") {
+        return { json: { sources: [source, { ...source, id: "2", name: "둘째 연결" }] } };
+      }
+      if (refused?.test(call.path)) return { status: 502, json: { error: "연결하지 못했습니다" } };
+      const other = call.path.startsWith("/purple/sources/2/") || call.query.get("source") === "2";
+      return other ? second({ ...call, path: call.path.replace("/sources/2/", "/sources/1/") }) : first(call);
+    });
+    await page.route(
+      (url) => url.pathname.startsWith("/api/"),
+      async (route) => {
+        if (held.test(asked(route.request()))) await waiting;
+        await route.fallback();
+      },
+    );
+    await page.goto("/defensive/siem/?source=1&range=24h");
+    await expect(page.getByText("1,820", { exact: true }).first()).toBeVisible();
+    await act?.();
+    await page.getByLabel("로그 연결").selectOption("2");
+    if (shown) await expect(page.getByText("2,222", { exact: true }).first()).toBeVisible();
+    return {
+      api,
+      async answerNow() {
+        const answered = page.waitForResponse((response) => held.test(asked(response.request())));
+        answer();
+        await (await answered).finished();
+        await page.waitForTimeout(300); // what it would set off
+      },
+    };
+  }
+
+  const rows = (page: Page) => anomalyCard(page).locator("ul").first().locator("> li");
+  async function secondMutes(page: Page) {
+    await expect(rows(page).filter({ hasText: "인증 실패 반복" })).toHaveCount(1);
+    await expect(rows(page).filter({ hasText: "공격 도구 User-Agent" })).toHaveCount(0);
+  }
+
+  // What is classified or ignored is saved for the connection that is chosen.
+  test("새 연결의 답을 기다리는 동안 앞 연결의 탐지를 누를 수 없다", async ({ page }) => {
+    const { answerNow } = await change(page, /^GET .*\/sources\/2\/overview/, undefined, false);
+    await expect(page.getByText("1,820", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "분류", exact: true })).toHaveCount(0);
+    await expect(anomalyCard(page)).toHaveCount(0);
+    await answerNow();
+    await expect(page.getByText("2,222", { exact: true }).first()).toBeVisible();
+    await expect(triageCard(page).getByRole("button", { name: "분류", exact: true }).first()).toBeVisible();
+  });
+
+  test("새 연결의 무시 규칙을 기다리는 동안 앞 연결의 것을 보이지 않는다", async ({ page }) => {
+    const { answerNow } = await change(page, /^GET .*\/sources\/2\/anomaly-mutes$/);
+    await expect(rows(page).filter({ hasText: "인증 실패 반복" })).toHaveCount(1);
+    await expect(anomalyCard(page).getByRole("button", { name: /무시 규칙 1개/ })).toHaveCount(0);
+    await answerNow();
+    await secondMutes(page);
+  });
+
+  test("새 연결에서 읽지 못하면 앞 연결을 읽은 때를 보이지 않는다", async ({ page }) => {
+    const read = page.getByText(/^\d\d:\d\d:\d\d 기준$/);
+    const seen = async () => expect(read).toHaveCount(1);
+    await change(page, /^NONE/, seen, false, /\/sources\/2\/overview/);
+    await expect(page.getByText("연결하지 못했습니다").first()).toBeVisible();
+    await expect(read).toHaveCount(0);
+  });
+
+  test("앞 연결의 무시 규칙이 지금 연결의 것을 덮지 않는다", async ({ page }) => {
+    const { answerNow } = await change(page, /^GET .*\/sources\/1\/anomaly-mutes$/);
+    await secondMutes(page);
+    await answerNow();
+    await secondMutes(page);
+  });
+
+  test("앞 연결에서 누른 해제가 늦게 끝나도 지금 연결의 무시 규칙이 남는다", async ({ page }) => {
+    const { answerNow } = await change(page, /^DELETE .*\/sources\/1\/anomaly-mutes\/7$/, async () => {
+      await anomalyCard(page)
+        .getByRole("button", { name: /무시 규칙 1개/ })
+        .click();
+      await anomalyCard(page).getByRole("button", { name: "해제" }).click();
+    });
+    await secondMutes(page);
+    await answerNow();
+    await secondMutes(page);
+  });
+
+  test("앞 연결의 로그로 센 차단 효과가 지금 연결의 것을 덮지 않는다", async ({ page }) => {
+    const { answerNow } = await change(page, /^GET .*\/practice-blocks\?source=1$/);
+    await expect(page.getByText("차단 후 통과 5건").first()).toBeVisible();
+    await answerNow();
+    await expect(page.getByText("차단 후 통과 5건").first()).toBeVisible();
+  });
+
+  test("지금 연결의 차단 효과를 기다리는 동안 앞 연결의 것을 보이지 않는다", async ({ page }) => {
+    const first = Promise.withResolvers<void>();
+    const view = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const asked = /\/practice-blocks\?source=1$/;
+    const refresh = async () => {
+      await page.route(asked, (route) => first.promise.then(() => route.fallback()));
+      await page.route(/\/sources\/2\/overview/, (route) => view.promise.then(() => route.fallback()));
+      await page.route(/\/practice-blocks\?source=2$/, (route) => second.promise.then(() => route.fallback()));
+      const sent = page.waitForRequest(asked);
+      await page.getByRole("button", { name: "새로고침" }).first().click();
+      await sent;
+    };
+    await change(page, /^NONE/, refresh, false);
+    const answered = page.waitForResponse(asked);
+    first.resolve();
+    await (await answered).finished();
+    await page.waitForTimeout(300); // what it would set off
+    view.resolve();
+    await expect(page.getByText("2,222", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(/차단 (확인|후 통과) \d+건/)).toHaveCount(0);
+    second.resolve();
+    await expect(page.getByText("차단 후 통과 5건").first()).toBeVisible();
+  });
+
+  test("앞 연결에서 저장한 분류가 늦게 끝나도 지금 연결의 개요가 남는다", async ({ page }) => {
+    const { api, answerNow } = await change(page, /^(PUT|POST) .*\/sources\/1\/triage$/, async () => {
+      await triageCard(page).getByRole("button", { name: "분류", exact: true }).first().click();
+      await page.getByRole("dialog").getByRole("button", { name: "저장" }).click();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    });
+    const loads = () => api.calls.filter((c) => c.path === "/purple/sources/1/overview").length;
+    const before = loads();
+    await answerNow();
+    await expect(page.getByText("2,222", { exact: true }).first()).toBeVisible();
+    expect(loads()).toBe(before);
+  });
+});

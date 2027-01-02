@@ -111,6 +111,20 @@ function LastRetest({ retest }: { retest: NonNullable<Finding["last_retest"]> })
   );
 }
 
+function TaskLink({ finding }: { finding: Finding }) {
+  return (
+    <Link
+      href={`/function/tasks/detail?id=${finding.task_id}`}
+      onClick={(e) => e.stopPropagation()}
+      className="inline-flex max-w-full items-center gap-1 text-primary hover:underline"
+      title={finding.task_description}
+    >
+      <span className="truncate">{finding.task_description}</span>
+      <ArrowUpRightIcon className="size-3 shrink-0" />
+    </Link>
+  );
+}
+
 interface FindingsTableProps {
   items: Finding[];
   selectedIds: Set<string>;
@@ -167,11 +181,13 @@ export function FindingsTable({
   }
 
   return (
-    /* 固定列宽保证展开内容不撑开表格；窄屏只在表格内部横向滚动。 */
-    <Table className="min-w-[60rem] table-fixed">
-      <TableHeader>
-        <TableRow>
-          <TableHead className="w-8">
+    /* Fixed widths keep an opened row from widening the table. A laptop has no room for the
+       asset, the task and the time beside the name: they stand under it. Below that the row
+       is no table row any more, its state and buttons go under the name as well. */
+    <Table className="table-fixed max-lg:block">
+      <TableHeader className="max-lg:block">
+        <TableRow className="max-lg:flex max-lg:items-center">
+          <TableHead className="w-8 max-lg:flex max-lg:items-center">
             <Checkbox
               checked={headerChecked}
               onCheckedChange={(checked) => onToggleSelectedPage(selectableIds, checked === true)}
@@ -179,16 +195,19 @@ export function FindingsTable({
             />
           </TableHead>
           <TableHead className="w-8" />
-          <TableHead className="w-20">{t("table.colSeverity")}</TableHead>
-          <TableHead>{t("table.colName")}</TableHead>
-          <TableHead className="w-44">{t("table.colAsset")}</TableHead>
-          <TableHead className="w-28">{t("table.colStatus")}</TableHead>
-          <TableHead className="w-32">{t("table.colTask")}</TableHead>
-          <TableHead className="w-24">{t("table.colTime")}</TableHead>
-          <TableHead className="w-48">{t("table.colActions")}</TableHead>
+          <TableHead className="w-20 max-lg:sr-only">{t("table.colSeverity")}</TableHead>
+          <TableHead className="max-lg:flex max-lg:items-center">{t("table.colName")}</TableHead>
+          <TableHead className="w-44 max-2xl:hidden">{t("table.colAsset")}</TableHead>
+          <TableHead className="w-28 max-lg:sr-only">{t("table.colStatus")}</TableHead>
+          <TableHead className="w-32 max-2xl:hidden">{t("table.colTask")}</TableHead>
+          <TableHead className="w-24 max-2xl:hidden">{t("table.colTime")}</TableHead>
+          <TableHead className="w-48 max-lg:sr-only 2xl:w-52">{t("table.colActions")}</TableHead>
+          {/* An opened row spans nine columns: without a width the three that are left out
+              would share the name's. */}
+          <td colSpan={3} className="w-[3px] p-0 max-lg:hidden 2xl:hidden" />
         </TableRow>
       </TableHeader>
-      <TableBody>
+      <TableBody className="max-lg:block">
         {items.map((f) => {
           const rowKey = findingRowKey(f);
           const open = expandedKey === rowKey;
@@ -196,7 +215,7 @@ export function FindingsTable({
           return (
             <React.Fragment key={rowKey}>
               <TableRow
-                className="cursor-pointer"
+                className="cursor-pointer max-lg:flex max-lg:flex-wrap max-lg:items-center"
                 role="button"
                 tabIndex={0}
                 aria-expanded={open}
@@ -207,7 +226,7 @@ export function FindingsTable({
                   onToggleRow(f);
                 }}
               >
-                <TableCell onClick={(e) => e.stopPropagation()}>
+                <TableCell className="max-lg:self-start" onClick={(e) => e.stopPropagation()}>
                   {f.finding_id && (
                     <Checkbox
                       checked={selectedIds.has(f.finding_id)}
@@ -216,27 +235,30 @@ export function FindingsTable({
                     />
                   )}
                 </TableCell>
-                <TableCell>
+                <TableCell className="max-lg:self-start">
                   <ChevronRightIcon
                     className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-90")}
                   />
                 </TableCell>
-                <TableCell>
+                <TableCell className="max-lg:order-1">
                   <StatusBadge domain="severity" value={f.severity} dot />
                 </TableCell>
-                <TableCell className="max-w-md">
+                {/* The rest of the first line, whatever is beside it. */}
+                <TableCell className="max-lg:min-w-0 max-lg:flex-1 max-lg:basis-[calc(100%-5rem)]">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     {f.finding_id ? (
                       <Link
                         href={`/function/findings/detail?id=${f.finding_id}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="truncate font-medium hover:text-primary hover:underline"
+                        className="line-clamp-3 whitespace-normal break-words font-medium 2xl:line-clamp-2 hover:text-primary hover:underline"
                         title={t("table.viewDetail")}
                       >
                         {f.name || f.vulnclass || t("table.unclassified")}
                       </Link>
                     ) : (
-                      <span className="truncate font-medium">{f.name || f.vulnclass || t("table.unclassified")}</span>
+                      <span className="line-clamp-3 whitespace-normal break-words font-medium 2xl:line-clamp-2">
+                        {f.name || f.vulnclass || t("table.unclassified")}
+                      </span>
                     )}
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
                     <div className="flex flex-wrap gap-1">
@@ -252,9 +274,22 @@ export function FindingsTable({
                       <RetestFlagBadge value={f.retest_flag} />
                       {f.last_retest ? <LastRetest retest={f.last_retest} /> : null}
                     </div>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs 2xl:hidden">
+                      <span className="tabular-nums">{fmtTime(f.ts)}</span>
+                      {f.task_id ? <TaskLink finding={f} /> : null}
+                      {f.assets?.length ? (
+                        <code
+                          className="max-w-full truncate font-mono"
+                          title={f.assets.map((a) => `${a.type} · ${a.label}`).join("\n")}
+                        >
+                          {f.assets[0].label}
+                          {f.assets.length > 1 ? ` +${f.assets.length - 1}` : ""}
+                        </code>
+                      ) : null}
+                    </div>
                   </div>
                 </TableCell>
-                <TableCell>
+                <TableCell className="max-2xl:hidden">
                   {f.assets && f.assets.length > 0 ? (
                     <div className="flex flex-wrap gap-1">
                       {f.assets.slice(0, 3).map((a) => (
@@ -274,7 +309,7 @@ export function FindingsTable({
                     <span className="text-muted-foreground">—</span>
                   )}
                 </TableCell>
-                <TableCell onClick={(e) => e.stopPropagation()}>
+                <TableCell className="max-lg:order-1" onClick={(e) => e.stopPropagation()}>
                   {f.finding_id ? (
                     <Select value={f.status} onValueChange={(v) => onStatusChange(f, v as FindingStatus)}>
                       <SelectTrigger
@@ -296,41 +331,33 @@ export function FindingsTable({
                     <StatusBadge domain="finding" value={f.status} dot />
                   )}
                 </TableCell>
-                <TableCell>
-                  {f.task_id ? (
-                    <Link
-                      href={`/function/tasks/detail?id=${f.task_id}`}
-                      onClick={(e) => e.stopPropagation()}
-                      className="inline-flex max-w-full items-center gap-1 text-primary hover:underline"
-                      title={f.task_description}
-                    >
-                      <span className="truncate">{f.task_description}</span>
-                      <ArrowUpRightIcon className="size-3 shrink-0" />
-                    </Link>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
+                <TableCell className="max-2xl:hidden">
+                  {f.task_id ? <TaskLink finding={f} /> : <span className="text-muted-foreground">—</span>}
                 </TableCell>
-                <TableCell className="text-xs text-muted-foreground tabular-nums">{fmtTime(f.ts)}</TableCell>
-                <TableCell onClick={(e) => e.stopPropagation()}>
+                <TableCell className="text-xs text-muted-foreground tabular-nums max-2xl:hidden">
+                  {fmtTime(f.ts)}
+                </TableCell>
+                <TableCell className="max-lg:order-1 max-lg:ml-auto" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center gap-1">
                     {retest ? (
                       <Button asChild size="sm" variant="ghost">
                         <Link href={`/chat?c=${retest.conversation_id}`} title={t("table.retestingTitle")}>
-                          {retest.status === "running" ? <Spinner data-icon="inline-start" /> : null}
+                          {retest.status === "running" ? (
+                            <Spinner data-icon="inline-start" className="max-2xl:hidden" />
+                          ) : null}
                           {retest.status === "running" ? t("table.retesting") : t("table.retestWaiting")}
                         </Link>
                       </Button>
                     ) : null}
                     {!retest && f.finding_id && !f.inherited ? (
                       <Button size="sm" variant="ghost" onClick={() => onRetest(f)} title={t("table.retestTitle")}>
-                        <RotateCcwIcon data-icon="inline-start" />
+                        <RotateCcwIcon data-icon="inline-start" className="max-2xl:hidden" />
                         {t("table.retest")}
                       </Button>
                     ) : null}
                     {f.finding_id && f.task_id && (
                       <Button size="sm" variant="ghost" onClick={() => onDeepen(f)}>
-                        <FlaskConicalIcon data-icon="inline-start" />
+                        <FlaskConicalIcon data-icon="inline-start" className="max-2xl:hidden" />
                         {t("table.deepen")}
                       </Button>
                     )}
@@ -368,10 +395,10 @@ export function FindingsTable({
                 </TableCell>
               </TableRow>
               {open && (
-                <TableRow className="hover:bg-transparent">
+                <TableRow className="hover:bg-transparent max-lg:block">
                   {/* whitespace-normal 覆盖 TableCell 默认的 nowrap,否则展开区文字
                       被强制单行、直接溢出单元格。 */}
-                  <TableCell colSpan={COLUMN_COUNT} className="bg-muted/30 whitespace-normal">
+                  <TableCell colSpan={COLUMN_COUNT} className="bg-muted/30 whitespace-normal max-lg:block">
                     <div className="flex flex-col gap-2 px-2 py-1">
                       {/* 行内编辑:名称/类别/严重等级,可改并保存(仅独立 finding 行)。 */}
                       {f.finding_id && edit && (
@@ -495,10 +522,10 @@ export function FindingsTable({
           );
         })}
         {items.length === 0 && (
-          <TableRow>
+          <TableRow className="max-lg:block">
             <TableCell
               colSpan={COLUMN_COUNT}
-              className="py-12 text-center text-sm text-muted-foreground whitespace-normal"
+              className="py-12 text-center max-lg:block text-sm text-muted-foreground whitespace-normal"
             >
               {t("empty")}
             </TableCell>

@@ -247,38 +247,43 @@ function PurpleBoard() {
                 </Empty>
               ) : (
                 <>
-                  <Table aria-busy={loading}>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="w-8 pl-6">
+                  {/* Too narrow for eight columns, a row is no table row: the finding has the
+                      first line, the rest follows with what each result is of. */}
+                  <Table aria-busy={loading} className="max-xl:block">
+                    <TableHeader className="max-xl:block">
+                      <TableRow className="max-xl:flex max-xl:items-center">
+                        <TableHead className="w-8 pl-6 max-xl:flex max-xl:w-auto max-xl:items-center">
                           <Checkbox
                             aria-label={t("batch.selectPage")}
                             checked={picked === pageIds.length || (picked > 0 && "indeterminate")}
                             onCheckedChange={(on) => toggle(pageIds, on === true)}
                           />
                         </TableHead>
-                        <TableHead>{t("finding")}</TableHead>
-                        <TableHead>{t("severity")}</TableHead>
-                        <TableHead>{t("execution.tableTitle")}</TableHead>
-                        <TableHead>{t("execution.manualState")}</TableHead>
-                        <TableHead>{t("execution.manualDetection")}</TableHead>
-                        <TableHead>{t("execution.manualPrevention")}</TableHead>
-                        <TableHead className="pr-6 text-right">{t("action")}</TableHead>
+                        <TableHead className="max-xl:flex max-xl:items-center">{t("finding")}</TableHead>
+                        <TableHead className="max-xl:hidden">{t("severity")}</TableHead>
+                        <TableHead className="max-xl:hidden">{t("execution.tableTitle")}</TableHead>
+                        <TableHead className="max-xl:hidden">{t("execution.manualState")}</TableHead>
+                        <TableHead className="max-xl:hidden">{t("execution.manualDetection")}</TableHead>
+                        <TableHead className="max-xl:hidden">{t("execution.manualPrevention")}</TableHead>
+                        <TableHead className="pr-6 text-right max-xl:hidden">{t("action")}</TableHead>
                       </TableRow>
                     </TableHeader>
-                    <TableBody>
+                    <TableBody className="max-xl:block">
                       {data.items.map((item) => (
-                        <TableRow key={item.finding_id}>
-                          <TableCell className="pl-6">
+                        <TableRow
+                          key={item.finding_id}
+                          className="max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:px-4"
+                        >
+                          <TableCell className="max-xl:self-start xl:pl-6">
                             <Checkbox
                               aria-label={t("batch.selectOne", { id: item.finding_id })}
                               checked={selected.has(item.finding_id)}
                               onCheckedChange={(on) => toggle([item.finding_id], on === true)}
                             />
                           </TableCell>
-                          <TableCell className="max-w-xs">
+                          <TableCell className="whitespace-normal max-xl:min-w-0 max-xl:flex-1 max-xl:basis-[calc(100%-3rem)] xl:min-w-48 xl:max-w-xs">
                             <Link
-                              className="block truncate font-medium hover:underline"
+                              className="block break-words font-medium hover:underline"
                               href={`/function/findings/detail?id=${encodeURIComponent(item.finding_id)}&tab=defense`}
                             >
                               {item.name || item.vulnclass || t("unnamedFinding")}
@@ -332,16 +337,23 @@ function PurpleBoard() {
                             ) : null}
                           </TableCell>
                           <TableCell
-                            className={
-                              item.state === "current" && item.detection === "missed" ? "text-destructive" : undefined
-                            }
+                            className={cn(
+                              item.state !== "current" && "max-xl:hidden",
+                              item.state === "current" && item.detection === "missed" && "text-destructive",
+                            )}
                           >
+                            <span className="text-muted-foreground text-xs xl:hidden">
+                              {t("execution.manualDetection")}{" "}
+                            </span>
                             {item.state === "current" ? t(`detectionResult.${item.detection}`) : "—"}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className={cn(item.state !== "current" && "max-xl:hidden")}>
+                            <span className="text-muted-foreground text-xs xl:hidden">
+                              {t("execution.manualPrevention")}{" "}
+                            </span>
                             {item.state === "current" ? t(`preventionResult.${item.prevention}`) : "—"}
                           </TableCell>
-                          <TableCell className="pr-6 text-right">
+                          <TableCell className="text-right max-xl:ml-auto xl:pr-6">
                             <Button variant="ghost" size="sm" asChild>
                               <Link
                                 href={`/function/findings/detail?id=${encodeURIComponent(item.finding_id)}&tab=defense`}

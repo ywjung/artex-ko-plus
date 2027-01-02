@@ -142,3 +142,20 @@ func TestScenarioFormatFollowsTheLogConnection(t *testing.T) {
 		t.Errorf("with both: %q", got)
 	}
 }
+
+// A copy of a field is worth nothing to a model that is not told what it holds.
+func TestSigmaPromptExplainsTheCopies(t *testing.T) {
+	_, explained, _ := strings.Cut(scenarioPrompt("sigma", false), "중에서만 고르세요.")
+	copies := 0
+	for _, field := range scenarioLogFields {
+		if strings.HasSuffix(field, "_norm") || strings.HasSuffix(field, "_sql") {
+			copies++
+			if !strings.Contains(explained, field) {
+				t.Errorf("the prompt does not say what %s holds", field)
+			}
+		}
+	}
+	if copies != 6 {
+		t.Errorf("%d copies to choose from", copies)
+	}
+}

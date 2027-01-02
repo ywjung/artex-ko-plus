@@ -17,6 +17,7 @@ import (
 type fakeProv struct {
 	name   string
 	calls  int
+	asked  []int               // tokens for the reply, per call
 	events [][]llm.StreamEvent // events emitted before the error, per call
 	errs   []error             // error to end each call with (nil = clean finish)
 }
@@ -38,6 +39,7 @@ func at[T any](s []T, n int) (T, bool) {
 func (f *fakeProv) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	n := f.calls
 	f.calls++
+	f.asked = append(f.asked, req.MaxTokens)
 	return func(yield func(llm.StreamEvent, error) bool) {
 		if evs, ok := at(f.events, n); ok {
 			for _, e := range evs {
@@ -283,6 +285,76 @@ func TestSkipsMembersTooSmallForRequest(t *testing.T) {
 	}
 	if small.calls != 0 {
 		t.Fatalf("sent a request to a member that can't hold it (calls=%d)", small.calls)
+	}
+}
+
+// A request is made for the head of the chain. Each member gets what it has room for, and
+// one that has no room is passed over: that is no failure of it.
+func TestEachMemberGetsWhatFits(t *testing.T) {
+	noRoom := errors.New("context length exceeded")
+	room := func(m *Member, reply int) *Member {
+		m.Fit = func(req llm.CompletionRequest) (llm.CompletionRequest, error) {
+			if reply == 0 {
+				return req, noRoom
+			}
+			req.MaxTokens = min(req.MaxTokens, reply)
+			return req, nil
+		}
+		return m
+	}
+	for name, c := range map[string]struct {
+		refuses, cools bool // the head
+		fails, rests   bool // the next one
+		cooling        bool // the error says so
+		head, next     int  // room for the reply
+		want           string
+		asked          string
+	}{
+		"both have room":                      {head: 9000, next: 4000, want: "head", asked: "[9000] []"},
+		"the next one has less":               {refuses: true, head: 9000, next: 4000, want: "next", asked: "[9000] [4000]"},
+		"the head has none":                   {next: 4000, want: "next", asked: "[] [4000]"},
+		"nobody has any":                      {asked: "[] []"},
+		"the one that does not cool has none": {cools: true, head: 9000, want: "head", asked: "[9000] []"},
+		"and the one that cools fails again":  {cools: true, refuses: true, head: 9000, asked: "[9000] []", cooling: true},
+		"and the one that cools has none":     {cools: true, asked: "[] []"},
+		"both cool, the head has none":        {cools: true, rests: true, next: 4000, want: "next", asked: "[] [4000]"},
+		"and the next one fails again":        {cools: true, rests: true, fails: true, next: 4000, asked: "[] [4000]", cooling: true},
+		"both cool, and nobody has any":       {cools: true, rests: true, asked: "[] []"},
+	} {
+		for _, whole := range []bool{false, true} {
+			head, next, health := okProv("head", "head"), okProv("next", "next"), NewRegistry(nil, nil)
+			if c.refuses {
+				head = failProv("head", 401)
+			}
+			if c.fails {
+				next = failProv("next", 401)
+			}
+			if c.cools {
+				health.Trip(1, "402", true)
+			}
+			if c.rests {
+				health.Trip(2, "402", true)
+			}
+			before := len(health.Snapshot())
+			p := New([]*Member{room(member(1, "head", RankActive, head), c.head), room(member(2, "next", 5, next), c.next)}, health)
+			var text string
+			var err error
+			if req := (llm.CompletionRequest{MaxTokens: 30000}); whole {
+				var msg llm.Message
+				msg, _, _, err = p.Complete(t.Context(), req)
+				text = msg.Text()
+			} else {
+				text, err = drain(p.Stream(t.Context(), req))
+			}
+			if text != c.want || fmt.Sprint(head.asked, next.asked) != c.asked {
+				t.Errorf("%s, whole=%v: %q, and they were asked for %v %v", name, whole, text, head.asked, next.asked)
+			}
+			// The conversation is shortened for this error. Once that did not help, it matters
+			// whether waiting would.
+			if c.want == "" && (!errors.Is(err, noRoom) || !strings.Contains(err.Error(), noRoom.Error()) || errors.Is(err, ErrCooling) != c.cooling || len(health.Snapshot()) != before) {
+				t.Errorf("%s, whole=%v: %v, %v", name, whole, err, health.Snapshot())
+			}
+		}
 	}
 }
 

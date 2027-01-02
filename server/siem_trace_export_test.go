@@ -42,6 +42,30 @@ func TestWriteSIEMTraceCSV(t *testing.T) {
 	}
 }
 
+// A person reads the CSV beside the screen, so its times are the screen's: the
+// viewer's clock, with the offset that says so. The JSON is for programs.
+func TestSIEMTraceCSVKeepsTheViewersClock(t *testing.T) {
+	trace := &securitysource.Trace{Total: 1, Events: []securitysource.OverviewEvent{
+		{Time: time.Date(2026, 12, 21, 18, 4, 5, 120_000_000, time.UTC), Path: "/a"},
+	}}
+	for _, c := range []struct {
+		format string
+		offset int
+		want   string
+	}{
+		{"csv", 540, "2026-12-22T03:04:05.12+09:00"},
+		{"csv", -210, "2026-12-21T14:34:05.12-03:30"},
+		{"csv", 0, "2026-12-21T18:04:05.12Z"},
+		{"json", 540, `"time":"2026-12-21T18:04:05.12Z"`},
+	} {
+		rec := httptest.NewRecorder()
+		writeSIEMTraceExport(rec, c.format, "trace", siemTraceExport{offset: c.offset}, trace, 10, nil)
+		if !strings.Contains(rec.Body.String(), c.want) {
+			t.Errorf("%s, %d minutes: no %s in %q", c.format, c.offset, c.want, rec.Body.String())
+		}
+	}
+}
+
 // traceExportPages is a trace of n requests, one a second back from base,
 // read a page at a time.
 func traceExportPages(base time.Time, n, page int) (*securitysource.Trace, func(time.Time) (*securitysource.TraceEvents, error), *int) {

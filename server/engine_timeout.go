@@ -93,8 +93,14 @@ func (e *Engine) resetDeadline(taskID string) {
 }
 
 // stampFirstRun records first_run_at, the verification id and, for a task with a
-// timeout, deadline_at on the FIRST real run (LLM ready), once per process.
-func (e *Engine) stampFirstRun(t *Task) {
+// timeout, deadline_at on the FIRST real run (LLM ready), once per process. Nothing runs
+// once the app ends, and the time that keepAdded gave stays whole for the next start.
+func (e *Engine) stampFirstRun(ctx context.Context, t *Task) {
+	e.stampMu.Lock()
+	defer e.stampMu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	if _, loaded := e.stamped.LoadOrStore(t.ID, true); loaded {
 		return
 	}
@@ -218,9 +224,40 @@ func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.deadlineCoordinator(loopCtx, t, run) })
 }
 
+// renewTime gives a task that has not ended its whole time anew, from when it runs next, as
+// one that is taken up again gets it. What was added to it is done then.
+func (e *Engine) renewTime(t *Task) error {
+	e.stampMu.Lock()
+	defer e.stampMu.Unlock()
+	if err := e.m.ClearTaskDeadline(t.ID); err != nil {
+		return fmt.Errorf("새 시간을 주지 못했습니다: %w", err)
+	}
+	e.resetDeadline(t.ID)
+	return nil
+}
+
+// keepAdded renews the time of a task when the app ends. Only this process knows what was
+// added in the time for writing down: the next one would end the task without it.
+func (e *Engine) keepAdded(t *Task, run *deadlineRun) {
+	if isTerminalStatus(e.m.TaskStatus(t.ID)) || !e.onDeadlineDuty(t.ID, run) || !e.beginTaskOperation(t.ID) {
+		return
+	}
+	defer e.decInflight(t.ID)
+	if e.addedLeft(t, e.addedCount(t.ID)) {
+		if err := e.renewTime(t); err != nil {
+			log.Printf("[deadline] task %s %v", t.ID, err)
+		}
+	}
+}
+
 // deadlineCoordinator waits until the task's absolute deadline, then runs the settle
 // sequence. Absolute wall-clock: it keeps counting through pauses.
 func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task, run *deadlineRun) {
+	defer func() {
+		if ctx.Err() != nil {
+			e.keepAdded(t, run)
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -262,7 +299,7 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, run *deadlineRun) {
 
 	// ④ 等在跑 worker/planner drain(在跑 run 因夹逼的 MaxDuration 自行进收尾);
 	// 超过 grace 仍未清空 → 硬 cancel 该任务 exec ctx(settling-aware 分支正确归类)。
-	hardStop := time.Now().Add(settleDrainGrace)
+	hardStop := time.Now().Add(e.drainGrace)
 	for {
 		if !e.onDeadlineDuty(t.ID, run) {
 			return // finished on its own and taken up again: not ours to end any more
@@ -271,26 +308,28 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, run *deadlineRun) {
 			break
 		}
 		if time.Now().After(hardStop) {
-			log.Printf("[deadline] task %s drain 시간 초과(%s), 실행 중인 run 강제 취소", t.ID, settleDrainGrace)
+			log.Printf("[deadline] task %s drain 시간 초과(%s), 실행 중인 run 강제 취소", t.ID, e.drainGrace)
 			e.cancelExec(t.ID, agent.AbortSettleDrainTimeout)
 			_ = sleepCtx(ctx, 3*time.Second) // 给 worker 分支一点时间落库/归类
 			break
 		}
 		if sleepCtx(ctx, 500*time.Millisecond) {
+			if e.addedLeft(t, added) {
+				break // only this process knows that it came too late: it gets its time now
+			}
 			return // 引擎整体关停
 		}
 	}
 
-	if isTerminalStatus(e.m.TaskStatus(t.ID)) {
+	if isTerminalStatus(e.m.TaskStatus(t.ID)) || !e.onDeadlineDuty(t.ID, run) {
 		return // the goals were met while the workers were writing
 	}
 
 	// ⑤ 终局一轮 planner(任务超时词,最后目标判定,不产新意图)。
 	met := goalsMet(t) || e.runFinalPlannerRound(ctx, t)
-	if !e.onDeadlineDuty(t.ID, run) || !e.beginTaskOperation(t.ID) {
-		return
+	if !met && ctx.Err() != nil && !e.addedLeft(t, added) {
+		return // the app ends, and nobody has judged the goals. The next start does
 	}
-	defer e.decInflight(t.ID)
 
 	// ⑥ 定终态(带守卫):met → done(completed);否则 timeout。若常规路径已先落 done,
 	// 守卫(SetTaskStatusGuarded)会拒绝覆盖,保留 completed 语义。
@@ -298,10 +337,33 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, run *deadlineRun) {
 	if met {
 		status = "done"
 	}
-	won, err := e.m.SetTaskStatusGuarded(t.ID, status)
+	var won bool
+	for tries := 0; ; tries++ {
+		if !e.onDeadlineDuty(t.ID, run) || !e.beginTaskOperation(t.ID) {
+			return
+		}
+		var err error
+		if e.IsPaused(t.ID) && e.addedLeft(t, added) {
+			// It goes on with what was added once the user resumes it. That may be just now, when
+			// this run still seemed to be there to watch the new deadline.
+			if err = e.renewTime(t); err == nil {
+				e.startDeadlineCoordinator(ctx, t)
+				e.decInflight(t.ID)
+				return
+			}
+		} else if won, err = e.m.SetTaskStatusGuarded(t.ID, status); err == nil {
+			defer e.decInflight(t.ID)
+			break
+		}
+		e.decInflight(t.ID)
+		if tries == 0 {
+			log.Printf("[deadline] task %s 종료 상태 저장 실패, 저장될 때까지 다시 시도합니다: %v", t.ID, err)
+		}
+		if sleepCtx(ctx, deadlinePollInterval) {
+			return // the next start ends it
+		}
+	}
 	switch {
-	case err != nil:
-		log.Printf("[deadline] task %s 종료 상태 저장 실패: %v", t.ID, err)
 	case won:
 		log.Printf("[deadline] task %s 마무리 완료, 종료 상태=%s", t.ID, status)
 		e.goOn(t, added)

@@ -32,7 +32,7 @@ import { TRIAGE_FILTERS, type TriageFilter, triageCounts, triageKey, triageShown
 import { cn } from "@/lib/utils";
 
 import { OutcomeLine, SuccessBadge } from "./outcome";
-import { LevelBadge } from "./parts";
+import { HEADER_STACKED, LevelBadge } from "./parts";
 import { RetroBadge } from "./retro";
 
 // The triage queue (server/siem_triage.go): the range's detections grouped by
@@ -83,6 +83,20 @@ export function TriageStateBadge({ group }: { group: SiemDetectionGroup }) {
   );
 }
 
+// How many detections a group has, and how many came after its review. Outside
+// the column that says so, the number names what it counts.
+function GroupCount({ group, unit }: { group: SiemDetectionGroup; unit?: boolean }) {
+  const t = useTranslations("siem.triage");
+  return (
+    <>
+      {unit ? t("countOf", { n: group.count.toLocaleString() }) : group.count.toLocaleString()}
+      {group.new ? (
+        <span className="ml-1 text-red-700 dark:text-red-300">{t("newCount", { n: group.new.toLocaleString() })}</span>
+      ) : null}
+    </>
+  );
+}
+
 export function TriageCard({
   groups,
   truncated,
@@ -127,7 +141,7 @@ export function TriageCard({
 
   return (
     <Card className="gap-3" data-testid="siem-triage">
-      <CardHeader>
+      <CardHeader className={HEADER_STACKED}>
         <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
           <ListChecksIcon className="size-4" />
           {t("title")}
@@ -136,7 +150,7 @@ export function TriageCard({
           </Badge>
         </CardTitle>
         <CardDescription className="text-xs">{t("description")}</CardDescription>
-        <CardAction className="flex gap-1">
+        <CardAction className="flex flex-wrap gap-1">
           {TRIAGE_FILTERS.map((f) => (
             <Button
               key={f}
@@ -169,7 +183,8 @@ export function TriageCard({
         {shown.length === 0 ? (
           <p className="text-muted-foreground text-xs">{t(`empty.${filter}`)}</p>
         ) : (
-          <Table>
+          // The rule takes what the other columns leave.
+          <Table className="table-fixed">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-8">
@@ -182,10 +197,10 @@ export function TriageCard({
                   />
                 </TableHead>
                 <TableHead>{t("col.rule")}</TableHead>
-                <TableHead>{t("col.source")}</TableHead>
-                <TableHead className="text-right">{t("col.count")}</TableHead>
-                <TableHead>{t("col.state")}</TableHead>
-                <TableHead className="w-0" />
+                <TableHead className="w-36 max-xl:hidden">{t("col.source")}</TableHead>
+                <TableHead className="w-28 text-right max-xl:hidden">{t("col.count")}</TableHead>
+                <TableHead className="w-36 max-xl:hidden">{t("col.state")}</TableHead>
+                <TableHead className="w-24" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -204,8 +219,7 @@ export function TriageCard({
                       />
                     </TableCell>
                     <TableCell className="whitespace-normal text-xs" title={group.rule}>
-                      {/* Table cells ignore max-width; the block inside keeps the column narrow. */}
-                      <div className="w-48 lg:w-64">
+                      <div>
                         <span className="flex min-w-0 items-center gap-1.5">
                           <LevelBadge level={group.level} />
                           <span className="break-words">{ruleName(group.rule)}</span>
@@ -220,21 +234,29 @@ export function TriageCard({
                           <SuccessBadge outcomes={group.outcomes} />
                           <OutcomeLine outcomes={group.outcomes} />
                         </span>
+                        {/* The columns a narrow window has no room for. */}
+                        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 xl:hidden">
+                          <TriageStateBadge group={group} />
+                          <span className="font-mono">{group.source_ip || t("noSource")}</span>
+                          <span className="tabular-nums">
+                            <GroupCount group={group} unit />
+                          </span>
+                          <span className="text-[11px] text-muted-foreground tabular-nums" title={t("col.last")}>
+                            {stamp(group.last)}
+                          </span>
+                        </span>
                       </div>
                     </TableCell>
-                    <TableCell className="font-mono text-xs">{group.source_ip || t("noSource")}</TableCell>
-                    <TableCell className="whitespace-nowrap text-right text-xs tabular-nums">
-                      {group.count.toLocaleString()}
-                      {group.new ? (
-                        <span className="ml-1 text-red-700 dark:text-red-300">
-                          {t("newCount", { n: group.new.toLocaleString() })}
-                        </span>
-                      ) : null}
+                    <TableCell className="whitespace-normal break-all font-mono text-xs max-xl:hidden">
+                      {group.source_ip || t("noSource")}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-right text-xs tabular-nums max-xl:hidden">
+                      <GroupCount group={group} />
                       <span className="block text-[11px] text-muted-foreground" title={t("col.last")}>
                         {stamp(group.last)}
                       </span>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="max-xl:hidden">
                       <TriageStateBadge group={group} />
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-right">

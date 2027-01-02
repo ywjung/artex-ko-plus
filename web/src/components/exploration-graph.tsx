@@ -409,6 +409,9 @@ function ExploreNode({ data, selected }: NodeProps<ExploreRFNode>) {
 
 const nodeTypes = { explore: ExploreNode };
 
+// The whole graph, clear of the legend, which lies over the top of the canvas.
+const fitWhole = { padding: { top: "116px", right: "8%", bottom: "8%", left: "8%" } } as const;
+
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-start gap-3 py-1.5 text-sm">
@@ -446,7 +449,10 @@ function NodeDetailSheet({
 
   return (
     <Sheet open={node !== null} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-md">
+      <SheetContent
+        side="right"
+        className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+      >
         {node && meta && Icon && (
           <>
             <SheetHeader className="border-b p-4">
@@ -501,60 +507,59 @@ function NodeDetailSheet({
                   <DetailRow label={t("detail.time")}>{new Date(node.ts).toLocaleString("ko-KR")}</DetailRow>
                 </section>
 
+                {nodeSummary(node) && (
+                  <section className="border-t pt-3">
+                    <h4 className="text-muted-foreground mb-1.5 text-xs font-medium">
+                      {t(node.type === "digest" ? "detail.digestConclusion" : "detail.content")}
+                    </h4>
+                    <p className="text-foreground text-sm leading-relaxed break-words whitespace-pre-wrap">
+                      {nodeSummary(node)}
+                    </p>
+                  </section>
+                )}
+
                 {node.type === "digest" && (
-                  <>
-                    {nodeSummary(node) && (
-                      <section className="border-t pt-3">
-                        <h4 className="text-muted-foreground mb-1.5 text-xs font-medium">
-                          {t("detail.digestConclusion")}
-                        </h4>
-                        <p className="text-foreground text-sm leading-relaxed break-words whitespace-pre-wrap">
-                          {nodeSummary(node)}
-                        </p>
-                      </section>
-                    )}
-                    <section className="border-t pt-3">
-                      <h4 className="text-muted-foreground mb-1.5 text-xs font-medium">
-                        {t("detail.members", { count: memberIds.length })}
-                      </h4>
-                      <div className="flex flex-col gap-1.5">
-                        {members.map((m) => {
-                          const mMeta = typeMeta[viewKind(m)] ?? typeMeta.intent;
-                          const MIcon = mMeta.icon;
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => onSelect(m)}
-                              className="hover:bg-muted flex items-start gap-2 rounded-md border p-2 text-left transition-colors"
+                  <section className="border-t pt-3">
+                    <h4 className="text-muted-foreground mb-1.5 text-xs font-medium">
+                      {t("detail.members", { count: memberIds.length })}
+                    </h4>
+                    <div className="flex flex-col gap-1.5">
+                      {members.map((m) => {
+                        const mMeta = typeMeta[viewKind(m)] ?? typeMeta.intent;
+                        const MIcon = mMeta.icon;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => onSelect(m)}
+                            className="hover:bg-muted flex items-start gap-2 rounded-md border p-2 text-left transition-colors"
+                          >
+                            <span
+                              className={cn(
+                                "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded",
+                                mMeta.iconBg,
+                              )}
                             >
-                              <span
-                                className={cn(
-                                  "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded",
-                                  mMeta.iconBg,
-                                )}
-                              >
-                                <MIcon className="size-3 text-white" />
+                              <MIcon className="size-3 text-white" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="text-foreground line-clamp-2 text-xs leading-snug">
+                                {nodeSummary(m) || t(mMeta.labelKey)}
                               </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="text-foreground line-clamp-2 text-xs leading-snug">
-                                  {nodeSummary(m) || t(mMeta.labelKey)}
-                                </span>
-                                <span className="text-muted-foreground block font-mono text-[11px]">
-                                  {t(mMeta.labelKey)} · #{m.id}
-                                </span>
+                              <span className="text-muted-foreground block font-mono text-[11px]">
+                                {t(mMeta.labelKey)} · #{m.id}
                               </span>
-                            </button>
-                          );
-                        })}
-                        {members.length < memberIds.length && (
-                          <span className="text-muted-foreground text-[11px]">
-                            {t("detail.membersNotLoaded", { count: memberIds.length - members.length })}
-                          </span>
-                        )}
-                      </div>
-                    </section>
-                  </>
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {members.length < memberIds.length && (
+                        <span className="text-muted-foreground text-[11px]">
+                          {t("detail.membersNotLoaded", { count: memberIds.length - members.length })}
+                        </span>
+                      )}
+                    </div>
+                  </section>
                 )}
 
                 <section className="border-t pt-3">
@@ -645,7 +650,7 @@ function ExplorationGraphInner({ nodes, edges, emptyHint }: { nodes: TaskNode[];
         onNodeClick={(_, node) => setSelected(node.data.node)}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: "8%" }}
+        fitViewOptions={fitWhole}
         // React Flow's own colours stay the light ones, and what differs in the app's dark
         // theme is set here with dark: classes. Without this they follow the system's scheme
         // instead, whatever the app's theme is.
@@ -665,12 +670,13 @@ function ExplorationGraphInner({ nodes, edges, emptyHint }: { nodes: TaskNode[];
         />
         <Controls
           showInteractive={false}
+          fitViewOptions={fitWhole}
           className="!rounded-lg !border !shadow-sm [&>button]:!border-border [&>button]:!bg-card [&>button:hover]:!bg-muted [&_svg]:!fill-foreground"
         />
         <MiniMap
           pannable
           zoomable
-          className="!bg-card !rounded-lg !border !shadow-sm"
+          className="!bg-card !rounded-lg !border !shadow-sm max-sm:!hidden"
           maskColor="rgb(148 163 184 / 0.18)"
           nodeColor={(node) => {
             const data = node.data as ExploreNodeData | undefined;

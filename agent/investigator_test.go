@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -52,7 +53,7 @@ func (p *certScriptProvider) Complete(ctx context.Context, req llm.CompletionReq
 		return llm.Message{}, "", llm.Usage{}, c.err
 	}
 	if c.tool == "" {
-		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("단계 종료")}}, "end_turn", llm.Usage{InputTokens: 10, OutputTokens: 3}, nil
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock(cmp.Or(c.input, "단계 종료"))}}, "end_turn", llm.Usage{InputTokens: 10, OutputTokens: 3}, nil
 	}
 	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: fmt.Sprintf("call-%d", p.calls), Name: c.tool, Input: json.RawMessage(c.input)}}}, "tool_use", llm.Usage{InputTokens: 10, OutputTokens: 3}, nil
 }
@@ -208,7 +209,7 @@ func TestInvestigatorScopeCannotEscapeAndRemoteResultsStayScoped(t *testing.T) {
 		calls++
 		return investigation.Collection{Scope: q.Scope, Events: []investigation.Event{{Ref: "other-host", Timestamp: q.Scope.Start.Add(time.Minute), Target: "elsewhere.local", Path: "/ftp/a.txt"}}, Complete: true}, nil
 	}
-	for _, input := range []string{`{"remote":true,"scope":{"target":"elsewhere.local"}}`, `{"remote":true,"scope":{"path_prefix":"/admin"}}`, `{"remote":true,"scope":{"start":"2000-01-01T00:00:00Z"}}`, `{"remote":true,"query":"| delete"}`} {
+	for _, input := range []string{`{"remote":true,"scope":{"target":"elsewhere.local"}}`, `{"remote":true,"scope":{"path_prefix":"/admin"}}`, `{"remote":true,"scope":{"path_prefix":"/ftp/../admin"}}`, `{"remote":true,"scope":{"start":"2000-01-01T00:00:00Z"}}`, `{"remote":true,"query":"| delete"}`} {
 		if out := certCall(t, r.searchTool(), input); !out.IsError {
 			t.Fatalf("scope escape accepted: %s", input)
 		}

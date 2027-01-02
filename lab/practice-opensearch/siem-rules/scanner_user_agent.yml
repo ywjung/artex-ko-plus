@@ -14,6 +14,7 @@ detection:
       - 'Nikto'
       - 'Nuclei'
       - 'nmap'
+      - 'Nmap'
       - 'gobuster'
       - 'ffuf'
       - 'Fuzz?Faster?U?Fool'  # ffuf's default User-Agent, which does not contain 'ffuf'; ? stands for each space

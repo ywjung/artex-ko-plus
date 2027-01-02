@@ -29,7 +29,7 @@ func unique(in []string) []string {
 }
 
 func scopeWithin(outer, inner investigation.Scope) bool {
-	return strings.EqualFold(outer.Target, inner.Target) && !inner.Start.Before(outer.Start) && !inner.End.After(outer.End) && inner.End.After(inner.Start) && (outer.PathPrefix == "" || investigation.MatchPath(inner.PathPrefix, outer.PathPrefix))
+	return strings.EqualFold(outer.Target, inner.Target) && !inner.Start.Before(outer.Start) && !inner.End.After(outer.End) && inner.End.After(inner.Start) && investigation.PathWithin(inner.PathPrefix, outer.PathPrefix)
 }
 
 func eventWithin(event investigation.Event, scope investigation.Scope, targetConfirmed bool) bool {
@@ -156,7 +156,7 @@ func conditionUnmet(stage Stage, events map[string]investigation.Event) bool {
 		if event.KnownARTEX || !(Stage{EventKinds: stage.EventKinds}).Matches(event) {
 			continue
 		}
-		if investigation.TextContains(event.Raw, stage.PathContains...) {
+		if (investigation.Event{Raw: event.Raw}).ShowsPath(stage.PathContains...) {
 			return false
 		}
 		if event.Path != "" {
@@ -377,8 +377,8 @@ func Verify(req Request, design Design, in InvestigationResult) (Verification, e
 		switch {
 		case integrityIssue || a.RejectedObservations > 0:
 			a.Reasons = append(a.Reasons, "원본 참조·범위 또는 AI 관측의 무결성 문제를 해결해야 합니다.")
-		case len(stage.RequiredFields) == 0:
-			a.Reasons = append(a.Reasons, "조사 설계가 이 질문에 필요한 필드를 정하지 못해 로그로 판정하지 않았습니다.")
+		case stage.Unasked() != "":
+			a.Reasons = append(a.Reasons, stage.Unasked()+" 로그로 판정하지 않았습니다.")
 		case len(a.MissingFields) > 0:
 			a.Reasons = append(a.Reasons, "인용 근거 또는 수집된 로그에 이 단계의 필수 필드가 없습니다.")
 		case observed:

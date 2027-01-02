@@ -21,7 +21,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { huntTopic } from "@/lib/hunt-topics";
 import { downloadSecurityJSON } from "@/lib/security-api";
 import {
@@ -39,6 +38,7 @@ import {
 } from "@/lib/siem-api";
 import { barWindow, huntLink, pinnedTrace, siemLinkSearch, traceSpan } from "@/lib/siem-link";
 
+import { EventTable } from "./events";
 import {
   errorText,
   intervalMs,
@@ -55,6 +55,7 @@ export interface TraceQuery extends SiemTraceRequest {
 }
 
 const VALUE_KEYS = ["source_ip", "user_agent", "user", "path", "rule"] as const;
+const FIXED_KEYS = ["status", "origin", "from", "to"] as const;
 
 // The hunting form, filled from a trace: its connection, the top asset, its
 // path and window, and a question naming every other condition.
@@ -220,7 +221,7 @@ export function TraceSheet({
 
   const loadMore = () => {
     const view = shown();
-    if (!view || !data || !more.next) return;
+    if (!view || !data || !more.next || loadingMore) return;
     const id = request.current;
     setLoadingMore(true);
     siemApi
@@ -244,6 +245,16 @@ export function TraceSheet({
       });
   };
 
+  // The keys scroll the requests from the start, and still do when the button that was pressed
+  // is gone: the focus has fallen to what is around them then. Whatever else has it keeps it.
+  const body = React.useRef<HTMLDivElement>(null);
+  const opener = React.useRef<Element | null>(null);
+  const steps = stack.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each of them takes buttons away
+  React.useEffect(() => {
+    if (steps > 0 && document.activeElement?.contains(body.current)) body.current?.focus({ preventScroll: true });
+  }, [steps, data, loadingMore]);
+
   const events = data ? [...data.events, ...more.events] : [];
 
   const pivot = (next: Partial<TraceQuery>) => {
@@ -261,7 +272,13 @@ export function TraceSheet({
 
   const step = data ? intervalMs(data.interval) : 0;
   const short = data ? new Date(data.end).getTime() - new Date(data.start).getTime() <= 86_400_000 : true;
-  const label = stack.find((q) => q.label)?.label;
+  // What the trace was opened for, while it is still what is shown: without one
+  // of its conditions, or with another value, the title would be untrue.
+  const opened = stack.find((q) => q.label);
+  const label =
+    opened && query && [...VALUE_KEYS, ...FIXED_KEYS].every((key) => !opened[key] || opened[key] === query[key])
+      ? opened.label
+      : undefined;
 
   let summary = "";
   if (data && data.total === 0) summary = t("trace.none");
@@ -277,7 +294,18 @@ export function TraceSheet({
     <Sheet open={Boolean(query)} onOpenChange={(open) => (open ? undefined : onChange([]))}>
       <SheetContent
         side="right"
-        className="w-full gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-5xl"
+        className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-5xl"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          opener.current = document.activeElement;
+          body.current?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          // A chart is opened from, too, and that is no HTML element.
+          const from = opener.current;
+          if (from instanceof HTMLElement || from instanceof SVGElement) from.focus({ preventScroll: true });
+        }}
       >
         <SheetHeader className="border-b pr-12">
           <SheetTitle>{t("trace.title")}</SheetTitle>
@@ -342,8 +370,17 @@ export function TraceSheet({
           </div>
         </SheetHeader>
 
+        {/* Only this part scrolls, so the button that closes the panel stays. */}
         {query ? (
-          <div className="flex flex-col gap-4 p-4">
+          // biome-ignore lint/a11y/useSemanticElements: the sheet's own sections stay inside it
+          <div
+            ref={body}
+            role="region"
+            aria-label={t("trace.list")}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: the keys scroll it
+            tabIndex={0}
+            className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+          >
             <div className="flex flex-wrap items-center gap-2">
               {stack.length > 1 ? (
                 <Button variant="outline" size="sm" className="h-7" onClick={() => onChange(stack.slice(0, -1))}>
@@ -554,68 +591,24 @@ export function TraceSheet({
                         </CardDescription>
                       </CardHeader>
                       <CardContent>
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>{t("col.time")}</TableHead>
-                              <TableHead>{t("col.method")}</TableHead>
-                              <TableHead>{t("col.path")}</TableHead>
-                              <TableHead>{t("col.status")}</TableHead>
-                              <TableHead>{t("col.source")}</TableHead>
-                              {data.fields.user ? <TableHead>{t("col.user")}</TableHead> : null}
-                              <TableHead>{t("col.userAgent")}</TableHead>
-                              <TableHead>{t("col.action")}</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {events.map((event, i) => {
-                              const target = event.query ? `${event.path ?? ""}?${event.query}` : event.path;
-                              return (
-                                // Events have no id of their own; the position
-                                // in a fixed, time-sorted page is stable.
-                                // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                                <TableRow key={`${event.time}-${event.index}-${i}`}>
-                                  <TableCell className="whitespace-nowrap text-xs">{stampLabel(event.time)}</TableCell>
-                                  <TableCell className="font-mono text-xs">{event.method || "—"}</TableCell>
-                                  <TableCell className="max-w-96 truncate font-mono text-xs" title={target}>
-                                    {target || "—"}
-                                  </TableCell>
-                                  <TableCell className="font-mono text-xs">{event.status || "—"}</TableCell>
-                                  <TableCell className="whitespace-nowrap font-mono text-xs">
-                                    {event.source_ip && event.source_ip !== query.source_ip ? (
-                                      <button
-                                        type="button"
-                                        className="underline decoration-dotted underline-offset-2 hover:text-foreground"
-                                        title={t("trace.listHint")}
-                                        onClick={() => pivot({ source_ip: event.source_ip })}
-                                      >
-                                        {event.source_ip}
-                                      </button>
-                                    ) : (
-                                      event.source_ip || "—"
-                                    )}
-                                    <OriginBadge origin={event.origin} className="ml-1.5 font-sans" />
-                                  </TableCell>
-                                  {data.fields.user ? (
-                                    <TableCell className="max-w-56 truncate text-xs" title={event.user}>
-                                      {event.user || "—"}
-                                    </TableCell>
-                                  ) : null}
-                                  <TableCell className="max-w-64 truncate text-xs" title={event.user_agent}>
-                                    {event.user_agent || "—"}
-                                  </TableCell>
-                                  <TableCell className="text-xs">{event.action || "—"}</TableCell>
-                                </TableRow>
-                              );
-                            })}
-                          </TableBody>
-                        </Table>
+                        <EventTable
+                          events={events}
+                          user={Boolean(data.fields.user)}
+                          sourceTitle={t("trace.listHint")}
+                          onSource={(event) =>
+                            event.source_ip === query.source_ip
+                              ? undefined
+                              : () => pivot({ source_ip: event.source_ip })
+                          }
+                        />
                         {more.next && events.length < data.total ? (
                           <div className="mt-3 flex justify-center">
                             <Button
                               variant="outline"
                               size="sm"
-                              disabled={loadingMore}
+                              // Disabled, it would lose the focus while it waits.
+                              aria-disabled={loadingMore}
+                              className="aria-disabled:opacity-50"
                               title={t("trace.moreTitle")}
                               onClick={loadMore}
                             >

@@ -71,11 +71,10 @@ func (sc *Scheduler) init() {
 }
 
 func (sc *Scheduler) step() {
+	// With none enabled the watermarks move on all the same, as they do for a kind of event
+	// that no trigger wants.
 	triggers, err := sc.pg.ListEnabledTriggers()
 	if err != nil {
-		return
-	}
-	if len(triggers) == 0 {
 		return
 	}
 	sc.fireIntervals(triggers)

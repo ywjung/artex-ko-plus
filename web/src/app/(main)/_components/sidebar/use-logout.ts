@@ -5,9 +5,11 @@ import { toast } from "sonner";
 
 import { api, HttpError } from "@/lib/api";
 import { auth } from "@/lib/auth";
+import { keepHuntingDraft } from "@/lib/hunting-draft";
 
 function leave() {
   auth.forget();
+  keepHuntingDraft(null);
   // 하드 이동: 화면이 메모리에 들고 있던 내용까지 버린다.
   window.location.href = "/login";
 }

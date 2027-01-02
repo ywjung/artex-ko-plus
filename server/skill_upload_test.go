@@ -149,6 +149,10 @@ func TestUploadSkillZstdAndChineseNames(t *testing.T) {
 			t.Errorf("missing extracted file %q: %v", rel, err)
 		}
 	}
+	// Agents read it as a user of their own.
+	if info, err := os.Stat(filepath.Join(dir, "中文技能")); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("mode of the folder: %v %v", info.Mode(), err)
+	}
 }
 
 // GBK-named entries (7-Zip / 资源管理器 on Chinese Windows) must be decoded rather

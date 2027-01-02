@@ -55,6 +55,7 @@ import { cn } from "@/lib/utils";
 
 import { canMute, MuteButton, MuteRules, untilLabel } from "./_components/anomaly-mute";
 import { CoverageCard } from "./_components/coverage";
+import { EventTable } from "./_components/events";
 import { IncidentCard } from "./_components/incident";
 import { IngestCard } from "./_components/ingest";
 import { AttackerCard, OutcomeLine, SuccessBadge } from "./_components/outcome";
@@ -111,11 +112,9 @@ function Kpi({ label, value, hint, compare }: { label: string; value: string; hi
       <CardContent className="px-4">
         <div className="text-muted-foreground text-xs">{label}</div>
         <div className="mt-1 font-semibold text-2xl tabular-nums">{value}</div>
-        {hint ? <div className="mt-1 truncate text-muted-foreground text-xs">{hint}</div> : null}
+        {hint ? <div className="mt-1 break-keep text-muted-foreground text-xs">{hint}</div> : null}
         {compare ? (
-          <div className="mt-0.5 truncate text-muted-foreground text-xs tabular-nums" title={compare}>
-            {compare}
-          </div>
+          <div className="mt-0.5 text-balance break-keep text-muted-foreground text-xs tabular-nums">{compare}</div>
         ) : null}
       </CardContent>
     </Card>
@@ -375,6 +374,8 @@ export default function SiemOverviewPage() {
   // The address holds the view once the one it was opened with is applied.
   const [linked, setLinked] = React.useState(false);
   const [linkError, setLinkError] = React.useState(false);
+  // The address named a period that cannot be used; choosing one settles it.
+  const [badPeriod, setBadPeriod] = React.useState(false);
   // The kept report a notice's link asked for.
   const [report, setReport] = React.useState<number>();
   const request = React.useRef(0);
@@ -404,6 +405,7 @@ export default function SiemOverviewPage() {
         if (shared && link.range) next = link.range;
         if (shared && link.trace) next = rangeCovering(next, link.trace.from, Date.now());
         setRange(next);
+        setBadPeriod(Boolean(shared && link.badPeriod));
         if (shared) {
           setIndex(link.index ?? "");
           if (link.trace) setTrace([link.trace]);
@@ -477,15 +479,21 @@ export default function SiemOverviewPage() {
   React.useEffect(() => load(), [load]);
   useAutoRefresh(sourceId ? refreshDelay(every, failures) : 0, loading, () => load(true));
 
+  // As with the view, only the last answer asked for counts: the one before may be of another
+  // connection.
+  const mutesRequest = React.useRef(0);
   const loadMutes = React.useCallback(() => {
     if (!sourceId) return;
+    const id = ++mutesRequest.current;
     siemApi
       .mutes(sourceId)
       .then((list) => {
+        if (id !== mutesRequest.current) return;
         setMutes(list);
         setMutesError("");
       })
       .catch((e) => {
+        if (id !== mutesRequest.current) return;
         setMutes([]);
         setMutesError(errorText(e));
       });
@@ -493,11 +501,33 @@ export default function SiemOverviewPage() {
 
   React.useEffect(loadMutes, [loadMutes]);
 
+  // Read with each load of the view, so the logs since each block are fresh.
+  const blocksRequest = React.useRef(0);
+  const loadBlocks = React.useCallback(() => {
+    if (!sourceId) return;
+    const id = ++blocksRequest.current;
+    const show = (found: SiemPracticeBlocks | null) => {
+      if (id === blocksRequest.current) setBlocks(found);
+    };
+    siemApi.practiceBlocks(sourceId).then(show, () => show(null));
+  }, [sourceId]);
+
+  React.useEffect(() => {
+    if (loadedAt) loadBlocks();
+  }, [loadBlocks, loadedAt]);
+
+  // A change may be saved only after another connection was chosen. What is read again then is
+  // the view of now.
+  const now = React.useRef({ sourceId, load, loadMutes, loadBlocks });
+  React.useEffect(() => {
+    now.current = { sourceId, load, loadMutes, loadBlocks };
+  });
+
   const mute = (request: SiemAnomalyMuteRequest) =>
     siemApi.mute(sourceId, request).then(
       (saved) => {
         toast.success(t("anomaly.mute.saved", { until: untilLabel(saved.until) }));
-        loadMutes();
+        now.current.loadMutes();
       },
       (e) => {
         toast.error(errorText(e));
@@ -508,7 +538,7 @@ export default function SiemOverviewPage() {
     siemApi.unmute(sourceId, rule.id).then(
       () => {
         toast.success(t("anomaly.mute.unmuted"));
-        loadMutes();
+        now.current.loadMutes();
       },
       (e) => {
         toast.error(errorText(e));
@@ -516,22 +546,12 @@ export default function SiemOverviewPage() {
       },
     );
 
-  // Read with each load of the view, so the logs since each block are fresh.
-  const loadBlocks = React.useCallback(() => {
-    if (!sourceId) return;
-    siemApi.practiceBlocks(sourceId).then(setBlocks, () => setBlocks(null));
-  }, [sourceId]);
-
-  React.useEffect(() => {
-    if (loadedAt) loadBlocks();
-  }, [loadBlocks, loadedAt]);
-
   const block = (request: Omit<SiemPracticeBlockRequest, "source_id">) =>
     siemApi.block({ ...request, source_id: Number(sourceId) }).then(
       ({ block: saved, proxy }) => {
         if (saved.applied) toast.success(t("block.saved", { ip: saved.ip, until: untilLabel(saved.until) }));
         else toast.warning(t("block.savedPending", { reason: proxy.error || t("block.notYet") }));
-        loadBlocks();
+        now.current.loadBlocks();
       },
       (e) => {
         toast.error(errorText(e));
@@ -542,7 +562,7 @@ export default function SiemOverviewPage() {
     siemApi.unblock(saved.id).then(
       () => {
         toast.success(t("block.lifted", { ip: saved.ip }));
-        loadBlocks();
+        now.current.loadBlocks();
       },
       (e) => {
         toast.error(errorText(e));
@@ -554,11 +574,13 @@ export default function SiemOverviewPage() {
     siemApi.triage(sourceId, triageRequest(groups, status, verdict, note)).then(
       (saved) => {
         setData((d) =>
-          d?.detections ? { ...d, detections: { ...d.detections, groups: applySaved(d.detections.groups, saved) } } : d,
+          d?.detections && now.current.sourceId === sourceId
+            ? { ...d, detections: { ...d.detections, groups: applySaved(d.detections.groups, saved) } }
+            : d,
         );
         toast.success(t("triage.saved", { n: saved.length }));
         // The queue order and each rule's verdict counts come from the server.
-        load();
+        now.current.load();
       },
       (e) => {
         toast.error(errorText(e));
@@ -570,7 +592,7 @@ export default function SiemOverviewPage() {
     siemApi.reviewIncident(sourceId, incidentRequest(incident, status, verdict, note)).then(
       (saved) => {
         setData((d) =>
-          d?.detections?.incidents
+          d?.detections?.incidents && now.current.sourceId === sourceId
             ? {
                 ...d,
                 detections: {
@@ -582,7 +604,7 @@ export default function SiemOverviewPage() {
         );
         toast.success(t("incident.saved"));
         // The order, and the triage groups it set, come from the server.
-        load();
+        now.current.load();
       },
       (e) => {
         toast.error(errorText(e));
@@ -618,6 +640,12 @@ export default function SiemOverviewPage() {
   const bar = (time: string) =>
     data ? barWindow(time, step, data.start, data.end) : { from: time, to: addMs(time, step) };
   const startTrace = (label: string, query: TraceQuery) => setTrace([{ ...query, label }]);
+  const startBarTrace = (time: string) => {
+    const { from, to } = bar(time);
+    const cut = Date.parse(to) - Date.parse(from) < step ? spanParts(from, to) : null;
+    const interval = cut ? t(`incident.span.${cut.unit}`, { n: cut.n }) : intervalLabel;
+    startTrace(t("trace.fromBar", { time: stampLabel(from), interval }), { from, to });
+  };
   const detectionConfig = {
     found: { label: t("chart.detections"), theme: SERIES.detections },
     retro: { label: t("detection.retro.badge"), theme: SERIES.retro },
@@ -669,6 +697,11 @@ export default function SiemOverviewPage() {
           <AlertDescription>{t("linkMissingSource")}</AlertDescription>
         </Alert>
       ) : null}
+      {badPeriod ? (
+        <Alert>
+          <AlertDescription>{t("linkBadPeriod", { range: t(`ranges.${range}`) })}</AlertDescription>
+        </Alert>
+      ) : null}
 
       {sources !== null && usable.length === 0 ? (
         <Card>
@@ -695,6 +728,13 @@ export default function SiemOverviewPage() {
               value={sourceId}
               onChange={(e) => {
                 setSourceId(e.target.value);
+                // What is shown is of the connection before, and what is saved goes to this one.
+                setData(null);
+                setLoadedAt(null);
+                setMutes([]);
+                setMutesError("");
+                setBlocks(null);
+                blocksRequest.current++; // the answer for the connection before may still come
                 setIndex("");
                 setTrace([]);
                 window.localStorage.setItem(SOURCE_KEY, e.target.value);
@@ -736,6 +776,7 @@ export default function SiemOverviewPage() {
                   type="button"
                   aria-pressed={!custom && range === value}
                   onClick={() => {
+                    setBadPeriod(false);
                     setRange(value);
                     setCustom(null);
                     setCustomOpen(false);
@@ -815,6 +856,7 @@ export default function SiemOverviewPage() {
                       return;
                     }
                     setCustomError("");
+                    setBadPeriod(false);
                     setTrace([]);
                     setCustom({ start: startAt.toISOString(), end: endAt.toISOString() });
                   }}
@@ -1058,9 +1100,7 @@ export default function SiemOverviewPage() {
                     config={requestChart}
                     keys={hasStatusClasses ? ["ok", "client", "server"] : ["ok"]}
                     range={data.range}
-                    onSelect={(time) =>
-                      startTrace(t("trace.fromBar", { time: stampLabel(time), interval: intervalLabel }), bar(time))
-                    }
+                    onSelect={startBarTrace}
                   />
                 )}
               </CardContent>
@@ -1315,31 +1355,41 @@ export default function SiemOverviewPage() {
                       {emptyText(t, !data.fields.run, logs.run_list.length === 0, t("runs.none"))}
                     </p>
                   ) : (
-                    <Table>
+                    <Table className="table-fixed text-xs">
                       <TableHeader>
                         <TableRow>
                           <TableHead>{t("runs.id")}</TableHead>
-                          <TableHead className="text-right">{t("runs.events")}</TableHead>
-                          <TableHead>{t("runs.actions")}</TableHead>
-                          <TableHead>{t("runs.first")}</TableHead>
-                          <TableHead>{t("runs.last")}</TableHead>
+                          <TableHead className="w-20 text-right">{t("runs.events")}</TableHead>
+                          <TableHead className="w-1/4 max-xl:hidden">{t("runs.actions")}</TableHead>
+                          <TableHead className="w-32 max-xl:hidden">{t("runs.first")}</TableHead>
+                          <TableHead className="w-32 max-xl:hidden">{t("runs.last")}</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {logs.run_list.map((run) => (
-                          <TableRow key={run.id}>
-                            <TableCell className="whitespace-nowrap font-mono text-xs">
-                              {run.id}
-                              <OriginBadge origin={run.origin} className="ml-1.5 font-sans" />
-                            </TableCell>
-                            <TableCell className="text-right tabular-nums">{run.events.toLocaleString()}</TableCell>
-                            <TableCell className="text-xs">
-                              {run.actions.map((action) => `${action.key} ${action.count}`).join(" · ") || "—"}
-                            </TableCell>
-                            <TableCell className="text-xs">{stampLabel(run.first)}</TableCell>
-                            <TableCell className="text-xs">{stampLabel(run.last)}</TableCell>
-                          </TableRow>
-                        ))}
+                        {logs.run_list.map((run) => {
+                          const actions = run.actions.map((action) => `${action.key} ${action.count}`).join(" · ");
+                          return (
+                            <TableRow key={run.id}>
+                              <TableCell className="whitespace-normal">
+                                <span className="mr-1.5 break-all font-mono">{run.id}</span>
+                                <OriginBadge origin={run.origin} />
+                                {/* The columns a narrow window has no room for. */}
+                                <div className="mt-1 space-y-0.5 text-muted-foreground xl:hidden">
+                                  {actions ? <p className="break-words">{actions}</p> : null}
+                                  <p className="tabular-nums">
+                                    {stampLabel(run.first)} ~ {stampLabel(run.last)}
+                                  </p>
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-right tabular-nums">{run.events.toLocaleString()}</TableCell>
+                              <TableCell className="whitespace-normal break-words max-xl:hidden">
+                                {actions || "—"}
+                              </TableCell>
+                              <TableCell className="tabular-nums max-xl:hidden">{stampLabel(run.first)}</TableCell>
+                              <TableCell className="tabular-nums max-xl:hidden">{stampLabel(run.last)}</TableCell>
+                            </TableRow>
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   )}
@@ -1354,14 +1404,14 @@ export default function SiemOverviewPage() {
                 <CardTitle className="text-sm">{t("recentDetections")}</CardTitle>
               </CardHeader>
               <CardContent>
-                <Table>
+                <Table className="table-fixed text-xs">
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{t("col.time")}</TableHead>
-                      <TableHead>{t("col.level")}</TableHead>
+                      <TableHead className="w-[6.75rem]">{t("col.time")}</TableHead>
+                      <TableHead className="w-20 max-xl:hidden">{t("col.level")}</TableHead>
                       <TableHead>{t("col.rule")}</TableHead>
-                      <TableHead>{t("col.source")}</TableHead>
-                      <TableHead>{t("col.path")}</TableHead>
+                      <TableHead className="w-36 max-xl:hidden">{t("col.source")}</TableHead>
+                      <TableHead className="max-xl:hidden">{t("col.path")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1369,15 +1419,25 @@ export default function SiemOverviewPage() {
                       <TableRow
                         key={`${finding.time}-${finding.index}-${finding.rule}-${finding.source_ip}-${finding.path}`}
                       >
-                        <TableCell className="whitespace-nowrap text-xs">{stampLabel(finding.time)}</TableCell>
-                        <TableCell>
+                        <TableCell className="align-top tabular-nums">{stampLabel(finding.time)}</TableCell>
+                        <TableCell className="align-top max-xl:hidden">
                           <LevelBadge level={finding.level} />
                         </TableCell>
-                        <TableCell className="max-w-72 truncate text-xs" title={finding.rule}>
-                          {ruleName(finding.rule)} {finding.retro ? <RetroBadge count={1} /> : null}
+                        <TableCell className="whitespace-normal align-top" title={finding.rule}>
+                          <p className="break-words">
+                            <span className="mr-1.5 xl:hidden">
+                              <LevelBadge level={finding.level} />
+                            </span>
+                            {ruleName(finding.rule)} {finding.retro ? <RetroBadge count={1} /> : null}
+                          </p>
+                          <p className="mt-1 line-clamp-2 break-all font-mono text-muted-foreground xl:hidden">
+                            {[finding.source_ip, finding.path].filter(Boolean).join(" · ")}
+                          </p>
                         </TableCell>
-                        <TableCell className="font-mono text-xs">{finding.source_ip || "—"}</TableCell>
-                        <TableCell className="max-w-96 truncate font-mono text-xs" title={finding.path}>
+                        <TableCell className="whitespace-normal break-all align-top font-mono max-xl:hidden">
+                          {finding.source_ip || "—"}
+                        </TableCell>
+                        <TableCell className="truncate align-top font-mono max-xl:hidden" title={finding.path}>
                           {finding.path || "—"}
                         </TableCell>
                       </TableRow>
@@ -1397,50 +1457,11 @@ export default function SiemOverviewPage() {
                 {logs.recent.length === 0 ? (
                   <p className="text-muted-foreground text-xs">{t("empty")}</p>
                 ) : (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t("col.time")}</TableHead>
-                        <TableHead>{t("col.method")}</TableHead>
-                        <TableHead>{t("col.path")}</TableHead>
-                        <TableHead>{t("col.status")}</TableHead>
-                        <TableHead>{t("col.source")}</TableHead>
-                        <TableHead>{t("col.userAgent")}</TableHead>
-                        <TableHead>{t("col.action")}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {logs.recent.map((event) => (
-                        <TableRow key={`${event.time}-${event.index}-${event.source_ip}-${event.method}-${event.path}`}>
-                          <TableCell className="whitespace-nowrap text-xs">{stampLabel(event.time)}</TableCell>
-                          <TableCell className="font-mono text-xs">{event.method || "—"}</TableCell>
-                          <TableCell className="max-w-80 truncate font-mono text-xs" title={event.path}>
-                            {event.path || "—"}
-                          </TableCell>
-                          <TableCell className="text-xs tabular-nums">{event.status || "—"}</TableCell>
-                          <TableCell className="whitespace-nowrap font-mono text-xs">
-                            {event.source_ip ? (
-                              <button
-                                type="button"
-                                className="underline decoration-dotted underline-offset-2 hover:text-foreground"
-                                title={t("trace.openTitle")}
-                                onClick={() => startTrace(t("recentEvents"), { source_ip: event.source_ip })}
-                              >
-                                {event.source_ip}
-                              </button>
-                            ) : (
-                              "—"
-                            )}
-                            <OriginBadge origin={event.origin} className="ml-1.5 font-sans" />
-                          </TableCell>
-                          <TableCell className="max-w-64 truncate text-xs" title={event.user_agent}>
-                            {event.user_agent || "—"}
-                          </TableCell>
-                          <TableCell className="text-xs">{event.action || "—"}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                  <EventTable
+                    events={logs.recent}
+                    sourceTitle={t("trace.openTitle")}
+                    onSource={(event) => () => startTrace(t("recentEvents"), { source_ip: event.source_ip })}
+                  />
                 )}
               </CardContent>
             </Card>

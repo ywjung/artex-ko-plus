@@ -228,8 +228,8 @@ func TestInvestigationSearchLiteralPathAndTarget(t *testing.T) {
 	}
 }
 
-// A collection saved before the search also asked for other spellings of a path
-// reads the same logs, period and fields, so an investigation can go on with it.
+// A collection whose search asked for the same path in other words reads the same
+// logs, period and fields, so an investigation can go on with it.
 func TestSavedSplunkCollectionsStayComparable(t *testing.T) {
 	c, _ := sourceFixture(t, func(http.ResponseWriter, *http.Request) { t.Error("builder reached network") })
 	scope, mapping := historicalScope(), investigation.DefaultMapping()
@@ -243,7 +243,15 @@ func TestSavedSplunkCollectionsStayComparable(t *testing.T) {
 	if before == now {
 		t.Fatal("the search still asks for one spelling only")
 	}
-	for stored, want := range map[string]bool{now: true, before: true, strings.ReplaceAll(before, "/ftp", "/etc"): false, head + " | head 10001": false, "": false} {
+	pattern := func(field, literal string) string {
+		return head + ` | where match(tostring('` + field + `'), "` + literal + `") | head 10001`
+	}
+	for stored, want := range map[string]bool{
+		now: true, before: true, strings.ReplaceAll(before, "/ftp", "/etc"): false, head + " | head 10001": false, head: false, "": false,
+		pattern("path", `(?i)^(?:[^?#]*[/\\\\])?ftp(?:$|[?#;\"/])`): true, pattern("uri", `(?i)^/ftp`): false,
+		pattern("path", `(?i)^/ftp") OR match(tostring('path'), "^/etc`): false, pattern("path", `(?i)^/ftp") | where match(tostring('user'), "kim`): false,
+		strings.Replace(now, "sourcetype=", "sourcetype!=", 1): false,
+	} {
 		if got, err := SameInvestigationSearch(c, scope, mapping, nil, stored); err != nil || got != want {
 			t.Errorf("%v %v, want %v: %s", got, err, want, stored)
 		}

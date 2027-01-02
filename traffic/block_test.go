@@ -118,7 +118,7 @@ func TestProxyRefusesBlockedTargets(t *testing.T) {
 	plainConns.Store(0)
 	secureConns.Store(0)
 	blocked := []string{strings.TrimPrefix(plain.URL, "http://"), strings.TrimPrefix(secure.URL, "https://")}
-	tr.SetBlock(func(_ context.Context, _ int64, method, address string) string {
+	tr.SetBlock(func(_ context.Context, _ int64, method, address, _ string) string {
 		for _, host := range blocked {
 			if strings.Contains(address, host) {
 				return "자산 차단 규칙 시험"
@@ -260,12 +260,13 @@ func TestProxyJudgesTheAddress(t *testing.T) {
 	secure, secureConns := countingServer(t, true)
 	open, _ := countingServer(t, true)
 	tr, addr := startProxy(t)
-	// The rule is about addresses, and nothing says that localhost leads to one of them.
+	// The rule is about addresses, and nothing says that localhost leads to one of them. Which
+	// name did comes with the address: other sites may share it.
 	var off atomic.Bool
-	tr.SetBlock(func(_ context.Context, taskID int64, _, address string) string {
+	tr.SetBlock(func(_ context.Context, taskID int64, _, address, asked string) string {
 		for _, srv := range []*httptest.Server{plain, secure} {
 			_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
-			if taskID == 7 && !off.Load() && (address == "127.0.0.1:"+port || address == "[::1]:"+port) {
+			if taskID == 7 && !off.Load() && asked == "localhost:"+port && (address == "127.0.0.1:"+port || address == "[::1]:"+port) {
 				return "주소 규칙"
 			}
 		}
@@ -331,7 +332,7 @@ func TestProxyKnowsTheAppsOwnRequests(t *testing.T) {
 	defer plain.Close()
 	defer secure.Close()
 	tr, addr := startProxy(t)
-	tr.SetBlock(func(_ context.Context, taskID int64, _, _ string) string {
+	tr.SetBlock(func(_ context.Context, taskID int64, _, _, _ string) string {
 		if taskID == 7 {
 			return "작업 7의 규칙"
 		}
@@ -466,11 +467,11 @@ func TestRecheck(t *testing.T) {
 	_, port, _ := net.SplitHostPort(echo.Addr().String())
 
 	tr, _ := startProxy(t)
-	var rule atomic.Pointer[func(taskID int64, address string) bool]
-	none := func(int64, string) bool { return false }
+	var rule atomic.Pointer[func(taskID int64, address, asked string) bool]
+	none := func(int64, string, string) bool { return false }
 	rule.Store(&none)
-	tr.SetBlock(func(_ context.Context, taskID int64, _, address string) string {
-		if (*rule.Load())(taskID, address) {
+	tr.SetBlock(func(_ context.Context, taskID int64, _, address, asked string) string {
+		if (*rule.Load())(taskID, address, asked) {
 			return "나중에 생긴 규칙"
 		}
 		return ""
@@ -511,15 +512,15 @@ func TestRecheck(t *testing.T) {
 		return err == nil && string(got) == "ping"
 	}
 	for name, c := range map[string]struct {
-		rule func(taskID int64, address string) bool
+		rule func(taskID int64, address, asked string) bool
 		cut  [2]bool // the tunnels of the tasks 7 and 8
 	}{
-		"of everybody, by name": {func(_ int64, address string) bool { return strings.HasPrefix(address, "localhost") }, [2]bool{true, true}},
-		"of everybody, by address": {func(_ int64, address string) bool {
-			return strings.HasPrefix(address, "127.") || strings.HasPrefix(address, "[::1]")
+		"of everybody, by name": {func(_ int64, address, _ string) bool { return strings.HasPrefix(address, "localhost") }, [2]bool{true, true}},
+		"of everybody, by address": {func(_ int64, address, asked string) bool {
+			return asked == "localhost:"+port && (strings.HasPrefix(address, "127.") || strings.HasPrefix(address, "[::1]"))
 		}, [2]bool{true, true}},
-		"of a task":         {func(taskID int64, _ string) bool { return taskID == 7 }, [2]bool{true, false}},
-		"of another target": {func(_ int64, address string) bool { return strings.HasPrefix(address, "203.0.113.") }, [2]bool{}},
+		"of a task":         {func(taskID int64, _, _ string) bool { return taskID == 7 }, [2]bool{true, false}},
+		"of another target": {func(_ int64, address, _ string) bool { return strings.HasPrefix(address, "203.0.113.") }, [2]bool{}},
 	} {
 		rule.Store(&none)
 		tunnels := [2]net.Conn{tunnel(7, "localhost:"+port), tunnel(8, "localhost:"+port)}
@@ -544,9 +545,9 @@ func TestRecheck(t *testing.T) {
 	// The rule is about the address, and only the name is known while it is being made.
 	rule.Store(&none)
 	var came atomic.Bool
-	here := func(_ int64, address string) bool { return strings.HasPrefix(address, "127.") }
-	late := func(taskID int64, address string) bool {
-		if here(taskID, address) && came.CompareAndSwap(false, true) {
+	here := func(_ int64, address, _ string) bool { return strings.HasPrefix(address, "127.") }
+	late := func(taskID int64, address, asked string) bool {
+		if here(taskID, address, asked) && came.CompareAndSwap(false, true) {
 			rule.Store(&here)
 			tr.Recheck()
 		}
@@ -555,6 +556,35 @@ func TestRecheck(t *testing.T) {
 	rule.Store(&late)
 	if c, code := ask(7, "localhost:"+port); code == 200 && alive(c) || !came.Load() {
 		t.Errorf("a connection made while the rule came goes on (code %d, the rule came: %v)", code, came.Load())
+	}
+
+	// A rule about the name. It comes while the n-th answer about that name is on its way.
+	for name, way := range ways(t) {
+		setEgress(t, tr, way)
+		for nth := int32(1); ; nth++ {
+			var asks atomic.Int32
+			here := func(_ int64, address, asked string) bool {
+				return strings.HasPrefix(address, "localhost:") || strings.HasPrefix(asked, "localhost:")
+			}
+			late := func(taskID int64, address, asked string) bool {
+				if here(taskID, address, asked) && asks.Add(1) == nth {
+					rule.Store(&here)
+					tr.Recheck()
+				}
+				return false
+			}
+			rule.Store(&late)
+			c, code := ask(7, "localhost:"+port)
+			if asks.Load() < nth {
+				if nth < 3 {
+					t.Errorf("%s: asked about the name %d times", name, asks.Load())
+				}
+				break
+			}
+			if code == 200 && alive(c) {
+				t.Errorf("%s: a tunnel goes on that was made while the rule came, with answer %d", name, nth)
+			}
+		}
 	}
 }
 
@@ -662,7 +692,7 @@ func TestRelayKnowsTheTask(t *testing.T) {
 	plain, plainConns := countingServer(t, false)
 	secure, secureConns := countingServer(t, true)
 	tr, addr := startProxy(t)
-	tr.SetBlock(func(_ context.Context, taskID int64, _, _ string) string {
+	tr.SetBlock(func(_ context.Context, taskID int64, _, _, _ string) string {
 		if taskID == 7 {
 			return "작업 7의 규칙"
 		}

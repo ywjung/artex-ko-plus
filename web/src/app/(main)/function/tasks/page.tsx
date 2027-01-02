@@ -122,6 +122,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
+import { isEnter } from "@/lib/enter-key";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { pollWhileVisible } from "@/lib/poll";
 import { type SortDirection, useStoredSortPreference } from "@/lib/sort-preference";
@@ -808,7 +809,7 @@ export default function TasksPage() {
         <Card>
           <CardContent className="flex flex-col gap-4 px-0 pt-6">
             <div className="flex flex-wrap items-center gap-2 px-4 lg:px-6">
-              <div className="relative w-full sm:max-w-xs">
+              <div className="relative w-full sm:w-56 sm:max-w-xs sm:grow">
                 <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
                 <Input
                   placeholder={t("filter.searchPlaceholder")}
@@ -942,10 +943,14 @@ export default function TasksPage() {
                 {t("empty.noMatch")}
               </div>
             ) : (
-              <Table className="**:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
-                <TableHeader className="[&_tr]:border-t">
-                  <TableRow>
-                    <TableHead className="w-10">
+              // Fixed widths: the name takes what the other columns leave. What does not fit beside
+              // it stands under it, and below a laptop's width a row is no table row any more: its
+              // name has the first line, its numbers and buttons the next, and the header only sorts.
+              // What is only out of sight there still names or fills its column for a screen reader.
+              <Table className="table-fixed max-xl:block">
+                <TableHeader className="max-xl:block [&_tr]:border-t">
+                  <TableRow className="max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:px-2">
+                    <TableHead className="w-10 max-xl:flex max-xl:w-auto max-xl:items-center xl:pl-4">
                       <Checkbox
                         checked={headerChecked}
                         onCheckedChange={(checked) => toggleSelectedPage(checked === true)}
@@ -957,31 +962,49 @@ export default function TasksPage() {
                       label="ID"
                       activeField={sortField}
                       direction={sortDirection}
-                      className="font-mono"
+                      className="font-mono xl:w-16"
                       onSort={sortTasksBy}
                     />
-                    <TableHead>{t("table.name")}</TableHead>
+                    <TableHead className="max-xl:sr-only">
+                      <span className="flex items-center gap-4">
+                        {t("table.name")}
+                        {/* Where the created time stands under the name, so does what sorts by it. */}
+                        <span className="hidden font-normal text-muted-foreground text-xs xl:max-2xl:inline">
+                          <TaskSortButton
+                            field="created"
+                            label={t("table.created")}
+                            activeField={sortField}
+                            direction={sortDirection}
+                            onSort={sortTasksBy}
+                          />
+                        </span>
+                      </span>
+                    </TableHead>
                     <SortableTaskHead
                       field="status"
                       label={t("table.status")}
                       activeField={sortField}
                       direction={sortDirection}
+                      className="xl:w-24"
                       onSort={sortTasksBy}
                     />
-                    <TableHead className="text-center">{t("table.goalProgress")}</TableHead>
-                    <TableHead className="text-center" title={t("table.findingsTitle")}>
-                      {t("table.findings")}{" "}
-                      <span className="text-muted-foreground font-normal">{t("table.findingsSub")}</span>
+                    <TableHead className="w-20 whitespace-normal text-center max-xl:sr-only">
+                      {t("table.goalProgress")}
                     </TableHead>
-                    <TableHead className="text-center">{t("table.runningWorker")}</TableHead>
-                    <TableHead>{t("table.description")}</TableHead>
-                    <TableHead>{t("table.target")}</TableHead>
+                    <TableHead
+                      className="w-34 whitespace-normal px-1 text-center max-xl:sr-only"
+                      title={t("table.findingsTitle")}
+                    >
+                      {t("table.findings")}{" "}
+                      <span className="block text-muted-foreground text-xs font-normal">{t("table.findingsSub")}</span>
+                    </TableHead>
                     <SortableTaskHead
                       field="created"
                       label={t("table.created")}
                       activeField={sortField}
                       direction={sortDirection}
                       align="right"
+                      className="xl:max-2xl:hidden 2xl:w-36"
                       onSort={sortTasksBy}
                     />
                     <SortableTaskHead
@@ -990,15 +1013,13 @@ export default function TasksPage() {
                       activeField={sortField}
                       direction={sortDirection}
                       align="right"
+                      className="xl:w-24"
                       onSort={sortTasksBy}
                     />
-                    <TableHead className="text-right">{t("table.tokens")}</TableHead>
-                    <TableHead className="right-0 z-10 bg-card md:sticky text-right shadow-[-1px_0_0_0_hsl(var(--border))]">
-                      {t("table.actions")}
-                    </TableHead>
+                    <TableHead className="w-48 pr-4 text-right max-xl:sr-only">{t("table.actions")}</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody className="max-xl:block">
                   {paginated.map((task) => (
                     <TaskRow
                       key={task.id}
@@ -1046,46 +1067,44 @@ function taskSortIcon(active: boolean, direction: SortDirection) {
   return <ArrowDownIcon className="size-3.5" />;
 }
 
-function SortableTaskHead({
-  field,
-  label,
-  activeField,
-  direction,
-  align = "left",
-  className,
-  onSort,
-}: {
+interface TaskSortProps {
   field: TaskSortField;
   label: string;
   activeField: TaskSortField;
   direction: SortDirection;
   align?: "left" | "right";
-  className?: string;
   onSort: (field: TaskSortField) => void;
-}) {
+}
+
+function SortableTaskHead({ className, ...sort }: TaskSortProps & { className?: string }) {
+  let ariaSort: React.AriaAttributes["aria-sort"] = "none";
+  if (sort.activeField === sort.field) ariaSort = sort.direction === "asc" ? "ascending" : "descending";
+  return (
+    <TableHead className={cn("max-xl:w-auto", className)} aria-sort={ariaSort}>
+      <TaskSortButton {...sort} />
+    </TableHead>
+  );
+}
+
+function TaskSortButton({ field, label, activeField, direction, align = "left", onSort }: TaskSortProps) {
   const t = useTranslations("tasksPage");
   const active = activeField === field;
-  let ariaSort: React.AriaAttributes["aria-sort"] = "none";
-  if (active) ariaSort = direction === "asc" ? "ascending" : "descending";
-
   let actionLabel = t("sort.default", { label });
   if (active) actionLabel = t("sort.active", { label, direction });
 
   return (
-    <TableHead className={className} aria-sort={ariaSort}>
-      <button
-        type="button"
-        className={cn(
-          "group/sort inline-flex h-full w-full items-center gap-1 outline-none focus-visible:underline",
-          align === "right" && "justify-end",
-        )}
-        aria-label={actionLabel}
-        onClick={() => onSort(field)}
-      >
-        <span>{label}</span>
-        {taskSortIcon(active, direction)}
-      </button>
-    </TableHead>
+    <button
+      type="button"
+      className={cn(
+        "group/sort inline-flex h-full w-full items-center gap-1 outline-none focus-visible:underline",
+        align === "right" && "justify-end",
+      )}
+      aria-label={actionLabel}
+      onClick={() => onSort(field)}
+    >
+      <span>{label}</span>
+      {taskSortIcon(active, direction)}
+    </button>
   );
 }
 
@@ -1200,36 +1219,87 @@ const TaskRow = React.memo(function TaskRow({
   onSelectedChange: (id: string, checked: boolean) => void;
 }) {
   const t = useTranslations("tasksPage");
+  const secs = taskDuration(task, nowSec);
   return (
-    <TableRow className="group border-border/60" data-state={selected ? "selected" : undefined}>
-      <TableCell>
+    <TableRow
+      className="group border-border/60 max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:px-2"
+      data-state={selected ? "selected" : undefined}
+    >
+      <TableCell className="max-xl:self-start xl:pl-4">
         <Checkbox
           checked={selected}
           onCheckedChange={(checked) => onSelectedChange(task.id, checked === true)}
           aria-label={t("row.selectAria", { id: task.id })}
         />
       </TableCell>
-      <TableCell>
+      <TableCell className="max-xl:min-w-14 max-xl:self-start">
         <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">{task.id}</code>
       </TableCell>
-      <TableCell className="font-medium">
-        <div className="flex max-w-xs items-center gap-2">
+      {/* Stacked, it has the rest of the first line, whatever is beside it. */}
+      <TableCell className="whitespace-normal max-xl:min-w-0 max-xl:flex-1 max-xl:basis-[calc(100%-7.5rem)]">
+        <div className="flex items-start gap-2 font-medium">
           <TaskNameEditor task={task} onRename={onRename} />
           {task.active && <StarIcon className="size-4 shrink-0 fill-amber-400 text-amber-700 dark:text-amber-400" />}
           {taskIsPinned(task) && <PinIcon className="text-primary size-4 shrink-0" aria-label={t("row.pinnedBadge")} />}
+        </div>
+        <div className="mt-0.5 min-w-0 space-y-0.5 text-muted-foreground text-xs">
+          {task.name?.trim() && task.description?.trim() ? (
+            <Link
+              href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}
+              className="block truncate rounded-sm hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              title={task.description}
+            >
+              {task.description}
+            </Link>
+          ) : null}
+          {task.goal ? (
+            <p className="truncate" title={task.goal}>
+              {t("table.target")}: {task.goal}
+            </p>
+          ) : null}
+          <p className="flex flex-wrap gap-x-3 tabular-nums">
+            {task.in_flight && task.in_flight > 0 ? (
+              <span className="text-foreground">{`${t("table.runningWorker")} ${task.in_flight}`}</span>
+            ) : null}
+            <span className="2xl:hidden" title={t("table.created")}>
+              {fmtDateTime(task.created_unix)}
+            </span>
+            {task.tokens ? (
+              <span
+                title={t("row.tokenTitle", {
+                  input: task.tokens.input_tokens,
+                  cache: task.tokens.cache_read_tokens,
+                  output: task.tokens.output_tokens,
+                })}
+              >
+                {t("table.tokens")} {t("row.tokenIn")}{" "}
+                <span className="text-foreground">{fmtTokens(task.tokens.input_tokens)}</span>
+                {` · ${t("row.tokenCache")} `}
+                <span className="text-foreground">{fmtTokens(task.tokens.cache_read_tokens)}</span>
+                {` · ${t("row.tokenOut")} `}
+                <span className="text-foreground">{fmtTokens(task.tokens.output_tokens)}</span>
+              </span>
+            ) : null}
+          </p>
         </div>
       </TableCell>
       <TableCell>
         <StatusBadge domain="task" value={task.status} dot />
       </TableCell>
-      <TableCell className="text-muted-foreground text-center text-xs tabular-nums">
+      <TableCell
+        className={cn("text-muted-foreground text-center text-xs tabular-nums", !task.goals_total && "max-xl:sr-only")}
+      >
         {typeof task.goals_total === "number" && task.goals_total > 0 ? (
-          `${task.goals_met}/${task.goals_total}`
+          <>
+            <span className="xl:hidden">{t("table.target")} </span>
+            <span>{`${task.goals_met}/${task.goals_total}`}</span>
+          </>
         ) : (
           <span className="text-muted-foreground">—</span>
         )}
       </TableCell>
       <TableCell className="text-center text-xs tabular-nums">
+        <span className="text-muted-foreground xl:hidden">{t("table.findings")} </span>
         {(() => {
           const f = task.findings;
           const total = f ? f.critical + f.high + f.medium + f.low : 0;
@@ -1248,64 +1318,22 @@ const TaskRow = React.memo(function TaskRow({
           );
         })()}
       </TableCell>
-      <TableCell className="text-center text-xs tabular-nums">
-        {task.in_flight && task.in_flight > 0 ? (
-          <span className="text-foreground font-medium">{task.in_flight}</span>
-        ) : (
-          <span className="text-muted-foreground">0</span>
-        )}
-      </TableCell>
-      <TableCell className="text-muted-foreground max-w-40">
-        <Link
-          href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}
-          className="block truncate rounded-sm hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          title={task.description}
-        >
-          {task.description}
-        </Link>
-      </TableCell>
-      <TableCell className="text-muted-foreground max-w-40 truncate" title={task.goal}>
-        {task.goal}
-      </TableCell>
-      <TableCell className="text-muted-foreground text-right text-xs whitespace-nowrap tabular-nums">
+      <TableCell className="text-muted-foreground text-right text-xs whitespace-nowrap tabular-nums max-xl:sr-only xl:max-2xl:hidden">
         {fmtDateTime(task.created_unix)}
       </TableCell>
-      <TableCell className="text-right text-xs whitespace-nowrap tabular-nums">
-        {(() => {
-          const secs = taskDuration(task, nowSec);
-          if (secs <= 0) return <span className="text-muted-foreground">—</span>;
-          return (
-            <span className={task.status === "running" ? "text-foreground" : "text-muted-foreground"}>
-              {fmtDuration(secs)}
-            </span>
-          );
-        })()}
-      </TableCell>
       <TableCell
-        className="text-right text-xs whitespace-nowrap tabular-nums"
-        title={
-          task.tokens
-            ? t("row.tokenTitle", {
-                input: task.tokens.input_tokens,
-                cache: task.tokens.cache_read_tokens,
-                output: task.tokens.output_tokens,
-              })
-            : undefined
-        }
+        className={cn("text-right text-xs whitespace-nowrap tabular-nums", secs <= 0 && "max-xl:sr-only")}
+        title={t("table.duration")}
       >
-        {task.tokens ? (
-          <span className="text-muted-foreground">
-            {t("row.tokenIn")} <span className="text-foreground">{fmtTokens(task.tokens.input_tokens)}</span>
-            {` · ${t("row.tokenCache")} `}
-            <span className="text-foreground">{fmtTokens(task.tokens.cache_read_tokens)}</span>
-            {` · ${t("row.tokenOut")} `}
-            <span className="text-foreground">{fmtTokens(task.tokens.output_tokens)}</span>
-          </span>
+        {secs <= 0 ? (
+          <span className="text-muted-foreground">—</span>
         ) : (
-          "—"
+          <span className={task.status === "running" ? "text-foreground" : "text-muted-foreground"}>
+            {fmtDuration(secs)}
+          </span>
         )}
       </TableCell>
-      <TableCell className="right-0 z-10 bg-card md:sticky text-right shadow-[-1px_0_0_0_hsl(var(--border))] group-hover:bg-muted/50">
+      <TableCell className="text-right max-xl:ml-auto xl:pr-4">
         <div className="flex items-center justify-end gap-0.5">
           <Button size="icon" variant="ghost" asChild aria-label={t("row.viewDetail")} title={t("row.viewDetail")}>
             <Link href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}>
@@ -1370,7 +1398,7 @@ function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task,
           autoFocus
           disabled={saving}
           aria-label={t("row.nameAria", { id: task.id })}
-          className="h-7 min-w-28 max-w-48 px-2 font-medium"
+          className="h-7 min-w-28 max-w-full px-2 font-medium"
           onFocus={(event) => event.currentTarget.select()}
           onChange={(event) => setName(event.target.value)}
           onBlur={() => void finishEditing()}
@@ -1391,10 +1419,10 @@ function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task,
   }
 
   return (
-    <div className="flex min-w-0 items-center gap-1">
+    <div className="flex min-w-0 items-start gap-1">
       <Link
         href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}
-        className="min-w-0 truncate rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="line-clamp-4 min-w-0 break-words rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         title={task.name?.trim() ? task.name : task.description}
       >
         {task.name?.trim() || (
@@ -1679,6 +1707,14 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
   const [selected, setSelected] = React.useState<Set<number>>(() => new Set());
   const [loading, setLoading] = React.useState(true);
   const pendingRestoreIDs = React.useRef(new Set<number>());
+  // An answer that comes after another search, state or page was chosen is not shown. They are
+  // compared by what was asked, not by which came last: while the server takes longer than the
+  // two seconds between polls, there is always a later one on its way.
+  const chosen = JSON.stringify([page, pageSize, query, stateFilter]);
+  const now = React.useRef(chosen);
+  React.useEffect(() => {
+    now.current = chosen;
+  }, [chosen]);
 
   const load = React.useCallback(async () => {
     try {
@@ -1688,6 +1724,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
         q: query.trim(),
         state: stateFilter === "all" ? undefined : stateFilter,
       });
+      if (chosen !== now.current) return;
       setArchives(result.items);
       setTotal(result.total);
       setSelected((current) => {
@@ -1707,12 +1744,13 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
         if (restored) onChanged();
       }
     } catch (error) {
+      if (chosen !== now.current) return;
       // One notice that stays, not a new one for each two-second poll while the server is away.
       toast.error(t("archive.loadFailed", { msg: (error as Error).message }), { id: "task-archives-load" });
     } finally {
-      setLoading(false);
+      if (chosen === now.current) setLoading(false);
     }
-  }, [onChanged, page, pageSize, query, stateFilter, t]);
+  }, [chosen, onChanged, page, pageSize, query, stateFilter, t]);
 
   React.useEffect(() => {
     void load();
@@ -1882,17 +1920,17 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
             <Spinner />
           </div>
         ) : archives.length === 0 ? (
-          <Empty className="mx-4 border border-dashed lg:mx-6">
+          <Empty className="mx-4 w-auto border border-dashed lg:mx-6">
             <EmptyHeader>
               <EmptyTitle>{t("archive.emptyTitle")}</EmptyTitle>
               <EmptyDescription>{t("archive.emptyDescription")}</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
-          <Table className="**:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
-            <TableHeader className="[&_tr]:border-t">
-              <TableRow>
-                <TableHead className="w-10">
+          <Table className="table-fixed max-lg:block">
+            <TableHeader className="max-lg:block [&_tr]:border-t">
+              <TableRow className="max-lg:flex max-lg:items-center max-lg:px-2">
+                <TableHead className="w-10 max-lg:flex max-lg:w-auto max-lg:items-center lg:pl-4">
                   <Checkbox
                     checked={selectedAll || (selectedSome ? "indeterminate" : false)}
                     onCheckedChange={(checked) =>
@@ -1901,24 +1939,28 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                     aria-label={t("archive.selectPageAria")}
                   />
                 </TableHead>
-                <TableHead>{t("archive.colTask")}</TableHead>
-                <TableHead>{t("archive.colOriginalStatus")}</TableHead>
-                <TableHead>{t("archive.colCategory")}</TableHead>
-                <TableHead>{t("archive.colArchivedAt")}</TableHead>
-                <TableHead>{t("archive.colCompressedSize")}</TableHead>
-                <TableHead>{t("archive.colDataCount")}</TableHead>
-                <TableHead className="min-w-44">{t("archive.colProcessingState")}</TableHead>
-                <TableHead className="text-right">{t("archive.colActions")}</TableHead>
+                <TableHead className="max-lg:flex max-lg:items-center">{t("archive.colTask")}</TableHead>
+                <TableHead className="w-24 max-2xl:hidden">{t("archive.colOriginalStatus")}</TableHead>
+                <TableHead className="w-28 max-2xl:hidden">{t("archive.colCategory")}</TableHead>
+                <TableHead className="w-40 max-2xl:hidden">{t("archive.colArchivedAt")}</TableHead>
+                <TableHead className="w-36 max-2xl:hidden">{t("archive.colCompressedSize")}</TableHead>
+                <TableHead className="w-20 max-2xl:hidden">{t("archive.colDataCount")}</TableHead>
+                <TableHead className="w-44 max-lg:hidden">{t("archive.colProcessingState")}</TableHead>
+                <TableHead className="w-32 pr-4 text-right max-lg:hidden">{t("archive.colActions")}</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className="max-lg:block">
               {archives.map((archive) => {
                 const processing = ARCHIVE_PROCESSING_STATES.has(archive.state);
                 const canRestore = archive.state === "ready" || archive.state === "restore_failed";
                 const canDelete = archive.state === "ready" || archive.state === "delete_failed";
                 return (
-                  <TableRow key={archive.id} data-state={selected.has(archive.id) ? "selected" : undefined}>
-                    <TableCell>
+                  <TableRow
+                    key={archive.id}
+                    className="max-lg:flex max-lg:flex-wrap max-lg:items-center max-lg:px-2"
+                    data-state={selected.has(archive.id) ? "selected" : undefined}
+                  >
+                    <TableCell className="max-lg:self-start lg:pl-4">
                       <Checkbox
                         checked={selected.has(archive.id)}
                         disabled={processing}
@@ -1933,33 +1975,51 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                         aria-label={t("archive.selectRowAria", { id: archive.task_id })}
                       />
                     </TableCell>
-                    <TableCell className="max-w-sm">
+                    <TableCell className="whitespace-normal max-lg:min-w-0 max-lg:flex-1 max-lg:basis-[calc(100%-3rem)]">
                       <div className="flex min-w-0 flex-col gap-0.5">
-                        <span className="truncate font-medium">
+                        <span className="line-clamp-3 break-words font-medium">
                           {archive.task_name || archive.task_description || t("taskRef", { id: archive.task_id })}
                         </span>
                         <span className="text-muted-foreground truncate text-xs">
                           #{archive.task_id} · {archive.task_description}
                         </span>
+                        {/* The columns a narrow window has no room for. */}
+                        <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted-foreground text-xs 2xl:hidden">
+                          <StatusBadge domain="task" value={archive.original_status} dot />
+                          <span>{archive.category_name || t("archive.uncategorized")}</span>
+                          <span title={t("archive.colArchivedAt")}>
+                            {archiveDate(archive.archived_at || archive.requested_at)}
+                          </span>
+                          <span
+                            title={t("archive.originalSizeTitle", { size: formatArchiveBytes(archive.original_size) })}
+                          >
+                            {archiveCompressionLabel(t, archive)}
+                          </span>
+                          <span className="tabular-nums">
+                            {t("archive.colDataCount")} {archiveDataTotal(archive).toLocaleString()}
+                          </span>
+                        </span>
                       </div>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="max-2xl:hidden">
                       <StatusBadge domain="task" value={archive.original_status} dot />
                     </TableCell>
-                    <TableCell className="text-muted-foreground">
+                    <TableCell className="truncate text-muted-foreground max-2xl:hidden">
                       {archive.category_name || t("archive.uncategorized")}
                     </TableCell>
-                    <TableCell className="text-muted-foreground whitespace-nowrap text-xs">
+                    <TableCell className="text-muted-foreground whitespace-nowrap text-xs max-2xl:hidden">
                       {archiveDate(archive.archived_at || archive.requested_at)}
                     </TableCell>
                     <TableCell
-                      className="whitespace-nowrap text-xs"
+                      className="text-xs whitespace-normal max-2xl:hidden"
                       title={t("archive.originalSizeTitle", { size: formatArchiveBytes(archive.original_size) })}
                     >
                       {archiveCompressionLabel(t, archive)}
                     </TableCell>
-                    <TableCell className="text-xs tabular-nums">{archiveDataTotal(archive).toLocaleString()}</TableCell>
-                    <TableCell>
+                    <TableCell className="text-xs tabular-nums max-2xl:hidden">
+                      {archiveDataTotal(archive).toLocaleString()}
+                    </TableCell>
+                    <TableCell className="whitespace-normal max-lg:min-w-0 max-lg:flex-1 max-lg:pl-8">
                       <div className="flex min-w-0 flex-col gap-1.5">
                         <ArchiveStateBadge state={archive.state} />
                         {processing && (
@@ -1984,7 +2044,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                         </span>
                       </div>
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="text-right lg:pr-4">
                       <div className="flex justify-end gap-0.5">
                         {ARCHIVE_FAILED_STATES.has(archive.state) && (
                           <Button
@@ -2564,7 +2624,7 @@ function CategoryPicker({
           placeholder={selectedIDs.length ? "" : t("categoryPicker.placeholder")}
           onKeyDown={(e) => {
             // 完全无匹配时回车 = 创建；有匹配项时保留 base-ui 的「回车选中高亮项」。
-            if (e.key === "Enter" && matchCount === 0 && trimmed) {
+            if (isEnter(e) && matchCount === 0 && trimmed) {
               e.preventDefault();
               void createAndSelect();
             }
@@ -3025,7 +3085,7 @@ function CategoryManagementSheet({
                         placeholder={t("categoryManage.namePlaceholder")}
                         maxLength={80}
                         onKeyDown={(event) => {
-                          if (event.key === "Enter") void saveCategory();
+                          if (isEnter(event)) void saveCategory();
                         }}
                       />
                       <FieldDescription>

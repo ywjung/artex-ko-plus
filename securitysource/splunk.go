@@ -14,12 +14,15 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -256,6 +259,10 @@ func ValidateCredentials(c Credentials) error {
 	return nil
 }
 
+// How long an answer may take to begin and to arrive whole. A search is given as long to
+// run (openSearchSearchTimeout).
+var answerBegin, answerWhole = 15 * time.Second, 20 * time.Second
+
 func client(c Config) *http.Client {
 	tc := &tls.Config{MinVersion: tls.VersionTLS12}
 	if c.TLSFingerprint != "" {
@@ -276,8 +283,26 @@ func client(c Config) *http.Client {
 			return nil
 		}
 	}
-	return &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tc, DisableKeepAlives: true, ResponseHeaderTimeout: 15 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{Timeout: answerWhole, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tc, DisableKeepAlives: true, ResponseHeaderTimeout: answerBegin}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
+
+// ErrTooSlow: a search takes longer than it may. It says what helps against that.
+var ErrTooSlow = errors.New("검색이 제한 시간 안에 끝나지 않았습니다. 조회 기간을 좁혀 다시 시도해 주세요")
+
+// send is h.Do. late tells a server that got the request and is slow to answer from one that
+// cannot be reached: only the latter is a matter of the address, the certificate or the network.
+func send(h *http.Client, r *http.Request) (res *http.Response, late bool, err error) {
+	var sent atomic.Bool
+	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) }}
+	res, err = h.Do(r.WithContext(httptrace.WithClientTrace(r.Context(), trace)))
+	return res, sent.Load() && timedOut(err), err
+}
+
+func timedOut(err error) bool {
+	var e net.Error
+	return errors.As(err, &e) && e.Timeout()
+}
+
 func request(ctx context.Context, c Config, auth Credentials, path string, form url.Values) ([]byte, error) {
 	method := http.MethodGet
 	var body io.Reader
@@ -300,10 +325,13 @@ func request(ctx context.Context, c Config, auth Credentials, path string, form 
 	r.Header.Set("Accept", "application/json")
 	h := client(c)
 	defer h.CloseIdleConnections()
-	res, e := h.Do(r)
+	res, late, e := send(h, r)
 	if e != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if late && form != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSplunkSearch, ErrTooSlow)
 		}
 		return nil, fmt.Errorf("%w: 주소·인증서·네트워크를 확인해 주세요", ErrSplunkUnavailable)
 	}
@@ -322,10 +350,13 @@ func request(ctx context.Context, c Config, auth Credentials, path string, form 
 	}
 	b, e := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if e != nil {
+		if form != nil && timedOut(e) {
+			return nil, fmt.Errorf("%w: %w", ErrSplunkSearch, ErrTooSlow)
+		}
 		return nil, errors.New("Splunk 응답을 끝까지 읽지 못했습니다")
 	}
 	if len(b) > maxResponseBytes {
-		return nil, errors.New("Splunk 응답이 4 MiB를 초과했습니다. 조회 범위를 줄여 주세요")
+		return nil, fmt.Errorf("%w: Splunk 응답이 4 MiB를 초과했습니다. 조회 범위를 줄여 주세요", ErrTooLarge)
 	}
 	return b, nil
 }

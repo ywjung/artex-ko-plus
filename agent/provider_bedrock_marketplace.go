@@ -139,7 +139,7 @@ func (p *marketplaceProvider) Complete(ctx context.Context, request llm.Completi
 		return llm.Message{}, "", llm.Usage{}, err
 	}
 	defer func() { <-p.semaphore }()
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	call, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	maxTokens := request.MaxTokens
 	if maxTokens <= 0 {
@@ -166,7 +166,7 @@ func (p *marketplaceProvider) Complete(ctx context.Context, request llm.Completi
 		return llm.Message{}, "", llm.Usage{}, err
 	}
 	endpoint := strings.TrimRight(p.config.BaseURL, "/") + "/model/" + url.PathEscape(p.config.Model) + "/invoke"
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
+	httpRequest, err := http.NewRequestWithContext(call, http.MethodPost, endpoint, bytes.NewReader(data))
 	if err != nil {
 		return llm.Message{}, "", llm.Usage{}, err
 	}
@@ -175,12 +175,12 @@ func (p *marketplaceProvider) Complete(ctx context.Context, request llm.Completi
 	httpRequest.Header.Set("Accept", "application/json")
 	response, err := p.client.Do(httpRequest)
 	if err != nil {
-		return llm.Message{}, "", llm.Usage{}, fmt.Errorf("bedrock-marketplace: %w", err)
+		return llm.Message{}, "", llm.Usage{}, fmt.Errorf("bedrock-marketplace: %w", ownLimit(ctx, err))
 	}
 	defer response.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if err != nil {
-		return llm.Message{}, "", llm.Usage{}, fmt.Errorf("bedrock-marketplace: read response: %w", err)
+		return llm.Message{}, "", llm.Usage{}, fmt.Errorf("bedrock-marketplace: read response: %w", ownLimit(ctx, err))
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return llm.Message{}, "", llm.Usage{}, fmt.Errorf("bedrock-marketplace: status %d: %s", response.StatusCode, truncateMarketplaceError(raw))

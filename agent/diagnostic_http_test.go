@@ -9,7 +9,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/targetgate"
 )
 
 func TestDiagnosticHTTPToolDoesNotFollowRedirectOrChangeState(t *testing.T) {
@@ -57,5 +60,36 @@ func TestDiagnosticHTTPToolDoesNotFollowRedirectOrChangeState(t *testing.T) {
 	}
 	if escaped.Load() != 0 {
 		t.Fatal("HTTP redirect reached the outside target")
+	}
+}
+
+type closedAddresses struct{}
+
+func (closedAddresses) ListAssetInterceptRules() (rules []db.AssetInterceptRule, err error) {
+	for _, address := range []string{"127.0.0.1", "::1"} {
+		rules = append(rules, db.AssetInterceptRule{Enabled: true, Kind: "exact_ip", Pattern: address})
+	}
+	return rules, nil
+}
+
+func (closedAddresses) TaskInterceptRulesSplit(int64) (block, allow []db.AssetInterceptRule, err error) {
+	return nil, nil, nil
+}
+
+// A name of the scope may lead to an address that a rule keeps closed.
+func TestDiagnosticHTTPToolJudgesTheAddress(t *testing.T) {
+	var hits atomic.Int64
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer target.Close()
+	rules := intercept.New(nil)
+	rules.SetTargets(targetgate.New(closedAddresses{}, func() bool { return true })) // names are not looked up before
+	g := guard.NewWithInterceptor(rules)
+	url := strings.Replace(target.URL, "127.0.0.1", "localhost", 1) + "/"
+	if err := g.SetDiagnosticScope([]string{url}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := diagnosticHTTPTool(g, testMarkID).Call(t.Context(), fmt.Appendf(nil, `{"url":%q,"method":"GET"}`, url), nil)
+	if err != nil || hits.Load() != 0 || !strings.Contains(result.Flatten(), "자산 차단 규칙") {
+		t.Errorf("%d requests, %s (%v)", hits.Load(), result.Flatten(), err)
 	}
 }

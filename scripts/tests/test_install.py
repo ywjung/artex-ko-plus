@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import os
 import pathlib
+import shlex
 import shutil
 import socket
 import subprocess
@@ -311,15 +312,8 @@ class LocalEnvTest(Checkout):
         done = self.shell('local_env_load; echo "$ARTEX_PROJECT_NAME $ARTEX_LOCAL_PORT"')
         self.assertEqual(done.stdout.strip(), "new 8887", done.stderr)
 
-    def busy_port(self):
-        server = socket.socket()
-        self.addCleanup(server.close)
-        server.bind(("127.0.0.1", 0))
-        server.listen()
-        return server.getsockname()[1]
-
     def test_busy_port_moves_only_on_a_new_installation(self):
-        port = self.busy_port()
+        port = busy_port(self)
         env = self.repo / ".env.local"
         # 기본 포트를 시험용 포트로 바꿔 본다. 이 기기에서 실제로 무엇이 떠 있는지와 상관없게 한다.
         ports = f"local_env_ports='ARTEX_LOCAL_PORT|{port}|앱|always'; "
@@ -351,6 +345,14 @@ class LocalEnvTest(Checkout):
         self.assertEqual(done.returncode, 0, done.stderr)
 
 
+def busy_port(test):
+    server = socket.socket()
+    test.addCleanup(server.close)
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    return server.getsockname()[1]
+
+
 class RestoreTest(unittest.TestCase):
     """새로 받은 소스에 백업을 되돌리는 길. 이 기기의 Docker 에 같은 이름으로 설치한 데이터가 남아 있으면 그 데이터를
     아는 폴더가 따로 있거나 지워진 것이다. 백업해 두지 않은 채 바꾸지 않는다."""
@@ -374,7 +376,9 @@ class RestoreTest(unittest.TestCase):
 
     def make_backup(self, env="POSTGRES_PASSWORD=x\n"):
         old, made = self.tmp / "old", pathlib.Path(tempfile.mkdtemp(prefix="aegisloop-", dir=self.tmp))
-        for name, text in {".env.local": env, ".local-runtime/jwt.key": "k", "data/kept": "1"}.items():
+        # 원격 접속과 OpenSearch 를 켜 쓰던 설치다. 이 두 파일이 있으면 다음에 시작할 때 둘을 함께 띄운다.
+        kept = {".local-runtime/remote-access.conf": "container=1\n", ".local-runtime/practice-opensearch/enabled": ""}
+        for name, text in {".env.local": env, ".local-runtime/jwt.key": "k", "data/kept": "1", **kept}.items():
             (old / name).parent.mkdir(parents=True, exist_ok=True)
             (old / name).write_text(text)
         (made / "db.dump").write_text("dump")
@@ -399,6 +403,11 @@ class RestoreTest(unittest.TestCase):
     def called(self):
         return self.calls.read_text().splitlines() if self.calls.exists() else []
 
+    def assert_nothing_unpacked(self):
+        """멈춘 뒤에는 백업에서 나온 것이 남지 않는다. 남으면 이름을 바꿔 새로 설치한 것이 백업의 원격 접속 설정을 물려받는다."""
+        for name in (".env.local", ".local-runtime/jwt.key", ".local-runtime/remote-access.conf", ".local-runtime/practice-opensearch"):
+            self.assertFalse((self.app / name).exists(), name)
+
     def test_data_of_another_installation_is_left_alone(self):
         for env, volume in (
             ("", "artex-local_pgdata"),
@@ -408,24 +417,61 @@ class RestoreTest(unittest.TestCase):
             with self.subTest(volume):
                 backup = self.make_backup(f"POSTGRES_PASSWORD=x\n{env}")
                 self.calls.unlink(missing_ok=True)
+                mine = self.app / ".local-runtime/remote-access-tls/cert.pem"
+                mine.parent.mkdir(parents=True, exist_ok=True)
+                mine.write_text("mine")
                 done = self.restore(backup, [volume, "other_pgdata"])
                 self.assertEqual(done.returncode, 1, done.stdout)
                 self.assertIn(volume, done.stderr)
                 self.assertNotIn("other_pgdata", done.stderr)
                 # 한 줄 설치(curl … | bash)로 왔어도 그대로 따라 할 수 있게, 받은 폴더와 거기서 칠 명령을 알려 준다.
                 self.assertIn(str(self.app), done.stderr)
-                self.assertRegex(done.stderr, r"ARTEX_PROJECT_NAME=(artex-local|mine)-2 \./install\.sh")
+                # 되돌리던 것이므로 안내한 명령도 되돌린다. 옵션 없이 권하면 빈 설치가 새로 생긴다.
+                self.assertRegex(done.stderr, rf"ARTEX_PROJECT_NAME=(artex-local|mine)-2 \./install\.sh --restore {backup}\n")
                 changing = [c for c in self.called() if not c.startswith(("docker version", "docker volume inspect"))]
                 self.assertEqual(changing, [])
                 # 이름을 바꿔 처음부터 다시 실행할 수 있다.
-                self.assertFalse((self.app / ".env.local").exists())
-                self.assertFalse((self.app / ".local-runtime/jwt.key").exists())
+                self.assert_nothing_unpacked()
+                self.assertEqual(mine.read_text(), "mine")
+
+    def test_a_busy_port_leaves_nothing_behind(self):
+        backup = self.make_backup()
+        done = self.restore(backup, ARTEX_LOCAL_PORT=str(busy_port(self)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn(f"./install.sh --restore {backup}", done.stderr)
+        self.assert_nothing_unpacked()
+
+    def test_following_the_messages_ends_somewhere(self):
+        """이름과 포트가 모두 겹치면 두 번 멈춘다. 안내한 명령을 그대로 따라 하면 앞에서 준 값이 남아 있어야 한다."""
+        port = busy_port(self)
+        backup = self.make_backup(f"POSTGRES_PASSWORD=x\nARTEX_LOCAL_PORT={port}\n")
+        given = {}
+        for _ in range(4):
+            done = self.restore(backup, ["artex-local_pgdata", "artex-local-2_pgdata"], **given)
+            if done.returncode == 0:
+                break
+            command = shlex.split(next(line for line in reversed(done.stderr.splitlines()) if "./install.sh" in line).split("실행하세요:")[-1])
+            at = command.index("./install.sh")
+            self.assertEqual(command[at:], ["./install.sh", "--restore", str(backup)], done.stderr)
+            names = [value.split("=")[0] for value in command[:at]]
+            self.assertEqual(len(names), len(set(names)), f"같은 값을 두 번 적었다: {command}")
+            given = dict(value.split("=", 1) for value in command[:at])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(given["ARTEX_PROJECT_NAME"], "artex-local-2-2")
+        self.assertNotEqual(given["ARTEX_LOCAL_PORT"], str(port))
+
+    def test_the_command_to_repeat_can_be_pasted(self):
+        backup = self.make_backup().rename(self.tmp / "kim's backups")
+        done = self.restore(backup, ["artex-local_pgdata"])
+        command = next(line for line in done.stderr.splitlines() if "./install.sh" in line)
+        self.assertEqual(shlex.split(command), ["ARTEX_PROJECT_NAME=artex-local-2", "./install.sh", "--restore", str(backup)])
 
     def test_a_new_installation_does_not_start_on_old_data(self):
         shutil.copy(ROOT / "scripts/local-start.sh", self.app / "scripts")
         done = self.run_script("local-start.sh", volumes=["artex-local_pgdata"])
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("artex-local_pgdata", done.stderr)
+        self.assertIn("ARTEX_PROJECT_NAME=artex-local-2 ./install.sh\n", done.stderr)
         self.assertEqual([c for c in self.called() if c.startswith("docker compose") and " up " in c], [])
         self.assertFalse((self.app / ".env.local").exists())
 
@@ -434,6 +480,8 @@ class RestoreTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("local-start mine-2", self.called())
         self.assertIn("ARTEX_PROJECT_NAME=mine-2", (self.app / ".env.local").read_text())
+        self.assertEqual((self.app / ".local-runtime/jwt.key").read_text(), "k")
+        self.assertEqual((self.app / ".local-runtime/remote-access.conf").read_text(), "container=1\n")
         self.assertEqual((self.app / "data/kept").read_text(), "1")
 
     def test_a_clean_machine_goes_on(self):

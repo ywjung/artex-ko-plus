@@ -66,8 +66,17 @@ func (s *Server) poolMember(p *db.LLMProfile, rank int) *llmpool.Member {
 	return &llmpool.Member{
 		ID: p.ID, Name: p.Name, Model: p.Model, Format: p.Format,
 		Priority: p.Priority, Active: p.IsDefault, Rank: rank,
-		WindowTokens: cfg.CompactionWindow(), Prov: prov,
+		WindowTokens: cfg.CompactionWindow(), Fit: poolFit(cfg), Prov: prov,
 	}
+}
+
+// poolFit is Member.Fit of a profile. Only an Ollama server leaves it to the caller to keep
+// within its window.
+func poolFit(cfg agent.Config) func(llm.CompletionRequest) (llm.CompletionRequest, error) {
+	if !cfg.IsOllama() {
+		return nil
+	}
+	return func(req llm.CompletionRequest) (llm.CompletionRequest, error) { return fitOllamaContext(cfg, req) }
 }
 
 // poolChain reads the failover chain from the DB. headID/headProv/headCfg describe
@@ -104,7 +113,7 @@ func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Co
 	members := []*llmpool.Member{{
 		ID: head.ID, Name: head.Name, Model: head.Model, Format: head.Format,
 		Priority: head.Priority, Active: head.IsDefault, Rank: llmpool.RankActive,
-		WindowTokens: headCfg.CompactionWindow(), Prov: headProv,
+		WindowTokens: headCfg.CompactionWindow(), Fit: poolFit(headCfg), Prov: headProv,
 	}}
 	for _, p := range profs {
 		if p.ID == headID {

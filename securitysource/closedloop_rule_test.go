@@ -170,6 +170,12 @@ func TestClosedLoopRuleUnknownAndBooleanSemantics(t *testing.T) {
 		{"null", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "path", Op: "equals", Value: "x"}}}}}, map[string]any{"path": nil}, "unknown"},
 		{"boolean scalar", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "matched_rules", Op: "equals", Value: "true", CaseSensitive: true}}}}}, map[string]any{"matched_rules": true}, "match"},
 		{"truncated request", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "query_string", Op: "contains", Value: "needle"}}}}}, map[string]any{"query_string": "retained prefix", "query_string_truncated": true}, "unknown"},
+		{"truncated copy without comments", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "query_sql", Op: "contains", Value: "needle"}}}}}, map[string]any{"query_sql": "retained prefix", "query_truncated": true}, "unknown"},
+		{"truncated path without comments", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "path_sql", Op: "contains", Value: "needle"}}}}}, map[string]any{"path_sql": "retained prefix", "path_truncated": true}, "unknown"},
+		{"one reading of several matches", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "query_sql", Op: "contains", Value: "union select"}}}}}, map[string]any{"query_sql": []any{"id=1 ", "id=1--1 union select 1 "}}, "match"},
+		{"no reading matches", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "query_sql", Op: "contains", Value: "union select"}}}}}, map[string]any{"query_sql": []any{"q=red ", "q=red -- blue "}}, "no_match"},
+		{"nested readings", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "query_sql", Op: "contains", Value: "x"}}}}}, map[string]any{"query_sql": []any{"x", []any{"x"}}}, "unknown"},
+		{"no readings", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "query_sql", Op: "contains", Value: "x"}}}}}, map[string]any{"query_sql": []any{}}, "unknown"},
 		{"truncated practice query", closedloop.Rule{Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: "query_norm", Op: "contains", Value: "needle"}}}}}, map[string]any{"query_norm": "retained prefix", "query_truncated": true}, "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -184,7 +190,7 @@ func TestClosedLoopRuleRejectsScopeAndStateConflicts(t *testing.T) {
 	q := sourceQuery()
 	b, cand := shadowRules()
 	for name, changes := range map[string]map[string]any{
-		"wrong target": {"target": "other:3000"}, "wrong path": {"path": "/ftp-evil/x"},
+		"wrong target":      {"target": "other:3000"},
 		"wrong correlation": {"artex_verification_id": "other-execution-uuid"}, "wrong time": {"_time": q.End.Format(time.RFC3339Nano)},
 		"wrong index": {"index": "outside"}, "wrong sourcetype": {"sourcetype": "waf:alert"},
 		"unknown multi": {"rule_id": []any{"1001001", "942100"}}, "forged state": {candidateShadowField: "no_match"},
@@ -204,6 +210,54 @@ func TestClosedLoopRuleRejectsScopeAndStateConflicts(t *testing.T) {
 				t.Fatal("untrusted native state counted as a match")
 			}
 		})
+	}
+}
+
+// The path condition of the search is wide, to find every spelling of a path, so it also
+// returns requests whose path only holds the prefix. They are the same run's and prove
+// nothing wrong: they are left out.
+func TestClosedLoopRuleLeavesOtherPathsOut(t *testing.T) {
+	q := sourceQuery()
+	b, cand := shadowRules()
+	cand.Any[0].All[0].Value = "login"
+	scope := investigation.Scope{Target: "juice-shop:3000", PathPrefix: "/login", Start: q.Start, End: q.End}
+	returned := 0
+	c, auth := sourceFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		_, rest, found := strings.Cut(r.Form.Get("search"), splunkPathMatch("path"))
+		var pattern string
+		if !found || json.NewDecoder(strings.NewReader(rest)).Decode(&pattern) != nil {
+			t.Error("no path condition in the search")
+		}
+		for i, path := range []string{"/login", "/api/login", "/rest/user/login", "/profile"} {
+			if regexp.MustCompile(pattern).MatchString(path) {
+				returned++
+				fmt.Fprint(w, shadowLine(q.Start.Add(time.Duration(i+1)*time.Second), fmt.Sprintf("id-%d", i), "no_match", "match", map[string]any{"path": path}, false))
+			}
+		}
+		fmt.Fprintln(w, `{"preview":false,"lastrow":true}`)
+	})
+	out, err := FetchClosedLoopRules(t.Context(), c, auth, q, scope, investigation.DefaultMapping(), b, cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if returned < 2 {
+		t.Fatalf("the search found %d requests, so this test shows nothing", returned)
+	}
+	if !out.Complete || len(out.Events) != 1 || out.Events[0].Candidate != "match" {
+		t.Fatalf("complete=%v events=%d warnings=%q", out.Complete, len(out.Events), out.Warnings)
+	}
+}
+
+// What the ingest pipeline adds to a request (scripts/opensearch-setup.py) can be a condition.
+func TestClosedLoopRuleReadsTheCopies(t *testing.T) {
+	for _, source := range []string{"path", "query", "body_fields"} {
+		for _, copy := range []string{source + "_norm", source + "_sql"} {
+			rule := closedloop.Rule{Name: "copy", Any: []closedloop.Branch{{All: []closedloop.Condition{{Field: copy, Op: "contains", Value: "union select"}}}}}
+			if err := validateClosedLoopRules(investigation.DefaultMapping(), rule); err != nil {
+				t.Errorf("%s: %v", copy, err)
+			}
+		}
 	}
 }
 

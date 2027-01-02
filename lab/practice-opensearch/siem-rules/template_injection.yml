@@ -27,6 +27,7 @@ detection:
       - 'freemarker.template.utility.execute'
       - ".getclass().forname('javax.script.scriptenginemanager')"
       - 't(org.apache.commons.io.ioutils)'
+      - '__${'  # Thymeleaf runs what stands between two __ first
   selection_body_norm:
     body_fields_norm|contains: *template
   # In the path a value follows a slash, not an equals sign.
@@ -36,6 +37,7 @@ detection:
       - '/${'
       - '/<%='
       - 'freemarker.template.utility.execute'
+      - '__${'
   condition: selection_kind and (selection_query_norm or selection_body_norm or selection_path_norm)
 level: high
 tags:

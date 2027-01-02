@@ -217,7 +217,7 @@ func TestInvestigationRunPivotScopeBoundaries(t *testing.T) {
 	if err := validateInvestigationPivot(base.Scope, query); err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []func(*agent.InvestigationSearch){func(q *agent.InvestigationSearch) { q.Scope.Target = "other.example" }, func(q *agent.InvestigationSearch) { q.Scope.PathPrefix = "/" }, func(q *agent.InvestigationSearch) { q.Scope.Start = q.Scope.Start.Add(-time.Second) }, func(q *agent.InvestigationSearch) { q.Offset = 20 }} {
+	for _, change := range []func(*agent.InvestigationSearch){func(q *agent.InvestigationSearch) { q.Scope.Target = "other.example" }, func(q *agent.InvestigationSearch) { q.Scope.PathPrefix = "/" }, func(q *agent.InvestigationSearch) { q.Scope.PathPrefix = base.Scope.PathPrefix + "/../admin" }, func(q *agent.InvestigationSearch) { q.Scope.Start = q.Scope.Start.Add(-time.Second) }, func(q *agent.InvestigationSearch) { q.Offset = 20 }} {
 		bad := query
 		change(&bad)
 		if err := validateInvestigationPivot(base.Scope, bad); err == nil {

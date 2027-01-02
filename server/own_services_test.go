@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"regexp"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/securitysource"
 	"github.com/Autumn-27/artex/targetgate"
 )
@@ -46,9 +48,9 @@ func TestSeedRefusesOwnServicesByHostAndPort(t *testing.T) {
 	}
 
 	// The database the app is connected to is on the list too, without a rule.
-	db := m.pgEndpoint
-	if db.Port == 0 || !m.targets.CheckScript(context.Background(), 0, "connect(host='"+db.Host+"', port="+strconv.Itoa(db.Port)+")", nil).Blocked {
-		t.Errorf("the database %+v is not protected", db)
+	pg := m.pgEndpoint
+	if pg.Port == 0 || !m.targets.CheckScript(context.Background(), 0, "connect(host='"+pg.Host+"', port="+strconv.Itoa(pg.Port)+")", nil).Blocked {
+		t.Errorf("the database %+v is not protected", pg)
 	}
 	if v := m.targets.CheckCommand(context.Background(), 0, "curl http://llm-host.example.test:11434/api/tags", ""); !v.Blocked || !strings.Contains(v.Reason, ownLLM) {
 		t.Errorf("the model server is not protected: %+v", v)
@@ -149,4 +151,55 @@ func TestLogConnectionsAreOwnServices(t *testing.T) {
 			t.Errorf("not blocked: %s", command)
 		}
 	}
+}
+
+// TestOwnServicesOutliveADatabaseError: what was read last stays protected while the lists
+// cannot be read.
+func TestOwnServicesOutliveADatabaseError(t *testing.T) {
+	m := diagnosticManagerFixture(t)
+	s := &Server{m: m, llmCfg: agent.ConfigFrom("ollama", "m", "http://llm-now.example.test:11434/v1", "", "")}
+	s.SetListenAddr(":8787")
+	profile, err := m.pg.SaveProfile(&db.LLMProfile{Name: "own service: other", Format: "ollama", Model: "m", BaseURL: "http://llm-other.example.test:11434/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.pg.DeleteProfile(profile) })
+	source, err := m.pg.SaveSecuritySource(t.Context(), 0, 0, "own service: unread", securitysource.Config{Type: "opensearch", BaseURL: "https://siem.example.test:9200", TimestampField: "@timestamp", Streams: []securitysource.LogStream{{Kind: "audit", Index: "logs"}}}, false, []byte("placeholder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.pg.DeleteSecuritySource(context.Background(), source.ID, source.Revision) })
+	check := func(when string, port int, want map[string]bool) {
+		t.Helper()
+		own := s.ownServices()
+		for host, want := range want {
+			if slices.ContainsFunc(own, func(e targetgate.Endpoint) bool { return e.Host == host }) != want {
+				t.Errorf("%s: %s protected should be %v", when, host, want)
+			}
+		}
+		if !slices.Contains(own, targetgate.Endpoint{Name: ownApp, Host: "localhost", Port: port}) {
+			t.Errorf("%s: the app on port %d is not protected", when, port)
+		}
+	}
+	all := map[string]bool{"llm-now.example.test": true, "llm-other.example.test": true, "siem.example.test": true}
+	check("read", 8787, all)
+
+	gone, err := sql.Open("pgx", "postgres://localhost/none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone.Close()
+	s.m = &Manager{pg: &db.DB{DB: gone}, pgEndpoint: m.pgEndpoint, targets: m.targets}
+	s.SetListenAddr(":9797") // what is known without the database still changes
+	check("not read", 9797, all)
+	check("not read again", 9797, all)
+
+	s.m = m
+	if err := m.pg.DeleteSecuritySource(t.Context(), source.ID, source.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.pg.DeleteProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	check("read, with both deleted", 9797, map[string]bool{"llm-now.example.test": true, "llm-other.example.test": false, "siem.example.test": false})
 }

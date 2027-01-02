@@ -66,6 +66,7 @@ func TestHuntDesignContractSendsBoundsAndIndependentActivityInstructions(t *test
 		"required_fields는 중복 없는 1~16개", "각각 1~100자", "^[A-Za-z_][A-Za-z0-9_.-]{0,99}$",
 		"benign_alternatives는 중복 없는 1~8개", "각각 1~1000자", "source_ids는 입력 출처에 실제 존재하는 ID를 중복 없이 1~8개",
 		"event_kinds는 중복 없는 0~12개", "각각 1~128자", "path_contains는 중복 없는 0~12개", "각각 1~256자",
+		"path_contains는 기록의 path 필드하고만 비교",
 		"depends_on은 앞선 단계의 고유 ID만 중복 없이 0~3개", "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
 		"보통 4~8개", "UTF-8 2000바이트", "미지원 필드가 정말 필요한 질문에서는 그 필드를 보존",
 		"웹 활동 단계는 인벤토리 단계에 depends_on을 걸지 말고", "실제 영향 단계에만 사용",

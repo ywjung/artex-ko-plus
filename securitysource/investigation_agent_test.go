@@ -1,8 +1,12 @@
 package securitysource
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +20,7 @@ func TestInvestigationAgentFiltersRemainLiteralAndScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(query, `sourcetype="auth"`) || !strings.Contains(query, `tostring('user') = "a\" | delete | \"b"`) || !strings.Contains(query, "match(tostring('path'), "+investigationLiteral(investigation.PathPattern(`a.*[x]`))+")") || !strings.HasSuffix(query, " | head 10001") {
+	if !strings.Contains(query, `sourcetype="auth"`) || !strings.Contains(query, `tostring('user') = "a\" | delete | \"b"`) || !strings.Contains(query, splunkAgentPath+investigationLiteral(investigation.PathPattern(`a.*[x]`))+")") || !strings.HasSuffix(query, " | head 10001") {
 		t.Fatal("unsafe generated literal or missing bounds", query)
 	}
 	if !strings.Contains(query, `"user"=mvdedup('user')`) || !strings.Contains(query, `"path"=mvdedup('path')`) || strings.Contains(query, " | fields ") {
@@ -55,25 +59,51 @@ func TestInvestigationAgentFiltersPreserveRawButExcludeUnrelatedRows(t *testing.
 	}
 }
 
-// A path condition must not lose the request that hides what it asks for.
+// splunkAgentPath is what Splunk compares with a path condition: the path of a
+// record or, when it has none, all of it.
+const splunkAgentPath = ` | where match(if(isnull('path') OR 'path'="", _raw, tostring('path')), `
+
+// A path condition must not lose the request that hides what it asks for. The
+// log platform here applies the condition itself, as Splunk does.
 func TestInvestigationAgentPathFilterFindsEncodedRequests(t *testing.T) {
 	scope := historicalScope()
 	scope.PathPrefix = "" // a record without a path lies in no path scope
+	records := []map[string]string{
+		{"id": "encoded", "path": "/ftp/..%252f..%252fetc/passwd"},
+		{"id": "other field", "_raw": `{"request_uri":"/ftp/../etc/passwd"}`},
+		{"id": "empty path", "path": "", "_raw": "GET /ftp/../etc/passwd"},
+		{"id": "other letters", "path": "/board?word=%C7%D1%B1%DB"}, // EUC-KR
+		{"id": "plain", "path": "/ftp/legal.md", "_raw": "GET /ftp/legal.md, sent from /ftp/../etc/passwd"},
+	}
 	c, auth := sourceFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
-		if !strings.Contains(r.Form.Get("search"), "2e") {
-			t.Error("the log platform is asked for the plain text only")
+		_, literal, found := strings.Cut(r.Form.Get("search"), splunkAgentPath+`"`)
+		literal, _, _ = strings.Cut(literal, `") | head `)
+		pattern, err := regexp.Compile(strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(literal))
+		if !found || err != nil {
+			t.Errorf("no path condition (%v): %s", err, r.Form.Get("search"))
+			return
 		}
-		at := scope.Start.Add(time.Hour).Format(time.RFC3339Nano)
-		fmt.Fprintf(w, "{\"result\":{\"_time\":%q,\"id\":\"encoded\",\"target\":\"juice-shop:3000\",\"path\":\"/ftp/..%%252f..%%252fetc/passwd\"}}\n", at)
-		fmt.Fprintf(w, "{\"result\":{\"_time\":%q,\"id\":\"other field\",\"target\":\"juice-shop:3000\",\"request_uri\":\"/ftp/../etc/passwd\"}}\n", at)
-		fmt.Fprintf(w, "{\"lastrow\":true,\"result\":{\"_time\":%q,\"id\":\"plain\",\"target\":\"juice-shop:3000\",\"path\":\"/ftp/legal.md\"}}\n", at)
+		for _, record := range records {
+			if text := cmp.Or(record["path"], record["_raw"]); pattern.MatchString(text) {
+				row := maps.Clone(record)
+				row["_time"], row["target"] = scope.Start.Add(time.Hour).Format(time.RFC3339Nano), "juice-shop:3000"
+				_ = json.NewEncoder(w).Encode(map[string]any{"result": row})
+			}
+		}
+		fmt.Fprintln(w, `{"lastrow":true}`)
 	})
-	result, err := FetchInvestigationFiltered(t.Context(), c, auth, scope, investigation.DefaultMapping(), nil, nil, InvestigationFilters{PathContains: "../etc/passwd"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Events) != 2 || result.Events[0].ID != "encoded" || result.Events[1].ID != "other field" {
-		t.Fatal("wrong requests selected", result.Events)
+	for text, want := range map[string]string{"../etc/passwd": "[encoded other field empty path]", "한글": "[other letters]"} {
+		result, err := FetchInvestigationFiltered(t.Context(), c, auth, scope, investigation.DefaultMapping(), nil, nil, InvestigationFilters{PathContains: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{}
+		for _, event := range result.Events {
+			ids = append(ids, event.ID)
+		}
+		if fmt.Sprint(ids) != want {
+			t.Errorf("%s: %v, want %s", text, ids, want)
+		}
 	}
 }

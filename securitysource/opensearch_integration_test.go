@@ -99,7 +99,7 @@ func TestOpenSearchIntegration(t *testing.T) {
 	}
 	for name, props := range map[string]map[string]any{
 		"web-2026.12.18": properties, "web-2026.12.19": properties, "alerts": properties,
-		"text": withType("target", "text"), "ip": withType("target", "ip"), "nanos": withType("@timestamp", "date_nanos"),
+		"text": withType("target", "text"), "ip": withType("target", "ip"), "wild": withType("target", "wildcard"), "nanos": withType("@timestamp", "date_nanos"),
 		"names-1": properties, "names-urls": properties, "names-none": withType("target", "text"),
 	} {
 		doJSON(http.MethodPut, "/"+prefix+name, map[string]any{"mappings": map[string]any{"properties": props}})
@@ -141,6 +141,8 @@ func TestOpenSearchIntegration(t *testing.T) {
 	add("index", "alerts", "a1", ts(at), map[string]any{"target": "juice-shop:3000", "path": "/ftp/alert", "event": map[string]any{"dataset": "waf.alert"}})
 	add("index", "alerts", "a2", ts(at), map[string]any{"target": "juice-shop:3000", "path": "/ftp/other", "event": map[string]any{"dataset": "waf.other"}})
 	add("index", "alerts", "a-recent", ts(recent), map[string]any{"target": "juice-shop:3000", "path": "/ftp/r", "event": map[string]any{"dataset": "waf.alert"}})
+	add("index", "wild", "v1", ts(at), map[string]any{"target": "juice-shop:3000", "path": "/ftp/wild"})
+	add("index", "wild", "v2", ts(at), map[string]any{"target": "Juice-Shop:3000", "path": "/ftp/wild"})
 	add("index", "text", "t1", ts(at), map[string]any{"target": "http://juice-shop:3000/ftp/text-field", "path": "/ftp/text"})
 	add("index", "ip", "i1", ts(at), map[string]any{"target": "10.0.0.5", "path": "/ftp/ip"})
 	add("index", "nanos", "n1", ts(at.Add(123456789*time.Nanosecond)), map[string]any{"target": "juice-shop:3000", "path": "/ftp/nanos"})
@@ -188,6 +190,15 @@ func TestOpenSearchIntegration(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
+
+	t.Run("a field that is searched in one spelling", func(t *testing.T) {
+		wild := cfg
+		wild.Streams = []LogStream{{Index: prefix + "wild", Kind: "audit"}}
+		out, err := FetchInvestigation(t.Context(), wild, reader, scope, mapping, nil, nil)
+		if err != nil || out.Complete || !strings.Contains(strings.Join(out.Warnings, " "), "target 필드의 형식이 wildcard") {
+			t.Fatalf("%v complete=%v %v %v", ids(out), out.Complete, out.Warnings, err)
+		}
+	})
 
 	t.Run("connection", func(t *testing.T) {
 		if err := Test(t.Context(), cfg, reader); err != nil {

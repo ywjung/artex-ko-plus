@@ -81,6 +81,22 @@ func TestAccessLogRecordsChangesWithTheirOrigin(t *testing.T) {
 	}
 }
 
+// TestAccessLogKeepsAFailureThatBrokeOff: the browser gets no answer from a handler that
+// panics, and the log does not say that it went well.
+func TestAccessLogKeepsAFailureThatBrokeOff(t *testing.T) {
+	s, _ := remoteTestServer(t, "192.168.50.7")
+	logged := &fakeAccessLog{}
+	s.audit.store = logged
+	h := s.logAccess(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("broken") }))
+	func() {
+		defer func() { _ = recover() }()
+		remoteRequest(h, "POST", "/api/tasks", "172.18.0.1:5", "{}")
+	}()
+	if len(logged.events) != 1 || logged.events[0].Status != http.StatusInternalServerError {
+		t.Errorf("logged %+v", logged.events)
+	}
+}
+
 func TestAccessLogListPagesAndFilters(t *testing.T) {
 	s := &Server{m: &Manager{}}
 	logged := &fakeAccessLog{}

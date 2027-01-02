@@ -1,14 +1,17 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Autumn-27/artex/investigation"
+	"github.com/Autumn-27/norma/llm"
 )
 
 func toolRequires(t *testing.T, r *investigatorRun) []string {
@@ -245,7 +248,7 @@ func TestPlannerKnowsHowManyRecordsAreUnread(t *testing.T) {
 		e.Ref = fmt.Sprintf("ref-more-%02d", i)
 		r.events[e.Ref] = e
 	}
-	r.fullSeen["ref-more-00"], r.clipped["ref-more-01"] = true, true
+	r.fullSeen["ref-more-00"], r.rawSeen["ref-more-01"], r.clipped["ref-more-01"] = true, true, true
 	if strings.Contains(r.plannerInput(), "unread_outside_records") {
 		t.Fatal("an investigation that asks for no matching records counts them")
 	}
@@ -353,6 +356,134 @@ func TestReviewedCountsOnlyWhatTheModelReceivedBeforeItSpoke(t *testing.T) {
 	}
 }
 
+// A round is a conversation of its own. What the one before read and then said
+// nothing about has to be given again: "it is not there" would otherwise rest on
+// records that the model saying so has never seen.
+func TestWhatARoundSaysNothingAboutIsReadAgain(t *testing.T) {
+	const absent = `{"kind":"observed","summary":"묻는 행동이 없습니다.","evidence_refs":["ref-00"],"behavior_shown":false,"matching_refs":[]}`
+	all := []string{}
+	for i := range 10 {
+		all = append(all, fmt.Sprintf("ref-%02d", i))
+	}
+	read := func(from, to int) certScriptCall {
+		return certScriptCall{"read_evidence", refsInput(all[from:to]), nil}
+	}
+	record := certScriptCall{"record_observation", absent, nil}
+	for _, test := range []struct {
+		name          string
+		first, second []certScriptCall // the two rounds, after their plans
+		together      int              // this reply makes the call after it too
+		left          int              // unread when the second round begins
+		reviewed      []string
+	}{
+		{"a remark", []certScriptCall{read(0, 10), {}}, []certScriptCall{read(0, 5), record, {}}, 0, 10, all[:5]},
+		{"a refused observation", []certScriptCall{read(0, 10), {}, {"record_observation", `{"kind":"observed","summary":""}`, nil}}, []certScriptCall{read(0, 5), record, {}}, 0, 10, all[:5]},
+		{"read after the observation", []certScriptCall{read(0, 5), record, read(5, 10)}, []certScriptCall{record, {}}, 0, 5, all[:5]},
+		{"read and seen after the observation", []certScriptCall{read(0, 5), read(5, 10), record, {}}, []certScriptCall{record, {}}, 3, 5, all[:5]},
+		{"read again without a word", []certScriptCall{read(0, 10), record, {}}, []certScriptCall{read(0, 5), {}}, 0, 0, all},
+		{"all said", []certScriptCall{read(0, 5), read(5, 10), record}, []certScriptCall{record, {}}, 0, 0, all},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			opts := certFixture()
+			opts.AskMatching = true
+			outsideRecords(&opts, 10, `{"path":"/ftp/a.txt","body":"`+strings.Repeat("x", 1300)+`"}`) // too long for a preview
+			opts.Collection.Events = opts.Collection.Events[2:]
+			plan := func(n int) certScriptCall {
+				return certScriptCall{"plan_investigation", fmt.Sprintf(`{"action":"investigate","reason":"남은 기록","hypothesis":"있을 수 있다","objective":"기록 읽기 %d"}`, n), nil}
+			}
+			script := append(append([]certScriptCall{plan(1)}, test.first...), plan(2))
+			script = append(append(script, test.second...), certScriptCall{"plan_investigation", `{"action":"complete","reason":"확인을 마쳤습니다."}`, nil})
+			p := &togetherProvider{askedProvider: askedProvider{certScriptProvider: certScriptProvider{t: t, script: script}}, at: test.together}
+			opts.Provider = p
+			report, err := RunInvestigation(t.Context(), opts)
+			if err != nil || report.Status != "completed" {
+				t.Fatalf("%+v %v", report, err)
+			}
+			second := slices.IndexFunc(p.asked, func(asked string) bool {
+				return strings.Contains(asked, "raw_previews") && strings.Contains(asked, "기록 읽기 2")
+			})
+			if want := fmt.Sprintf(`unread_outside_records\":{\"count\":%d,`, test.left); second < 0 || !strings.Contains(p.asked[second], want) {
+				t.Errorf("the second round is not told %s", want)
+			}
+			if !slices.Equal(report.ReviewedRefs, test.reviewed) {
+				t.Errorf("reviewed=%v", report.ReviewedRefs)
+			}
+		})
+	}
+}
+
+// The same goes for a record that is too long to be given whole. It only counts as
+// read as far as it goes once something has been said after it.
+func TestALongRecordIsOfferedUntilSomethingIsSaid(t *testing.T) {
+	r := certTestRun(t)
+	r.opts.AskMatching = true
+	long := r.events["ref-one"]
+	long.Raw = `{"path":"/ftp/a.txt","body":"` + strings.Repeat("x", 5000) + `"}`
+	r.events = map[string]investigation.Event{"ref-one": long}
+	for _, said := range []bool{false, true} {
+		if left, cut := r.unread(); len(left) != 1 || cut != 0 {
+			t.Fatalf("before the round that says something: %d left, %d too long", len(left), cut)
+		}
+		if out := certCall(t, r.readTool(), `{"refs":["ref-one"]}`); out.IsError {
+			t.Fatal(out.Flatten())
+		}
+		r.delivered()
+		if said {
+			if out := certCall(t, r.observationTool(), `{"kind":"observed","summary":"앞부분에는 없습니다.","evidence_refs":["ref-one"],"behavior_shown":false,"matching_refs":[]}`); out.IsError {
+				t.Fatal(out.Flatten())
+			}
+		}
+		r.forget()
+	}
+	if left, cut := r.unread(); len(left) != 0 || cut != 1 {
+		t.Fatalf("%d left, %d too long", len(left), cut)
+	}
+}
+
+// togetherProvider makes two calls of its script in one reply.
+type togetherProvider struct {
+	askedProvider
+	at int // the reply, counted from one
+}
+
+func (p *togetherProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	m, stop, u, err := p.askedProvider.Complete(ctx, req)
+	if err == nil && p.calls == p.at {
+		c := p.script[p.calls]
+		p.calls++
+		m.Content = append(m.Content, llm.ContentBlock{Type: llm.BlockToolUse, ID: fmt.Sprintf("call-%d", p.calls), Name: c.tool, Input: json.RawMessage(c.input)})
+	}
+	return m, stop, u, err
+}
+
+// Reading the next records and recording the ones before in one reply leaves the
+// next ones to be recorded. The last reply of the round must not be told that it
+// may end.
+func TestReadingOnWhileRecordingIsNotDone(t *testing.T) {
+	const record = `{"kind":"observed","summary":"요청이 있다","evidence_refs":["ref-one"]}`
+	for _, test := range []struct {
+		name string
+		two  []certScriptCall
+	}{
+		{"read first", []certScriptCall{{"read_evidence", `{"refs":["ref-two"]}`, nil}, {"record_observation", record, nil}}},
+		{"record first", []certScriptCall{{"record_observation", record, nil}, {"read_evidence", `{"refs":["ref-two"]}`, nil}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			opts := certFixture()
+			script := []certScriptCall{{"plan_investigation", `{"action":"investigate","reason":"확인","hypothesis":"있을 수 있다","objective":"기록 읽기"}`, nil}, {"read_evidence", `{"refs":["ref-one"]}`, nil}}
+			script = append(append(script, test.two...), certScriptCall{"record_observation", record, nil}, certScriptCall{"plan_investigation", `{"action":"complete","reason":"확인함"}`, nil})
+			p := &togetherProvider{askedProvider: askedProvider{certScriptProvider: certScriptProvider{t: t, script: script}}, at: 3}
+			opts.Provider = p
+			if report, err := RunInvestigation(t.Context(), opts); err != nil || len(report.Observations) != 2 || len(p.asked) != 5 {
+				t.Fatalf("%+v %v", report, err)
+			}
+			if last := p.asked[3]; !strings.Contains(last, "지금까지 읽은 내용으로 record_observation") {
+				t.Errorf("the last reply is told: %s", last[strings.LastIndex(last, "이번 회차의 마지막"):])
+			}
+		})
+	}
+}
+
 // The harness cuts a tool result of more than 30,000 bytes in the middle. A
 // record that did not fit was not read.
 func TestReadingReturnsOnlyTheRecordsThatFit(t *testing.T) {
@@ -409,6 +540,63 @@ func TestReadingLongRecordsDoesNotEndTheRun(t *testing.T) {
 	}
 	if !slices.Contains(report.ReviewedRefs, "ref-04") {
 		t.Fatalf("reviewed=%v", report.ReviewedRefs)
+	}
+}
+
+// playedProvider answers with what the test makes of a request.
+type playedProvider struct {
+	certScriptProvider
+	play func(llm.CompletionRequest) (tool, input string)
+}
+
+func (p *playedProvider) Complete(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	p.calls++
+	tool, input := p.play(req)
+	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: fmt.Sprintf("call-%d", p.calls), Name: tool, Input: json.RawMessage(input)}}}, "tool_use", llm.Usage{InputTokens: 5, OutputTokens: 5}, nil
+}
+
+// An investigation ends when its tokens do. What a round reads has to leave it
+// enough of them to say what was in there.
+func TestReadingLeavesTokensToRecordIt(t *testing.T) {
+	for _, order := range [][2]string{{"search", "read"}, {"read", "read"}, {"read", "search"}} {
+		t.Run(order[0]+" and "+order[1], func(t *testing.T) { testReadingLeavesTokens(t, order) })
+	}
+}
+
+func testReadingLeavesTokens(t *testing.T, order [2]string) {
+	t.Helper()
+	opts := certFixture()
+	refs := outsideRecords(&opts, 40, `{"path":"/ftp/a.txt","body":"`+strings.Repeat("x", 1960)+`"}`)
+	given := regexp.MustCompile(`\\"ref\\":\\"(ref-\d+)\\"`)
+	round, step, at := 0, 0, 0
+	asked := []string{}
+	opts.Provider = &playedProvider{play: func(req llm.CompletionRequest) (string, string) {
+		if slices.ContainsFunc(req.Tools, func(tool llm.ToolSchema) bool { return tool.Name == "plan_investigation" }) {
+			round, step = round+1, 0
+			return "plan_investigation", fmt.Sprintf(`{"action":"investigate","reason":"남은 기록","hypothesis":"있을 수 있다","objective":"기록 읽기 %d"}`, round)
+		}
+		page := 20 * ((round - 1) % 2)
+		if step++; step <= 2 && len(req.Tools) > 1 {
+			if order[step-1] == "search" {
+				return "search_evidence", fmt.Sprintf(`{"offset":%d}`, page)
+			}
+			asked, at = refs[at%len(refs):][:10], at+10
+			return "read_evidence", refsInput(asked)
+		}
+		// A search lists records too, but only what was read may be cited.
+		body, _ := json.Marshal(req.Messages)
+		cited := []string{}
+		for _, found := range given.FindAllSubmatch(body, -1) {
+			if ref := string(found[1]); slices.Contains(asked, ref) && !slices.Contains(cited, ref) {
+				cited = append(cited, ref)
+			}
+		}
+		raw, _ := json.Marshal(map[string]any{"kind": "observed", "summary": "평범한 요청입니다.", "evidence_refs": cited[:min(len(cited), 5)]})
+		return "record_observation", string(raw)
+	}}
+	report, _ := RunInvestigation(t.Context(), opts)
+	if len(report.Intents) < 2 || len(report.Observations) != len(report.Intents) {
+		t.Errorf("%d rounds have read something and %d have said so, with %d of %d tokens", len(report.Intents), len(report.Observations), report.Usage.ReservedTokens, report.Budget.MaxTokens)
 	}
 }
 

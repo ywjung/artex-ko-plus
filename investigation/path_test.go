@@ -1,7 +1,11 @@
 package investigation
 
 import (
+	"fmt"
+	"math/rand/v2"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -49,14 +53,28 @@ func TestPathContainsReadsAPathHoweverItIsWritten(t *testing.T) {
 		{"/search", "/admin", false},
 		{"/administrator", "/admin/", false},
 		{"/100%25", "/100%", true},
+		{"/app/..;/manager/html", "../", true}, // what a server leaves out of ";x=1" and "/x/.."
+		{"/app/..;/manager/html", "/app/manager", false},
+		{"/app/..;/manager/html", "/manager/html", true},
+		{"/admin;x=1/users", "/admin/users", true},
+		{"/admin%3Bx=1/users?a=1", "/admin/users", true},
+		{"/admin/x/../users", "/admin/users", true},
+		{"/admin/x/%2e%2e/users", "/admin/users", true},
+		{"/actuator;/env", "/actuator/env", true},
+		{"/actuator;/env?x=1", "/env?x=1", true},
+		{"/admin/;/../users", "/admin/users", true}, // ";" is a name to nginx, and ".." leaves it
+		{"/admin/..;/../users", "/admin/users", true},
+		{"/static/..;x/../admin/users?a=1", "/static/admin/users?a", true},
+		{"/administrator;x=1/users", "/admin/users", false},
+		{"/search?next=/admin;x=1/users", "/admin/users", false},
 		{"", "/admin", false},
 	} {
 		if got := PathContains(tc.path, tc.text); got != tc.want {
 			t.Errorf("%q in %q: %v", tc.text, tc.path, got)
 		}
 		// The search a log platform runs beforehand must not lose one of them. It
-		// may ask for more where only the long forms can tell.
-		if found := regexp.MustCompile(PathPattern(tc.text)).MatchString(tc.path); found != tc.want && !(found && strings.Contains(tc.path, "%c0")) {
+		// may ask for more where only the long forms or ";x=1" can tell.
+		if found := regexp.MustCompile(PathPattern(tc.text)).MatchString(tc.path); found != tc.want && !(found && (strings.Contains(tc.path, "%c0") || strings.Contains(tc.path, ";"))) {
 			t.Errorf("pattern of %q on %q: %v", tc.text, tc.path, found)
 		}
 	}
@@ -74,8 +92,170 @@ func TestPathContainsKeepsAPathItCannotReadOpen(t *testing.T) {
 			t.Errorf("%q was taken as not showing %q", tc.path, tc.text)
 		}
 	}
-	if !regexp.MustCompile(PathPattern("/admin")).MatchString("/ftp/%" + strings.Repeat("25", 9) + "2e") {
-		t.Error("a log platform would leave out a path that nobody can read")
+	for _, tc := range []struct{ path, text string }{
+		{"/ftp/%" + strings.Repeat("25", 9) + "2e", "/admin"},
+		{"/search?q=%B0%CB%BB%F6", "/검색"},
+		{"/search?q=\uFFFD\uFFFD", "/검색"},
+	} {
+		if !regexp.MustCompile(PathPattern(tc.text)).MatchString(tc.path) {
+			t.Errorf("a log platform would leave out %q, which nobody can read", tc.path)
+		}
+	}
+}
+
+// People write a condition the way they write a route. Its "?" and "*" are in no
+// path field, so the record would pass for one that was never requested.
+func TestShowsPathReadsAWrittenPattern(t *testing.T) {
+	record := func(path, query string) Event {
+		return Event{Path: path, Raw: `{"path":"` + path + `","query":"` + query + `"}`}
+	}
+	for _, tc := range []struct {
+		event Event
+		text  string
+		want  bool
+	}{
+		{record("/rest/search", "q=1' UNION SELECT 2"), "/rest/search?q=", true},
+		{record("/rest/search", "page=2"), "/rest/search?q=", false},
+		{record("/rest/user", "q=1"), "/rest/search?q=", false},
+		{record("/rest/search?q=1", ""), "/rest/search?q=", true},
+		{record("/uploads/shell.php", ""), "/uploads/*.php", true},
+		{record("/uploads/cat.png", ""), "/uploads/*.php", false},
+		{record("/rest/basket/5", ""), "/rest/basket/{id}", true},
+		{record("/rest/products/7/reviews", ""), "/rest/products/:id/reviews", true},
+		{record("/rest/products/7", ""), "/rest/products/:id/reviews", false},
+		{record("/search", "q={{7*7}}"), "/{{7*7}}", false},
+		{record("/search", "x=1"), "/admin", false},
+		{Event{Raw: `{"request":"GET /rest/search?q=1"}`}, "/rest/search?q=", true},
+		{Event{Raw: `{"uri":"/rest/search","args":"q=1"}`}, "/rest/search?q=", true},
+		{Event{Raw: `{"uri":"/rest/user","args":"q=1"}`}, "/rest/search?q=", false},
+	} {
+		if got := tc.event.ShowsPath(tc.text); got != tc.want {
+			t.Errorf("%q in %s: %v", tc.text, tc.event.Raw, got)
+		}
+		field := tc.event.Path
+		if field == "" {
+			field = tc.event.Raw
+		}
+		if tc.want && !regexp.MustCompile(PathPattern(tc.text)).MatchString(field) {
+			t.Errorf("the pattern of %q leaves out %q", tc.text, field)
+		}
+	}
+}
+
+// A record that keeps its path only in the original is read the same way, piece by piece.
+func TestShowsPathWithoutAPathField(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{`{"message":"GET /admin/users HTTP/1.1"}`, true},
+		{`{"message":"GET /%61dmin//users HTTP/1.1"}`, true},
+		{`{"message":"GET /admin;x=1/users HTTP/1.1"}`, true},
+		{`{"message":"GET /admin/x/../users HTTP/1.1"}`, true},
+		{`{"message":"GET /app/..;/admin/;/../users?q=a HTTP/1.1"}`, true},
+		{`{"message":"q=a? GET /admin/x/%2e%2e/users HTTP/1.1"}`, true},
+		{`{"request_uri":"\/admin%3bx=1\/users"}`, true},
+		{`uri=/a/../../admin/x/../users status=200`, true},
+		{`2027-01-02,https://app.example/admin/x/../users,200`, true},
+		{`{"message":"GET /administrator;x=1/users HTTP/1.1"}`, false},
+		{`{"message":"GET /admin/x HTTP/1.1","user_agent":"a/5.0 (X11; Linux) b/../users"}`, false},
+		{`{"message":"GET /admin/../users HTTP/1.1"}`, false},
+	} {
+		if got := (Event{Raw: tc.raw}).ShowsPath("/admin/users"); got != tc.want {
+			t.Errorf("%s: %v", tc.raw, got)
+		}
+		if tc.want && !regexp.MustCompile(PathPattern("/admin/users")).MatchString(tc.raw) {
+			t.Errorf("the pattern leaves out %s", tc.raw)
+		}
+	}
+}
+
+// A question may name many paths, and a hunt compares them with thousands of records. Each
+// record is read once.
+func TestShowsPathReadsARecordOnce(t *testing.T) {
+	texts := []string{}
+	for i := range 12 {
+		texts = append(texts, fmt.Sprintf("/absent/%d", i))
+	}
+	body := `{"message":"` + strings.Repeat("GET /shop/list?q=%EA%B2%80+x ", 40) + `"}`
+	for name, e := range map[string]Event{"with a path": {Path: "/shop/list/item?id=1%20x&next=%2fhome", Raw: body}, "without one": {Raw: body}} {
+		one := testing.AllocsPerRun(20, func() { e.ShowsPath(texts[0]) })
+		all := testing.AllocsPerRun(20, func() { e.ShowsPath(texts...) })
+		if each := (all - one) / 11; each > one/2 {
+			t.Errorf("%s: %v allocations for one text and %v for twelve", name, one, all)
+		}
+	}
+}
+
+// A search narrows the logs before anything is compared, so what its expression
+// leaves out is lost without a word. Random paths find what no table lists.
+func TestPatternsLeaveOutNothing(t *testing.T) {
+	pieces := []string{"/", "/", "/", "//", "/./", "/../", "..", ".", "%2f", "%252f", "%5c", `\`, `\x2e`, ";", ";x=1", "%3b", "?", "%3f", "#", " ", "+", "%20", `"`, "GET ", " HTTP/1.1",
+		"admin", "%61dmin", "ADMIN", "users", "x", "a", "app.example", "shop:80", "http://h", "%c0%af", "%", "%25", "관리", "%EA%B4%80%EB%A6%AC", "%u002e", "%B0%FC",
+		"61", "dmin", "%36", "1", "%78", "x61", "u0061", `\u`, "%u0025", `\x25`, "%2%35"}
+	texts := []string{"/admin", "/admin/users", "admin", "/admin/", "../", "../admin", "/admin?x", "/admin/users?x", "/관리", "a/x", "/x.", "/", "/admin/*/x", "/admin?x=*", " "}
+	scopes := []string{"/admin", "/admin/users", "/관리", "/a", "/x/a", "/a/../admin"}
+	patterns := map[string]*regexp.Regexp{}
+	for _, text := range texts {
+		patterns[text] = regexp.MustCompile(PathPattern(text))
+	}
+	for _, scope := range scopes {
+		patterns["scope "+scope] = regexp.MustCompile(PrefixPattern(scope))
+	}
+	random := rand.New(rand.NewPCG(1, uint64(len(os.Getenv("PATH_SEED")))))
+	rounds := 10000
+	if n, err := strconv.Atoi(os.Getenv("PATH_ROUNDS")); err == nil {
+		rounds = n
+	}
+	for range rounds {
+		logged := ""
+		for range 1 + random.IntN(7) {
+			logged += pieces[random.IntN(len(pieces))]
+		}
+		for _, text := range texts {
+			for _, e := range []Event{{Path: logged}, {Raw: logged}} {
+				if e.ShowsPath(text) && !patterns[text].MatchString(logged) {
+					t.Fatalf("the pattern of %q leaves out %+v", text, e)
+				}
+			}
+		}
+		for _, scope := range scopes {
+			if under, readable := UnderPath(logged, scope); (under || !readable) && !patterns["scope "+scope].MatchString(logged) {
+				t.Fatalf("the pattern of scope %q leaves out %q", scope, logged)
+			}
+		}
+	}
+}
+
+// An AI that reads /search/../admin in a log may ask for it. That is /admin, and
+// the logs of /admin were not allowed.
+func TestPathWithinResolvesTheDotsOfAScope(t *testing.T) {
+	for _, tc := range []struct {
+		inner, outer string
+		want         bool
+	}{
+		{"/search", "/search", true},
+		{"/search/", "/search", true},
+		{"/search/items", "/search", true},
+		{"/search/a/../b", "/search", true},
+		{"/Search/items", "/search", true}, // UnderPath reads both alike
+		{"/search/../admin", "/search", false},
+		{"/search/./../admin", "/search", false},
+		{"/search//../admin", "/search", false},
+		{"/search/..", "/search", false},
+		{"/searching", "/search", false},
+		{"/", "/search", false},
+		{"", "/search", false},
+		{"/etc/passwd", "/download/../etc", true},
+		{"/download/../etc", "/download/../etc", true},
+		{"/download/a", "/download/../etc", false},
+		{"/anything", "/", true},
+		{"", "", true},
+		{"/anything", "", true},
+	} {
+		if got := PathWithin(tc.inner, tc.outer); got != tc.want {
+			t.Errorf("%q within %q: %v", tc.inner, tc.outer, got)
+		}
 	}
 }
 
@@ -105,6 +285,9 @@ func TestUnderPathReadsARequestHoweverItIsWritten(t *testing.T) {
 		{"/public/../admin/users", "/admin", true, true},
 		{"/public/%2e%2e/admin", "/admin", true, true},
 		{"/public/..;/admin/users", "/admin", true, true},
+		{"/admin/..;/../users", "/admin/users", true, true},
+		{"/admin/;/../users", "/admin/users", true, true},
+		{"/public/;/../users", "/admin", false, true},
 		{"/public/..%c0%afadmin/users", "/admin", true, true},
 		{"/a/x/../b/c", "/a/b", true, true},
 		{"/admin/../etc/passwd", "/admin", true, true}, // it starts inside
@@ -114,6 +297,7 @@ func TestUnderPathReadsARequestHoweverItIsWritten(t *testing.T) {
 		{"admin/users", "/admin", true, true},
 		{"http://juice-shop:3000/admin/a?q=x", "/admin", true, true},
 		{"HTTPS://juice-shop/admin", "/admin", true, true},
+		{"ws://juice-shop:3000/admin/live", "/admin", true, true},
 		{"http://juice-shop:3000", "/admin", false, true},
 		{"*", "/admin", false, true},
 		{"example.com:443", "/admin", false, true},
@@ -123,6 +307,27 @@ func TestUnderPathReadsARequestHoweverItIsWritten(t *testing.T) {
 		{"/%B0%FC%B8%AE/a", "/관리", false, false}, // the same word in EUC-KR
 		{"/%" + strings.Repeat("25", 9) + "61dmin", "/admin", false, false},
 		{"", "/admin", false, false},
+		// A field that holds more than the path: the request line, the host, quotes.
+		{"GET /admin/users HTTP/1.1", "/admin", true, true},
+		{"GET /admin HTTP/1.1", "/admin", true, true},
+		{"GET /admin", "/admin", true, true},
+		{`"GET /admin HTTP/1.1"`, "/admin", true, true},
+		{"GET http://juice-shop:3000/admin HTTP/1.1", "/admin", true, true},
+		{"GET /index.html HTTP/1.1", "/admin", false, true},
+		{"GET /index.html?next=/admin HTTP/1.1", "/admin", false, true},
+		{"CONNECT juice-shop:3000 HTTP/1.1", "/admin", false, true},
+		{"OPTIONS * HTTP/1.1", "/admin", false, true},
+		{"juice-shop:3000/admin/users", "/admin", true, true},
+		{"app.example/admin/users", "/admin", true, true},
+		{"app.example/index.html", "/admin", false, true},
+		{`"/admin/users"`, "/admin", true, true},
+		{`"/admin"`, "/admin", true, true},
+		{" /admin/users", "/admin", true, true},
+		{"/public/page", "/admin", false, true},
+		// A scope that is written with dots is the path it leads to.
+		{"/etc/passwd", "/download/../etc", true, true},
+		{"/download/x", "/download/../etc", false, true},
+		{"/anything", "/search/..", true, true},
 	} {
 		under, readable := UnderPath(tc.logged, tc.prefix)
 		if under != tc.under || readable != tc.readable {

@@ -47,6 +47,44 @@ func TestOllamaContextPreflightPrefersLoadedContext(t *testing.T) {
 	}
 }
 
+// TestOllamaContextIsAskedAgainWhenACallerLeaves: what one caller did not wait for is not
+// unknown to the next.
+func TestOllamaContextIsAskedAgainWhenACallerLeaves(t *testing.T) {
+	var asks, completions atomic.Int32
+	asked := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/ps" && asks.Add(1) == 1:
+			close(asked)
+			<-r.Context().Done()
+		case r.URL.Path == "/api/ps":
+			_, _ = w.Write([]byte(`{"models":[{"name":"artex-qwen3:32k","context_length":4096}]}`))
+		case r.URL.Path == "/v1/chat/completions":
+			completions.Add(1)
+			writeOllamaTestCompletion(w)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := newOllamaTestProvider(t, srv.URL, "artex-qwen3:32k")
+	req := llm.CompletionRequest{Messages: []llm.Message{llm.UserText("ping")}, MaxTokens: 64}
+	ctx, leave := context.WithCancel(context.Background())
+	left := make(chan error, 1)
+	go func() { _, _, _, err := p.Complete(ctx, req); left <- err }()
+	<-asked
+	leave()
+	if err := <-left; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	_, _, _, err := p.Complete(context.Background(), req)
+	var mismatch *OllamaContextMismatchError
+	if !errors.As(err, &mismatch) || completions.Load() != 0 {
+		t.Errorf("the next caller got %v, and the model was called %d times", err, completions.Load())
+	}
+}
+
 func TestOllamaContextPreflightUsesModelNumCtxWhenNotLoaded(t *testing.T) {
 	var completions atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

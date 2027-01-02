@@ -46,6 +46,8 @@ practice_prepare() {
 # 때문에 600 이 되는데, Linux 에서는 그러면 컨테이너가 인증서를 읽지 못해 OpenSearch 가 뜨자마자 죽는다
 # (macOS 의 Docker Desktop 은 파일 권한을 가려 줘서 드러나지 않는다). 띄우기 전에 늘 맞춰 둔다.
 practice_opensearch_modes() {
+  # 설정 파일도 그렇다. 소유자만 읽게 받아 둔 소스(umask 077)에서도 떠야 한다.
+  chmod -R a+rX lab/practice-opensearch 2>/dev/null || true
   for practice_file in "$practice_tls/root-ca.pem" "$practice_tls/node.pem" "$practice_tls/node-key.pem" \
     "$practice_secrets/internal_users.yml"; do
     if [ -f "$practice_file" ]; then

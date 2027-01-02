@@ -229,10 +229,16 @@ function TaskDetailInner() {
   const [paused, setPaused] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
-  // ?tab= opens one tab: scripts/cve-check.sh prints such a link.
+  // ?tab= opens one tab: scripts/cve-check.sh prints such a link, and a reload comes back to it.
   const [tab, setTab] = React.useState<string>(
     () => TAB_VALUES.find((value) => value === searchParams.get("tab")) ?? "sessions",
   );
+  const openTab = React.useCallback((value: string) => {
+    setTab(value);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", value);
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }, []);
   const [interceptPendingCount, setInterceptPendingCount] = React.useState(0);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [archiving, setArchiving] = React.useState(false);
@@ -376,18 +382,22 @@ function TaskDetailInner() {
   );
 
   return (
-    <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
+    <Tabs value={tab} onValueChange={openTab} className="flex flex-1 flex-col gap-0">
       {/* Top fixed area */}
       <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
-        <div className="flex items-center gap-2">
+        {/* On a phone the name takes the line under the buttons: beside them there is room for one letter. */}
+        <div className="flex items-center gap-2 max-sm:flex-wrap max-sm:gap-y-1">
           <SidebarTrigger className="-ml-1" />
-          <Button asChild variant="ghost" size="icon" className="size-7">
+          <Button asChild variant="ghost" size="icon" className="size-7 max-sm:mr-auto">
             <Link href="/function/tasks" aria-label={t("header.backToList")} title={t("header.backToList")}>
               <ArrowLeftIcon />
             </Link>
           </Button>
           <ItemTitle name={task.name || task.description} />
-          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={task.name || task.description}>
+          <h1
+            className="min-w-0 flex-1 truncate text-sm font-semibold max-sm:order-last max-sm:basis-full"
+            title={task.name || task.description}
+          >
             {task.name || task.description}
           </h1>
           <code className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
@@ -486,7 +496,7 @@ function TaskDetailInner() {
           <InterceptTab taskId={id} />
         </TabsContent>
         <TabsContent value="report" className="mt-0">
-          <ReportTab taskId={task.id} onOpenCve={() => setTab("cve")} />
+          <ReportTab taskId={task.id} onOpenCve={() => openTab("cve")} />
         </TabsContent>
       </div>
     </Tabs>

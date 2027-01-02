@@ -39,6 +39,9 @@ const LEVEL_BADGE: Record<string, "destructive" | "outline" | "secondary"> = {
   medium: "outline",
 };
 
+// A card's header on a phone: its buttons below the description, which had room for a word or two a line beside them.
+export const HEADER_STACKED = "max-sm:flex max-sm:flex-col";
+
 export function errorText(error: unknown) {
   return error instanceof HttpError || error instanceof Error ? error.message : String(error);
 }

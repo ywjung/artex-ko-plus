@@ -6,9 +6,11 @@ import { cn } from "@/lib/utils"
 
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
+    // A head that stays in place does so in what scrolls around the table: were
+    // this div to scroll too, the head would only stay in it.
     <div
       data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      className="relative w-full overflow-x-auto has-[>table>thead.sticky]:overflow-visible"
     >
       <table
         data-slot="table"

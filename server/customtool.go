@@ -554,7 +554,18 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 		return actool.Errorf("http url 이 비어 있습니다"), nil
 	}
 	taskID := agent.RunInfoFrom(ctx).TaskID
-	if res, blocked := s.denyTarget(ctx, key, params, s.targets().CheckRequest(ctx, taskID, method, rawURL)); blocked {
+	tr, ours := s.httpProxyTransport(spec, taskID)
+	check := func(method, address string) targetgate.Verdict {
+		ctx := ctx
+		switch {
+		case tr == nil:
+			ctx = targetgate.ByEnvironment(ctx, address)
+		case !ours:
+			ctx = targetgate.Relayed(ctx)
+		}
+		return s.targets().CheckRequest(ctx, taskID, method, address)
+	}
+	if res, blocked := s.denyTarget(ctx, key, params, check(method, rawURL)); blocked {
 		return res, nil
 	}
 	var bodyReader io.Reader
@@ -570,18 +581,19 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	for k, v := range spec.Headers {
 		req.Header.Set(k, renderTemplate(v, params, identity))
 	}
-	client := &http.Client{Timeout: timeoutOr(spec.TimeoutMs, 30000)}
-	if tr := s.httpProxyTransport(spec, taskID); tr != nil {
-		client.Transport = tr
-		defer tr.CloseIdleConnections() // it is made for this one call
+	through := tr
+	if through == nil {
+		through = s.targets().Transport(taskID)
 	}
+	defer through.CloseIdleConnections() // it is made for this one call
+	client := &http.Client{Timeout: timeoutOr(spec.TimeoutMs, 30000), Transport: through}
 	// Where a target sends the request on to is a destination of its own.
 	var refused *actool.Result
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if len(via) >= maxRedirects {
 			return fmt.Errorf("리디렉션이 %d번을 넘어 멈췄습니다", maxRedirects)
 		}
-		if res, blocked := s.denyTarget(ctx, key, params, s.targets().CheckRequest(ctx, taskID, next.Method, next.URL.String())); blocked {
+		if res, blocked := s.denyTarget(ctx, key, params, check(next.Method, next.URL.String())); blocked {
 			refused = &res
 			return http.ErrUseLastResponse
 		}
@@ -593,6 +605,11 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 			resp.Body.Close()
 		}
 		return *refused, nil
+	}
+	var refusal *targetgate.Refusal
+	if errors.As(err, &refusal) {
+		res, _ := s.denyTarget(ctx, key, params, refusal.Verdict)
+		return res, nil
 	}
 	if err != nil {
 		return actool.Errorf("요청 실패: " + err.Error()), nil
@@ -608,24 +625,25 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 const maxRedirects = 10
 
 // httpProxyTransport builds a Transport for the http tool's proxy config, or nil
-// (direct). use_recording_proxy routes through the recording proxy + trusts its CA.
-func (s *Server) httpProxyTransport(spec httpExec, taskID int64) *http.Transport {
+// (direct). use_recording_proxy routes through the recording proxy + trusts its CA; ours
+// reports that it does.
+func (s *Server) httpProxyTransport(spec httpExec, taskID int64) (tr *http.Transport, ours bool) {
 	proxyStr := strings.TrimSpace(spec.Proxy)
 	var caFile string
 	if spec.UseRecordingProxy {
 		if addr := s.m.FetchProxy(taskID); addr != "" {
-			proxyStr = addr
+			proxyStr, ours = addr, true
 			caFile = s.m.ProxyCACert()
 		}
 	}
 	if proxyStr == "" {
-		return nil
+		return nil, false
 	}
 	pu, err := url.Parse(proxyStr)
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	tr := &http.Transport{Proxy: http.ProxyURL(pu)}
+	tr = &http.Transport{Proxy: http.ProxyURL(pu)}
 	if caFile != "" {
 		if pem, err := os.ReadFile(caFile); err == nil {
 			pool := x509.NewCertPool()
@@ -634,7 +652,7 @@ func (s *Server) httpProxyTransport(spec httpExec, taskID int64) *http.Transport
 			}
 		}
 	}
-	return tr
+	return tr, ours
 }
 
 // ---------- helpers ----------

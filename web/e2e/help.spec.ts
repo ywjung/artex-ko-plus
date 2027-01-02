@@ -42,6 +42,49 @@ test("the first help screen draws the work as numbered steps, and a step opens i
   await expect(page.getByRole("heading", { name: "2. 방어 검증" })).toBeInViewport();
 });
 
+test("the first help screen offers a follow-along guide for each kind of work", async ({ page }) => {
+  await fakeApi(page, () => undefined);
+  await page.goto("/help/");
+  const cases = page.getByRole("list", { name: "CASE별 따라하기" }).getByRole("link");
+  await expect(cases).toHaveCount(5);
+  await expect(cases.nth(0)).toContainText("모의해킹");
+  await expect(cases.nth(1)).toContainText("방어");
+
+  await cases.nth(1).click();
+  await expect(page).toHaveURL(/\/help\/\?doc=scenarios#/);
+  await expect(page.getByRole("heading", { level: 2, name: /^CASE 2\. 방어/ })).toBeInViewport();
+
+  // A command of a step is copied whole, so it may not run off the side of a phone.
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test("a section stays at the top while the pictures above it are still arriving", async ({ page }) => {
+  await fakeApi(page, () => undefined);
+  await page.setViewportSize({ width: 871, height: 875 });
+  // As over a slow line: later than the page itself settles.
+  await page.route("**/help-docs/**/*.jpg", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await page.goto("/help/");
+  await page.getByRole("link", { name: /^CASE 2/ }).click();
+  const section = page.getByRole("heading", { level: 2, name: /^CASE 2\. 방어/ });
+  const top = async () => Math.round((await section.boundingBox())?.y ?? -1);
+  const above = page.locator('img[src*="read-finding.jpg"]').first();
+  await expect.poll(() => above.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect.poll(top).toBeLessThan(40);
+  expect(await top()).toBeGreaterThanOrEqual(0);
+
+  // Once the reader moves the page, it stays where the reader put it.
+  await page.mouse.move(400, 400);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(top).toBeLessThan(-200);
+  await page.setViewportSize({ width: 860, height: 875 });
+  await page.waitForTimeout(300);
+  expect(await top()).toBeLessThan(-200);
+});
+
 test("a guide's link to another guide stays in the help screen", async ({ page }) => {
   await fakeApi(page, () => undefined);
   await page.goto("/help/?doc=getting-started");

@@ -368,9 +368,25 @@ func (s *Server) executeHunt(ctx context.Context, cancel context.CancelFunc, h *
 	var first *investigation.Collection
 	deps := hunting.Dependencies{Research: researcher.Run, Design: func(ctx context.Context, r hunting.Request, research hunting.Research) (hunting.Design, error) {
 		collection, err := s.collectHunt(ctx, r, huntFirstSearch(r))
+		// What ails the log platform for a moment only must not end the hunt. A search
+		// that took too long would do so again.
+		if err != nil && ctx.Err() == nil && !errors.Is(err, securitysource.ErrTooLarge) && !errors.Is(err, securitysource.ErrTooSlow) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(huntReadAgain):
+			}
+			collection, err = s.collectHunt(ctx, r, huntFirstSearch(r))
+		}
+		if proof, _ := json.Marshal(investigationQueryProof{huntFirstSearch(r), collection}); errors.Is(err, securitysource.ErrTooLarge) || len(proof) > hunting.MaxEvidenceEventBytes {
+			return hunting.Design{}, hunting.ErrTooManyRecords // before a question is paid for
+		}
 		if err != nil {
-			fieldNotes = append(fieldNotes, hunting.Event{Stage: "hunting", Kind: "logged_fields_unchecked", Summary: "어떤 필드에 값이 있는지 세지 못해, 이 로그로 답할 수 없는 질문이 섞였을 수 있습니다"})
-			return generateHuntDesign(ctx, provider, r, research, nil)
+			log.Printf("[hunting] %d: the records could not be read: %v", h.ID, err)
+			var unread huntReadError
+			if errors.As(err, &unread) {
+				return hunting.Design{}, fmt.Errorf("%w. %w", hunting.ErrLogsUnread, unread)
+			}
+			return hunting.Design{}, hunting.ErrLogsUnread
 		}
 		first = &collection
 		return generateHuntDesign(ctx, provider, r, research, hunting.LoggedFields(collection))
@@ -437,7 +453,7 @@ func (s *Server) huntInKorean(ctx context.Context, id int64, in hunting.Request,
 			if err != nil {
 				log.Printf("[hunting] %d: the result could not be stored before its wording was corrected: %v", id, err)
 			}
-			note, _ := json.Marshal(hunting.Event{Sequence: int64(len(result.Events) + 1), Stage: result.Stage, Kind: "wording", Summary: "결과 문장에 섞인 다른 나라 글자를 한국어로 고칩니다. 고치기 전 문장은 실행 기록과 JSON 내보내기에 남습니다", At: time.Now().UTC()})
+			note, _ := json.Marshal(hunting.Event{Sequence: int64(len(result.Events) + 1), Stage: result.Stage, Kind: "wording", Summary: "결과 문장에 섞인 다른 나라 글자를 한국어로 고칩니다. 고치기 전 문장은 JSON 내보내기에 모두 남습니다", At: time.Now().UTC()})
 			_ = s.m.pg.AppendHuntEvent(saving, id, "wording", note)
 		})
 		return fix(sentence, words)
@@ -494,9 +510,19 @@ func (s *Server) finishHunt(id int64, status string, result hunting.Result, mess
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err = s.m.pg.FinishHunt(ctx, id, status, raw, message); err != nil {
-		_, err = s.m.pg.FinishHunt(ctx, id, "interrupted", json.RawMessage(`{}`), "결과 저장 한도에 도달했습니다. 보존된 이벤트를 확인하세요")
+		log.Printf("[hunting] %d: the result could not be stored: %v", id, err)
+		_, err = s.m.pg.FinishHunt(ctx, id, "interrupted", json.RawMessage(`{}`), resultNotKept(err)+". 보존된 이벤트를 확인하세요")
 	}
 	if err != nil {
-		log.Printf("[hunting] %d terminal persistence failed", id)
+		log.Printf("[hunting] %d terminal persistence failed: %v", id, err)
 	}
+}
+
+// resultNotKept says why a run ends without its result. Only the limits on its
+// size can be told from the error.
+func resultNotKept(err error) string {
+	if errors.Is(err, db.ErrDefenseInvalid) {
+		return "결과 저장 한도에 도달했습니다"
+	}
+	return "결과를 저장하지 못했습니다"
 }

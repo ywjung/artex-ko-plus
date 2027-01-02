@@ -18,6 +18,11 @@ export interface HelpTask {
   hash: string;
 }
 
+// One kind of work, such as defence, and its section of the follow-along guide.
+export interface HelpCase extends HelpTask {
+  summary: string;
+}
+
 // One step of the work as a whole, drawn in order on the first help screen.
 export interface HelpStep extends HelpTask {
   // The menu group the step belongs to.
@@ -105,6 +110,7 @@ export interface HelpSearchHit {
   snippet: string;
 }
 
+// An asterisk marks emphasis, except in code, where it is part of a name.
 function plainText(lines: readonly string[]): string {
   return lines
     .map((line) => line.replace(/^\s*(?:[-+*]|\d+\.)\s+/, ""))
@@ -112,7 +118,7 @@ function plainText(lines: readonly string[]): string {
     .replace(/<[^>]+>/g, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[*`]/g, "")
+    .replace(/`([^`]*)`|[*`]/g, "$1")
     .replace(/:?-{3,}:?/g, " ")
     .replace(/[|#>]/g, " ")
     .replace(/\s+/g, " ")

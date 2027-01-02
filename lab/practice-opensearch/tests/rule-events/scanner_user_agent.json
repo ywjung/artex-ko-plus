@@ -75,6 +75,13 @@
       "path": "/",
       "status": 200,
       "user_agent": "Mozilla/5.0 zgrab/0.x"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (compatible; Nmap Scripting Engine)"
     }
   ],
   "negative": [

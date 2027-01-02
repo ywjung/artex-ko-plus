@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -444,9 +445,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			m.traffic = tr
 			// The task is known when netguard led the program here. Without it only the global
 			// rules apply, and a task's own rules are checked before the call.
-			tr.SetBlock(func(ctx context.Context, taskID int64, method, address string) string {
-				return m.targets.CheckRequest(ctx, taskID, method, address).Reason
-			})
+			judgeBy(tr, m.targets)
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
 				if err := tr.Start(); err != nil {
@@ -485,7 +484,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	}
 	if m.traffic != nil {
 		if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
-			log.Printf("[proxy] 전역 프록시 %q 이(가) 유효하지 않아 무시: %v", m.globalProxy, err)
+			log.Printf("[proxy] 저장된 전역 프록시를 쓸 수 없어 무시: %v", err)
 		}
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, func(ctx context.Context, rawURL string) bool {
@@ -1443,6 +1442,26 @@ func (m *Manager) TaskStatus(id string) string {
 	return ""
 }
 
+// ClearTaskDeadline takes the deadline from a task that has not ended. Its next run stamps a
+// new one.
+func (m *Manager) ClearTaskDeadline(id string) error {
+	m.taskStateMu.Lock()
+	defer m.taskStateMu.Unlock()
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return err
+	}
+	if _, err := m.pg.Exec(`UPDATE tasks SET deadline_at=NULL WHERE id=$1 AND status NOT IN ('done','failed','timeout')`, n); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t := m.tasks[id]; t != nil {
+		t.updateLifecycle(func(state *taskLifecycleState) { state.DeadlineAt = 0 })
+	}
+	return nil
+}
+
 // StampTaskFirstRun stamps first_run_at + deadline_at on the first real run (idempotent
 // in DB) and mirrors deadline_at on the live handle. Returns the deadline unix (0 = 不限).
 func (m *Manager) StampTaskFirstRun(id string) (int64, error) {
@@ -1997,6 +2016,27 @@ func (t *Task) NotifyCancelled(intentID int64, summary, reason string) {
 		t.trigMu.Unlock()
 	}
 	t.Notify()
+}
+
+// judgeBy asks the gate about what passes the recording proxy.
+func judgeBy(tr *traffic.Traffic, gate *targetgate.Gate) {
+	tr.SetBlock(func(ctx context.Context, taskID int64, method, address, asked string) string {
+		if asked != "" {
+			return gate.CheckConnection(ctx, taskID, asked, address).Reason
+		}
+		return gate.CheckRequest(ctx, taskID, method, address).Reason
+	})
+	tr.SetURLRules(gate.HasURLRules)
+}
+
+// keepTold keeps what the user has said for the next round if no model has read it in this
+// one. The rest is in the graph. An intent that has ended is no news to the next round, which
+// would otherwise not try again with what no model answered.
+func (t *Task) keepTold(events []agent.TriggerEvent) {
+	told := slices.DeleteFunc(slices.Clone(events), func(e agent.TriggerEvent) bool { return !e.Told() })
+	t.trigMu.Lock()
+	defer t.trigMu.Unlock()
+	t.pendingTriggers = append(told, t.pendingTriggers...)
 }
 
 // drainTriggers returns and clears the trigger events accumulated since the last round.

@@ -87,6 +87,7 @@ type huntLogs struct {
 	waf        bool     // a second log, which has no target field
 	findings   bool     // what a detector reported about the first log
 	more       []string // further records of the first log, as they are stored
+	refused    []string // what the first searches for records are answered, with the status 500
 }
 
 // huntOpenSearch answers the reads a hunt makes: field list, target names and
@@ -111,14 +112,17 @@ func huntOpenSearch(t *testing.T, at time.Time, logs huntLogs, searches *atomic.
 			fmt.Fprintf(w, `{%s,"hits":{"hits":[]},"aggregations":{"scoped":{"buckets":{"returned":{"doc_count":1,"targets":{"buckets":[{"key":"app.example","doc_count":1}]}},"left":{"doc_count":8,"targets":{"buckets":[{"key":"http://old-name:3000/","doc_count":8}]}}}},"unnamed":{"doc_count":3}}}`, shards)
 		case strings.HasSuffix(r.URL.Path, "/waf-*/_search"):
 			fmt.Fprintf(w, `{%s,"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`, shards)
+		case strings.HasSuffix(r.URL.Path, "/_search") && int(searches.Load()) < len(logs.refused):
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, logs.refused[searches.Add(1)-1])
 		case strings.HasSuffix(r.URL.Path, "/_search"):
 			when := at.Format(time.RFC3339Nano)
 			hits := fmt.Sprintf(`{"_index":"web-1","_id":"doc-1","_source":{"target":"app.example","path":"/search","query":"q=apple","user":"","response_bytes":321,"event_kind":"audit"},"fields":{"@timestamp":[%q]}}`, when)
-			if searches.Add(1) > 1 { // a later result is another file, so its records get other references
+			if int(searches.Add(1)) > 1+len(logs.refused) { // a later result is another file, so its records get other references
 				hits = fmt.Sprintf(`{"_index":"web-1","_id":"doc-2","_source":{"target":"app.example","path":"/other","event_kind":"audit"},"fields":{"@timestamp":[%q]}},`, when) + hits
 			}
 			for i, source := range logs.more {
-				hits += fmt.Sprintf(`,{"_index":"web-1","_id":"more-%d","_source":%s,"fields":{"@timestamp":[%q]}}`, i, source, at.Add(time.Duration(i+1)*time.Second).Format(time.RFC3339Nano))
+				hits += fmt.Sprintf(`,{"_index":"web-1","_id":"more-%d","_source":%s,"fields":{"@timestamp":[%q]}}`, i, source, at.Add(time.Duration(i+1)*100*time.Millisecond).Format(time.RFC3339Nano))
 			}
 			fmt.Fprintf(w, `{%s,"hits":{"total":{"value":%d,"relation":"eq"},"hits":[%s]}}`, shards, strings.Count(hits, "_index"), hits)
 		default:
@@ -269,7 +273,10 @@ func (p *huntStageProvider) Complete(_ context.Context, req llm.CompletionReques
 		}
 		design := hunting.Design{Title: "요청 헌팅", Summary: "웹 요청을 봅니다"}
 		for _, stage := range p.stages {
-			stage.AttackDescription, stage.SuccessCriteria, stage.BenignAlternatives, stage.SourceIDs = "가정: 요청이 왔을 수 있습니다", "원문에서 확인합니다", []string{"정상 요청"}, []string{in.Research.Sources[0].ID}
+			stage.AttackDescription, stage.SuccessCriteria, stage.BenignAlternatives = "가정: 요청이 왔을 수 있습니다", "원문에서 확인합니다", []string{"정상 요청"}
+			if stage.SourceIDs == nil { // an empty list is a question without a source
+				stage.SourceIDs = []string{in.Research.Sources[0].ID}
+			}
 			design.Stages = append(design.Stages, stage)
 		}
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock(string(mustJSON(design)))}}, "end_turn", usage, nil
@@ -346,10 +353,22 @@ func TestHuntGoesOnAfterOneStageUsesUpItsBudget(t *testing.T) {
 	}
 }
 
-// A question for which the design names no field is told as open, without a call for it.
-func TestHuntAsksNothingWithoutFields(t *testing.T) {
+// A question for which the design names no field, or no source, is told as open, without a
+// call for it. The others are asked as ever.
+func TestHuntAsksNothingWithoutFieldsOrSources(t *testing.T) {
+	for why, without := range map[string]func(*hunting.Stage){
+		"필드를 정하지 못":    func(s *hunting.Stage) { s.RequiredFields = nil },
+		"공개 자료를 적지 않아": func(s *hunting.Stage) { s.SourceIDs = []string{} },
+	} {
+		t.Run(why, func(t *testing.T) { testHuntAsksNothing(t, why, without) })
+	}
+}
+
+func testHuntAsksNothing(t *testing.T, why string, without func(*hunting.Stage)) {
+	t.Helper()
 	open := huntWebStage
-	open.ID, open.RequiredFields = "open", nil
+	open.ID = "open"
+	without(&open)
 	provider := &huntStageProvider{stages: []hunting.Stage{open, huntWebStage}, replies: []func(string) []llm.ContentBlock{huntPlan, huntNoneSeen, huntSay("기록했습니다."), huntComplete}}
 	done, result, _ := runOpenSearchHunt(t, provider, huntLogs{})
 	if len(result.Verification.Stages) != 2 {
@@ -359,10 +378,13 @@ func TestHuntAsksNothingWithoutFields(t *testing.T) {
 	if done.Status != "partial" || provider.calls != 5 || first.Status != "insufficient_data" || second.Status != "not_observed" {
 		t.Errorf("%s (%s) after %d calls: %+v\n%+v", done.Status, done.Error, provider.calls, first, second)
 	}
-	if o := result.Investigation.Observations[0]; o.StageID != "open" || !strings.Contains(o.Summary, "필드를 정하지 못") {
+	if o := result.Investigation.Observations[0]; o.StageID != "open" || !strings.Contains(o.Summary, why) {
 		t.Errorf("nobody says why: %+v", o)
 	}
-	if strings.Contains(strings.Join(provider.asked, "\n"), "필드를 정하지 못") {
+	if reasons := strings.Join(first.Reasons, " "); !strings.Contains(reasons, why) {
+		t.Errorf("the verdict does not say why: %s", reasons)
+	}
+	if strings.Contains(strings.Join(provider.asked, "\n"), why) {
 		t.Error("the next question is told of it as if it had been looked into")
 	}
 }
@@ -458,6 +480,121 @@ func TestHuntKeepsItsEvidenceDespiteANULLetter(t *testing.T) {
 	}
 	if e := result.Investigation.Collections[0].Events[1]; e.User != "admin\uFFFDx" {
 		t.Errorf("user %q", e.User)
+	}
+}
+
+// The model writes such a letter too, when it quotes the request. Nor must that
+// cost the run what it has found.
+func TestHuntKeepsItsResultDespiteANULLetterOfTheModel(t *testing.T) {
+	second := huntWebStage
+	second.ID = "second"
+	quoted := func(ref string) []llm.ContentBlock {
+		words := []llm.ContentBlock{llm.TextBlock("/ftp/passwd\x00.png 요청을 읽었습니다.")}
+		return append(words, huntUse("record_observation", `{"kind":"observed","summary":"/ftp/passwd\u0000.png 요청의 원문에 SQL 구문이 없습니다.","evidence_refs":["REF"],"matching_refs":[],"next_steps":["passwd\u0000.png 파일을 확인합니다","글자 \\u0000"]}`)(ref)...)
+	}
+	provider := &huntStageProvider{stages: []hunting.Stage{huntWebStage, second}, replies: []func(string) []llm.ContentBlock{huntPlan, quoted, huntSay("기록했습니다."), huntComplete, huntPlan, huntNoneSeen, huntSay("기록했습니다."), huntComplete}}
+	done, result, _ := runOpenSearchHunt(t, provider, huntLogs{})
+	if done.Status != "completed" || len(result.Verification.Stages) != 2 || result.Verification.Stages[0].Status != "not_observed" {
+		t.Fatalf("%s (%s): %.800s", done.Status, done.Error, done.Result)
+	}
+	if steps := result.Verification.Stages[0].NextSteps; len(steps) != 2 || !strings.Contains(steps[0], ".png 파일") || steps[1] != `글자 \u0000` {
+		t.Errorf("next steps %q", steps)
+	}
+}
+
+// Four questions that are looked into thoroughly fit the record of one run.
+func TestHuntRecordsFourQuestionsThatLookForManyThings(t *testing.T) {
+	provider := &huntStageProvider{}
+	for i := range 4 {
+		stage := huntWebStage
+		stage.ID = fmt.Sprintf("web-%d", i+1)
+		provider.stages = append(provider.stages, stage)
+		look := func(ref string) []llm.ContentBlock {
+			uses := huntUse("read_evidence", `{"refs":["REF"]}`)(ref)
+			for n := range 12 {
+				uses = append(uses, huntUse("search_evidence", fmt.Sprintf(`{"path_contains":"/shop/%d-%d"}`, i, n))(ref)...)
+			}
+			return uses
+		}
+		provider.replies = append(provider.replies, huntPlan, look, huntNoneSeen, huntSay("기록했습니다."), huntComplete)
+	}
+	done, result, _ := runOpenSearchHunt(t, provider, huntLogs{})
+	if done.Status != "completed" || len(result.Verification.Stages) != 4 {
+		t.Fatalf("%s (%s) after %d events and %d calls: %d verdicts", done.Status, done.Error, len(done.Events), provider.calls, len(result.Verification.Stages))
+	}
+	for _, stage := range result.Verification.Stages {
+		if stage.Status != "not_observed" {
+			t.Errorf("%s: %s %v", stage.StageID, stage.Status, stage.Reasons)
+		}
+	}
+}
+
+// shopRecords are as long as what a web server logs of a request.
+func shopRecords(n int) (records []string) {
+	for i := range n {
+		records = append(records, fmt.Sprintf(`{"target":"app.example","path":"/shop/list/%d","query":"page=%d&sort=new","method":"GET","status":"200","source_ip":"203.0.113.%d","user":"","session":"s-%06d","event_kind":"audit","action":"allowed","response_bytes":%d,"request_time":"0.012","upstream_time":"0.011","upstream":"10.0.0.12:3000","scheme":"https","http_version":"HTTP/2.0","user_agent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15","referer":"https://app.example/shop","request_id":"%032d","tls_protocol":"TLSv1.3","tls_cipher":"TLS_AES_128_GCM_SHA256","host":"web-01","service":"nginx","env":"prod"}`, i, i%50, i%250, i, 300+i%700, i))
+	}
+	return records
+}
+
+// More records than one run can hold: whoever asked is told what to change, and
+// no question is paid for.
+func TestHuntOverTooManyRecordsSaysSo(t *testing.T) {
+	for _, records := range []int{5000, 7000} { // over the evidence of one run, over one answer
+		provider := &huntStageProvider{stages: []hunting.Stage{huntWebStage}, replies: []func(string) []llm.ContentBlock{huntPlan, huntNoneSeen, huntSay("기록했습니다."), huntComplete}}
+		done, _, searches := runOpenSearchHunt(t, provider, huntLogs{more: shopRecords(records)})
+		if !strings.Contains(done.Error, "기간을 줄이") || strings.Contains(done.Error, "경로") || provider.calls != 0 || searches != 1 {
+			t.Errorf("%d records: %s (%s) after %d model calls and %d searches", records, done.Status, done.Error, provider.calls, searches)
+		}
+	}
+}
+
+// A hunt starts from one search. If the log platform does not answer it, whoever asked is told
+// why, and no question is paid for. What ails it for a moment only does not end the hunt.
+func TestHuntThatCannotReadTheLogsSaysWhy(t *testing.T) {
+	before := huntReadAgain
+	huntReadAgain = time.Millisecond
+	t.Cleanup(func() { huntReadAgain = before })
+	reason := func(kind, text string) string {
+		return fmt.Sprintf(`{"error":{"root_cause":[{"type":%q,"reason":%q}],"type":%q,"reason":%q},"status":500}`, kind, text, kind, text)
+	}
+	slow, missing := reason("query_phase_execution_exception", "Time exceeded"), reason("index_not_found_exception", "no such index [web-1]")
+	for _, tc := range []struct {
+		name     string
+		refused  []string
+		says     string
+		searches int32
+	}{
+		{"too slow", []string{slow}, "조회 기간을 좁혀", 1}, // once more would take as long
+		{"no index", []string{missing, missing}, "no such index [web-1]", 2},
+		{"for a moment", []string{"{}"}, "", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &huntStageProvider{stages: []hunting.Stage{huntWebStage}, replies: []func(string) []llm.ContentBlock{huntPlan, huntNoneSeen, huntSay("기록했습니다."), huntComplete}}
+			done, result, searches := runOpenSearchHunt(t, provider, huntLogs{refused: tc.refused})
+			if searches != tc.searches {
+				t.Errorf("%d searches", searches)
+			}
+			if tc.says == "" {
+				if done.Status != "completed" || result.Verification.Stages[0].Status != "not_observed" {
+					t.Errorf("%s (%s)", done.Status, done.Error)
+				}
+				return
+			}
+			if done.Status != "failed" || !strings.Contains(done.Error, tc.says) || provider.calls != 0 {
+				t.Errorf("%s (%s) after %d model calls", done.Status, done.Error, provider.calls)
+			}
+		})
+	}
+}
+
+// A further answer that the record of the run has no room for costs that answer,
+// not the run.
+func TestHuntGoesOnWithoutAnAnswerThatDoesNotFit(t *testing.T) {
+	provider := &huntStageProvider{stages: []hunting.Stage{huntWebStage}, replies: []func(string) []llm.ContentBlock{huntPlan, huntUse("search_evidence", `{"remote":true,"path_contains":"/shop"}`), huntNoneSeen, huntSay("기록했습니다."), huntComplete}}
+	done, result, searches := runOpenSearchHunt(t, provider, huntLogs{more: shopRecords(3900)})
+	if searches != 2 || done.Error != "" || done.Status != "insufficient_data" || len(result.Investigation.Collections) != 1 || len(result.Verification.Stages) != 1 || !strings.Contains(strings.Join(result.Investigation.Gaps, " "), "더 묻지 못한 조건") {
+		t.Fatalf("%s (%s) after %d searches: %d collections, gaps %q", done.Status, done.Error, searches, len(result.Investigation.Collections), result.Investigation.Gaps)
 	}
 }
 

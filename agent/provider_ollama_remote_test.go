@@ -129,6 +129,7 @@ func (p *remoteBlockingProvider) Stream(ctx context.Context, _ llm.CompletionReq
 			return
 		}
 		<-ctx.Done()
+		yield(llm.StreamEvent{}, ctx.Err())
 	}
 }
 
@@ -160,6 +161,36 @@ func TestRemoteOllamaProfilesShareQueueAndCancellationReleasesSlot(t *testing.T)
 	close(base.release)
 	if _, _, _, err := second.Complete(context.Background(), llm.CompletionRequest{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestRemoteOllamaLimitsAreNotTheCallers: the limits of a profile end its own call. The
+// caller still waits, and takes an expired deadline for its own: it asked no other profile.
+func TestRemoteOllamaLimitsAreNotTheCallers(t *testing.T) {
+	base := &remoteBlockingProvider{entered: make(chan struct{}, 4), release: make(chan struct{})}
+	cfg := ConfigFrom(ollamaendpoint.Remote, "fixture", "http://limits-fixture.invalid/v1", "", "")
+	cfg.OllamaRemote.QueueTimeoutSeconds, cfg.OllamaRemote.RequestTimeoutSeconds = 1, 2
+	p := newRemoteOllamaProvider(base, cfg)
+	calls := map[string]func() error{
+		"whole": func() error { _, _, _, err := p.Complete(context.Background(), llm.CompletionRequest{}); return err },
+		"streamed": func() error {
+			for _, err := range p.Stream(context.Background(), llm.CompletionRequest{}) {
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	for how, call := range calls {
+		answered := make(chan error, 1)
+		go func() { answered <- call() }()
+		<-base.entered
+		for what, err := range map[string]error{"queue": call(), "request": <-answered} {
+			if !errors.Is(err, ErrModelTime) || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), what) {
+				t.Errorf("%s, the limit of the %s: %v", how, what, err)
+			}
+		}
 	}
 }
 

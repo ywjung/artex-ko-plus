@@ -22,7 +22,7 @@ const (
 	MaxCollections        = 16
 	MaxEvidenceEvents     = 8000
 	MaxEvidenceBytes      = 32 << 20
-	MaxEvents             = 200
+	MaxEvents             = 400
 	MaxEventBytes         = 20 << 20
 	MaxEvidenceEventBytes = 12 << 20
 	RunTimeout            = 20 * time.Minute
@@ -32,6 +32,13 @@ var (
 	ErrInvalid   = errors.New("헌팅 입력 또는 근거 형식이 올바르지 않습니다")
 	ErrBudget    = errors.New("헌팅 실행 한도를 소진했습니다")
 	ErrRunClosed = errors.New("헌팅 실행이 이미 종료되었습니다")
+	// ErrModelCall: the model could not be asked, or did not answer.
+	ErrModelCall = errors.New("모델을 부르지 못했습니다")
+	// ErrTooManyRecords: the records of the scope do not fit one run.
+	ErrTooManyRecords = errors.New("선택한 범위의 로그가 한 번에 조사할 수 있는 양을 넘었습니다. 기간을 줄이거나 로그 유형을 덜 골라 다시 실행해 주세요")
+	// ErrLogsUnread: the log platform gave no records to start from. What it is
+	// wrapped with is shown to the person.
+	ErrLogsUnread = errors.New("로그를 읽지 못해 모델에 묻기 전에 멈췄습니다")
 	// ErrDesignUnfinished: the model used up its output before the design was
 	// whole.
 	ErrDesignUnfinished = errors.New("모델이 출력 한도 안에 조사 설계를 끝내지 못했습니다. 다시 실행하거나 다른 모델을 골라 주세요")
@@ -106,6 +113,18 @@ type Stage struct {
 	EventKinds         []string `json:"event_kinds,omitempty"`
 	PathContains       []string `json:"path_contains,omitempty"`
 	DependsOn          []string `json:"depends_on,omitempty"`
+}
+
+// Unasked says why the logs are not asked the stage's question: the design names no field
+// that would answer it, or no source that speaks of what it supposes. Empty if they are.
+func (stage Stage) Unasked() string {
+	switch {
+	case len(stage.RequiredFields) == 0:
+		return "조사 설계가 이 질문에 필요한 필드를 정하지 못해"
+	case len(stage.SourceIDs) == 0:
+		return "조사 설계가 이 질문의 근거로 삼은 공개 자료를 적지 않아"
+	}
+	return ""
 }
 
 type Design struct {

@@ -52,6 +52,7 @@ func TestServerErrorConstantsLocalized(t *testing.T) {
 	for label, msg := range plain {
 		assertKoreanError(t, label, msg)
 	}
+	assertRuleName(t, errCreateTaskInterceptRules)
 
 	formatted := map[string]string{
 		"source_limit":     fmt.Sprintf(errCreateTaskSourceLimit, 8),

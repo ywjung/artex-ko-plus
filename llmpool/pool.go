@@ -1,6 +1,7 @@
 package llmpool
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -32,7 +33,10 @@ type Member struct {
 	// WindowTokens is the profile's context window in tokens. A member whose
 	// window can't hold the request is skipped rather than made to fail on it.
 	WindowTokens int
-	Prov         llm.Provider
+	// Fit gives the request as this profile can take it, or the error of a request that it
+	// has no room for. It knows better than WindowTokens. nil: any request goes as it is.
+	Fit  func(llm.CompletionRequest) (llm.CompletionRequest, error)
+	Prov llm.Provider
 }
 
 // RankActive is the Rank the caller gives the chain head (the active profile, or
@@ -41,6 +45,10 @@ const RankActive = int(^uint(0)>>1) - 1
 
 // ErrExhausted is returned when every member of the chain failed.
 var ErrExhausted = errors.New("LLM 폴백 체인: 사용 가능한 설정이 없습니다")
+
+// ErrCooling comes with the error of a request that is too long for the profiles that are
+// up: one with room for it is cooling off, and has just failed again. Waiting helps.
+var ErrCooling = errors.New("들어갈 자리가 있는 설정은 실패한 뒤 잠시 쉬는 중입니다")
 
 // Pool is an llm.Provider that fails over across an ordered chain of members.
 // It is safe for concurrent use: members are immutable after construction and
@@ -80,13 +88,17 @@ func (p *Pool) Head() *Member { return p.members[0] }
 // credit, 401 bad key, 429, 5xx) all surface during request establishment,
 // before the body is read, so they always land in the safe window.
 func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
-	order := p.order(req)
+	order, full := p.order(req)
 	return func(yield func(llm.StreamEvent, error) bool) {
+		if len(order) == 0 {
+			yield(llm.StreamEvent{}, full)
+			return
+		}
 		var lastErr error
 		for i, m := range order {
 			emitted := false
 			var failed error
-			for ev, err := range m.Prov.Stream(ctx, req) {
+			for ev, err := range m.Prov.Stream(ctx, m.req) {
 				if err != nil && !emitted && shouldFailover(ctx, err) {
 					failed = err
 					break // safe window: nothing reached the caller yet
@@ -118,7 +130,7 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 			lastErr = ErrExhausted
 		}
 		log.Printf("[llmpool] 순환 체인 소진(설정 %d개 모두 실패), 마지막 오류: %s", len(order), trimErr(lastErr))
-		yield(llm.StreamEvent{}, fmt.Errorf("%w: %v", ErrExhausted, lastErr))
+		yield(llm.StreamEvent{}, cmp.Or(full, fmt.Errorf("%w: %w", ErrExhausted, lastErr)))
 	}
 }
 
@@ -128,10 +140,13 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 // tried without risk of duplicated output. Mirrors Stream's health-tripping and
 // chain-exhaustion behavior.
 func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
-	order := p.order(req)
+	order, full := p.order(req)
+	if len(order) == 0 {
+		return llm.Message{}, "", llm.Usage{}, full
+	}
 	var lastErr error
 	for i, m := range order {
-		msg, sr, usage, err := m.Prov.Complete(ctx, req)
+		msg, sr, usage, err := m.Prov.Complete(ctx, m.req)
 		if err == nil {
 			p.health.Pass(m.ID)
 			return msg, sr, usage, nil
@@ -158,37 +173,72 @@ func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Mes
 		lastErr = ErrExhausted
 	}
 	log.Printf("[llmpool] 순환 체인 소진(설정 %d개 모두 실패), 마지막 오류: %s", len(order), trimErr(lastErr))
-	return llm.Message{}, "", llm.Usage{}, fmt.Errorf("%w: %v", ErrExhausted, lastErr)
+	return llm.Message{}, "", llm.Usage{}, cmp.Or(full, fmt.Errorf("%w: %w", ErrExhausted, lastErr))
+}
+
+// fitted is a member with the request as it can take it.
+type fitted struct {
+	*Member
+	req llm.CompletionRequest
+}
+
+func (m *Member) fit(req llm.CompletionRequest) (fitted, error) {
+	if m.Fit == nil {
+		return fitted{m, req}, nil
+	}
+	req, err := m.Fit(req)
+	return fitted{m, req}, err
 }
 
 // order picks the members to try, in order: skip those in a cooling-off window
 // and those whose context window can't hold this request, then rotate within each
-// equal-priority group so same-priority profiles share the load. Never returns an
-// empty slice — if everything is filtered out, the head of the chain is tried
-// anyway, since stalling the engine is worse than one more failed request.
-func (p *Pool) order(req llm.CompletionRequest) []*Member {
+// equal-priority group so same-priority profiles share the load. If all that have
+// room are in their cooling-off window, the first of them is tried anyway, since
+// stalling the engine is worse than one more failed request. The error is that of a
+// request that is too long for the profiles before it: the agent harness shortens the
+// conversation when it gets it as it is. Should the one that was tried fail as well,
+// the error says that waiting helps.
+func (p *Pool) order(req llm.CompletionRequest) ([]fitted, error) {
 	est := estimateTokens(req)
-	var open []*Member
+	var open, cooling []fitted
+	var full, fullLater error
 	for _, m := range p.members {
-		if p.health.IsOpen(m.ID) {
-			continue
-		}
-		if m.WindowTokens > 0 && est > m.WindowTokens {
+		if m.Fit == nil && m.WindowTokens > 0 && est > m.WindowTokens {
 			continue // would 400 on length — not a useful failover target
 		}
-		open = append(open, m)
+		cools := p.health.IsOpen(m.ID)
+		switch f, err := m.fit(req); {
+		case err == nil && cools:
+			cooling = append(cooling, f)
+		case err == nil:
+			open = append(open, f)
+		case !cools:
+			full = cmp.Or(full, err)
+		case len(cooling) == 0:
+			fullLater = cmp.Or(fullLater, err)
+		}
 	}
-	if len(open) == 0 {
-		return p.members[:1] // last resort: probe the head rather than stall
+	if len(open) > 0 {
+		return rotateGroups(open, p.rr.Add(1)-1), nil
 	}
-	return rotateGroups(open, p.rr.Add(1)-1)
+	full = cmp.Or(full, fullLater)
+	if len(cooling) > 0 {
+		if full != nil {
+			full = fmt.Errorf("%w (%w)", full, ErrCooling)
+		}
+		return cooling[:1], full
+	}
+	if full != nil {
+		return nil, full
+	}
+	return []fitted{{p.members[0], req}}, nil // too long for every window, as far as we can tell
 }
 
 // rotateGroups rotates each run of equal-ranked members by n, so profiles sharing
 // a priority take turns going first (free load-spreading across duplicate keys).
 // The chain head has its own Rank and always stays at the front.
-func rotateGroups(in []*Member, n uint64) []*Member {
-	out := make([]*Member, 0, len(in))
+func rotateGroups(in []fitted, n uint64) []fitted {
+	out := make([]fitted, 0, len(in))
 	for i := 0; i < len(in); {
 		j := i + 1
 		for j < len(in) && in[j].Rank == in[i].Rank {

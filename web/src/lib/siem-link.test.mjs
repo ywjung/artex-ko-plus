@@ -42,7 +42,7 @@ test("malformed values are dropped, not sent on", () => {
   const link = parseSiemLink(
     `?source=1;drop&range=2y&trace=1&status=5xx;x&origin=root&from=yesterday&to=2026-12-21T04:00:00Z&path=${long}`,
   );
-  assert.deepEqual(link, { trace: { to: "2026-12-21T04:00:00.000Z" } });
+  assert.deepEqual(link, { badPeriod: true, trace: { to: "2026-12-21T04:00:00.000Z" } });
   // A window that ends before it starts keeps only its start.
   assert.deepEqual(parseSiemLink("?trace=1&from=2026-12-21T04:00:00Z&to=2026-12-21T03:00:00Z").trace, {
     from: "2026-12-21T04:00:00.000Z",
@@ -154,8 +154,20 @@ test("a custom window survives the round trip", () => {
 });
 
 test("a malformed custom window is dropped, a preset still read", () => {
-  assert.deepEqual(parseSiemLink("?source=1&range=custom&start=2026-12-20T00:00:00Z"), { source: "1" });
-  assert.deepEqual(parseSiemLink("?range=custom&start=2026-12-20T00:00:00Z&end=2026-12-19T00:00:00Z"), {});
-  assert.deepEqual(parseSiemLink("?range=custom&start=2026-11-01T00:00:00Z&end=2026-12-20T00:00:00Z"), {});
+  const dropped = { badPeriod: true };
+  assert.deepEqual(parseSiemLink("?source=1&range=custom&start=2026-12-20T00:00:00Z"), { source: "1", ...dropped });
+  assert.deepEqual(parseSiemLink("?range=custom&start=2026-12-20T00:00:00Z&end=2026-12-19T00:00:00Z"), dropped);
+  assert.deepEqual(parseSiemLink("?range=custom&start=2026-11-01T00:00:00Z&end=2026-12-20T00:00:00Z"), dropped);
   assert.equal(parseSiemLink("?range=24h").range, "24h");
+});
+
+test("a period that cannot be used is told apart from none", () => {
+  const custom = (start, end) => parseSiemLink(`?source=1&range=custom&start=${start}&end=${end}`);
+  const bad = { source: "1", badPeriod: true };
+  assert.deepEqual(custom("2026-11-01T00:00:00Z", "2026-12-21T00:00:00Z"), bad); // over 31 days
+  assert.deepEqual(custom("yesterday", "2026-12-21T00:00:00Z"), bad);
+  assert.deepEqual(custom("2026-12-21T00:00:00Z", "2026-12-20T00:00:00Z"), bad);
+  assert.deepEqual(parseSiemLink("?source=1&range=2y"), bad);
+  assert.deepEqual(parseSiemLink("?source=1"), { source: "1" });
+  assert.equal(siemLinkSearch({ source: "1", range: "24h", badPeriod: true }), "source=1&range=24h");
 });

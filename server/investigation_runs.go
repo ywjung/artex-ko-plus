@@ -260,7 +260,7 @@ func validateInvestigationPivot(base investigation.Scope, query agent.Investigat
 	if query.Scope.Target != base.Target || query.Scope.Start.Before(base.Start) || query.Scope.End.After(base.End) {
 		return fmt.Errorf("조사 대상 또는 시간 범위를 넓힐 수 없습니다")
 	}
-	if base.PathPrefix != "" && base.PathPrefix != "/" && !investigation.MatchPath(query.Scope.PathPrefix, base.PathPrefix) {
+	if !investigation.PathWithin(query.Scope.PathPrefix, base.PathPrefix) {
 		return fmt.Errorf("조사 경로 범위를 넓힐 수 없습니다")
 	}
 	if !query.Remote || query.Offset != 0 {
@@ -414,7 +414,10 @@ func (s *Server) executeInvestigationRun(ctx context.Context, cancel context.Can
 	finishCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
 	_, err = s.m.pg.FinishInvestigationRun(finishCtx, run.ID, report.Status, raw, message, usage)
 	if err != nil { // Preserve a terminal state even when the final report is too large.
-		_, err = s.m.pg.FinishInvestigationRun(finishCtx, run.ID, "interrupted", json.RawMessage(`{"summary":"결과 저장 한도에 도달했습니다. 보존된 조사 과정과 근거를 확인하세요."}`), "최종 결과 저장 한도", usage)
+		log.Printf("[investigation] run %d: the result could not be stored: %v", run.ID, err)
+		why := resultNotKept(err)
+		summary, _ := json.Marshal(map[string]string{"summary": why + ". 보존된 조사 과정과 근거를 확인하세요."})
+		_, err = s.m.pg.FinishInvestigationRun(finishCtx, run.ID, "interrupted", summary, why, usage)
 	}
 	done()
 	mu.Unlock()

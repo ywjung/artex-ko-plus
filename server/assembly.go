@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
@@ -48,13 +51,27 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				reg = skill.NewRegistry()
 				for _, s := range allReg.List() {
 					// match by directory name (Base of Dir), not by skill display Name
-					if s.Dir != "" && nameSet[filepath.Base(s.Dir)] {
+					if dir := filepath.Base(s.Dir); s.Dir != "" && nameSet[dir] {
 						reg.Add(s)
+						delete(nameSet, dir)
 					}
 				}
 				if len(reg.List()) == 0 {
 					reg = nil
 				}
+			}
+			// The skills page reads them as the app and may show nothing wrong. What the app does
+			// not find either is not installed, and there the page shows it.
+			maps.DeleteFunc(nameSet, func(dir string, _ bool) bool {
+				_, err := os.Stat(filepath.Join(skillDir, dir, "SKILL.md"))
+				return err != nil
+			})
+			if len(nameSet) > 0 {
+				missing := strings.Join(slices.Sorted(maps.Keys(nameSet)), ", ")
+				if err != nil {
+					missing += ": " + err.Error()
+				}
+				log.Printf("[skills] %s 에 지정된 스킬을 %s 에서 읽지 못했습니다: %s", agentKey, skillDir, missing)
 			}
 		}
 		// A server named by any visible skill's `mcps:` is skill-gated: its tools

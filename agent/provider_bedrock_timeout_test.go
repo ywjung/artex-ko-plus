@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Autumn-27/norma/llm"
@@ -110,5 +112,40 @@ func TestBedrockQueueWaitHonoursCallerContext(t *testing.T) {
 	// The slot taken while queueing must have been handed back.
 	if len(cp.semaphore) != 0 || len(mp.semaphore) != 0 {
 		t.Fatalf("queue slots leaked: converse=%d marketplace=%d", len(cp.semaphore), len(mp.semaphore))
+	}
+}
+
+// TestBedrockLimitIsNotTheCallers: the 120 s are the provider's own. The caller still waits,
+// and takes an expired deadline for its own: it asked no other profile.
+func TestBedrockLimitIsNotTheCallers(t *testing.T) {
+	silent := converseRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	halfway := converseRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body, w := io.Pipe()
+		context.AfterFunc(r.Context(), func() { w.CloseWithError(r.Context().Err()) })
+		return &http.Response{StatusCode: http.StatusOK, Body: body, Header: http.Header{}}, nil
+	})
+	for name, server := range map[string]http.RoundTripper{"silent": silent, "halfway": halfway} {
+		config := Config{BaseURL: "http://bedrock.invalid", Model: "m", APIKey: "fixture", InvokeSchema: "deepseek", PromptStyle: "deepseek"}
+		for kind, p := range map[string]llm.Provider{
+			"converse":    &bedrockConverseProvider{config: config, client: &http.Client{Transport: server}, semaphore: make(chan struct{}, 1)},
+			"marketplace": &marketplaceProvider{config: config, client: &http.Client{Transport: server}, semaphore: make(chan struct{}, 1)},
+		} {
+			t.Run(kind+" "+name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					request := llm.CompletionRequest{Messages: []llm.Message{llm.UserText("ping")}, MaxTokens: 64}
+					if _, _, _, err := p.Complete(context.Background(), request); err == nil || errors.Is(err, context.DeadlineExceeded) {
+						t.Errorf("the provider's limit: %v", err)
+					}
+					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+					defer cancel()
+					if _, _, _, err := p.Complete(ctx, request); !errors.Is(err, context.DeadlineExceeded) {
+						t.Errorf("the caller's limit: %v", err)
+					}
+				})
+			})
+		}
 	}
 }

@@ -129,7 +129,7 @@ func ValidateDesign(in Design, research Research) error {
 	}
 	stages := map[string]Stage{}
 	for _, stage := range in.Stages {
-		if !idPattern.MatchString(stage.ID) || stages[stage.ID].ID != "" || !textValid(stage.AttackDescription, 1, 2000) || !textValid(stage.DetectionQuestion, 1, 2000) || !textValid(stage.SuccessCriteria, 1, 2000) || !listValid(stage.RequiredFields, 16, 100) || len(stage.BenignAlternatives) == 0 || !listValid(stage.BenignAlternatives, 8, 1000) || len(stage.SourceIDs) == 0 || !listValid(stage.SourceIDs, MaxResearchSources, 64) || !listValid(stage.EventKinds, 12, 128) || !listValid(stage.PathContains, 12, 256) || !listValid(stage.DependsOn, MaxStages-1, 64) {
+		if !idPattern.MatchString(stage.ID) || stages[stage.ID].ID != "" || !textValid(stage.AttackDescription, 1, 2000) || !textValid(stage.DetectionQuestion, 1, 2000) || !textValid(stage.SuccessCriteria, 1, 2000) || !listValid(stage.RequiredFields, 16, 100) || len(stage.BenignAlternatives) == 0 || !listValid(stage.BenignAlternatives, 8, 1000) || !listValid(stage.SourceIDs, MaxResearchSources, 64) || !listValid(stage.EventKinds, 12, 128) || !listValid(stage.PathContains, 12, 256) || !listValid(stage.DependsOn, MaxStages-1, 64) {
 			return fmt.Errorf("%w: 단계의 질문·필드·정상 대안·출처를 확인해 주세요", ErrInvalid)
 		}
 		for _, field := range stage.RequiredFields {
@@ -144,7 +144,7 @@ func ValidateDesign(in Design, research Research) error {
 		}
 		stages[stage.ID] = stage
 	}
-	// A question without fields stays open, and so does one that waits for it.
+	// A question that is not asked stays open, and so does one that waits for it.
 	visiting, visited, open := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var visit func(string) bool
 	visit = func(id string) bool {
@@ -154,7 +154,7 @@ func ValidateDesign(in Design, research Research) error {
 		if visited[id] {
 			return true
 		}
-		visiting[id], open[id] = true, len(stages[id].RequiredFields) == 0
+		visiting[id], open[id] = true, stages[id].Unasked() != ""
 		for _, dependency := range stages[id].DependsOn {
 			if !visit(dependency) {
 				return false
@@ -170,7 +170,7 @@ func ValidateDesign(in Design, research Research) error {
 		}
 	}
 	if !slices.ContainsFunc(in.Stages, func(stage Stage) bool { return !open[stage.ID] }) {
-		return fmt.Errorf("%w: 필수 필드를 갖춰 조사할 수 있는 단계가 없습니다", ErrInvalid)
+		return fmt.Errorf("%w: 필수 필드와 출처를 갖춰 조사할 수 있는 단계가 없습니다", ErrInvalid)
 	}
 	return nil
 }
@@ -297,13 +297,21 @@ func Run(parent context.Context, req Request, deps Dependencies) (Result, error)
 	}
 	out.Design, err = deps.Design(ctx, req, out.Research)
 	if err != nil {
-		message := "공격 가설·탐지 시나리오 생성을 완료하지 못했습니다"
-		for _, why := range []error{ErrDesignUnfinished, ErrDesignUnreadable} {
+		status, message := "failed", "공격 가설·탐지 시나리오 생성을 완료하지 못했습니다"
+		switch {
+		case errors.Is(err, ErrModelCall):
+			status = "model_error"
+		case errors.Is(err, ErrBudget):
+			status = "budget_exhausted"
+		case errors.Is(err, ErrLogsUnread):
+			message = err.Error()
+		}
+		for _, why := range []error{ErrTooManyRecords, ErrDesignUnfinished, ErrDesignUnreadable} {
 			if errors.Is(err, why) {
 				message = why.Error()
 			}
 		}
-		return finish("failed", message, err)
+		return finish(status, message, err)
 	}
 	if err = ValidateDesign(out.Design, out.Research); err != nil {
 		return finish("failed", "시나리오의 단계·필수 필드·출처를 검증하지 못했습니다", err)
@@ -343,12 +351,14 @@ func Run(parent context.Context, req Request, deps Dependencies) (Result, error)
 		return finish(status, "로그 조사를 완료하지 못했습니다. 이미 수집한 근거와 개별 판정은 보존합니다", investigationErr)
 	}
 	out.Stage = "verification"
+	// The verdicts come first: a record that is full must not cost them.
+	var verifyErr error
+	out.Verification, verifyErr = Verify(req, out.Design, out.Investigation)
 	if err = emit(Event{Stage: "verification", Kind: "started", Summary: "원본 참조·조사 범위·필수 필드와 단계별 관측을 검증합니다"}); err != nil {
 		return finish("interrupted", "근거 검증을 시작하지 못했습니다", err)
 	}
-	out.Verification, err = Verify(req, out.Design, out.Investigation)
-	if err != nil {
-		return finish("failed", "수집 근거를 검증하지 못했습니다", err)
+	if verifyErr != nil {
+		return finish("failed", "수집 근거를 검증하지 못했습니다", verifyErr)
 	}
 	status := out.Verification.Status
 	switch out.Investigation.Status {

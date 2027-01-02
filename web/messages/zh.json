@@ -668,6 +668,7 @@
         "editAria": "目标内容",
         "title": "目标管理",
         "hint": "（最终可核验的目标，共 {count} 条；新增/修改会通知规划者并复活任务）",
+        "resumeConfirm": "该任务目前已停止。保存目标后诊断将继续进行，是否继续？",
         "addPlaceholder": "新增目标，如『拿到管理员账号的越权访问』",
         "vulnPlaceholder": "漏洞类(可选)",
         "empty": "暂无目标，添加后规划者会据此派发探索意图并判定达成。"
@@ -1475,6 +1476,7 @@
       "origin": "来源",
       "sourceTask": "来源任务",
       "time": "时间",
+      "content": "内容",
       "digestConclusion": "压缩结论",
       "members": "压缩的节点（{count}）",
       "membersNotLoaded": "另有 {count} 个成员节点未随当前图加载",
@@ -2262,6 +2264,7 @@
     "cancel": "取消定位"
   },
   "todoPopover": {
+    "label": "Todo",
     "parseError": "解析 Todo 失败",
     "none": "本会话暂无 Todo",
     "view": "查看最近 Todo",
@@ -4038,6 +4041,7 @@
     "globalSwitch": "总开关",
     "addChannel": "添加渠道",
     "disabled": "已停用",
+    "deleteConfirm": "确定删除通知渠道「{name}」吗？保存的地址、密钥以及该渠道的投递记录也会一并删除。",
     "aria": {
       "globalSwitch": "推送总开关",
       "enable": "启用",
@@ -4756,7 +4760,7 @@
       "viewRequests": "查看请求",
       "draftRule": "生成规则草稿",
       "openDefense": "打开防御验证",
-      "alerted": "告警日志中确有告警的有 {count} 个。",
+      "alerted": "其余当中有 {count} 个在告警日志中已有实际告警。",
       "matchBoundary": "匹配是把当前规则用于已保存日志的结果，并不表示当时发出过告警。是否真的能检测到，请通过防御验证确认。"
     },
     "filter": {
@@ -4942,6 +4946,24 @@
     "openDefense": "前往防御验证",
     "defenseHelp": "将调查中发现的行为纳入检测规则，再通过实际复测确认效果。",
     "historyTruncated": "显示最近 30 次调查，更早调查的原始记录仍保留。"
+  },
+  "investigationStep": {
+    "plan": "调查计划：{text}",
+    "planOnly": "提交调查计划",
+    "planDone": "已接收调查计划",
+    "search": "请求搜索日志",
+    "searchFor": "请求搜索日志：{text}",
+    "searchDone": "已收到日志搜索结果",
+    "read": "请求 {count} 条日志原文",
+    "readOnly": "请求日志原文",
+    "readDone": "已收到日志原文",
+    "record": "记录观察：{text}",
+    "recordOnly": "提交观察记录",
+    "recordDone": "已接收观察记录",
+    "call": "调用工具",
+    "callDone": "已收到工具结果",
+    "answer": "已收到模型回复",
+    "used": "累计调用模型 {calls} 次，累计查询日志 {queries} 次"
   },
   "investigationAgent": {
     "title": "2. ARTEX 智能体入侵调查",
@@ -5627,6 +5649,7 @@
   "help": {
     "title": "帮助",
     "description": "初次使用请依次阅读上方文档（韩文）；如已明确目标，可在下方直接查找。",
+    "cases": "按 CASE 跟着做",
     "tasks": "您想做什么？",
     "flow": "使用流程一览",
     "flowLoop": "修改规则后，回到防御验证再次确认。点击步骤即可打开对应说明。",
@@ -5718,6 +5741,8 @@
         "kindsHint": "选择连接后默认选中其全部已登记的日志类型，可按需取消。查询只在已保存连接允许的索引和所选日志类型内进行。",
         "kindsAllStreams": "此连接包含未指定日志类型的数据流（{indexes}）。不选择任何类型时查询全部已保存的数据流；选择类型后只查询该类型的数据流。",
         "kindsNone": "此连接未登记日志类型，将查询全部已保存的数据流。",
+        "kindsLost": "之前选择的日志类型 {kinds} 已不在此连接中，已移除。请重新确认要查询的日志。",
+        "kindsLostAll": "目前将查询全部已保存的数据流。",
         "tooManyKinds": "已选择 {count} 个日志类型。单次执行上限为 8 个，请手动选择调查所需的类型。",
         "target": "目标资产",
         "targetPlaceholder": "portal.lab 或 portal.lab:8080",
@@ -6086,6 +6111,7 @@
       }
     },
     "trace": {
+      "list": "追踪到的请求",
       "title": "详细追踪",
       "description": "查看符合条件的审计日志请求。",
       "open": "追踪",
@@ -6331,6 +6357,7 @@
       "newAgent": "首次出现的 User-Agent"
     },
     "linkMissingSource": "无法使用链接中的日志连接，因此显示其他连接。请在日志连接中确认该连接是否已停用或缺少认证信息。",
+    "linkBadPeriod": "无法识别地址中的时间范围，或其超过 31 天，因此改为显示 {range}。请选择要查看的时间范围。",
     "triage": {
       "title": "检测分类",
       "description": "按规则和来源对本时段的检测结果分组。审查并留下判定后，它会从待处理中移除；关闭后同一规则再次在该来源命中时会重新打开。",
@@ -6366,6 +6393,7 @@
       },
       "noSource": "无来源",
       "newCount": "新 {n}",
+      "countOf": "{n} 条",
       "trace": "追踪",
       "traceTitle": "在详细追踪中查看该规则在该来源命中的请求",
       "review": "分类",
@@ -6805,16 +6833,16 @@
         },
         "sensitive_file_probe": {
           "check": [
-            "200 表示文件确实已返回。查看是哪个文件以及大小。",
-            "若备份或密钥文件（.bak、.sql、.kdbx）已泄露，其中的密码和密钥都应视为已泄露。",
+            "200 表示文件可能已返回，查看是哪个文件以及大小。单页应用对不存在的地址也会返回 200 和首页，若响应大小与首页相同，则并未泄露。",
+            "若备份、密钥文件（.bak、.sql、.key）或配置文件（.env）已泄露，其中的密码和密钥都应视为已泄露。",
             "路径中含 %00 表示试图绕过扩展名检查。查看原本 403 的文件加上 %00 后是否变为 200。"
           ],
           "block": [
-            "把备份和密钥文件移到 Web 可访问目录之外。",
+            "把备份、密钥文件以及 .env 等配置文件移到 Web 可访问目录之外。",
             "用允许列表限定可下载的扩展名，并拒绝含 %00 的路径。",
             "更换已泄露的密码和密钥。"
           ],
-          "benign": ["管理员下载自己的备份。请向负责人核对时间和来源。"]
+          "benign": ["管理员下载自己的备份。请向负责人核对时间和来源。", "下载 Keynote 演示文稿（.key）。"]
         },
         "settings_read": {
           "check": [

@@ -13,6 +13,8 @@ package agentuser
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log"
 	"math"
 	"os"
@@ -122,6 +124,48 @@ func Dir(path string) error {
 		return err
 	}
 	return nil
+}
+
+// LetRead lets the agent user read dir and all it holds. Files that came with the rights
+// of one user only, as in a clone made with umask 077, would otherwise be missing from
+// every agent.
+func LetRead(dir string) {
+	if !Active() {
+		return
+	}
+	if err := letRead(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("[agent-user] %s 에 에이전트가 읽지 못하는 파일이 있습니다: %v", dir, err)
+	}
+}
+
+// letRead works through the opened folder, which no link leads out of. It goes on after an
+// error and returns the first one.
+func letRead(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var failed error
+	_ = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && (d.IsDir() || d.Type().IsRegular()) {
+			var info fs.FileInfo
+			if info, err = d.Info(); err == nil {
+				mode := info.Mode() | 0o444
+				if d.IsDir() || mode&0o111 != 0 {
+					mode |= 0o111
+				}
+				if mode != info.Mode() {
+					err = root.Chmod(path, mode)
+				}
+			}
+		}
+		if failed == nil {
+			failed = err
+		}
+		return nil
+	})
+	return failed
 }
 
 // Tools makes the given tools work with the rights of the agent user.

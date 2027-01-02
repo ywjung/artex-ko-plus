@@ -91,7 +91,7 @@ func investigationRunObject(raw json.RawMessage, maxBytes int) (json.RawMessage,
 	if len(raw) > maxBytes || json.Unmarshal(raw, &object) != nil || object == nil {
 		return nil, fmt.Errorf("%w: 조사 실행 데이터는 크기 제한 안의 JSON 객체여야 합니다", ErrDefenseInvalid)
 	}
-	return raw, nil
+	return jsonbClean(raw), nil
 }
 
 func (u InvestigationRunUsage) valid() bool {

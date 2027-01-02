@@ -1,8 +1,10 @@
 import { expect, type Page } from "@playwright/test";
 
-import type { Task, TaskAccount, TaskAccountInput } from "../src/lib/types";
+import type { Task, TaskAccount, TaskAccountInput, TaskArchive } from "../src/lib/types";
 import { AA, AA_LARGE, AA_MARK, dimTexts, focusMarkContrast, LOOKS, textContrast, wear } from "./contrast";
 import { type ApiHandler, fakeApi, test } from "./fake-api";
+import { typeThenEnter } from "./ime";
+import { under } from "./table";
 
 // The task list: finding a task, pausing and resuming, creating and deleting.
 
@@ -89,6 +91,113 @@ test("the list shows every task and narrows by text, state and category", async 
 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
+});
+
+// The widths of a phone, a tablet, two laptops and a desktop.
+for (const width of [390, 768, 1024, 1280, 1536, 1920]) {
+  test(`at ${width}px a task shows its name, its numbers and its buttons without scrolling`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const name = "OWASP Juice Shop 모의해킹 (host.docker.internal) 수정 뒤 재비교";
+    const tasks = [
+      task({
+        id: "1284",
+        status: "running",
+        name,
+        description: `OWASP Juice Shop 모의해킹 ${"host.docker.internal ".repeat(6)}`,
+        goal: `http://host.docker.internal:3000 ${"의 주요 취약점을 찾는다 ".repeat(6)}`,
+        in_flight: 12,
+        goals_total: 24,
+        goals_met: 11,
+        findings: { critical: 12, high: 26, medium: 33, low: 11 },
+        tokens: { input_tokens: 1_234_567, cache_read_tokens: 98_765_432, output_tokens: 234_567 } as Task["tokens"],
+      }),
+      ...seed(),
+    ];
+    const { row } = await open(page, tasks);
+    const shown = row("1284").getByRole("link", { name, exact: true }).first();
+    await expect(shown).toBeVisible();
+    const cut = await shown.evaluate((e) => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight]);
+    expect(Math.max(...cut)).toBeLessThanOrEqual(1);
+    const table = page.locator("[data-slot=table-container]").first();
+    expect(await table.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+    // Nothing lies over the numbers: what is seen at their right end is their own.
+    for (const number of ["11/24", "12/26/33/11"]) {
+      const on = await row("1284").evaluate((tr, text) => {
+        const walker = document.createTreeWalker(tr, NodeFilter.SHOW_ELEMENT);
+        let found: Element | undefined;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if ((node as Element).textContent?.trim().endsWith(text) && (node as Element).getClientRects().length) {
+            found = node as Element;
+          }
+        }
+        if (!found) return "missing";
+        found.scrollIntoView({ block: "center" });
+        const range = document.createRange();
+        range.selectNodeContents(found);
+        const box = range.getBoundingClientRect();
+        const top = document.elementFromPoint(box.right - 2, box.top + box.height / 2);
+        return top && (found.contains(top) || top.contains(found)) ? "seen" : "covered";
+      }, number);
+      expect(on, number).toBe("seen");
+    }
+    for (const text of ["1.2M", "235k", "실행 중 워커 12"]) {
+      await expect(row("1284").getByText(text).filter({ visible: true }).first(), text).toBeVisible();
+    }
+    const buttons = await row("1284").getByRole("button").or(row("1284").getByRole("checkbox")).all();
+    expect(buttons.length).toBeGreaterThanOrEqual(5);
+    for (const button of buttons) {
+      const box = await button.boundingBox();
+      expect((box?.x ?? 0) + (box?.width ?? 9999)).toBeLessThanOrEqual(width);
+    }
+    // Each value is under the head that names it, seen or not.
+    const cells: [RegExp, string | RegExp][] = [
+      [/^이름/, name],
+      [/^상태/, "실행 중"],
+      [/^목표/, "11/24"],
+      [/^취약점/, "12/26/33/11"],
+      [/^실행 시간/, /\d+[dhms]/],
+    ];
+    for (const [head, text] of cells)
+      await expect(await under(table, row("1284"), head), `${head}`).toContainText(text);
+    await expect(await under(table, row("9"), /^상태/)).toContainText("실행 중");
+    await expect(await under(table, row("9"), /^실행 시간/)).toContainText(/\d+[dhms]/);
+  });
+}
+
+for (const width of [390, 1024, 1280, 1440, 1536]) {
+  test(`at ${width}px the list of tasks can be sorted by everything it can be sorted by`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const tasks = seed();
+    tasks.forEach((each, i) => {
+      each.created_unix = 1_766_400_000 + [2, 3, 1][i] * 3600;
+    });
+    await open(page, tasks);
+    const ids = page.getByRole("row").locator("code");
+    await expect(ids).toHaveText(["12", "9", "3"]);
+    await page.getByRole("button", { name: /^ID/ }).click();
+    await expect(ids).toHaveText(["3", "9", "12"]);
+    for (const name of [/^상태/, /^생성/, /^실행 시간/]) {
+      const sort = page.getByRole("button", { name }).filter({ visible: true });
+      await expect(sort).toHaveCount(1);
+      await expect(sort).toBeInViewport({ ratio: 1 });
+    }
+    const byTime = tasks.toSorted((a, b) => (b.created_unix ?? 0) - (a.created_unix ?? 0)).map((each) => each.id);
+    const created = page.getByRole("button", { name: /^생성/ }).filter({ visible: true });
+    await created.click();
+    await expect(ids).toHaveText(byTime);
+    await created.click();
+    await expect(ids).toHaveText(byTime.toReversed());
+  });
+}
+
+test("on a laptop the button for a new task stands in the line of the others", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, seed());
+  const middle = async (name: string) => {
+    const box = await page.getByRole("button", { name }).boundingBox();
+    return (box?.y ?? 0) + (box?.height ?? 0) / 2;
+  };
+  expect(Math.abs((await middle("새 작업")) - (await middle("분류 관리")))).toBeLessThan(4);
 });
 
 test("tasks are paused and resumed, one by one and together", async ({ page }) => {
@@ -401,6 +510,30 @@ test("a rule of a task that the network cannot apply says so", async ({ page }) 
   await expect(page.getByText("네트워크 차단에는 적용되지 않습니다")).toHaveCount(1);
 });
 
+test("a task opens again on the tab it was left on", async ({ page }) => {
+  const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
+  await fakeApi(page, (call) => {
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    return undefined;
+  });
+  await page.goto("/function/tasks/");
+  await page.getByRole("link", { name: "진단", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/function\/tasks\/detail\/\?id=7/);
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  await expect(tab("세션")).toHaveAttribute("aria-selected", "true");
+
+  await tab("취약점").click();
+  await expect(tab("취약점")).toHaveAttribute("aria-selected", "true");
+  await tab("개요").click();
+  await expect(tab("개요")).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(tab("개요")).toHaveAttribute("aria-selected", "true");
+  // Leaving the task still takes one step back, however many tabs were opened.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/function\/tasks\/$/);
+});
+
 test("an investigation that stopped is listed by what it was to do", async ({ page }) => {
   const detail = { id: "7", name: "진단", description: "진단", status: "paused", paused: true, created_at: "" };
   const intent = (id: string, state: string, payload: string) => ({ id, type: "intent", state, payload, ts: "" });
@@ -429,6 +562,37 @@ test("an investigation that stopped is listed by what it was to do", async ({ pa
   await expect(page.getByText('"tests"')).toHaveCount(0);
 });
 
+test("a worker of a task says in words how it ended", async ({ page }) => {
+  const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
+  const intent = (id: string, state: string, summary: string) => ({
+    id,
+    type: "intent",
+    state,
+    payload: JSON.stringify({ tests: [], summary }),
+    ts: "2026-12-23T00:00:00Z",
+  });
+  const nodes = [
+    intent("21", "blocked", "검색 입력을 시험한다"),
+    intent("22", "exhausted", "관리자 화면을 시험한다"),
+    intent("23", "open", "로그인을 시험한다"),
+  ];
+  await fakeApi(page, (call) => {
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    if (call.path === "/exploration/intents") return { json: { items: nodes, has_more: false } };
+    return undefined;
+  });
+  await page.goto("/function/tasks/detail/?id=7");
+  const worker = (title: string) => page.getByRole("button", { name: new RegExp(title) });
+  await expect(worker("검색 입력을 시험한다")).toHaveAccessibleName(/실행 오류/);
+  await expect(worker("관리자 화면을 시험한다")).toHaveAccessibleName(/예산 소진/);
+  await expect(worker("로그인을 시험한다")).toHaveAccessibleName(/대기 중/);
+
+  // Once it is open, the state is there to read.
+  await worker("관리자 화면을 시험한다").click();
+  await expect(page.getByText("예산 소진", { exact: true }).last()).toBeVisible();
+});
+
 test("goals, limits and rules of a task are deleted only after asking", async ({ page }) => {
   const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
   const rule = { id: 3, enabled: true, action: "block", kind: "fuzzy_domain", pattern: ".internal", note: "" };
@@ -442,6 +606,11 @@ test("goals, limits and rules of a task are deleted only after asking", async ({
       return { json: { constraints: [{ id: 2, text: "운영 서버를 시험하지 않는다", kind: "deny" }] } };
     }
     if (call.path === "/tasks/7/intercept-rules") return { json: { rules: [rule] } };
+    if (call.path === "/tasks/7/scope") {
+      return {
+        json: { scope: [{ id: 5, task_id: 7, kind: "subdomain", domain: "shop.example.test", source: "agent" }] },
+      };
+    }
     return undefined;
   });
   const deleted = () => calls.filter((call) => call.method === "DELETE").map((call) => call.path);
@@ -452,7 +621,7 @@ test("goals, limits and rules of a task are deleted only after asking", async ({
     return answer ? dialog.accept() : dialog.dismiss();
   });
   await page.goto("/function/tasks/detail/?id=7&tab=overview");
-  const rows = ["관리자 화면 접근", "운영 서버를 시험하지 않는다", ".internal"];
+  const rows = ["관리자 화면 접근", "운영 서버를 시험하지 않는다", ".internal", "shop.example.test"];
   const remove = (text: string) =>
     page
       .getByText(text, { exact: true })
@@ -463,14 +632,132 @@ test("goals, limits and rules of a task are deleted only after asking", async ({
   for (const text of rows) await remove(text);
   expect(deleted()).toEqual([]);
   for (const text of rows) await expect(page.getByText(text, { exact: true })).toBeVisible();
-  expect(asked.length).toBe(3);
+  expect(asked.length).toBe(4);
   rows.forEach((text, i) => {
     expect(asked[i]).toContain(text);
   });
 
   answer = true;
   for (const text of rows) await remove(text);
-  await expect.poll(deleted).toEqual(["/tasks/7/goals/1", "/tasks/7/constraints/2", "/tasks/7/intercept-rules/3"]);
+  await expect
+    .poll(deleted)
+    .toEqual(["/tasks/7/goals/1", "/tasks/7/constraints/2", "/tasks/7/intercept-rules/3", "/tasks/7/scope/5"]);
+});
+
+// Requests go out to the target again. That is more than adding a line.
+test("a goal sets a task that has stopped going again only after asking", async ({ page }) => {
+  const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
+  const { calls } = await fakeApi(page, (call) => {
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    if (call.path === "/tasks/7/goals") {
+      return { json: { goals: [{ id: 1, text: "관리자 화면 접근", state: "met" }] } };
+    }
+    return undefined;
+  });
+  const saved = () =>
+    calls
+      .filter((call) => call.method !== "GET" && call.path.startsWith("/tasks/7/goals"))
+      .map((call) => (call.body as { text: string }).text);
+  const asked: string[] = [];
+  let answer = false;
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    return answer ? dialog.accept() : dialog.dismiss();
+  });
+  const add = page.getByPlaceholder(/목표 추가, 예/);
+  const change = page.getByLabel("목표 내용");
+  for (const [status, paused] of [
+    ["done", false],
+    ["timeout", false],
+    ["running", true],
+    ["running", false],
+  ] as const) {
+    const stopped = status !== "running" || paused;
+    Object.assign(detail, { status, paused });
+    calls.length = 0;
+    asked.length = 0;
+    await page.goto("/function/tasks/detail/?id=7&tab=overview");
+    await add.fill("결제 조작");
+    if (stopped) {
+      answer = false;
+      await add.press("Enter");
+      await expect.poll(() => asked.length).toBe(1);
+      expect(asked[0]).toContain("다시 진행");
+      await expect(add).toHaveValue("결제 조작");
+      expect(saved()).toEqual([]);
+    }
+    answer = true;
+    await add.press("Enter");
+    await expect.poll(saved).toEqual(["결제 조작"]);
+    await page
+      .getByText("관리자 화면 접근", { exact: true })
+      .locator("xpath=ancestor::div[.//button][1]")
+      .getByRole("button", { name: "수정", exact: true })
+      .click();
+    await change.fill("관리자 화면 조작");
+    await change.press("Enter");
+    await expect.poll(saved).toEqual(["결제 조작", "관리자 화면 조작"]);
+    expect(asked.length).toBe(stopped ? 3 : 0);
+  }
+});
+
+test("Enter that finishes a Korean letter adds a goal or a limit once", async ({ page }) => {
+  const detail = { id: "7", name: "진단", description: "진단", status: "running", paused: false, created_at: "" };
+  const { calls } = await fakeApi(page, (call) => {
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    if (call.path === "/tasks/7/goals") return { json: { goals: [] } };
+    if (call.path === "/tasks/7/constraints") return { json: { constraints: [] } };
+    return undefined;
+  });
+  const added = () =>
+    calls.filter((call) => call.method === "POST").map((call) => [call.path, (call.body as { text: string }).text]);
+  await page.goto("/function/tasks/detail/?id=7&tab=overview");
+  await page.getByPlaceholder(/목표 추가, 예/).click();
+  await typeThenEnter(page, "관리자 화면 접근");
+  await expect.poll(added).toEqual([["/tasks/7/goals", "관리자 화면 접근"]]);
+  await page.getByPlaceholder(/동작 제약 한 건/).click();
+  await typeThenEnter(page, "운영 서버 제외");
+  await expect.poll(() => added().length).toBe(2);
+  await page.waitForTimeout(300); // a second one would follow at once
+  expect(added().slice(1)).toEqual([["/tasks/7/constraints", "운영 서버 제외"]]);
+});
+
+test("the scope that the agents find shows on the open overview", async ({ page }) => {
+  const detail = { id: "7", name: "진단", description: "진단", status: "running", paused: false, created_at: "" };
+  const scope: unknown[] = [];
+  await fakeApi(page, (call) => {
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    if (call.path === "/tasks/7/scope") return { json: { scope } };
+    return undefined;
+  });
+  await page.goto("/function/tasks/detail/?id=7&tab=overview");
+  await expect(page.getByText("테스트 범위가 없습니다")).toBeVisible();
+  scope.push({ id: 9, task_id: 7, kind: "subdomain", domain: "a.example.test", source: "agent" });
+  await expect(page.getByText("a.example.test", { exact: true })).toBeVisible();
+});
+
+test("a rule of a task that could not be switched on says so and stays off", async ({ page }) => {
+  const detail = { id: "7", name: "진단", description: "진단", status: "done", paused: false, created_at: "" };
+  const rule = { id: 3, enabled: false, action: "block", kind: "fuzzy_domain", pattern: ".internal", note: "" };
+  let down = false;
+  await fakeApi(page, (call) => {
+    if (down && call.path.startsWith("/tasks/7/intercept-rules"))
+      return { status: 500, json: { error: "no database" } };
+    if (call.path === "/tasks") return { json: { tasks: [detail] } };
+    if (call.path === "/tasks/7") return { json: detail };
+    if (call.path === "/tasks/7/intercept-rules") return { json: { rules: [rule] } };
+    return undefined;
+  });
+  await page.goto("/function/tasks/detail/?id=7&tab=overview");
+  const enabled = page.getByRole("switch", { name: "규칙 사용" });
+  await expect(enabled).not.toBeChecked();
+  down = true;
+  await enabled.click();
+  await expect(page.getByText(/처리하지 못했습니다: .*no database/)).toBeVisible();
+  await expect(enabled).not.toBeChecked();
 });
 
 test("the account picture at the top right shows the initial of who is signed in", async ({ page }) => {
@@ -775,6 +1062,109 @@ for (const preset of ["default", "soft-pop", "brutalist", "tangerine"]) {
     });
   }
 }
+
+test.describe("the archives", () => {
+  const kept = (id: number, state: TaskArchive["state"], task_name: string): TaskArchive => ({
+    id,
+    task_id: id,
+    state,
+    task_name,
+    phase: "",
+    progress: 100,
+    format_version: 1,
+    original_size: 2048,
+    compressed_size: 1024,
+    task_description: "",
+    task_goal: "",
+    original_status: "done",
+    source_task_ids: [],
+    remaining_timeout_seconds: 0,
+    data_counts: {},
+    aggregate_stats: {},
+    requested_at: "2026-12-23T00:00:00Z",
+    created_at: "2026-12-23T00:00:00Z",
+    updated_at: "2026-12-23T00:00:00Z",
+  });
+  const archives = [kept(1, "ready", "끝난 점검"), kept(2, "archive_failed", "보관하지 못한 점검")];
+  const handle: ApiHandler = (call) => {
+    if (call.path !== "/task-archives") return undefined;
+    const items = archives.filter((archive) => archive.state === (call.query.get("state") ?? archive.state));
+    return { json: { items, total: items.length, page: 1, size: 20 } };
+  };
+
+  test("an archive shows its name, its state and its buttons at every width", async ({ page }) => {
+    const name = "OWASP Juice Shop 모의해킹 (host.docker.internal) 수정 뒤 재비교";
+    const long = { ...kept(3, "restore_failed", name), category_name: "분기별 정기 점검 대상", error: "x".repeat(90) };
+    await open(page, seed(), (call) =>
+      call.path === "/task-archives" ? { json: { items: [long], total: 1, page: 1, size: 20 } } : undefined,
+    );
+    await page.getByRole("tab", { name: "보관됨" }).click();
+    const row = page.getByRole("row").filter({ hasText: name });
+    for (const width of [390, 768, 1024, 1280, 1536]) {
+      await page.setViewportSize({ width, height: 900 });
+      const table = page.locator("main [data-slot=table-container]").first();
+      await expect
+        .poll(() => table.evaluate((e) => e.scrollWidth - e.clientWidth), `${width}px`)
+        .toBeLessThanOrEqual(1);
+      const shown = row.getByText(name).first();
+      expect(await shown.evaluate((e) => e.scrollHeight - e.clientHeight), `${width}px`).toBeLessThanOrEqual(1);
+      await expect(row.getByText("분기별 정기 점검 대상").filter({ visible: true })).toHaveCount(1);
+      for (const button of await row.getByRole("button").or(row.getByRole("checkbox")).all()) {
+        const box = await button.boundingBox();
+        expect((box?.x ?? 0) + (box?.width ?? 9999), `${width}px`).toBeLessThanOrEqual(width);
+      }
+    }
+  });
+
+  test("with none of them, what says so stays inside its card", async ({ page }) => {
+    await open(page, seed(), (call) =>
+      call.path === "/task-archives" ? { json: { items: [], total: 0, page: 1, size: 20 } } : undefined,
+    );
+    await page.getByRole("tab", { name: "보관됨" }).click();
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      // Both at once: the menu still slides in after the window got wider.
+      const room = await page.locator("[data-slot=empty]").evaluate((e) => {
+        const box = e.getBoundingClientRect();
+        const card = e.closest("[data-slot=card]")?.getBoundingClientRect();
+        return card ? [box.left - card.left, card.right - box.right] : [];
+      });
+      expect(room[1], `${width}px`).toBeCloseTo(room[0], 0);
+    }
+  });
+
+  const all = (url: URL) => url.pathname === "/api/task-archives" && !url.searchParams.has("state");
+
+  test("an answer for the state of before does not replace the ones now chosen", async ({ page }) => {
+    const { promise: waiting, resolve: answer } = Promise.withResolvers<void>();
+    await open(page, seed(), handle);
+    await page.route(all, async (route) => {
+      await waiting;
+      await route.fallback();
+    });
+    await page.getByRole("tab", { name: "보관됨" }).click();
+    await page.getByRole("combobox", { name: "처리 상태" }).click();
+    await page.getByRole("option", { name: "보관 실패" }).click();
+    await expect(page.getByText("보관하지 못한 점검")).toBeVisible();
+
+    const answered = page.waitForResponse((response) => all(new URL(response.url())));
+    answer();
+    await (await answered).finished();
+    await page.waitForTimeout(300);
+    // Looked at once: the list is read again every two seconds, which would hide the mistake.
+    expect(await page.getByText("끝난 점검", { exact: true }).count()).toBe(0);
+  });
+
+  test("are listed even if the server takes longer than the time between two polls", async ({ page }) => {
+    await open(page, seed(), handle);
+    await page.route(all, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await route.fallback();
+    });
+    await page.getByRole("tab", { name: "보관됨" }).click();
+    await expect(page.getByText("끝난 점검", { exact: true })).toBeVisible({ timeout: 8_000 });
+  });
+});
 
 for (const look of LOOKS) {
   test(`with the ${look.preset} colours in the ${look.theme} theme every text of the list and of the account menu is readable`, async ({

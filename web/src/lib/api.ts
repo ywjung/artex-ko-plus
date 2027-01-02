@@ -151,10 +151,20 @@ export async function http<T>(path: string, init?: RequestInit, responseType: "j
 }
 
 async function send<T>(path: string, init: RequestInit | undefined, responseType: "json" | "blob"): Promise<T> {
+  const r = await ask(path, init);
+  if (r.status === 204) return undefined as T;
+  if (responseType === "blob") return (await r.blob()) as T;
+  return r.json();
+}
+
+// ask returns the answer to a request that went well. Files go up and down through it too, so
+// that a failure is told the same way everywhere.
+async function ask(path: string, init?: RequestInit): Promise<Response> {
   const r = await fetch(`/api${path}`, {
     ...init,
     headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      // A form (files) brings its own type, with the mark between its parts.
+      ...(typeof init?.body === "string" ? { "Content-Type": "application/json" } : {}),
       ...(init?.headers as Record<string, string> | undefined),
     },
   }).catch((error) => {
@@ -185,9 +195,21 @@ async function send<T>(path: string, init: RequestInit | undefined, responseType
     }
     throw new HttpError(message, r.status);
   }
-  if (r.status === 204) return undefined as T;
-  if (responseType === "blob") return (await r.blob()) as T;
-  return r.json();
+  return r;
+}
+
+const sendFiles = async <T>(path: string, form: FormData): Promise<T> =>
+  (await ask(path, { method: "POST", body: form })).json();
+
+function saveFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // openEvents opens a Server-Sent Events stream.
@@ -480,30 +502,13 @@ export const api = {
     if (MOCK) return { uploaded: files.length };
     const fd = new FormData();
     for (const f of files) fd.append("file", f);
-    const r = await fetch(`/api/workspace/upload?path=${encodeURIComponent(dir)}`, {
-      method: "POST",
-      body: fd,
-    });
-    if (!r.ok) throw new Error(`업로드 실패: ${r.status}`);
-    return r.json() as Promise<{ uploaded: number }>;
+    return sendFiles<{ uploaded: number }>(`/workspace/upload?path=${encodeURIComponent(dir)}`, fd);
   },
   workspaceDownload: async (path: string) => {
-    let blob: Blob;
-    if (MOCK) {
-      blob = new Blob([`(demo) ${path} 의 다운로드 내용 예시입니다.`], { type: "text/plain" });
-    } else {
-      const r = await fetch(`/api/workspace/download?path=${encodeURIComponent(path)}`);
-      if (!r.ok) throw new Error(`다운로드 실패: ${r.status}`);
-      blob = await r.blob();
-    }
-    const objUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = objUrl;
-    a.download = path.split("/").pop() || "download";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(objUrl);
+    const blob = MOCK
+      ? new Blob([`(demo) ${path} 의 다운로드 내용 예시입니다.`], { type: "text/plain" })
+      : await (await ask(`/workspace/download?path=${encodeURIComponent(path)}`)).blob();
+    saveFile(blob, path.split("/").pop() || "download");
   },
 
   // ---- assets ----
@@ -609,21 +614,11 @@ export const api = {
     } else if (opts.scope === "filtered" && opts.filters) {
       for (const [k, v] of findingFilterParams(opts.filters)) p.set(k, v);
     }
-    const r = await fetch(`/api/exploration/findings/export?${p.toString()}`);
-    if (!r.ok) throw new Error(`export: ${r.status}`);
-    const blob = await r.blob();
+    const r = await ask(`/exploration/findings/export?${p.toString()}`);
     // 文件名优先取后端 Content-Disposition,取不到则用默认名。
     const disp = r.headers.get("Content-Disposition") ?? "";
     const m = disp.match(/filename="?([^"]+)"?/);
-    const filename = m?.[1] ?? `findings-export`;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    saveFile(await r.blob(), m?.[1] ?? "findings-export");
   },
   getFinding: (id: string, contextTaskId?: string) =>
     get<Finding>(
@@ -679,20 +674,10 @@ export const api = {
     side: "request" | "response",
     contextTask?: string,
   ) => {
-    const response = await fetch(
-      `/api/exploration/findings/${id}/traffic/${bindingId}/body?side=${side}&download=1${contextTask ? `&context_task=${encodeURIComponent(contextTask)}` : ""}`,
+    const r = await ask(
+      `/exploration/findings/${id}/traffic/${bindingId}/body?side=${side}&download=1${contextTask ? `&context_task=${encodeURIComponent(contextTask)}` : ""}`,
     );
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: "다운로드 실패" }));
-      throw new Error(error.error ?? "다운로드 실패");
-    }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `evidence-${bindingId}-${side}.bin`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveFile(await r.blob(), `evidence-${bindingId}-${side}.bin`);
   },
   // 漏洞链路:该漏洞节点回溯到任务初始节点的子图(节点 + 关系)。
   findingLineage: (id: string) => get<{ nodes: TaskNode[]; edges: Edge[] }>(`/exploration/findings/${id}/lineage`),
@@ -951,12 +936,7 @@ export const api = {
       };
     const fd = new FormData();
     for (const f of files) fd.append("file", f);
-    const r = await fetch(`/api/chat/upload?scope=${scope}&id=${encodeURIComponent(id)}`, {
-      method: "POST",
-      body: fd,
-    });
-    if (!r.ok) throw new Error(`업로드 실패: ${r.status} ${await r.text()}`);
-    return r.json() as Promise<{ attachments: ChatAttachment[] }>;
+    return sendFiles<{ attachments: ChatAttachment[] }>(`/chat/upload?scope=${scope}&id=${encodeURIComponent(id)}`, fd);
   },
   stopChat: (taskId: string) => post<{ status: string }>(`/tasks/${taskId}/chat/stop`, {}),
   gc: (ttl = 86400) => post<{ removed: number }>(`/gc?ttl=${ttl}`, {}),
@@ -1240,13 +1220,7 @@ export const api = {
     if (MOCK) return { name: file.name.replace(/\.zip$/i, ""), files: 1 };
     const fd = new FormData();
     fd.append("file", file);
-    const r = await fetch(`/api/skills/upload${overwrite ? "?overwrite=true" : ""}`, {
-      method: "POST",
-      body: fd,
-    });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body?.error || `업로드 실패(${r.status})`);
-    return body;
+    return sendFiles(`/skills/upload${overwrite ? "?overwrite=true" : ""}`, fd);
   },
   deleteSkill: (name: string) => del<{ deleted: string }>(`/skills/${name}`),
   updateSkillMeta: (
@@ -1335,20 +1309,10 @@ export const api = {
     })),
 
   // ---- intercept tool-config (全局工具拦截范围) ----
-  interceptGetToolConfig: async (): Promise<{ enabled_tools: string[] }> => {
-    if (MOCK) return { enabled_tools: ["bash"] };
-    const r = await fetch("/api/intercept/tool-config");
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  },
+  interceptGetToolConfig: async (): Promise<{ enabled_tools: string[] }> =>
+    MOCK ? { enabled_tools: ["bash"] } : get("/intercept/tool-config"),
   interceptSetToolConfig: async (enabledTools: string[]): Promise<void> => {
-    if (MOCK) return;
-    const r = await fetch("/api/intercept/tool-config", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled_tools: enabledTools }),
-    });
-    if (!r.ok) throw new Error(await r.text());
+    if (!MOCK) await put("/intercept/tool-config", { enabled_tools: enabledTools });
   },
 
   // ---- intercept LLM judge (模型兜底审批,全局配置) ----

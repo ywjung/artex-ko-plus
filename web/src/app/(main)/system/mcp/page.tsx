@@ -240,7 +240,7 @@ export default function MCPPage() {
       <div className="grid gap-4 py-4">
         <div className="grid gap-2">
           <Label>{t("transport")}</Label>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant={form.transport === "stdio" ? "default" : "outline"}
@@ -431,7 +431,7 @@ export default function MCPPage() {
       </div>
 
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="right" className="w-full data-[side=right]:sm:max-w-lg">
+        <SheetContent side="right" className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>{editing ? editing.name : t("addServer")}</SheetTitle>
             <SheetDescription>{t("sheetDesc")}</SheetDescription>

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -137,6 +139,258 @@ func TestCommandsToBlockedTargets(t *testing.T) {
 		if strings.Contains(v.Reason, "pw@") {
 			t.Errorf("reason carries a credential: %s", v.Reason)
 		}
+	}
+}
+
+// TestTextGoesOnBehindAHost: what stands right behind a host may be the next sign of the
+// command, or belong to the host. Both readings count.
+func TestTextGoesOnBehindAHost(t *testing.T) {
+	address, name, link := "http://10.0.5.9", "https://pay.example", "https://pay.example/login"
+	for _, form := range []string{"curl %s; echo done", "curl %s;wait", "(curl %s)", "x=$(curl %s)", "curl %s& wait", "curl %s&&echo done", "httpx -u %s,http://ok.example"} {
+		for _, c := range []struct {
+			kind, pattern, url string
+		}{
+			{"cidr", "10.0.5.0/24", address}, {"exact_ip", "10.0.5.9", address}, {"exact_domain", "pay.example", name},
+			{"exact_url", name, name}, {"exact_url", name, name + "/"}, {"exact_url", link, link},
+		} {
+			if g, _ := testGate(nil, rule(c.kind, c.pattern)); !bash(g, fmt.Sprintf(form, c.url)).Blocked {
+				t.Errorf("%s %s must stop: %s", c.kind, c.pattern, fmt.Sprintf(form, c.url))
+			}
+		}
+	}
+	corp, v6 := rule("fuzzy_domain", ".corp.example"), rule("cidr", "2001:db8::/32")
+	for command, r := range map[string]db.AssetInterceptRule{
+		`curl "https://{www,pay}.corp.example/"`:                   corp,
+		`curl "https://$(hostname).corp.example/"`:                 corp,
+		`curl "https://web$((i+1)).corp.example/"`:                 corp,
+		`mongosh "mongodb://ok.example,db.corp.example/app"`:       corp,
+		`U=https://ok.example;T=www.corp.example;curl https://$T/`: corp,
+		`curl "https://us;er:p&w,1@www.corp.example/"`:             corp,
+		`curl http://10.0.5.1,9/`:                                  rule("exact_ip", "10.0.5.9"),
+		`curl "http://10.0.{4,5}.9/"`:                              rule("exact_ip", "10.0.5.9"),
+		`curl -g "http://[2001:db8::1]:8080"; echo done`:           v6,
+		`curl -g http://[2001:db8::1]:8080; echo done`:             v6,
+		`httpx -u http://ok.example,http://b.example/admin`:        rule("fuzzy_url", "/admin"),
+		`curl https://me;a,b@pay.example; echo done`:               rule("exact_domain", "pay.example"),
+	} {
+		if g, _ := testGate(nil, r); !bash(g, command).Blocked {
+			t.Errorf("%s %s must stop: %s", r.Kind, r.Pattern, command)
+		}
+	}
+	all := []db.AssetInterceptRule{corp, v6, rule("cidr", "10.0.5.0/24"), rule("exact_domain", "pay.example"), rule("exact_url", link)}
+	for _, command := range []string{
+		`curl http://10.0.6.9; echo done`, `curl "http://10.0.{6,7}.9/"`, `curl http://10.0.6.1,2,3/`, `curl https://pay.example.org; echo done`,
+		`curl "https://$(cat name.txt).ok.example/"`, `curl "https://us;er:p&w,1@ok.example/"`, `mongosh "mongodb://a.ok.example:27017,b.ok.example:27017/app"`,
+		`curl "https://ok.example/a;b,c&d"`, `curl https://ok.example/login& wait`, `curl -g http://[2001:dead::1]:8080; echo done`,
+	} {
+		if g, _ := testGate(nil, all...); bash(g, command).Blocked {
+			t.Errorf("must run: %s\n  %s", command, bash(g, command).Reason)
+		}
+	}
+	// No text stands around the URL of a request that is on its way.
+	g, _ := testGate(nil, rule("exact_url", "https://a.example/list?q=a"))
+	for u, want := range map[string]bool{"https://a.example/list?q=a": true, "https://a.example/list?q=a&page=2": false, "https://a.example/list?q=a,b": false} {
+		if got := g.CheckRequest(t.Context(), 0, "GET", u).Blocked; got != want {
+			t.Errorf("%s: stopped %v", u, got)
+		}
+	}
+}
+
+// TestWebSocketHasTheURLOfAPage: what opens a WebSocket is a request for a page, so the rules
+// about pages hold for it. A page is no WebSocket.
+func TestWebSocketHasTheURLOfAPage(t *testing.T) {
+	for _, c := range []struct {
+		kind, pattern, url string
+		stop               bool
+	}{
+		{"exact_url", "wss://a.example/live", "wss://a.example/live", true},
+		{"exact_url", "https://a.example/live", "wss://a.example/live", true},
+		{"exact_url", "http://a.example:8080/", "ws://a.example:8080", true},
+		{"fuzzy_url", "https://a.example", "wss://a.example/live", true},
+		{"fuzzy_url", "wss://", "wss://a.example/live", true},
+		{"exact_url", "wss://a.example/live", "ws://a.example/live", false},
+		{"exact_url", "wss://a.example/live", "https://a.example/live", false},
+		{"fuzzy_url", "wss://", "https://a.example/", false},
+		{"fuzzy_url", "ws://a.example", "http://a.example/", false},
+	} {
+		g, _ := testGate(nil, rule(c.kind, c.pattern))
+		if got := g.CheckRequest(t.Context(), 0, "GET", c.url).Blocked; got != c.stop {
+			t.Errorf("%s %s and %s: stopped %v", c.kind, c.pattern, c.url, got)
+		}
+		if got := bash(g, "websocat "+c.url).Blocked; got != c.stop {
+			t.Errorf("%s %s and a command with %s: stopped %v", c.kind, c.pattern, c.url, got)
+		}
+	}
+}
+
+// TestListOfURLs: tools take several targets in one argument, and printf writes them into a pipe.
+func TestListOfURLs(t *testing.T) {
+	rules := []db.AssetInterceptRule{rule("exact_domain", "b.example"), rule("cidr", "10.0.5.0/24"), rule("exact_url", "https://a.example/admin")}
+	for _, command := range []string{
+		`nuclei -u https://ok.example,https://b.example`, `nuclei -u https://ok.example/x,https://ok2.example,http://10.0.5.9/`,
+		`nuclei -u "https://ok.example;https://a.example/admin"`, `printf 'https://ok.example\nhttps://b.example\n' | httpx`,
+		`printf "https://ok.example/\r\nhttps://a.example/admin\r\n" | httpx`, `printf 'ok.example\nhttps://a.example/admin' | httpx`,
+		`echo -e "https://ok.example\thttps://b.example" | httpx`, `httpx -u https://ok.example/?q=1,https://b.example/`,
+	} {
+		if g, _ := testGate(nil, rules...); !bash(g, command).Blocked {
+			t.Errorf("must stop: %s", command)
+		}
+		page, _ := json.Marshal(map[string]any{"args": []string{command}})
+		if g, _ := testGate(nil, rules...); !g.CheckTool(t.Context(), 0, "mcp__shell__run", page, "").Blocked {
+			t.Errorf("an MCP tool must stop: %s", command)
+		}
+	}
+	for _, command := range []string{
+		`curl "https://ok.example/go?next=https://b.example/"`, `curl https://web.archive.org/web/2020/https://b.example/`, `nuclei -u https://ok.example,https://ok2.example`,
+	} {
+		if g, _ := testGate(nil, rules...); bash(g, command).Blocked {
+			t.Errorf("must run: %s\n  %s", command, bash(g, command).Reason)
+		}
+	}
+	if v := ownGate().CheckCommand(t.Context(), 0, "nuclei -u http://juice-shop:3000,http://localhost:8787", ""); !v.Blocked {
+		t.Error("a service of ARTEX in a list must stop")
+	}
+}
+
+// TestQuotedURLIsWhole: nothing of the command stands behind a URL inside its quotes.
+func TestQuotedURLIsWhole(t *testing.T) {
+	g, _ := testGate(nil, rule("exact_url", "https://a.example/item?id=1"))
+	for command, stop := range map[string]bool{
+		`curl "https://a.example/item?id=1"`: true, `curl https://a.example/item?id=1& wait`: true, `curl https://a.example/item?id=1&`: true,
+		`curl "https://a.example/item?id=1&debug=1"`: false, `curl 'https://a.example/item?id=1;debug=1'`: false,
+		`curl "https://ok.example,https://a.example/item?id=1"`: true, `curl "https://a.exam"ple/item?id=1`: true,
+		`curl "https://a.example/item"?id=1&`: true, `x="https://a.example/item?id=1"; curl $x`: true,
+	} {
+		if got := bash(g, command).Blocked; got != stop {
+			t.Errorf("%s: stopped %v", command, got)
+		}
+	}
+	// More than the URL stands in these quotes.
+	rules := []db.AssetInterceptRule{rule("exact_domain", "b.example"), rule("cidr", "10.0.5.0/24"), rule("exact_url", "https://a.example/admin")}
+	for _, command := range []string{
+		`x="$(curl -s http://b.example)"`, `x="$(curl -s http://10.0.5.9)"; echo $x`, `BASE="${BASE:-http://b.example}"; curl $BASE/login`,
+		`bash -c "curl http://b.example;"`, `bash -c "id;curl http://10.0.5.9&"`, `ssh ok.example "curl http://10.0.5.9;id"`,
+		`python3 -c "import os;os.system('curl http://b.example;id')"`, `curl "http://10.0.5.9,10.0.5.8"`,
+		`bash -c "curl https://a.example/admin;id"`, `x="$(curl -s https://a.example/admin&&id)"`,
+	} {
+		if g, _ := testGate(nil, rules...); !bash(g, command).Blocked {
+			t.Errorf("must stop: %s", command)
+		}
+	}
+	if v := ownGate().CheckCommand(t.Context(), 0, `python3 -c "import os;os.system('curl http://localhost:8787;id')"`, ""); !v.Blocked {
+		t.Error("a service of ARTEX in such quotes must stop")
+	}
+}
+
+// TestNamesThatFailLeaveTimeForOthers: a command may mention names whose servers fail. They must
+// not use up the time in which the others are looked up.
+func TestNamesThatFailLeaveTimeForOthers(t *testing.T) {
+	g := New(&fakeRules{global: []db.AssetInterceptRule{rule("cidr", "10.0.5.0/24")}}, nil)
+	g.look = func(ctx context.Context, host string) ([]netip.Addr, []string, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if host == "inner.example" {
+			return []netip.Addr{netip.MustParseAddr("10.0.5.9")}, nil, nil
+		}
+		return nil, nil, &net.DNSError{Err: "server misbehaving", Name: host, IsTemporary: true}
+	}
+	started := time.Now()
+	if !bash(g, "curl http://f1.example/ http://f2.example/ http://inner.example/").Blocked {
+		t.Error("the last name leads to a blocked address")
+	}
+	if d := time.Since(started); d > time.Second {
+		t.Errorf("took %s", d)
+	}
+}
+
+// TestOneURLHasManySpellings: a rule holds however the address is written, in the rule and in
+// the request.
+func TestOneURLHasManySpellings(t *testing.T) {
+	for _, c := range []struct {
+		kind, pattern, url string
+		stop               bool
+	}{
+		{"fuzzy_url", "/관리자", "https://a.example/%EA%B4%80%EB%A6%AC%EC%9E%90/users", true},
+		{"fuzzy_url", "/%ea%b4%80%EB%A6%AC%EC%9E%90", "https://a.example/관리자", true},
+		{"fuzzy_url", "q=한글", "https://a.example/?q=%ED%95%9C%EA%B8%80", true},
+		{"fuzzy_url", "/admin", "https://a.example/%61dmin", true},
+		{"fuzzy_url", "한글.example/login", "https://xn--bj0bj06e.example/login", true},
+		{"fuzzy_url", "100%", "https://a.example/100%25", true},
+		{"fuzzy_url", "100%", "https://a.example/100%zz", true},
+		{"fuzzy_url", "/관리자", "https://a.example/%EA%B4%80%EB%A6%AC", false},
+		{"fuzzy_url", "board=%B0%F8%C1%F6", "https://a.example/list?board=%b0%f8%c1%f6", true}, // EUC-KR
+		{"fuzzy_url", "board=%B0%F8%C1%F6", "https://a.example/list?board=%B0%FC%B8%AE", false},
+		{"fuzzy_url", "%ff", "https://a.example/?d=%89%50%4e", false},
+		{"fuzzy_url", "/CAFÉ", "https://a.example/caf%C3%A9", true},
+		{"exact_url", "https://a.example/관리자", "https://a.example/%EA%B4%80%EB%A6%AC%EC%9E%90", true},
+		{"exact_url", "https://한글.example/login", "https://xn--bj0bj06e.example/login", true},
+		{"exact_url", "https://xn--bj0bj06e.example/login", "https://한글.example/login", true},
+		{"exact_url", "HTTPS://A.Example/login", "https://a.example/login", true},
+		{"exact_url", "https://a.example:443/login", "https://a.example/login", true},
+		{"exact_url", "https://a.example/login", "https://a.example:443/login", true},
+		{"exact_url", "https://a.example/Login", "https://a.example/login", false},
+		{"exact_url", "https://a.example:8443/login", "https://a.example/login", false},
+		{"exact_url", "https://a.example/#/login", "https://a.example/", false},
+		{"exact_url", "https://kim:pw@a.example/login", "https://a.example/login", true},
+		{"exact_url", "https://a.example/login", "https://kim:pw@a.example/login", true},
+		{"exact_url", "https://a.example./login", "https://a.example/login", true},
+		{"exact_url", "wss://a.example:443/socket", "wss://a.example/socket", true},
+		{"exact_url", "ws://a.example:80/socket", "ws://a.example/socket", true},
+		{"exact_url", "wss://a.example:80/socket", "wss://a.example/socket", false},
+		{"exact_url", "https://[2001:DB8::1]:443/login", "https://[2001:db8::1]/login", true},
+	} {
+		g, _ := testGate(nil, rule(c.kind, c.pattern))
+		if got := g.CheckRequest(t.Context(), 0, "GET", c.url).Blocked; got != c.stop {
+			t.Errorf("%s %s and %s: stopped %v", c.kind, c.pattern, c.url, got)
+		}
+		if got := bash(g, "curl '"+c.url+"'").Blocked; got != c.stop {
+			t.Errorf("%s %s and a command with %s: stopped %v", c.kind, c.pattern, c.url, got)
+		}
+	}
+}
+
+// TestInternationalNamesAreLookedUp: a program asks the name server for xn--…, and so must we.
+func TestInternationalNamesAreLookedUp(t *testing.T) {
+	hosts := map[string]string{"xn--bj0bj06e.corp.example": "10.0.5.9", "xn--bj0bj06e.ok.example": "10.0.6.9"}
+	g, _ := testGate(hosts, rule("cidr", "10.0.5.0/24"))
+	for host, stop := range map[string]bool{"한글.corp.example": true, "xn--bj0bj06e.corp.example": true, "한글.ok.example": false} {
+		page, _ := json.Marshal(map[string]string{"url": "http://" + host + "/"})
+		if got := g.CheckTool(t.Context(), 0, "WebFetch", page, "").Blocked; got != stop {
+			t.Errorf("%s: stopped %v", host, got)
+		}
+		if got := bash(g, "curl http://"+host+"/").Blocked; got != stop {
+			t.Errorf("a command with %s: stopped %v", host, got)
+		}
+	}
+	g.ProtectOwn(func() []Endpoint { return []Endpoint{{"llm", "10.0.5.9", 11434}} })
+	if !bash(g, "curl http://한글.corp.example:11434/").Blocked {
+		t.Error("the model server under another name must stop")
+	}
+}
+
+func TestHasURLRules(t *testing.T) {
+	g, source := testGate(nil, rule("cidr", "10.0.5.0/24"), rule("fuzzy_domain", ".corp.example"))
+	if g.HasURLRules(0) || g.HasURLRules(7) || (*Gate)(nil).HasURLRules(0) {
+		t.Error("there is none")
+	}
+	off := rule("fuzzy_url", "/off")
+	off.Enabled = false
+	source.task = []db.AssetInterceptRule{off}
+	if g.HasURLRules(7) {
+		t.Error("it is switched off")
+	}
+	source.task = []db.AssetInterceptRule{rule("fuzzy_url", "/admin")}
+	if g.HasURLRules(0) || !g.HasURLRules(7) {
+		t.Error("the task has one")
+	}
+	if g, _ := testGate(nil, rule("exact_url", "https://a.example/login")); !g.HasURLRules(0) || !g.HasURLRules(7) {
+		t.Error("everybody has one")
+	}
+	source.err = errors.New("no database")
+	g.Invalidate()
+	if !g.HasURLRules(0) {
+		t.Error("where the rules cannot be read there may be one")
 	}
 }
 
@@ -304,6 +558,7 @@ func TestToolsThatReachNoTarget(t *testing.T) {
 		"mcp__browser__browser_navigate":  `{"url":"www.corp.example"}`,
 		"mcp__browser__browser_evaluate":  `{"function":"() => fetch('https://www.corp.example/')"}`,
 		"mcp__browser__browser_run_steps": `{"steps":[{"url":"https://www.corp.example"}]}`,
+		"mcp__shell__run":                 `{"command":"curl https://www.corp.example; echo done"}`,
 	} {
 		if !g.CheckTool(ctx, 0, tool, []byte(input), "").Blocked {
 			t.Errorf("%s must stop: %s", tool, input)
@@ -390,6 +645,10 @@ func TestLargeInputIsFast(t *testing.T) {
 
 	// The check for ARTEX's own services takes scripts apart.
 	own := ownGate()
+	if err := os.WriteFile(filepath.Join(dir, "urls.json"), []byte("["+strings.Repeat(`{"url":"https://ok.example/a"},`, hosts/2)+"]"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	own.CheckCommand(context.Background(), 0, "nuclei -l urls.json", dir)
 	for _, part := range []string{
 		"juice-shop:8787\n", "print(a, data=b\n", "a1 = a0; requests.post(T, data=a1)\n", "((((", `"`,
 		"curl -d \"$a\" juice-shop:8787; a=$b\n", "bash <<A\n", "connect(host=x, (port=8787\n",

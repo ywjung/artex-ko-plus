@@ -16,6 +16,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -110,10 +111,12 @@ const modelWait = 24 * time.Hour
 
 // noModelReason is why the intent was blocked, if no model answered it.
 func noModelReason(intent *db.Node, reason harness.TerminalReason, err error) string {
+	// A request may be too long only because the model with room for it is down.
+	down := reason == harness.ReasonModelError && !requestTooLong(err) || errors.Is(err, llmpool.ErrCooling)
 	switch {
 	case isTaskLLMChainExhausted(err):
 		return db.IntentBlockedLLMQuota
-	case reason == harness.ReasonModelError && !requestTooLong(err) && time.Since(intent.CreatedAt) < modelWait:
+	case down && time.Since(intent.CreatedAt) < modelWait:
 		return db.IntentBlockedLLMDown
 	default:
 		return ""
@@ -128,8 +131,9 @@ func noModelReason(intent *db.Node, reason harness.TerminalReason, err error) st
 // (re)installed at runtime (LLM configured from the UI); the loops always run
 // but idle until an LLM is set.
 type Engine struct {
-	m        *Manager
-	debounce time.Duration
+	m          *Manager
+	debounce   time.Duration
+	drainGrace time.Duration // how long the end of a task's time waits for its workers
 
 	bc *Broadcaster // live activity pub/sub (SSE)
 
@@ -174,13 +178,14 @@ type Engine struct {
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
 
 	// 任务级超时(见 docs/任务级超时与收尾设计.md):
-	settling     sync.Map // taskID -> bool, 任务已进入收尾时序(停止派/领新意图)
-	deadline     sync.Map // taskID -> int64 unix, 绝对截止时刻(首次运行时盖章;0/缺省=不限)
-	stamped      sync.Map // taskID -> bool, first_run_at 是否已盖章(本进程内只盖一次)
+	settling     sync.Map   // taskID -> bool, 任务已进入收尾时序(停止派/领新意图)
+	deadline     sync.Map   // taskID -> int64 unix, 绝对截止时刻(首次运行时盖章;0/缺省=不限)
+	stampMu      sync.Mutex // a deadline is either stamped or taken away (renewTime)
+	stamped      sync.Map   // taskID -> bool, first_run_at 是否已盖章(本进程内只盖一次)
 	addedMu      sync.Mutex
-	added        map[string][]int64 // taskID -> the intents and goals that were added, in turn (noteAdded)
-	inflight     sync.Map           // taskID -> *int64, 在跑的 planner.Plan + worker.Execute 计数(用于 drain)
-	coordStarted sync.Map           // taskID -> *deadlineRun, 当前在岗的 deadline 协调器(Run/reload 去重)
+	added        map[string][]addedWork // taskID -> the intents and goals that were added, in turn (noteAdded)
+	inflight     sync.Map               // taskID -> *int64, 在跑的 planner.Plan + worker.Execute 计数(用于 drain)
+	coordStarted sync.Map               // taskID -> *deadlineRun, 当前在岗的 deadline 协调器(Run/reload 去重)
 
 	// resolve returns a task's dedicated planner/worker (wired by the server as the
 	// authoritative task-router). nil,nil means this task is deliberately unavailable
@@ -451,7 +456,7 @@ func (e *Engine) ActiveLLMCalls(taskID string) int64 {
 func (e *Engine) touch(taskID string) { e.lastAct.Store(taskID, time.Now().Unix()) }
 
 func NewEngine(m *Manager) *Engine {
-	return &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(),
+	return &Engine{m: m, debounce: 800 * time.Millisecond, drainGrace: settleDrainGrace, bc: NewBroadcaster(),
 		execCancel: map[string]context.CancelCauseFunc{}, execCtx: map[string]context.Context{},
 		work: map[int64]*workExecution{}, steerBox: map[int64][]string{},
 		runtimes: map[string]*taskRuntime{}}
@@ -809,6 +814,12 @@ func (e *Engine) SetReadiness(fn func() bool) { e.readiness = fn }
 // SetTakeUp installs what makes a finished task run again. Called once at startup.
 func (e *Engine) SetTakeUp(fn func(t *Task)) { e.takeUp = fn }
 
+// addedWork is an intent or a goal that was added to a task.
+type addedWork struct {
+	id int64
+	at time.Time
+}
+
 // noteAdded notes the intents and goals that were added to the task. Whoever adds one calls
 // it before looking at the task's state, and the engine reads the notes after writing the
 // task's end: so one of the two always sees the other.
@@ -816,9 +827,11 @@ func (e *Engine) noteAdded(taskID string, ids ...int64) {
 	e.addedMu.Lock()
 	defer e.addedMu.Unlock()
 	if e.added == nil {
-		e.added = map[string][]int64{}
+		e.added = map[string][]addedWork{}
 	}
-	e.added[taskID] = append(e.added[taskID], ids...)
+	for _, id := range ids {
+		e.added[taskID] = append(e.added[taskID], addedWork{id: id, at: time.Now()})
+	}
 }
 
 func (e *Engine) addedCount(taskID string) int {
@@ -828,19 +841,25 @@ func (e *Engine) addedCount(taskID string) int {
 }
 
 // addedLeft says whether any of what was added to the task after the first n is left to do.
-// What cannot be read counts as left: the user's work is not to get lost over it.
+// Nobody starts what is added in the time for writing down, so that counts as well, even if
+// it is among the first n. What cannot be read counts as left: the user's work is not to get
+// lost over it.
 func (e *Engine) addedLeft(t *Task, n int) bool {
+	deadline := e.taskDeadline(t)
+	writing := time.Unix(deadline, 0).Add(-wrapUpTime(t.TimeoutSeconds))
 	e.addedMu.Lock()
-	added := e.added[t.ID]
-	added = slices.Clone(added[min(n, len(added)):])
+	added := slices.Clone(e.added[t.ID])
 	e.addedMu.Unlock()
-	for _, id := range added {
-		node, err := t.Store.GetNode(id)
+	for i, work := range added {
+		if i < n && (deadline <= 0 || work.at.Before(writing)) {
+			continue
+		}
+		node, err := t.Store.GetNode(work.id)
 		if err != nil {
-			log.Printf("[engine] task %s 끝나는 동안 추가된 일(#%d)을 확인하지 못해 남은 일로 봅니다: %v", t.ID, id, err)
+			log.Printf("[engine] task %s 끝나는 동안 추가된 일(#%d)을 확인하지 못해 남은 일로 봅니다: %v", t.ID, work.id, err)
 			return true
 		}
-		if node != nil && (node.State == "open" || node.State == "running") {
+		if node != nil && (node.State == "open" || node.State == "running" && i >= n) {
 			return true
 		}
 	}
@@ -857,9 +876,22 @@ type goalMet struct {
 func (goalMet) Error() string { return agent.AbortGoalMet.Error() }
 func (goalMet) Unwrap() error { return agent.AbortGoalMet }
 
+// heldBack says whether the intent was added in the time for writing down. The task gets new
+// time for it, and nobody is to start it in what is left of the old.
+func (e *Engine) heldBack(t *Task, id int64) bool {
+	writing := time.Unix(e.taskDeadline(t), 0).Add(-wrapUpTime(t.TimeoutSeconds))
+	e.addedMu.Lock()
+	defer e.addedMu.Unlock()
+	return slices.ContainsFunc(e.added[t.ID], func(work addedWork) bool { return work.id == id && !work.at.Before(writing) })
+}
+
 // goOn takes up a task that has just ended if work that was added since is left to do. The
-// task was still running then, and waited for no other round.
+// task was still running then, and waited for no other round. What the user has paused since
+// stays so.
 func (e *Engine) goOn(t *Task, since int) {
+	if e.IsPaused(t.ID) {
+		return
+	}
 	if e.addedLeft(t, since) && e.takeUp != nil {
 		e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: addedWhileEndingSummary})
 		e.takeUp(t)
@@ -1051,7 +1083,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			return
 		}
 		defer e.decInflight(t.ID)
-		e.stampFirstRun(t) // 首次真正规划 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
+		e.stampFirstRun(ctx, t) // 首次真正规划 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
 		e.touch(t.ID)
 		emit := func(r db.Activity) { e.emitActivity(t, r) }
 		ectx := e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; 带任务 deadline
@@ -1072,6 +1104,9 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		e.BeginLLMCall(t.ID)
 		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, emit)
 		e.EndLLMCall(t.ID)
+		if err != nil || ectx.Err() != nil {
+			t.keepTold(triggers)
+		}
 		switch {
 		case err != nil && ectx.Err() == nil:
 			log.Printf("[planner] task %s 계획 수립 오류: %v", t.ID, err)
@@ -1085,6 +1120,9 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				if interrupted(ctx, ectx) {
 					return // the task goes on later, and ends once its intents have
 				}
+			}
+			if taskExecutionPaused(context.Cause(ectx)) && e.addedLeft(t, round.added) {
+				return // it goes on with what was added once the user resumes it
 			}
 			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
 			if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
@@ -1184,7 +1222,7 @@ func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker
 // cannot observe quiescence between the LLM return and the final DB writes.
 func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *agent.Worker, intent *db.Node, requestID, message string) bool {
 	hasChatMessage, began := message != "", time.Now()
-	e.stampFirstRun(t) // 首次真正执行 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
+	e.stampFirstRun(ctx, t) // 首次真正执行 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
 	e.touch(t.ID)
 	emit := func(r db.Activity) { e.emitActivity(t, r) }
 	ectx := e.workerClockCtx(e.execContextFor(ctx, t.ID), t) // cancellable by Pause; 带任务 deadline
@@ -1354,6 +1392,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		state = "exhausted"
 		log.Printf("[worker %s] intent %d 실행 시간 초과(exhausted), 마무리 후 기록 %s", name, intent.ID, wrote)
 	}
+	before, _ := t.Store.LastIntentHadNoModel()
 	if stateErr := transitionIntentState(t.Store, intent.ID, "running", state); stateErr != nil {
 		log.Printf("[worker %s] task %s 의도 #%d 종료 상태 %s 저장 실패: %v", name, t.ID, intent.ID, state, stateErr)
 	} else if noModel != "" {
@@ -1361,10 +1400,11 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	log.Printf("[worker %s] task %s 의도 #%d 종료: %s (기록 %s)", name, t.ID, intent.ID, state, wrote)
 	e.touch(t.ID)
-	// Nothing was tried, and another intent would only fail as well: a planner whose own
-	// model answers would hand out one after the other. The heartbeat wakes it. A task
-	// without a goal has no planner to wait for, and may end.
-	if open, err := t.Store.HasOpenGoal(); noModel != "" && (open || err != nil) {
+	// Nothing was tried. One intent may be refused for what it says, but after two in a row
+	// another would only fail as well: a planner whose own model answers would hand out one
+	// after the other. The heartbeat wakes it. A task without a goal has no planner to wait
+	// for, and may end.
+	if open, err := t.Store.HasOpenGoal(); noModel != "" && before && (open || err != nil) {
 		return true
 	}
 	t.NotifyDone(intent.ID) // results changed the graph -> wake the planner (with the just-finished intent id)
@@ -1481,6 +1521,7 @@ func (e *Engine) claimNext(t *Task, name string) *db.Node {
 		// What is left of the task is for writing down what was found. An intent that a pause
 		// or a restart stopped may have something.
 		fr, _ = t.Store.StartedIntents(20)
+		fr = slices.DeleteFunc(fr, func(in *db.Node) bool { return e.heldBack(t, in.ID) })
 	case t.CoverTests:
 		fr, _ = t.Store.NextIntents(20, maxWait)
 	default:

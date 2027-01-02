@@ -306,12 +306,13 @@ func TestVerifyAConditionTheLogsCannotMeetIsNotAbsence(t *testing.T) {
 		{"path_not_requested", func(s *Stage) { s.PathContains = []string{"/admin"} }, "not_observed"},
 		{"unknown_kind", func(s *Stage) { s.EventKinds = []string{"waf_block"} }, "insufficient_data"},
 		{"text_from_the_query", func(s *Stage) { s.PathContains = []string{"UNION"} }, "insufficient_data"},
+		{"only_in_the_original", func(s *Stage) { s.PathContains = []string{"/secret/users"} }, "insufficient_data"},
 		{"text_a_url_encodes", func(s *Stage) { s.PathContains = []string{"' OR 1=1"} }, "insufficient_data"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			req, design, in := absenceFixture()
 			in.Observations, in.ReviewedRefs = nil, nil
-			in.Collections[0].Events[1].Raw = `{"target":"lab.example","path":"/search","query":"q=1 union select 2","event_kind":"web"}`
+			in.Collections[0].Events[1].Raw = `{"target":"lab.example","path":"/search","query":"q=1 union select 2","original":"/secret/x/../users","event_kind":"web"}`
 			test.change(&design.Stages[0])
 			out, err := Verify(req, design, in)
 			if err != nil || out.Stages[0].Status != test.status {
@@ -340,6 +341,37 @@ func TestVerifyAnEncodedPathStillMeetsTheStageCondition(t *testing.T) {
 			in.Observations[0].MatchingRefs = []string{"sha256:source:2"}
 			if out, err = Verify(req, design, in); err != nil || out.Stages[0].Status != "evidence_observed" || out.Stages[0].RejectedObservations != 0 {
 				t.Fatalf("the request itself was refused: %+v %v", out, err)
+			}
+		})
+	}
+}
+
+// A server leaves ";x=1" and "/x/.." out of a path, and a question names a path
+// the way people write a route. The record such a question is about must be read
+// before anybody may say "not observed", although another path has been.
+func TestVerifyAConditionWrittenAnotherWayThanThePath(t *testing.T) {
+	for _, test := range []struct{ condition, path, query string }{
+		{"/actuator/env", "/actuator;/env", ""},
+		{"/admin/users", "/admin/x/../users", ""},
+		{"/rest/search?q=", "/rest/search", "q=1' UNION SELECT 2"},
+		{"/uploads/*.php", "/uploads/shell.php", ""},
+		{"/rest/basket/{id}", "/rest/basket/5", ""},
+	} {
+		t.Run(test.condition, func(t *testing.T) {
+			req, design, in := absenceFixture()
+			design.Stages[0].PathContains = []string{"/app", test.condition}
+			read, other := &in.Collections[0].Events[0], &in.Collections[0].Events[1]
+			read.Path, read.Raw = "/app/page", `{"target":"lab.example","path":"/app/page","event_kind":"web"}`
+			other.Path, other.Raw = test.path, fmt.Sprintf(`{"target":"lab.example","path":%q,"query":%q,"event_kind":"web"}`, test.path, test.query)
+			in.Observations[0].EvidenceRefs = []string{read.Ref}
+			in.ReviewedRefs["stage-1"] = []string{read.Ref}
+			out, err := Verify(req, design, in)
+			if err != nil || out.Stages[0].Status != "insufficient_data" || !strings.Contains(strings.Join(out.Stages[0].Reasons, " "), "2건 중 1건") {
+				t.Fatalf("nobody read the other request: %+v %v", out.Stages[0], err)
+			}
+			in.Observations[0].EvidenceRefs, in.Observations[0].MatchingRefs = []string{other.Ref}, []string{other.Ref}
+			if out, err = Verify(req, design, in); err != nil || out.Stages[0].Status != "evidence_observed" {
+				t.Fatalf("the request itself was refused: %+v %v", out.Stages[0], err)
 			}
 		})
 	}

@@ -138,7 +138,9 @@ def leaf_matches(leaf, event):
     if observed is MISSING or observed is None:
         return False
     if isinstance(leaf.value, SigmaString):
-        return string_pattern(leaf.value).match(str(observed)) is not None
+        # 값이 여럿이면(query_sql) 하나만 맞아도 걸린다. OpenSearch 의 keyword 필드와 같다.
+        values = observed if isinstance(observed, list) else [observed]
+        return any(string_pattern(leaf.value).match(str(value)) for value in values)
     if isinstance(leaf.value, SigmaNumber):
         return isinstance(observed, (int, float)) and not isinstance(observed, bool) and observed == leaf.value.number
     raise TypeError(f"이 검사가 다루지 않는 값 종류: {type(leaf.value).__name__}")
@@ -327,6 +329,40 @@ class RuleEvents(unittest.TestCase):
             for event in events:
                 with self.subTest(rule=name, event=event):
                     self.assertFalse(matches(rule, event), "걸리면 안 되는 이벤트가 걸렸습니다")
+
+
+class SqlCopies(unittest.TestCase):
+    """SQL 주석을 걷어 낸 사본(query_sql 등). 주석인지는 데이터베이스와 앞뒤 글에 달려 있어, 읽는 방법에 따라 달라지면 모두 남긴다."""
+
+    def test_ordinary_values_stay_one_string(self):
+        self.assertEqual(SETUP.uncommented("q=Apple%20%20Juice&page=2"), "q=apple juice&page=2")
+        self.assertEqual(SETUP.uncommented("q=red # not-a-comment"), "q=red # not-a-comment")
+        self.assertEqual(SETUP.uncommented("id=1/**/or/* x */2"), "id=1 or 2")
+
+    def test_a_line_comment_may_be_ordinary_text(self):
+        # # 와 -- 는 따옴표 안이나 다른 매개변수에서는 주석이 아니다. 거기서 줄 끝까지 지우면 뒤의 공격이 함께 사라진다.
+        self.assertEqual(SETUP.uncommented("x=%23&id=1/**/or/**/2&y=%0a3"), ["x= 3", "x=#&id=1 or 2&y= 3"])
+        self.assertEqual(SETUP.uncommented("id=1--1/**/or/**/2%0a"), ["id=1 ", "id=1--1 or 2 "])
+
+    def test_an_executed_comment_may_be_an_ordinary_one(self):
+        # MySQL 은 /*!50000 */ 안을, MariaDB 는 /*M!100000 */ 안도 실행한다. 다른 데이터베이스나 낮은 판에서는 보통 주석이다.
+        self.assertEqual(SETUP.uncommented("a/*!50000x*/b"), ["a x b", "a b"])
+        self.assertEqual(SETUP.uncommented("a/*M!100000 x*/b"), ["a x b", "a b"])
+
+
+class MaskedValues(unittest.TestCase):
+    def test_words_a_rule_looks_for_are_no_secrets(self):
+        """웹 로그의 비밀값을 가릴 때 글자와 숫자로만 된 값은 번호나 토큰으로 본다(sid=information_schema.tables).
+        규칙이 그런 낱말로 찾는 공격은 목록에 적혀 있어야 가려지지 않는다."""
+        words = SETUP.WEB_SECRETS["attacks"]
+        for name, rule in RULES.items():
+            for leaf in rule_leaves(rule):
+                if not isinstance(leaf.value, SigmaString) or not re.fullmatch(r"(query|body_fields)(_norm|_sql)?", leaf.field):
+                    continue
+                text = "".join(part if isinstance(part, str) else " " for part in leaf.value.s).strip().lower()
+                if re.fullmatch(r"[\w.:=#-]{6,}", text) and re.search("[a-z]{3}", text):
+                    with self.subTest(rule=name, field=leaf.field, value=text):
+                        self.assertTrue(any(word in text for word in words), "WEB_SECRETS 의 attacks 에 없는 낱말")
 
 
 class SampleCoverage(unittest.TestCase):

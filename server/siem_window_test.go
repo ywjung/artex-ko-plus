@@ -45,7 +45,8 @@ func TestSIEMCustomWindow(t *testing.T) {
 			mu.Lock()
 			searches = append(searches, string(mustJSON(body)))
 			mu.Unlock()
-			fmt.Fprintf(w, `{%s,"hits":{"total":{"value":0,"relation":"eq"},"hits":[]},"aggregations":{}}`, shards)
+			fmt.Fprintf(w, `{%s,"hits":{"total":{"value":1,"relation":"eq"},"hits":[{"_index":"web-1","_id":"e1","_source":{"@timestamp":%q,"path":"/s"}}]},"aggregations":{}}`,
+				shards, at.Format(time.RFC3339))
 		}
 	}))
 	t.Cleanup(remote.Close)
@@ -107,6 +108,10 @@ func TestSIEMCustomWindow(t *testing.T) {
 		t.Errorf("the export does not say its period was chosen: %s", file)
 	}
 	inWindow("trace/export")
+	// The CSV has the clock of who asked for it, the JSON UTC.
+	if file, want := read("trace/export", "format", "csv", "tz", "540"), at.In(time.FixedZone("", 9*3600)).Format(time.RFC3339); !strings.Contains(file, want+",web-1") {
+		t.Errorf("the CSV does not say %s: %s", want, file)
+	}
 	read("rule-examples", "rule", "SQL injection")
 	inWindow("rule-examples")
 }

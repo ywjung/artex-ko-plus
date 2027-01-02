@@ -12,12 +12,15 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/sirupsen/logrus"
+	"golang.org/x/net/proxy"
 )
 
 // egress is a global proxy as companies run them: it opens tunnels, and answers plain
@@ -177,6 +180,49 @@ func TestNewGlobalProxyIsUsedAtOnce(t *testing.T) {
 	}
 }
 
+// TestOldWayIsClosedAtOnce: whoever sends right after the global proxy has changed finds the
+// old connection closed. One that is only about to close would still take the request.
+func TestOldWayIsClosedAtOnce(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1)) // what was left to another goroutine is not done yet
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go accept(l, func(c net.Conn) { defer c.Close(); _, _ = io.Copy(io.Discard, c) })
+	tr, _ := startProxy(t)
+	const client = "192.0.2.1:1000"
+	tr.targets.clientCame(client)
+	way, err := proxy.FromURL(tr.directFor(client), proxy.Direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := way.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	raw, err := conn.(*net.TCPConn).SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := func() (closed bool) {
+		_ = raw.Read(func(fd uintptr) bool {
+			n, err := syscall.Read(int(fd), make([]byte, 1))
+			closed = n == 0 && err == nil
+			return true
+		})
+		return closed
+	}
+	if closed() {
+		t.Fatal("closed before anything has changed")
+	}
+	setEgress(t, tr, "http://127.0.0.1:1")
+	if !closed() {
+		t.Error("the old connection is still open")
+	}
+}
+
 // TestGlobalProxySpeaksAtOnce: the greeting of a target may come together with the word of
 // the proxy that the tunnel is open.
 func TestGlobalProxySpeaksAtOnce(t *testing.T) {
@@ -213,7 +259,7 @@ func TestAttemptsEndWithTheClient(t *testing.T) {
 				trying, ended := make(chan struct{}), make(chan struct{})
 				var once sync.Once
 				ruled := make(chan struct{})
-				tr.SetBlock(func(ctx context.Context, _ int64, _, address string) string {
+				tr.SetBlock(func(ctx context.Context, _ int64, _, address, _ string) string {
 					// Asked for the address that the name led to, right before it is connected to.
 					if strings.HasPrefix(address, "127.0.0.1:") || strings.HasPrefix(address, "[::1]:") {
 						once.Do(func() { close(trying); <-ctx.Done(); close(ended) })

@@ -114,12 +114,12 @@ func (p *ollamaContextProvider) checkContext(ctx context.Context) error {
 	}
 	if p.checkedAt.IsZero() || time.Since(p.checkedAt) >= ttl {
 		probeCtx, cancel := context.WithTimeout(ctx, ollamaContextProbeTimeout)
-		p.observed = p.probeContext(probeCtx)
+		observed := p.probeContext(probeCtx)
 		cancel()
-		p.checkedAt = time.Now()
-	}
-	if err := ctx.Err(); err != nil {
-		return err
+		if err := ctx.Err(); err != nil {
+			return err // nothing is known yet, for this caller did not wait
+		}
+		p.observed, p.checkedAt = observed, time.Now()
 	}
 	if p.observed.tokens > 0 && p.observed.tokens < p.wantTokens {
 		return &OllamaContextMismatchError{

@@ -10,6 +10,7 @@ package guard
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"regexp"
 	"sync"
 	"time"
@@ -45,6 +46,10 @@ type Guard struct {
 // SetTaskID binds the task whose asset block rules apply besides the global ones.
 // Call it before the guard is used.
 func (g *Guard) SetTaskID(id int64) { g.taskID = id }
+
+// Transport is for the requests that the app itself makes for the task, straight to a target.
+// The asset block rules apply to the address that the name of one leads to.
+func (g *Guard) Transport() *http.Transport { return g.interceptor.Targets().Transport(g.taskID) }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
 // tasks where the Interceptor is not yet available).

@@ -107,7 +107,7 @@ test("로그에 있지만 규칙에 걸리지 않는 취약점을 보여 주고 
 
   await expect(
     page.getByText(
-      "열린 취약점 10건을 규칙 8개와 비교했습니다. 지금 규칙과 일치 3건, 일치하지 않음 2건. 경보 로그에 실제 경보가 있는 것은 1건입니다.",
+      "열린 취약점 10건을 규칙 8개와 비교했습니다. 지금 규칙과 일치 3건, 일치하지 않음 2건. 나머지 가운데 1건은 경보 로그에 이미 실제 경보가 있습니다.",
     ),
   ).toBeVisible();
   const review = page.getByRole("row", { name: /리뷰 저장형 XSS/ });
@@ -130,6 +130,50 @@ test("로그에 있지만 규칙에 걸리지 않는 취약점을 보여 주고 
   await page.getByRole("button", { name: "다시 확인" }).click();
   await expect(page.getByText(/탐지 규칙과 비교하지 못했습니다: .*권한이 없습니다/)).toBeVisible();
   await expect(review.getByText("4건 (성공 응답 3건)")).toHaveCount(0);
+});
+
+test("창 너비와 관계없이 두 표를 옆으로 밀지 않고 내용과 단추를 본다", async ({ page }) => {
+  const name = "OWASP Juice Shop 회원가입 요청에서 role 필드 주입으로 관리자 계정을 만들 수 있음";
+  const listed = item("21", {
+    name,
+    severity: "critical",
+    state: "current",
+    plan_revision: 3,
+    detection: "missed",
+    prevention: "not_blocked",
+    execution_state: "current",
+    execution_id: "31",
+    execution_status: "running",
+    basis: "run",
+    result: "missed",
+  });
+  const gaps = [gap("22", name, `/rest/products/${"long-segment/".repeat(8)}reviews`, false)];
+  await fakeApi(page, (call): ApiReply | undefined => {
+    if (call.path === "/purple/overview") return { json: overview([listed]) };
+    if (call.path === "/purple/sources") return { json: { sources: [source] } };
+    if (call.path === "/purple/sources/3/detection-gaps") return { json: { ...noGaps, gaps } };
+    return undefined;
+  });
+  for (const width of [390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/function/purple/");
+    const row = page.getByRole("row").filter({ hasText: name });
+    await expect(row).toHaveCount(2);
+    for (const text of ["#31 · 진행 중", "4건 (성공 응답 3건)", "검증 열기", "규칙 초안 만들기", "심각"]) {
+      const seen = row.getByText(text).filter({ visible: true }).first();
+      await expect(seen, `${text} ${width}px`).toBeVisible();
+      const box = await seen.boundingBox();
+      expect((box?.x ?? 0) + (box?.width ?? 9999), `${text} ${width}px`).toBeLessThanOrEqual(width);
+    }
+    for (const link of await page.getByRole("link", { name, exact: true }).all()) {
+      expect(await link.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+      expect((await link.boundingBox())?.width).toBeGreaterThan(150);
+    }
+    const beyond = await page
+      .locator("main [data-slot=table-container]")
+      .evaluateAll((all) => Math.max(...all.map((e) => e.scrollWidth - e.clientWidth)));
+    expect(beyond, `${width}px`).toBeLessThanOrEqual(1);
+  }
 });
 
 test("주소의 조건으로 목록을 열고, 판단이 실행 결과인지 수동 기록인지 보여 준다", async ({ page }) => {

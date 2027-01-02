@@ -139,7 +139,7 @@ func investigationSplunkRunRef(value any) string {
 
 // splunkText is a pattern as it stands inside a quoted SPL string.
 func splunkText(pattern string) string {
-	return strings.ReplaceAll(pattern, `\`, `\\`)
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(pattern)
 }
 
 // saveOldSplunkSearch gives a saved collection the search it would have had

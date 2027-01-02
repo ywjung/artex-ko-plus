@@ -131,6 +131,7 @@ func run() int {
 		skillDir = abs
 	}
 	log.Printf("[config] skill 디렉터리: %s", skillDir)
+	agentuser.LetRead(skillDir)
 	srv := server.New(ctx, mgr, skillDir, *dataDir, config.KeyDir())
 	srv.SetListenAddr(*addr)
 	// Drain the server's background goroutines and per-task runtimes before the DB

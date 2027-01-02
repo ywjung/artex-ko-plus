@@ -166,6 +166,14 @@ type Interceptor struct {
 // before any agent runs.
 func (i *Interceptor) SetTargets(g *targetgate.Gate) { i.targets = g }
 
+// Targets returns what applies them. The nil gate of an app without them blocks nothing.
+func (i *Interceptor) Targets() *targetgate.Gate {
+	if i == nil {
+		return nil
+	}
+	return i.targets
+}
+
 // CheckTargets reports whether a tool call would reach an asset on the block list.
 // It does not depend on which tools the user put under the intercept rules.
 func (i *Interceptor) CheckTargets(ctx context.Context, taskID int64, tool string, input []byte) (Decision, bool) {

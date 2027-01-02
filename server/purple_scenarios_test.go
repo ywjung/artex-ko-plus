@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/investigation"
+	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -259,6 +261,20 @@ func TestScenarioModelErrorResponse(t *testing.T) {
 				t.Fatalf("response = (%d, %q), want status %d and %q", status, message, tt.wantStatus, tt.wantMessage)
 			}
 		})
+	}
+}
+
+// The limits of a model profile are shorter than that of the screen.
+func TestScenarioScreenKnowsTheLimitOfAProfile(t *testing.T) {
+	late := fmt.Errorf("%w: context deadline exceeded", agent.ErrModelTime)
+	slow := &llmpool.Member{ID: 1, Prov: retestProvider{func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		return llm.Message{}, "", llm.Usage{}, late
+	}}}
+	_, _, _, all := llmpool.New([]*llmpool.Member{slow}, nil).Complete(t.Context(), llm.CompletionRequest{})
+	for what, err := range map[string]error{"one profile": late, "all of a chain": all} {
+		if status, message := scenarioModelErrorResponse(nil, err); status != http.StatusGatewayTimeout || !strings.Contains(message, "시간이 초과") {
+			t.Errorf("%s: %d %s", what, status, message)
+		}
 	}
 }
 

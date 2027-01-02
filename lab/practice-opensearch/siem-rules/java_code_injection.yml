@@ -26,6 +26,9 @@ detection:
       - '/${#'
       - 'new?java.'
       - 'getruntime().exec('
+      - 'processbuilder('
+      # OGNL that first lifts Struts' own limits: #_memberAccess=@ognl.OgnlContext@DEFAULT_MEMBER_ACCESS
+      - '#_memberaccess'
   selection_body_norm:
     body_fields_norm|contains: *java
   selection_path_norm:

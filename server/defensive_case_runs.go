@@ -399,7 +399,10 @@ func (s *Server) executeDefensiveCaseRun(ctx context.Context, cancel context.Can
 	finishCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
 	_, err = s.m.pg.FinishDefensiveCaseRun(finishCtx, run.ID, report.Status, raw, message, usage)
 	if err != nil { // Preserve a terminal state even when the final report is too large.
-		_, err = s.m.pg.FinishDefensiveCaseRun(finishCtx, run.ID, "interrupted", json.RawMessage(`{"summary":"결과 저장 한도에 도달했습니다. 보존된 조사 과정과 근거를 확인하세요."}`), "최종 결과 저장 한도", usage)
+		log.Printf("[defensive-case] run %d: the result could not be stored: %v", run.ID, err)
+		why := resultNotKept(err)
+		summary, _ := json.Marshal(map[string]string{"summary": why + ". 보존된 조사 과정과 근거를 확인하세요."})
+		_, err = s.m.pg.FinishDefensiveCaseRun(finishCtx, run.ID, "interrupted", summary, why, usage)
 	}
 	done()
 	mu.Unlock()

@@ -381,7 +381,7 @@ print(len(rules), len(risks), len(chains), "; ".join(sorted(set(bad))) or "-")
 phase_start() {
   say '스택 시작'
   # 다른 기기에서 옮겨 온 소스는 소유자만 읽을 수 있기도 하다. 이미지는 그래도 만들어지고 돌아야 한다.
-  chmod go-rwx scripts/check-browser-tools.cjs scripts/remote-access-forwarder.py
+  chmod -R go-rwx scripts/check-browser-tools.cjs scripts/remote-access-forwarder.py skills lab/practice-opensearch
   # 처음 설치하는 길(install.sh)을 그대로 밟는다: 설치 전 확인 → 빌드 → 띄우기.
   ./install.sh --local --yes
   case "$(curl --noproxy '*' -s --max-time 10 "http://127.0.0.1:$app_port/api/health")" in
@@ -391,6 +391,7 @@ phase_start() {
   expect '처음 설정 화면' 200 "$(http "http://127.0.0.1:$app_port/setup/")"
   # 시험 대상의 내용에 속은 에이전트가 어떤 명령을 돌려도 앱의 비밀값과 앱 자신에는 닿지 못해야 한다.
   expect '에이전트 명령의 사용자' agent "$(app_api agent-command 'id -un')"
+  expect '에이전트 명령 → 스킬' open "$(app_api agent-command 'cat /app/skills/*/SKILL.md >/dev/null 2>&1 && echo open || echo blocked')"
   expect '에이전트 명령 → 로그인 서명 키' blocked "$(app_api agent-command 'cat /app/private/jwt.key >/dev/null 2>&1 && echo open || echo blocked')"
   expect '에이전트 명령 → 앱의 환경 변수' blocked "$(app_api agent-command 'for p in /proc/[0-9]*; do grep -qs ARTEX_PG_DSN= $p/environ && echo open && exit; done; echo blocked')"
   expect '에이전트 명령 → 앱 실행 파일' blocked "$(app_api agent-command '[ -w /app/artex ] || [ -w /app ] && echo open || echo blocked')"

@@ -521,6 +521,13 @@ func OpenSearchOverview(ctx context.Context, c Config, auth Credentials, req Ove
 	rangeKey, fixed := req.Range, ""
 	var start, step = time.Time{}, time.Duration(0)
 	if req.Range == "custom" {
+		// Today is chosen up to midnight. The hours to come hold no logs: counted in, they
+		// make an attack that goes on look finished and today's requests look fewer.
+		at := time.Now().UTC().Truncate(time.Second)
+		if !req.Start.Before(at) {
+			return nil, fmt.Errorf("%w: 아직 오지 않은 기간입니다. 시작 시각을 지금보다 앞으로 골라 주세요", ErrInvalid)
+		}
+		end = minTime(end, at)
 		if start, err = overviewCustomStart(req.Start, end); err != nil {
 			return nil, err
 		}
@@ -692,7 +699,10 @@ func overviewZone(offset time.Duration) string {
 	return fmt.Sprintf("%s%02d:%02d", sign, minutes/60, minutes%60)
 }
 
-type overviewFieldCap struct{ aggregatable, numeric, ip, object bool }
+type overviewFieldCap struct {
+	aggregatable, numeric, ip, object bool
+	oneCase                           string // a type of it that runs no regular expression
+}
 
 // overviewFieldCaps reports, for each requested field present in the index,
 // whether every mapping of it can be aggregated and is an integer type, and
@@ -720,6 +730,9 @@ func overviewFieldCaps(ctx context.Context, c Config, auth Credentials, index st
 			fc.numeric = fc.numeric && overviewNumericTypes[kind]
 			fc.ip = fc.ip && kind == "ip"
 			fc.object = fc.object || slices.Contains([]string{"object", "nested", "flat_object", "geo_point", "geo_shape"}, kind)
+			if kind == "wildcard" || kind == "constant_keyword" {
+				fc.oneCase = kind
+			}
 		}
 		caps[name] = fc
 	}

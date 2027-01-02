@@ -161,6 +161,7 @@ AI를 부를 때마다 모델 사용량이 쌓입니다. 클라우드 모델이�
 | 나는 이런 사람 | 먼저 읽을 문서 |
 | --- | --- |
 | 방금 설치했고 한번 써 보고 싶다 | [처음 시작하기](GETTING_STARTED_KO.md) |
+| 모의해킹이나 방어를 예시대로 따라 해 보고 싶다 | [CASE별 따라하기](SCENARIOS_KO.md) |
 | 결과를 받아 고쳐야 하는 개발자 | [결과 읽고 분석하기](READING_RESULTS_KO.md) |
 | 로그와 경보를 보는 관제 담당자 | [OpenSearch SIEM 사용 가이드](OPENSEARCH_SIEM_GUIDE_KO.md) |
 | 우리 시스템을 점검하려는 담당자 | [Offensive 진단 가이드](OFFENSIVE_DIAGNOSIS_KO.md) |

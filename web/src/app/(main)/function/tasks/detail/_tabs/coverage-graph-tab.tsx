@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { api } from "@/lib/api";
 import type { CoverageAssetRef, CoverageAssetRefs, CoverageGraphEdge, CoverageGraphNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 // 每个父节点下、同一类型的子节点默认展示的数量；超出折叠，"展示更多"每次再拉这么多。
 const FOLD_LIMIT = 20;
@@ -234,18 +235,68 @@ function toG6Nodes(
 // 回调形参用 unknown 满足 G6 签名，内部用 nd() 强转回我们的顶层结构。
 const nd = (d: unknown) => d as G6NodeDatum;
 
+// 캔버스에는 페이지의 테마 색(CSS)이 닿지 않는다. 그래서 테마마다 쓸 색을 여기서 넘긴다.
+// 바탕은 캔버스를 비워 두고 그 뒤 요소의 CSS 가 맡는다.
+const COLORS = {
+  light: {
+    fold: "#f1f5f9",
+    outOfScope: "#e2e8f0",
+    untested: "#94a3b8",
+    foldStroke: "#94a3b8",
+    testedStroke: "#0f766e",
+    untestedStroke: "#64748b",
+    label: "#475569",
+    labelBackground: "rgba(255,255,255,0.75)",
+    edge: "#cbd5e1",
+  },
+  dark: {
+    fold: "#1e293b",
+    outOfScope: "#334155",
+    untested: "#64748b",
+    foldStroke: "#64748b",
+    testedStroke: "#2dd4bf",
+    untestedStroke: "#94a3b8",
+    label: "#cbd5e1",
+    labelBackground: "rgba(0,0,0,0.5)",
+    edge: "#475569",
+  },
+};
+type Colors = (typeof COLORS)["light"];
+
 // 已测=实色高亮；范围内未测=灰；范围外/折叠=更淡的灰 + 虚线描边。
-function nodeFill(d: G6NodeDatum): string {
-  if (d.fold) return "#f1f5f9";
-  if (!d.inScope) return "#e2e8f0";
+function nodeFill(d: G6NodeDatum, colors: Colors): string {
+  if (d.fold) return colors.fold;
+  if (!d.inScope) return colors.outOfScope;
   if (d.tested) return kindMeta[d.kind].hex;
-  return "#94a3b8";
+  return colors.untested;
 }
-function nodeStroke(d: G6NodeDatum): string {
-  if (d.fold || !d.inScope) return "#94a3b8";
-  if (d.tested) return "#0f766e";
-  return "#64748b";
+function nodeStroke(d: G6NodeDatum, colors: Colors): string {
+  if (d.fold || !d.inScope) return colors.foldStroke;
+  if (d.tested) return colors.testedStroke;
+  return colors.untestedStroke;
 }
+
+const nodeOptions = (colors: Colors) => ({
+  style: {
+    size: (d: unknown) => nd(d).size,
+    fill: (d: unknown) => nodeFill(nd(d), colors),
+    stroke: (d: unknown) => nodeStroke(nd(d), colors),
+    lineWidth: (d: unknown) => (nd(d).fold || !nd(d).inScope ? 1 : 1.5),
+    lineDash: (d: unknown) => (nd(d).fold || !nd(d).inScope ? [3, 3] : [0]),
+    iconSrc: (d: unknown) => (nd(d).fold ? FOLD_ICON : KIND_ICON[nd(d).kind]),
+    iconWidth: (d: unknown) => Math.max(12, nd(d).size * 0.55),
+    iconHeight: (d: unknown) => Math.max(12, nd(d).size * 0.55),
+    labelText: (d: unknown) => nd(d).lbl,
+    labelFontSize: 10,
+    labelPlacement: "bottom" as const,
+    labelFill: colors.label,
+    labelBackground: true,
+    labelBackgroundFill: colors.labelBackground,
+    labelBackgroundRadius: 3,
+    labelPadding: [1, 3],
+  },
+});
+const edgeOptions = (colors: Colors) => ({ style: { stroke: colors.edge, lineWidth: 1, endArrow: false } });
 
 // ---------------------------------------------------------------------------
 // 抽屉：资产节点看详情；折叠节点看隐藏列表 + "展示更多"。
@@ -323,7 +374,10 @@ function AssetSheet({
   }, [node, taskId]);
   return (
     <Sheet open={node !== null} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-md">
+      <SheetContent
+        side="right"
+        className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+      >
         {node && meta && Icon && (
           <>
             <SheetHeader className="border-b p-4">
@@ -412,7 +466,10 @@ function FoldSheet({
   const kindLabel = fold ? t(`kind.${fold.kind}`) : "";
   return (
     <Sheet open={fold !== null} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-md">
+      <SheetContent
+        side="right"
+        className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+      >
         {fold && meta && Icon && (
           <>
             <SheetHeader className="border-b p-4">
@@ -475,6 +532,10 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
     (count: number, k: Kind) => t("graph.moreCount", { kind: t(`kind.${k}`), count }),
     [t],
   );
+
+  const theme = usePreferencesStore((s) => s.resolvedThemeMode);
+  const themeRef = React.useRef(theme);
+  themeRef.current = theme;
 
   const containerRef = React.useRef<HTMLDivElement>(null);
   const graphRef = React.useRef<G6Graph | null>(null);
@@ -555,30 +616,8 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
         container: containerRef.current,
         autoResize: true,
         autoFit: "view",
-        background: "#f0f2f7",
-        node: {
-          style: {
-            size: (d: unknown) => nd(d).size,
-            fill: (d: unknown) => nodeFill(nd(d)),
-            stroke: (d: unknown) => nodeStroke(nd(d)),
-            lineWidth: (d: unknown) => (nd(d).fold || !nd(d).inScope ? 1 : 1.5),
-            lineDash: (d: unknown) => (nd(d).fold || !nd(d).inScope ? [3, 3] : [0]),
-            iconSrc: (d: unknown) => (nd(d).fold ? FOLD_ICON : KIND_ICON[nd(d).kind]),
-            iconWidth: (d: unknown) => Math.max(12, nd(d).size * 0.55),
-            iconHeight: (d: unknown) => Math.max(12, nd(d).size * 0.55),
-            labelText: (d: unknown) => nd(d).lbl,
-            labelFontSize: 10,
-            labelPlacement: "bottom",
-            labelFill: "#475569",
-            labelBackground: true,
-            labelBackgroundFill: "rgba(255,255,255,0.75)",
-            labelBackgroundRadius: 3,
-            labelPadding: [1, 3],
-          },
-        },
-        edge: {
-          style: { stroke: "#cbd5e1", lineWidth: 1, endArrow: false },
-        },
+        node: nodeOptions(COLORS[themeRef.current]),
+        edge: edgeOptions(COLORS[themeRef.current]),
         layout: {
           type: "d3-force",
           collide: { radius: (d: unknown) => (nd(d).size ? nd(d).size : 20) + 8 },
@@ -628,6 +667,17 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
     applyData();
   }, [sig, applyData]);
 
+  // 테마가 바뀌면 색만 다시 칠한다. draw() 는 배치를 다시 하지 않아 노드가 제자리에 있다.
+  React.useEffect(() => {
+    const graph = graphRef.current;
+    if (!graph || graph.destroyed) return;
+    graph.setNode(nodeOptions(COLORS[theme]));
+    graph.setEdge(edgeOptions(COLORS[theme]));
+    void graph.draw().catch((err) => {
+      if (!graph.destroyed) console.error("[coverage-graph] draw:", err);
+    });
+  }, [theme]);
+
   const showMore = React.useCallback((groupId: string) => {
     setExpanded((prev) => {
       const m = new Map(prev);
@@ -650,7 +700,7 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
 
   return (
     <div className="relative h-full w-full">
-      <div ref={containerRef} className="h-full w-full" />
+      <div ref={containerRef} data-testid="coverage-canvas" className="h-full w-full bg-[#f0f2f7] dark:bg-background" />
 
       {/* 图例 + 统计 + 刷新（叠加层） */}
       <div className="bg-card/95 pointer-events-auto absolute top-3 left-3 flex max-w-[340px] flex-col gap-2.5 rounded-lg border p-3 text-xs shadow-sm backdrop-blur">
@@ -694,12 +744,12 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
                 <span className="size-3 rounded-full bg-emerald-500" /> {t("graph.legendTested")}
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="size-3 rounded-full bg-neutral-400" /> {t("graph.legendUntested")}
+                <span className="size-3 rounded-full bg-neutral-400 dark:bg-slate-500" /> {t("graph.legendUntested")}
               </span>
             </>
           )}
           <span className="inline-flex items-center gap-1.5">
-            <span className="size-3 rounded-full border border-dashed border-neutral-400 bg-neutral-200" />{" "}
+            <span className="size-3 rounded-full border border-dashed border-neutral-400 bg-neutral-200 dark:border-slate-500 dark:bg-slate-700" />{" "}
             {t("graph.legendOutOfScope")}
           </span>
         </div>

@@ -60,6 +60,9 @@ var (
 	ErrOpenSearchPermission  = errors.New("OpenSearch 조회 권한이 없습니다")
 	ErrOpenSearchUnavailable = errors.New("OpenSearch 연결 또는 서비스에 실패했습니다")
 	ErrOpenSearchSearch      = errors.New("OpenSearch 검색을 완료하지 못했습니다")
+	// ErrTooLarge: what a search matched does not fit one answer, of either log
+	// system.
+	ErrTooLarge = errors.New("조회 범위의 로그가 너무 많습니다")
 )
 
 var (
@@ -174,25 +177,32 @@ func openSearchRequest(ctx context.Context, c Config, auth Credentials, method, 
 		r.Header.Set("Content-Type", "application/json")
 	}
 	r.Header.Set("Accept", "application/json")
+	search := strings.Contains(path, "/_search")
 	h := client(c)
 	defer h.CloseIdleConnections()
-	res, e := h.Do(r)
+	res, late, e := send(h, r)
 	if e != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if late && search {
+			return nil, fmt.Errorf("%w: %w", ErrOpenSearchSearch, ErrTooSlow)
 		}
 		return nil, fmt.Errorf("%w: 주소·인증서·네트워크를 확인해 주세요", ErrOpenSearchUnavailable)
 	}
 	defer res.Body.Close()
 	b, e := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if e != nil {
+		if search && timedOut(e) {
+			return nil, fmt.Errorf("%w: %w", ErrOpenSearchSearch, ErrTooSlow)
+		}
 		return nil, errors.New("OpenSearch 응답을 끝까지 읽지 못했습니다")
 	}
 	if res.StatusCode != http.StatusOK {
 		return nil, openSearchStatusError(res.StatusCode, b)
 	}
 	if len(b) > maxResponseBytes {
-		return nil, errors.New("OpenSearch 응답이 4 MiB를 초과했습니다. 조회 범위를 줄여 주세요")
+		return nil, fmt.Errorf("%w: OpenSearch 응답이 4 MiB를 초과했습니다. 조회 범위를 줄여 주세요", ErrTooLarge)
 	}
 	return b, nil
 }
@@ -211,6 +221,8 @@ func openSearchStatusError(status int, body []byte) error {
 	switch {
 	case kind == "index_not_found_exception":
 		return fmt.Errorf("%w: 인덱스를 찾을 수 없습니다 (%s)", ErrOpenSearchSearch, reason)
+	case reason == "Time exceeded": // openSearchSearchTimeout, when partial results are refused
+		return fmt.Errorf("%w: %w", ErrOpenSearchSearch, ErrTooSlow)
 	case reason != "":
 		return fmt.Errorf("%w: %s", ErrOpenSearchSearch, reason)
 	case status >= http.StatusInternalServerError:
@@ -659,7 +671,8 @@ func openSearchTargetPattern(target string) string {
 
 // SameInvestigationSearch reports whether a stored search reads what the same
 // inputs would read now. Searches saved before they matched names in any case
-// (OpenSearch) or paths in any spelling (Splunk) differ only in that clause.
+// (OpenSearch) or asked for the path in other words (Splunk) differ only in that
+// clause.
 func SameInvestigationSearch(c Config, scope investigation.Scope, mapping investigation.Mapping, sourcetypes []string, stored string) (bool, error) {
 	query, err := BuildInvestigationSearch(c, scope, mapping, sourcetypes)
 	if err != nil || query == stored {
@@ -669,7 +682,11 @@ func SameInvestigationSearch(c Config, scope investigation.Scope, mapping invest
 		if strings.Trim(scope.PathPrefix, "/") == "" {
 			return false, nil
 		}
-		return strings.Replace(query, splunkPathClause(mapping.Path, scope.PathPrefix), splunkPathClauseBefore(mapping.Path, scope.PathPrefix), 1) == stored, nil
+		before, after, _ := strings.Cut(query, splunkPathClause(mapping.Path, scope.PathPrefix))
+		clause, _ := strings.CutSuffix(strings.TrimPrefix(stored, before), after)
+		literal, isPattern := strings.CutPrefix(clause, splunkPathMatch(mapping.Path))
+		known := isPattern && splunkPathPattern.MatchString(literal) || clause == splunkPathClauseBefore(mapping.Path, scope.PathPrefix)
+		return known && before+clause+after == stored, nil
 	}
 	if c, err = Validate(c); err != nil {
 		return false, err
@@ -771,7 +788,7 @@ func runOpenSearchPlan(ctx context.Context, c Config, auth Credentials, plan ope
 		// Together the raw responses stay within one Splunk export's 4 MiB, so a
 		// collection with its normalized rows fits the shared 8 MiB evidence bound.
 		if run.export.Len()+len(raw)+1 > maxResponseBytes {
-			return run, errors.New("OpenSearch 응답 합계가 4 MiB를 초과했습니다. 조사 기간이나 대상을 좁혀 주세요")
+			return run, fmt.Errorf("%w: OpenSearch 응답 합계가 4 MiB를 초과했습니다. 조사 기간이나 대상을 좁혀 주세요", ErrTooLarge)
 		}
 		run.export.Write(raw)
 		run.export.WriteByte('\n')
@@ -808,6 +825,27 @@ func runOpenSearchPlan(ctx context.Context, c Config, auth Credentials, plan ope
 	return run, nil
 }
 
+// checkTargetField keeps a search from claiming that it has found every record
+// of a name. A Host header may hold any case, and openSearchTargetClause finds
+// the others by a regular expression, which fields of some types do not run.
+func (r *openSearchRun) checkTargetField(ctx context.Context, c Config, auth Credentials, plan openSearchInvestigation, target string) {
+	checked := map[string]bool{}
+	for _, search := range plan.Searches {
+		if !r.complete || checked[search.Index] {
+			continue
+		}
+		checked[search.Index] = true
+		caps, _, err := overviewFieldCaps(ctx, c, auth, search.Index, []string{target})
+		if err != nil {
+			r.warnings = append(r.warnings, "대상 이름이 든 "+target+" 필드의 형식을 확인하지 못했습니다. keyword나 text 형식이 아니면 대소문자를 다르게 적은 이름의 로그가 빠졌을 수 있습니다")
+			return
+		}
+		if kind := caps[target].oneCase; kind != "" {
+			r.warn("대상 이름이 든 " + target + " 필드의 형식이 " + kind + "라서, 대소문자를 다르게 적은 이름의 로그는 빠졌을 수 있습니다. 이 필드를 keyword나 text 형식으로 기록해 주세요")
+		}
+	}
+}
+
 // fetchOpenSearchInvestigation performs no writes in OpenSearch. Every search
 // is the stored plan; raw responses are retained exactly next to the
 // normalized rows the shared parser reads.
@@ -821,6 +859,7 @@ func fetchOpenSearchInvestigation(ctx context.Context, c Config, auth Credential
 	if err != nil {
 		return empty, err
 	}
+	run.checkTargetField(ctx, c, auth, plan, mapping.Target)
 	results, export := &run.results, &run.export
 	complete, warnings, hitsSeen, truncated := run.complete, run.warnings, run.hits, run.truncated
 	// The window bounds the configured timestamp field, which becomes _time,

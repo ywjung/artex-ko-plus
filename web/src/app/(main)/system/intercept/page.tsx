@@ -21,6 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import type { InterceptAction, InterceptRule, JudgeConfig, LLMProfile, Tool } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 // ---- tool scope ----
 
@@ -615,7 +616,7 @@ export default function InterceptPage() {
                 </div>
               ) : (
                 <Table>
-                  <TableHeader>
+                  <TableHeader className="max-xl:hidden">
                     <TableRow className="hover:bg-transparent">
                       <TableHead className="w-[72px]">{t("rules.colPriority")}</TableHead>
                       <TableHead>{t("rules.colName")}</TableHead>
@@ -629,25 +630,32 @@ export default function InterceptPage() {
                   </TableHeader>
                   <TableBody>
                     {rules.map((rule) => (
-                      <TableRow key={rule.id} className={!rule.enabled ? "text-muted-foreground" : ""}>
-                        <TableCell>
+                      // Where the columns have no room everything but the name and the buttons goes below them.
+                      <TableRow
+                        key={rule.id}
+                        className={cn(
+                          "max-xl:grid max-xl:grid-cols-[minmax(0,1fr)_auto_auto_auto] max-xl:items-center",
+                          !rule.enabled && "text-muted-foreground",
+                        )}
+                      >
+                        <TableCell className="max-xl:hidden">
                           <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
                         </TableCell>
-                        <TableCell className="font-medium text-sm">{rule.name}</TableCell>
-                        <TableCell>
-                          <span className="text-xs text-muted-foreground">
-                            {rule.match_target === "tool_name" ? t("target.tool_name") : t("target.tool_input")}
-                          </span>
+                        <TableCell className="whitespace-normal font-medium text-sm">{rule.name}</TableCell>
+                        <TableCell className="max-xl:hidden">
+                          <span className="text-xs text-muted-foreground">{t(`target.${rule.match_target}`)}</span>
                         </TableCell>
-                        <TableCell>
-                          <span className="text-xs text-muted-foreground">
-                            {rule.match_type === "regex" ? t("matchType.regex") : t("matchType.string")}
-                          </span>
+                        <TableCell className="max-xl:hidden">
+                          <span className="text-xs text-muted-foreground">{t(`matchType.${rule.match_type}`)}</span>
                         </TableCell>
-                        <TableCell className="max-w-[220px]">
-                          <code className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
+                        <TableCell className="max-xl:order-1 max-xl:col-span-4 max-xl:whitespace-normal max-xl:pt-0 xl:max-w-[220px]">
+                          <code className="block rounded bg-muted px-1.5 py-0.5 text-xs font-mono max-xl:break-all xl:truncate">
                             {rule.pattern}
                           </code>
+                          <p className="mt-1 text-muted-foreground text-xs xl:hidden">
+                            {t("rules.colPriority")} {rule.priority} · {t(`target.${rule.match_target}`)} ·{" "}
+                            {t(`matchType.${rule.match_type}`)}
+                          </p>
                         </TableCell>
                         <TableCell>
                           <ActionBadge action={rule.action} label={t(`action.${rule.action}`)} />
@@ -700,7 +708,10 @@ export default function InterceptPage() {
 
       {/* ---- editor sheet ---- */}
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="right" className="flex flex-col gap-0 p-0 sm:max-w-md">
+        <SheetContent
+          side="right"
+          className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+        >
           <SheetHeader className="border-b px-6 py-4">
             <SheetTitle>{editing ? t("editor.editTitle") : t("editor.newTitle")}</SheetTitle>
             <SheetDescription className="text-xs">{t("editor.desc")}</SheetDescription>
@@ -731,7 +742,7 @@ export default function InterceptPage() {
                 value={form.match_target}
                 onValueChange={(v) => set({ match_target: v as RuleForm["match_target"] })}
               >
-                <SelectTrigger aria-label={t("editor.matchTarget")}>
+                <SelectTrigger aria-label={t("editor.matchTarget")} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -743,7 +754,7 @@ export default function InterceptPage() {
 
             <Field label={t("editor.matchTypeLabel")}>
               <Select value={form.match_type} onValueChange={(v) => set({ match_type: v as RuleForm["match_type"] })}>
-                <SelectTrigger aria-label={t("editor.matchTypeLabel")}>
+                <SelectTrigger aria-label={t("editor.matchTypeLabel")} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -772,7 +783,7 @@ export default function InterceptPage() {
 
             <Field label={t("editor.actionLabel")}>
               <Select value={form.action} onValueChange={(v) => set({ action: v as InterceptAction })}>
-                <SelectTrigger aria-label={t("editor.actionLabel")}>
+                <SelectTrigger aria-label={t("editor.actionLabel")} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

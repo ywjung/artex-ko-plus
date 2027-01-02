@@ -41,8 +41,9 @@ func BuildInvestigationFilteredSearch(c Config, scope investigation.Scope, mappi
 	if f.EventKind != "" {
 		search += " | where lower(tostring('" + mapping.EventKind + "')) = " + investigationLiteral(strings.ToLower(f.EventKind))
 	}
-	if f.PathContains != "" {
-		search += " | where match(tostring('" + mapping.Path + "'), " + investigationLiteral(investigation.PathPattern(f.PathContains)) + ")"
+	if f.PathContains != "" { // ShowsPath reads all of a record that names no path
+		path := "'" + mapping.Path + "'"
+		search += " | where match(if(isnull(" + path + ") OR " + path + `="", _raw, tostring(` + path + ")), " + investigationLiteral(investigation.PathPattern(f.PathContains)) + ")"
 	}
 	return search + suffix, nil
 }

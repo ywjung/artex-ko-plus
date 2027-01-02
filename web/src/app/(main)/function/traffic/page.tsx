@@ -344,7 +344,8 @@ export default function TrafficPage() {
   const rangeEnd = page * size + exchanges.length;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    // On a wide window the screen ends with the window, and the table scrolls inside it.
+    <div className="flex min-h-0 flex-1 flex-col gap-4 lg:h-[calc(100svh-6rem)] lg:flex-none">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">{t("title")}</h1>
@@ -633,13 +634,16 @@ export default function TrafficPage() {
         ) : null}
       </div>
       {/* History table */}
-      <div className="flex h-[calc(100vh-15rem)] min-h-0 flex-col">
+      <div className="flex h-[calc(100vh-15rem)] min-h-0 flex-col lg:h-auto lg:min-h-64 lg:flex-1">
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
           <div className="min-h-0 flex-1 overflow-auto">
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-card">
-                <TableRow>
-                  <TableHead className="w-10">
+            {/* Too narrow for the columns, a row is no table row: the URL has the first line and the
+                numbers the second, and the header shows what sorts them. The heads out of sight still
+                name the row's cells for a screen reader. */}
+            <Table className="max-xl:block">
+              <TableHeader className="sticky top-0 z-10 bg-card max-xl:block">
+                <TableRow className="max-xl:flex max-xl:items-center">
+                  <TableHead className="w-10 max-xl:flex max-xl:w-auto max-xl:items-center">
                     <Checkbox
                       aria-label={t("table.selectPage")}
                       checked={exchanges.length > 0 && exchanges.every((e) => selectedFlows.has(e.id))}
@@ -661,18 +665,18 @@ export default function TrafficPage() {
                     activeField={sort.field}
                     direction={sort.direction}
                     onSort={toggleSort}
-                    className="w-36"
+                    className="xl:w-36"
                   />
-                  <TableHead className="hidden w-44 lg:table-cell">{t("table.host")}</TableHead>
-                  <TableHead className="w-20">{t("table.method")}</TableHead>
-                  <TableHead className="min-w-60">URL</TableHead>
+                  <TableHead className="hidden w-44 xl:table-cell">{t("table.host")}</TableHead>
+                  <TableHead className="w-20 max-xl:sr-only">{t("table.method")}</TableHead>
+                  <TableHead className="min-w-40 max-xl:sr-only">URL</TableHead>
                   <SortableHead
                     field="status"
                     label={t("table.status")}
                     activeField={sort.field}
                     direction={sort.direction}
                     onSort={toggleSort}
-                    className="w-20"
+                    className="xl:w-20"
                   />
                   <TableHead className="hidden w-36 xl:table-cell">{t("table.contentType")}</TableHead>
                   <SortableHead
@@ -682,15 +686,18 @@ export default function TrafficPage() {
                     direction={sort.direction}
                     onSort={toggleSort}
                     align="right"
-                    className="w-24 text-right"
+                    className="text-right xl:w-24"
                   />
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody className="max-xl:block">
                 {exchanges.map((e) => (
                   <TableRow
                     key={e.id}
-                    className={cn("cursor-pointer", selected?.id === e.id && "bg-muted hover:bg-muted")}
+                    className={cn(
+                      "cursor-pointer max-xl:flex max-xl:flex-wrap max-xl:items-center",
+                      selected?.id === e.id && "bg-muted hover:bg-muted",
+                    )}
                     onClick={() => setSelected(e)}
                   >
                     <TableCell>
@@ -708,12 +715,16 @@ export default function TrafficPage() {
                         }
                       />
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground tabular-nums">{fmtTime(e.ts)}</TableCell>
-                    <TableCell className="hidden font-mono text-xs lg:table-cell">{e.host}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground tabular-nums max-xl:order-1">
+                      {fmtTime(e.ts)}
+                    </TableCell>
+                    <TableCell className="hidden max-w-44 truncate font-mono text-xs xl:table-cell" title={e.host}>
+                      {e.host}
+                    </TableCell>
                     <TableCell>
                       <MethodBadge method={e.method} />
                     </TableCell>
-                    <TableCell className="max-w-0">
+                    <TableCell className="max-xl:min-w-0 max-xl:flex-1 max-xl:basis-[calc(100%-8.5rem)] xl:max-w-0">
                       {/* Opens the row from the keyboard: its click is the row's. */}
                       <button
                         type="button"
@@ -724,22 +735,27 @@ export default function TrafficPage() {
                         {e.url}
                       </button>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="max-xl:order-1">
                       <span className={cn("font-mono text-xs font-semibold tabular-nums", statusTone(e.status))}>
                         {e.status}
                       </span>
                     </TableCell>
-                    <TableCell className="hidden text-xs text-muted-foreground xl:table-cell">
+                    <TableCell
+                      className="hidden max-w-36 truncate text-xs text-muted-foreground xl:table-cell"
+                      title={e.content_type}
+                    >
                       {e.content_type}
                     </TableCell>
-                    <TableCell className="text-right text-xs tabular-nums">{fmtBytes(e.resp_len)}</TableCell>
+                    <TableCell className="text-right text-xs tabular-nums max-xl:order-1">
+                      {fmtBytes(e.resp_len)}
+                    </TableCell>
                   </TableRow>
                 ))}
                 {exchanges.length === 0 && (
-                  <TableRow>
+                  <TableRow className="max-xl:block">
                     <TableCell
                       colSpan={8}
-                      className="py-12 text-center text-sm text-muted-foreground whitespace-normal"
+                      className="py-12 max-xl:block text-center text-sm text-muted-foreground whitespace-normal"
                     >
                       {traffic === null ? t("table.loading") : t("table.empty")}
                     </TableCell>

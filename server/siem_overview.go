@@ -284,6 +284,8 @@ type siemTraceExport struct {
 	Filter     securitysource.TraceFilter `json:"filter"`
 	Streams    []string                   `json:"streams"`
 	Total      int                        `json:"total"`
+
+	offset int // the viewer's zone in minutes east, for the times of the CSV
 }
 
 // siemTraceExportTail ends the JSON download, after the requests: only then
@@ -344,6 +346,7 @@ func (s *Server) securitySourceTraceExport(w http.ResponseWriter, r *http.Reques
 	now := time.Now().UTC()
 	head := siemTraceExport{ExportedAt: now, SourceID: sourceID, Range: first.Range, Start: first.Start, End: first.End,
 		Index: first.Index, Filter: first.Filter, Streams: first.Streams, Total: first.Total}
+	head.offset = req.OffsetMinutes
 	if req.Range == "custom" { // the trace names the preset its bars are labelled like
 		head.Range = req.Range
 	}
@@ -398,9 +401,13 @@ func writeSIEMTraceExport(w http.ResponseWriter, format, name string, head siemT
 		}
 		cw := csv.NewWriter(w)
 		_ = cw.Write(siemTraceCSVHeader)
+		zone := time.UTC
+		if head.offset != 0 {
+			zone = time.FixedZone("", head.offset*60)
+		}
 		write = func(events []securitysource.OverviewEvent) error {
 			for _, e := range events {
-				if err := cw.Write(siemTraceCSVRow(e)); err != nil {
+				if err := cw.Write(siemTraceCSVRow(e, zone)); err != nil {
 					return err
 				}
 				listed++
@@ -436,9 +443,10 @@ func writeSIEMTraceExport(w http.ResponseWriter, format, name string, head siemT
 	}
 }
 
-// siemTraceCSVRow is a request's CSV row, in siemTraceCSVHeader's order.
-func siemTraceCSVRow(e securitysource.OverviewEvent) []string {
-	row := []string{e.Time.UTC().Format(time.RFC3339Nano), e.Index, e.Method, e.Path, e.Query, e.Status, e.SourceIP,
+// siemTraceCSVRow is a request's CSV row, in siemTraceCSVHeader's order. Its
+// time is the one the screen shows, in the viewer's zone, with the offset.
+func siemTraceCSVRow(e securitysource.OverviewEvent, zone *time.Location) []string {
+	row := []string{e.Time.In(zone).Format(time.RFC3339Nano), e.Index, e.Method, e.Path, e.Query, e.Status, e.SourceIP,
 		e.UserAgent, e.Action, e.Run, e.Origin, e.User}
 	for i := range row {
 		row[i] = csvCell(row[i])

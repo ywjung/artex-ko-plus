@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/targetgate"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -27,6 +28,9 @@ func assetInterceptCandidates(item assetInputItem) (domains, ips, urls []string)
 	}
 	add(&ips, item.IP)
 	add(&ips, item.ServiceIP)
+	for _, ip := range db.RecordIPs(item.RecordType, item.RecordValue) { // these become assets, too
+		add(&ips, ip)
+	}
 	add(&urls, item.URL)
 	if item.URL != "" {
 		if u, err := url.Parse(item.URL); err == nil {
@@ -38,6 +42,10 @@ func assetInterceptCandidates(item assetInputItem) (domains, ips, urls []string)
 				}
 			}
 		}
+	}
+	for _, address := range append([]string{item.URL, item.Domain}, item.BoundDomains...) {
+		names, addrs, spelled := targetgate.Spellings(address)
+		domains, ips, urls = append(domains, names...), append(ips, addrs...), append(urls, spelled...)
 	}
 	return domains, ips, urls
 }

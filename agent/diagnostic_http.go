@@ -3,30 +3,29 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/targetgate"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
 // diagnosticHTTPTool is the only network-capable tool in a diagnostic follow-up.
 // The task Guard checks the saved URL scopes and a shared 20-request budget.
-var diagnosticHTTPClient = func() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+func diagnosticHTTPTool(g *guard.Guard, verificationID string) actool.CoreTool {
+	transport := g.Transport()
 	transport.Proxy = nil
-	return &http.Client{
+	client := &http.Client{
 		Timeout:   10 * time.Second,
 		Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-}()
-
-func diagnosticHTTPTool(g *guard.Guard, verificationID string) actool.CoreTool {
 	return readTool("scoped_http_get", "저장된 진단 범위 안의 URL을 GET 또는 HEAD로만 조회합니다. 리다이렉트는 따르지 않고 작업 전체에서 최대 20회 요청할 수 있습니다. 결과는 관측 사실이며 취약점 확정이 아닙니다.", obj(map[string]any{
 		"url":    str("저장된 진단 범위 내의 절대 HTTP(S) URL"),
 		"method": map[string]any{"type": "string", "enum": []string{"GET", "HEAD"}, "description": "읽기 전용 HTTP 방법"},
@@ -52,7 +51,11 @@ func diagnosticHTTPTool(g *guard.Guard, verificationID string) actool.CoreTool {
 		if verificationID != "" {
 			req.Header.Set(verificationHeader, verificationID)
 		}
-		resp, err := diagnosticHTTPClient.Do(req)
+		resp, err := client.Do(req)
+		var refusal *targetgate.Refusal
+		if errors.As(err, &refusal) {
+			return actool.Errorf(guard.BlockMessage(refusal.Reason)), nil
+		}
 		if err != nil {
 			return actool.Errorf("읽기 요청 실패: " + err.Error()), nil
 		}

@@ -78,6 +78,9 @@ func TestOwnServicesAreKeptOffLimits(t *testing.T) {
 		`bash -lc 'nmap -p 8787 localhost'`,
 		`curl "http://localhost:{8787,3000}/"`,
 		`curl "http://localhost:[8780-8790]/"`,
+		`curl http://localhost:8787; echo done`,
+		`httpx -u http://localhost:8787,http://localhost:3000`,
+		`x=$(curl -s http://localhost:8787)`,
 		`curl localhost:{8787,3000}`,
 		`python3 -c 'from http.client import *; HTTPConnection("localhost", port=8787)'`,
 		`python3 -c 'import socket; socket.create_connection(("::1", 8787))'`,
@@ -110,6 +113,29 @@ func TestOwnServicesAreKeptOffLimits(t *testing.T) {
 		if strings.Contains(v.Reason, "pw@") {
 			t.Errorf("reason carries a credential: %s", v.Reason)
 		}
+	}
+}
+
+// A list of targets may have commas and brackets.
+func TestOwnServicesInAListOfTargets(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"plain.yaml": "targets:\n  - http://localhost:8787\n", "list.yaml": "targets: [http://localhost:8787]\n",
+		"comma.txt": "http://localhost:8787, http://localhost:3000\n", "row.csv": "http://localhost:8787,home\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if v := ownGate().CheckCommand(t.Context(), 0, "nuclei -l "+name, dir); !v.Blocked {
+			t.Errorf("%s must stop: %s", name, text)
+		}
+	}
+	ports := filepath.Join(dir, "ports.txt")
+	if err := os.WriteFile(ports, []byte("http://localhost:3000, http://localhost:3001\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if v := ownGate().CheckCommand(t.Context(), 0, `nuclei -l ports.txt; curl "http://localhost:{3000,3001}/"`, dir); v.Blocked {
+		t.Errorf("must run: %s", v.Reason)
 	}
 }
 
@@ -337,6 +363,39 @@ func TestSitesOnTheAddressOfTheModelServer(t *testing.T) {
 
 // Behind an egress proxy the local resolver may not answer at all. A target whose
 // addresses are not known here must not wait for it.
+// TestConnectionsToTheAddressOfTheModelServer: the address is judged once more, right before
+// it is connected to. The name that led there still tells two sites apart.
+func TestConnectionsToTheAddressOfTheModelServer(t *testing.T) {
+	g, _ := testGate(map[string]string{"llm.corp.example": "203.0.113.7", "gpu.corp.example": "203.0.113.8", "host.docker.internal": "192.168.65.254"},
+		rule("exact_ip", "203.0.113.9"), rule("exact_domain", "closed.example"), builtin("fuzzy_domain", ".gov"))
+	g.ProtectOwn(func() []Endpoint {
+		return []Endpoint{{"llm", "llm.corp.example", 443}, {"llm", "gpu.corp.example", 11434}, {"app", "localhost", 443}, {"app", "host.docker.internal", 8080}}
+	})
+	for _, c := range []struct {
+		asked, address string
+		stop           bool
+	}{
+		{"shop.corp.example:443", "203.0.113.7:443", false},
+		{"llm.corp.example:443", "203.0.113.7:443", true},
+		{"203.0.113.7:443", "203.0.113.7:443", true},
+		{"shop.corp.example:11434", "203.0.113.8:11434", true},
+		{"shop.corp.example:443", "127.0.0.1:443", true},
+		{"shop.corp.example:443", "[::1]:443", true},
+		{"shop.corp.example:8080", "192.168.65.254:8080", true}, // that name is of this computer, not of a site
+		{"shop.corp.example:443", "203.0.113.9:443", true},
+		{"closed.example:443", "203.0.113.10:443", true},
+		{"nvd.nist.gov:443", "203.0.113.10:443", false},
+		{"[2001:db8::1]:443", "[2001:db8::1]:443", false},
+	} {
+		if v := g.CheckConnection(t.Context(), 0, c.asked, c.address); v.Blocked != c.stop {
+			t.Errorf("%s, which led to %s: %+v", c.asked, c.address, v)
+		}
+	}
+	if v := g.CheckConnection(t.Context(), 0, "shop.corp.example:80", "203.0.113.9:80"); !strings.HasSuffix(v.Reason, "shop.corp.example (203.0.113.9)") {
+		t.Errorf("the reason: %s", v.Reason)
+	}
+}
+
 func TestNoLookupWithoutAnAddressToCompare(t *testing.T) {
 	g := ownGate()
 	g.remoteDNS = func() bool { return true }

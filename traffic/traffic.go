@@ -176,6 +176,10 @@ type Traffic struct {
 	// block says why a request must not leave ("" = let it through). Nil until
 	// SetBlock; every path that reaches a target asks it first.
 	block atomic.Pointer[BlockFunc]
+	// urlRules says whether there are rules about URLs for a task. Nil until SetURLRules.
+	urlRules atomic.Pointer[func(taskID int64) bool]
+	// closed tunnels are passed on as they are (opens).
+	closedTunnels sync.Map // address of the client(string) -> struct{}
 	// refused holds the reason for each client connection whose CONNECT was refused,
 	// so the request inside the tunnel is answered even when it names another host.
 	refused sync.Map // *mproxy.ClientConn -> string
@@ -198,8 +202,9 @@ type Traffic struct {
 
 // BlockFunc returns why a request must not be sent, or "". For method CONNECT,
 // address is host:port; otherwise it is the absolute URL. taskID is 0 when the request
-// did not come in through a Relay.
-type BlockFunc func(ctx context.Context, taskID int64, method, address string) string
+// did not come in through a Relay. For the address of a connection, asked is the host:port
+// that it was looked up for, else "".
+type BlockFunc func(ctx context.Context, taskID int64, method, address, asked string) string
 
 // SetBlock installs the check for blocked targets.
 func (t *Traffic) SetBlock(f BlockFunc) { t.block.Store(&f) }
@@ -215,35 +220,38 @@ func (t *Traffic) blockedConnect(req *http.Request) string {
 
 // blockReason asks the check about a request that came in on the connection from client.
 func (t *Traffic) blockReason(ctx context.Context, client, method, address string) string {
-	return t.reasonFor(ctx, t.taskOf(client), method, address)
+	return t.reasonFor(ctx, t.taskOf(client), method, address, "")
 }
 
-func (t *Traffic) judge(ctx context.Context, taskID int64, method, address string) string {
+func (t *Traffic) judge(ctx context.Context, taskID int64, method, address, asked string) string {
 	f := t.block.Load()
 	if f == nil || *f == nil {
 		return ""
 	}
-	reason := (*f)(ctx, taskID, method, address)
+	reason := (*f)(ctx, taskID, method, address, asked)
 	if v, ok := t.led.Load(hostPort(address)); ok && reason == "" && time.Since(v.(lead).at) < leadTime {
-		reason = (*f)(ctx, taskID, http.MethodConnect, v.(lead).address)
+		reason = (*f)(ctx, taskID, http.MethodConnect, v.(lead).address, hostPort(address))
 	}
 	return reason
 }
 
 // reasonFor is judge for what is about to be sent: a refusal is logged.
-func (t *Traffic) reasonFor(ctx context.Context, taskID int64, method, address string) string {
-	reason := t.judge(ctx, taskID, method, address)
+func (t *Traffic) reasonFor(ctx context.Context, taskID int64, method, address, asked string) string {
+	reason := t.judge(ctx, taskID, method, address, asked)
 	if reason != "" {
 		host := address
 		if u, err := url.Parse(address); err == nil && u.Host != "" {
 			host = u.Host
 		}
-		host = hostOnly(host)
-		if t.seldom(host) {
-			log.Printf("[traffic] %s 요청을 보내지 않고 막음: %s", host, reason)
-		}
+		t.logRefusal(hostOnly(host), reason)
 	}
 	return reason
+}
+
+func (t *Traffic) logRefusal(host, reason string) {
+	if t.seldom(host) {
+		log.Printf("[traffic] %s 요청을 보내지 않고 막음: %s", host, reason)
+	}
 }
 
 // seldom says whether to log what there is to say about host: once a minute is enough.
@@ -327,14 +335,7 @@ func Open(dir, addr string) (*Traffic, error) {
 		}
 		return t.directFor(req.RemoteAddr), nil
 	})
-	// Fail-open: MITM every host by default, EXCEPT ones a prior request proved we
-	// can't intercept without breaking (see maybePassthrough). Those are tunneled
-	// transparently so the request still reaches the target instead of being killed.
-	p.SetShouldInterceptRule(func(req *http.Request) bool {
-		_, tunnel := t.pass.Load(hostOnly(req.Host))
-		// A blocked host is never tunneled: the client gets the reason instead.
-		return !tunnel || t.blockedConnect(req) != ""
-	})
+	p.SetShouldInterceptRule(t.opens)
 	p.SetAuthProxy(func(_ http.ResponseWriter, req *http.Request) (bool, error) {
 		t.noteTask(req)
 		return true, nil
@@ -450,7 +451,7 @@ func (t *Traffic) SetUpstreamProxy(raw string) error {
 	var u *url.URL
 	if strings.TrimSpace(raw) != "" {
 		var err error
-		if u, err = ValidateProxyURL(raw); err != nil {
+		if u, err = parseProxyURL(raw); err != nil {
 			return err
 		}
 	}
@@ -467,24 +468,48 @@ func (t *Traffic) SetUpstreamProxy(raw string) error {
 	return nil
 }
 
+var errProxyUnreadable = errors.New("프록시 주소를 읽지 못했습니다. http://주소:포트 모양으로 적고, 사용자 이름과 비밀번호의 특수문자는 %XX로 바꿔 적으세요(예: ^ 는 %5E, / 는 %2F)")
+
 // ValidateProxyURL parses and checks a proxy URL (http/https/socks5, optional
 // user:pass), returning the parsed URL. Exposed so callers can validate a global
 // proxy before persisting it even when the traffic proxy itself is disabled.
+// The errors do not repeat the address: it can hold a password.
 func ValidateProxyURL(raw string) (*url.URL, error) {
+	u, err := parseProxyURL(raw)
+	if err != nil {
+		return nil, err
+	}
+	// A "/", "?" or "#" in the password ends the host too early, and a part of the password is
+	// then read as the port.
+	if strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errProxyUnreadable
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return nil, errors.New("프록시 포트는 1부터 65535까지여야 합니다")
+		}
+	}
+	return u, nil
+}
+
+// parseProxyURL reads a proxy address that is in use already: one that leads nowhere is kept,
+// for without it the traffic would go out directly.
+func parseProxyURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, "://") {
+		return nil, errors.New("프록시 주소에 프로토콜이 없습니다(http://, https:// 또는 socks5:// 를 앞에 붙이세요)")
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("프록시 주소 %q 해석 실패: %w", raw, err)
+		return nil, errProxyUnreadable
 	}
 	switch u.Scheme {
 	case "http", "https", "socks5":
-	case "":
-		return nil, fmt.Errorf("프록시 %q 에 프로토콜이 없습니다(http://, https:// 또는 socks5:// 를 사용하세요)", raw)
 	default:
 		return nil, fmt.Errorf("지원하지 않는 프록시 프로토콜 %q(http, https 또는 socks5 를 사용하세요)", u.Scheme)
 	}
-	if u.Host == "" {
-		return nil, fmt.Errorf("프록시 %q 에 호스트 주소가 없습니다", raw)
+	if u.Hostname() == "" {
+		return nil, errors.New("프록시 주소에 호스트가 없습니다")
 	}
 	return u, nil
 }
@@ -564,7 +589,11 @@ func (s *sink) Requestheaders(f *mproxy.Flow) {
 		}
 		return
 	}
-	reason := s.t.blockReason(ctx, from, f.Request.Method, f.Request.URL.String())
+	address := f.Request.URL.String()
+	if forWebSocket(f.Request.Header) { // a rule can be about these alone
+		address = "ws" + strings.TrimPrefix(address, "http")
+	}
+	reason := s.t.blockReason(ctx, from, f.Request.Method, address)
 	if reason == "" && client != nil {
 		if v, ok := s.t.refused.Load(client); ok {
 			reason = v.(string)
@@ -591,6 +620,7 @@ func (s *sink) ClientConnected(c *mproxy.ClientConn) {
 func (s *sink) ClientDisconnected(c *mproxy.ClientConn) {
 	s.t.refused.Delete(c)
 	if c.Conn != nil {
+		s.t.closedTunnels.Delete(c.Conn.RemoteAddr().String())
 		s.t.tasks.Delete(c.Conn.RemoteAddr().String())
 		s.t.targets.clientLeft(c.Conn.RemoteAddr().String())
 	}
@@ -634,13 +664,17 @@ func (t *Traffic) maybePassthrough(f *mproxy.Flow, err error) {
 		return
 	}
 	if _, loaded := t.pass.LoadOrStore(host, struct{}{}); !loaded {
-		log.Printf("[traffic] %s 와의 MITM 오류로 패스스루로 전환(이 host 는 이후 대상에 직접 연결되어 기록되지 않지만 요청은 정상 처리됨): %v", host, err)
+		log.Printf("[traffic] %s 의 응답을 프록시가 읽지 못해, 이후 이 host 의 암호화된 연결은 기록하지 않고 그대로 전달합니다(URL 차단 규칙이 있는 작업은 제외): %v", host, err)
 	}
 }
 
 // proxyCausedErr reports whether err indicates the interception layer (not the
 // target) is at fault — HTTP/2 handling, HEAD-with-body, or a protocol violation.
 func proxyCausedErr(err error) bool {
+	var asked *url.Error // its text has the URL in it, where these words say nothing
+	if errors.As(err, &asked) {
+		err = asked.Err
+	}
 	s := strings.ToLower(err.Error())
 	for _, p := range []string{"head request", "http2", "http/2", "protocol error", "protocol_error", "malformed"} {
 		if strings.Contains(s, p) {

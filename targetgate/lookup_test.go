@@ -1,12 +1,16 @@
 package targetgate
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,7 +26,15 @@ type nameServer struct {
 	chains  map[string][]string
 	silent  map[string]dnsmessage.Type
 	long    map[string]bool // the answer only fits into TCP
+	wait    time.Duration
+	fails   atomic.Int32 // so many questions more
 	aliases atomic.Int32
+	asked   sync.Map // name -> questions(*atomic.Int32)
+}
+
+func (s *nameServer) questions(name string) *atomic.Int32 {
+	n, _ := s.asked.LoadOrStore(name, new(atomic.Int32))
+	return n.(*atomic.Int32)
 }
 
 func (s *nameServer) answer(query []byte, tcp bool) []byte {
@@ -35,12 +47,16 @@ func (s *nameServer) answer(query []byte, tcp bool) []byte {
 	if q.Type == dnsmessage.TypeCNAME {
 		s.aliases.Add(1)
 	}
+	s.questions(name).Add(1)
 	if s.silent[name] == q.Type {
 		return nil
 	}
-	m.Response, m.Additionals = true, nil
+	time.Sleep(s.wait)
+	m.Response, m.RecursionAvailable, m.Additionals = true, true, nil
 	chain, known := s.chains[name]
 	switch {
+	case s.fails.Add(-1) >= 0:
+		m.RCode = dnsmessage.RCodeServerFailure
 	case !known:
 		m.RCode = dnsmessage.RCodeNameError
 	case s.long[name] && !tcp:
@@ -78,9 +94,12 @@ func (s *nameServer) start(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if out := s.answer(buf[:n], false); out != nil {
-				_, _ = packets.WriteTo(out, from)
-			}
+			query := bytes.Clone(buf[:n])
+			go func() {
+				if out := s.answer(query, false); out != nil {
+					_, _ = packets.WriteTo(out, from)
+				}
+			}()
 		}
 	}()
 	go func() {
@@ -160,11 +179,99 @@ func TestNameServerThatKeepsSilent(t *testing.T) {
 		if v := g.CheckTool(t.Context(), 0, "WebFetch", page, ""); !v.Blocked || !strings.Contains(v.Reason, "10.0.0.5") {
 			t.Errorf("%s: %+v", name, v)
 		}
-		if took := time.Since(started); name == "intra.corp.test" && took > time.Second {
+		if took := time.Since(started); took > 3*time.Second || name == "intra.corp.test" && took > time.Second {
 			t.Errorf("%s took %v", name, took)
 		}
 	}
 	if n := server.aliases.Load(); n != 0 {
 		t.Errorf("asked for aliases on their own %d times", n)
 	}
+}
+
+// TestNameServerInTrouble: an answer that did not come says nothing about a name. It does not
+// count as a name without an alias, and is not remembered as one.
+func TestNameServerInTrouble(t *testing.T) {
+	rules := &fakeRules{global: []db.AssetInterceptRule{rule("exact_domain", "www.blocked.test")}}
+	t.Run("it fails at first", func(t *testing.T) {
+		server := &nameServer{chains: map[string][]string{"alias.corp.test": {"www.blocked.test"}}}
+		server.fails.Store(4)
+		server.start(t)
+		g := New(rules, nil)
+		for range 2 {
+			if v := g.CheckRequest(t.Context(), 0, "GET", "http://alias.corp.test/"); !v.Blocked || !strings.Contains(v.Reason, "www.blocked.test") {
+				t.Errorf("after %d questions: %+v", server.questions("alias.corp.test").Load(), v)
+			}
+		}
+	})
+	// The connection asks again, and may get the answer that the check did not.
+	t.Run("it fails all the time", func(t *testing.T) {
+		server := &nameServer{chains: map[string][]string{"alias.corp.test": {"www.blocked.test"}}}
+		server.fails.Store(1000)
+		server.start(t)
+		page, _ := json.Marshal(map[string]string{"url": "http://alias.corp.test/"})
+		for _, r := range []db.AssetInterceptRule{rule("exact_domain", "www.blocked.test"), rule("cidr", "192.0.2.0/24")} {
+			g := New(&fakeRules{global: []db.AssetInterceptRule{r}}, nil)
+			for _, v := range []Verdict{g.CheckRequest(t.Context(), 0, "GET", "http://alias.corp.test/"), g.CheckTool(t.Context(), 0, "WebFetch", page, "")} {
+				if !v.Blocked || !strings.Contains(v.Reason, "이름 서버") || !strings.HasSuffix(v.Reason, "alias.corp.test") {
+					t.Errorf("%s: %+v", r.Kind, v)
+				}
+			}
+			// Another proxy looks the name up by itself, and the network judges the lookups of commands.
+			if v := g.CheckRequest(Relayed(t.Context()), 0, "GET", "http://alias.corp.test/"); v.Blocked {
+				t.Errorf("%s, through another proxy: %+v", r.Kind, v)
+			}
+			if v := bash(g, "curl http://alias.corp.test/"); v.Blocked {
+				t.Errorf("%s, by a command: %+v", r.Kind, v)
+			}
+		}
+		if v := New(&fakeRules{}, nil).CheckRequest(t.Context(), 0, "GET", "http://alias.corp.test/"); v.Blocked {
+			t.Errorf("without rules: %+v", v)
+		}
+	})
+	// Where only another proxy knows the names, each step of a login would wait.
+	t.Run("only another proxy knows names", func(t *testing.T) {
+		server := &nameServer{chains: map[string][]string{"shop.corp.test": {}}, wait: 6 * time.Second}
+		server.start(t)
+		g := New(rules, nil)
+		before := environmentProxy
+		t.Cleanup(func() { environmentProxy = before })
+		environmentProxy = func(req *http.Request) (*url.URL, error) {
+			if req.URL.Hostname() == "shop.corp.test" {
+				return url.Parse("http://proxy.corp.test:3128")
+			}
+			return nil, nil
+		}
+		page, _ := json.Marshal(map[string]string{"url": "http://shop.corp.test/"})
+		for name, check := range map[string]func() Verdict{
+			"a tool with a proxy": func() Verdict { return g.CheckRequest(Relayed(t.Context()), 0, "GET", "http://shop.corp.test/") },
+			"the environment's":   func() Verdict { return g.CheckTool(t.Context(), 0, "WebFetch", page, "") },
+			"the environment's, 2": func() Verdict {
+				return g.CheckRequest(ByEnvironment(t.Context(), "http://shop.corp.test/"), 0, "GET", "http://shop.corp.test/")
+			},
+		} {
+			started := time.Now()
+			if v := check(); v.Blocked || time.Since(started) > 3*time.Second {
+				t.Errorf("%s: %+v after %v", name, v, time.Since(started))
+			}
+		}
+	})
+	t.Run("it is slow", func(t *testing.T) {
+		server := &nameServer{chains: map[string][]string{"alias.corp.test": {"www.blocked.test"}, "plain.corp.test": {}}, wait: 2500 * time.Millisecond}
+		server.start(t)
+		g := New(rules, nil)
+		var all sync.WaitGroup
+		for name, want := range map[string]bool{"alias.corp.test": true, "plain.corp.test": false, "gone.corp.test": false} {
+			all.Go(func() {
+				if v := g.CheckRequest(t.Context(), 0, "GET", "http://"+name+"/"); v.Blocked != want {
+					t.Errorf("%s: %+v", name, v)
+				}
+				asked := server.questions(name).Load()
+				g.CheckRequest(t.Context(), 0, "GET", "http://"+name+"/")
+				if again := server.questions(name).Load(); again != asked || asked == 0 {
+					t.Errorf("%s: %d questions, and %d more within a minute", name, asked, again-asked)
+				}
+			})
+		}
+		all.Wait()
+	})
 }

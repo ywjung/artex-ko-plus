@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/targetgate"
 )
 
@@ -74,16 +75,7 @@ func (s *Server) ownServices() []targetgate.Endpoint {
 		out = append(out, s.m.pgEndpoint)
 	}
 
-	if s.m.pg != nil {
-		profiles, err := s.m.pg.ListProfiles()
-		if err != nil {
-			log.Printf("[targetgate] LLM 설정을 읽지 못해 지금 쓰는 LLM 서버만 보호: %v", err)
-		}
-		for _, p := range profiles {
-			urls = append(urls, agent.ConfigFrom(p.Format, p.Model, p.BaseURL, "", "").BaseURL)
-		}
-	}
-	for _, raw := range urls {
+	for _, raw := range append(urls, s.modelServers()...) {
 		if e, ok := urlEndpoint(ownLLM, raw); ok {
 			out = append(out, e)
 		}
@@ -91,19 +83,45 @@ func (s *Server) ownServices() []targetgate.Endpoint {
 	return append(out, s.logSystems()...)
 }
 
+// modelServers are the addresses of the model servers in the saved profiles.
+func (s *Server) modelServers() []string {
+	if s.m.pg == nil {
+		return nil
+	}
+	profiles, err := s.m.pg.ListProfiles()
+	s.ownMu.Lock()
+	defer s.ownMu.Unlock()
+	if err != nil {
+		log.Printf("[targetgate] LLM 설정을 읽지 못했습니다. 지금 쓰는 LLM 서버와 앞서 읽은 %d개를 계속 보호합니다: %v", len(s.ownModels), err)
+		return s.ownModels
+	}
+	s.ownModels = nil
+	for _, p := range profiles {
+		s.ownModels = append(s.ownModels, agent.ConfigFrom(p.Format, p.Model, p.BaseURL, "", "").BaseURL)
+	}
+	return s.ownModels
+}
+
 // logSystems lists the saved log connections. Defense validation judges by what these
 // systems recorded, so an agent must not be able to change them.
-func (s *Server) logSystems() (out []targetgate.Endpoint) {
+func (s *Server) logSystems() []targetgate.Endpoint {
 	if s.m.pg == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	sources, err := s.m.pg.ListSecuritySources(ctx)
+	s.ownMu.Lock()
+	defer s.ownMu.Unlock()
 	if err != nil {
-		log.Printf("[targetgate] 로그 연결을 읽지 못해 로그 시스템을 보호하지 못합니다: %v", err)
-		return nil
+		log.Printf("[targetgate] 로그 연결을 읽지 못했습니다. 앞서 읽은 주소 %d개를 계속 보호합니다: %v", len(s.ownLogs), err)
+		return s.ownLogs
 	}
+	s.ownLogs = logEndpoints(sources)
+	return s.ownLogs
+}
+
+func logEndpoints(sources []*db.SecuritySource) (out []targetgate.Endpoint) {
 	practice := false
 	for _, src := range sources {
 		if e, ok := urlEndpoint(ownSIEM, src.Config.BaseURL); ok {

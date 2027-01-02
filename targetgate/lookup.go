@@ -3,6 +3,7 @@ package targetgate
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"net"
 	"net/netip"
 	"runtime"
@@ -21,20 +22,38 @@ type lookup struct {
 	addrs   []netip.Addr
 	aliases []string // the names on the way to the addresses
 	at      time.Time
+	unsure  bool // it may have others that no name server told of
 }
 
-// lookup asks for a name, once a minute at most.
-func (g *Gate) lookup(ctx context.Context, host string) lookup {
+// lookup asks for a name, once a minute at most. Where a name server fails for the moment it can
+// be asked again, as a connection that is waited for will do.
+func (g *Gate) lookup(ctx context.Context, host string, again bool) lookup {
+	if ascii := asciiName(host); ascii != "" {
+		host = ascii // the form in which programs ask
+	}
 	g.mu.Lock()
 	known, ok := g.names[host]
 	g.mu.Unlock()
 	if ok && time.Since(known.at) < lookupTTL {
 		return known
 	}
-	addrs, aliases, err := g.look(ctx, host)
-	found := lookup{addrs, aliases, time.Now()}
-	if err != nil && ctx.Err() != nil {
-		return found // ran out of time: do not remember it as unknown
+	var found lookup
+	for wait := 100 * time.Millisecond; ; wait *= 2 {
+		addrs, aliases, err := g.look(ctx, host)
+		found.addrs, found.aliases = append(found.addrs, addrs...), append(found.aliases, aliases...)
+		found.at, found.unsure = time.Now(), unsure(err)
+		if !found.unsure {
+			break
+		}
+		// Do not remember it as unknown, or as a name without aliases.
+		if !again || wait > time.Second {
+			return found
+		}
+		select {
+		case <-ctx.Done():
+			return found
+		case <-time.After(wait):
+		}
 	}
 	g.mu.Lock()
 	if len(g.names) > 4096 {
@@ -45,17 +64,37 @@ func (g *Gate) lookup(ctx context.Context, host string) lookup {
 	return found
 }
 
+// unsure reports whether a lookup has failed for the moment only.
+func unsure(err error) bool {
+	var d *net.DNSError
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.As(err, &d) && (d.IsTemporary || d.IsTimeout)
+}
+
 // look resolves a name and listens to the answers: they tell the names on the way to an
-// address, which package net keeps to itself.
+// address, which package net keeps to itself. An err that is unsure comes with what is known.
 func look(ctx context.Context, host string) (addrs []netip.Addr, aliases []string, err error) {
+	asking, enough := context.WithCancel(ctx)
+	defer enough()
 	var mu sync.Mutex
 	var heard lookup
+	late := false
 	hear := func(answer []byte) {
 		addrs, aliases := ReadAnswer(answer)
 		mu.Lock()
 		defer mu.Unlock()
 		heard.addrs, heard.aliases = append(heard.addrs, addrs...), append(heard.aliases, aliases...)
+		if late && len(heard.addrs) > 0 {
+			enough()
+		}
 	}
+	// A server that keeps silent about the other kind of address is not waited for.
+	defer time.AfterFunc(lookupBudget, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if late = true; len(heard.addrs) > 0 {
+			enough()
+		}
+	}).Stop()
 	dial := net.DefaultResolver.Dial
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext
@@ -70,9 +109,9 @@ func look(ctx context.Context, host string) (addrs []netip.Addr, aliases []strin
 		}
 		return &heardStream{Conn: c, hear: hear}, nil
 	}}
-	addrs, err = r.LookupNetIP(ctx, "ip", host)
+	addrs, err = r.LookupNetIP(asking, "ip", host)
 	mu.Lock()
-	if err != nil && len(heard.addrs) > 0 { // the server kept silent about the other kind of address
+	if err != nil && len(heard.addrs) > 0 {
 		addrs, err = slices.Clone(heard.addrs), nil
 	}
 	aliases = slices.Clone(heard.aliases)
@@ -80,7 +119,9 @@ func look(ctx context.Context, host string) (addrs []netip.Addr, aliases []strin
 	// The system may know more: the name servers of a VPN, or the names of this network.
 	if ctx.Err() == nil && (err != nil || runtime.GOOS != "linux") {
 		if more, moreErr := net.DefaultResolver.LookupNetIP(ctx, "ip", host); moreErr == nil {
-			addrs, err = append(addrs, more...), nil
+			if addrs = append(addrs, more...); !unsure(err) { // else it may have aliases that were not heard
+				err = nil
+			}
 		}
 	}
 	return addrs, aliases, err

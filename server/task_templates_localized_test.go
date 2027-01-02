@@ -18,9 +18,19 @@ func TestTaskTemplateErrorConstantsLocalized(t *testing.T) {
 	assertKoreanError(t, "request-too-large", errTaskTemplateRequestTooLarge)
 	assertKoreanError(t, "name-conflict", errTaskTemplateNameConflict)
 	assertKoreanError(t, "rule-invalid", errTaskTemplateRuleInvalid)
+	assertRuleName(t, errTaskTemplateRuleInvalid)
 	assertKoreanError(t, "no-fields", errTaskTemplateNoFields)
 	assertKoreanError(t, "field-too-long",
 		fmt.Sprintf(errTaskTemplateFieldTooLongFmt, "name", db.MaxTaskTemplateNameRunes))
+}
+
+// assertRuleName checks that a message names the block rules of a task as the screen does.
+// "가로채기 규칙" is another feature, with a page of its own.
+func assertRuleName(t *testing.T, msg string) {
+	t.Helper()
+	if strings.Contains(msg, "가로채기") || !strings.Contains(msg, "차단 / 허용 규칙") {
+		t.Errorf("%q does not name the rules as the screen does", msg)
+	}
 }
 
 // TestTaskTemplateResponsesLocalized drives the real response paths that do not

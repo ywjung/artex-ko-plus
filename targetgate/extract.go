@@ -78,7 +78,11 @@ func oneAddr(a netip.Addr) span {
 const octet = `(?:\d{1,3}(?:-\d{1,3})?(?:,\d{1,3}(?:-\d{1,3})?)*|\*|\$\{?\w+\}?|\{[^{}\s]*\}|\[[^\[\]\s]*\]|%[ds])`
 
 var (
-	reURL      = regexp.MustCompile("(?i)[a-z][a-z0-9+.\\-]{1,30}://[^\\s\"'<>`|]+")
+	reURL = regexp.MustCompile("(?i)[a-z][a-z0-9+.\\-]{1,30}://[^\\s\"'<>`|]+")
+	// reNextURL finds the next URL of a list: behind a comma, a semicolon, or a line break or a
+	// tab that is written as \n or \t.
+	reNextURL  = regexp.MustCompile(`(?i)(?:[,;]|\\[nrt])+([a-z][a-z0-9+.\-]{1,30}://)`)
+	reLastLine = regexp.MustCompile(`(?:\\[nrt])+(["'\s]|$)`)
 	reDevTCP   = regexp.MustCompile(`/dev/(?:tcp|udp)/([^/\s"']+)/`)
 	reAddrPair = regexp.MustCompile(`(\d{1,3}(?:\.\d{1,3}){3})\s?-\s?(\d{1,3}(?:\.\d{1,3}){3})`)
 	reIPv4     = regexp.MustCompile(`(\d{1,3}(?:-\d{1,3})?)\.(` + octet + `)\.(` + octet + `)\.(` + octet + `)(/\d{1,2})?`)
@@ -126,24 +130,108 @@ func parseURL(raw string) (target, bool) {
 	} else if strings.Contains(name, ":") {
 		name = "[" + name + "]"
 	}
-	if port != "" && !(scheme == "http" && port == "80") && !(scheme == "https" && port == "443") {
+	if port != "" && urlPort(scheme, port) != urlPort(scheme, "") {
 		name += ":" + port
 	}
 	tail, _, _ = strings.Cut(tail, "#")
-	base := scheme + "://" + name
-	t.urls = []string{raw, base + tail}
-	if trimmed := strings.TrimRight(tail, ".,;:)]}"); trimmed != tail {
-		t.urls = append(t.urls, base+trimmed)
+	bases := []string{scheme + "://" + name}
+	for _, other := range []string{asciiName(t.host), unicodeName(t.host)} {
+		if other != "" {
+			bases = append(bases, scheme+"://"+other+strings.TrimPrefix(name, t.host))
+		}
 	}
-	switch tail {
-	case "":
-		t.urls = append(t.urls, base+"/")
-	case "/":
-		t.urls = append(t.urls, base)
+	// A WebSocket is opened by a request for a page.
+	if page := map[string]string{"ws": "http", "wss": "https"}[scheme]; page != "" {
+		for _, base := range bases {
+			bases = append(bases, page+strings.TrimPrefix(base, scheme))
+		}
+	}
+	t.urls = []string{raw}
+	for _, base := range bases {
+		t.urls = append(t.urls, base+tail)
+		trimmed := strings.TrimRight(tail, ".,;:)]}&")
+		if trimmed != tail {
+			t.urls = append(t.urls, base+trimmed)
+		}
+		switch trimmed {
+		case "":
+			t.urls = append(t.urls, base+"/")
+		case "/":
+			t.urls = append(t.urls, base)
+		}
 	}
 	shown, _, _ := strings.Cut(tail, "?")
-	t.text = clip(base + shown)
+	t.text = clip(scheme + "://" + name + shown)
 	return t, true
+}
+
+// upToSign cuts a text at the first sign that ends a word in a command or a list: one of
+// ";)&,", or a bracket that closes what was opened before the text.
+func upToSign(s string) string {
+	open := 0
+	for i, r := range s {
+		switch r {
+		case ';', ')', '&', ',':
+			return s[:i]
+		case '[', '{':
+			open++
+		case ']', '}':
+			if open--; open < 0 {
+				return s[:i]
+			}
+		}
+	}
+	return s
+}
+
+// apart puts a space between the URLs of a list and behind the last one, so that each of them is
+// found as it is.
+func apart(text string) string {
+	return reLastLine.ReplaceAllString(reNextURL.ReplaceAllString(text, " $1"), " $1")
+}
+
+// urlsIn reads the URLs in a text that went through apart.
+func urlsIn(text string) (out []target) {
+	for _, at := range reURL.FindAllStringIndex(text, -1) {
+		out = append(out, urlTargets(text, at[0], at[1])...)
+	}
+	return out
+}
+
+// quoted reports whether what stands from start to end has quotes of its own around it, and the
+// word ends with them. In "$(curl http://a)" and "id;curl http://a;id" there is more in them.
+func quoted(text string, start, end int) bool {
+	if start == 0 || end >= len(text) || text[end] != '"' && text[end] != '\'' || text[start-1] != text[end] {
+		return false
+	}
+	return end+1 == len(text) || strings.ContainsRune(" \t\r\n,;:|&<>()[]{}", rune(text[end+1])) // not "exam"ple.com
+}
+
+// urlTargets reads the URL at start in a text. The text may go on right behind it
+// ("http://a; next", "$(curl http://a)", "http://a/b,c"), or these signs belong to it
+// ("{a,b}", "$(x)", "?a=1&b=2"), so both readings count. In quotes of its own they do belong to
+// it, except in the place of the host, which may still be a list ("http://a,b").
+func urlTargets(text string, start, end int) (out []target) {
+	raw := text[start:end]
+	if t, ok := parseURL(raw); ok {
+		out = append(out, t)
+	}
+	scheme, rest, _ := strings.Cut(raw, "://")
+	authority := rest
+	if i := strings.IndexAny(rest, `/?#\`); i >= 0 {
+		authority = rest[:i]
+	}
+	at := strings.LastIndex(authority, "@") + 1
+	short := upToSign(rest[at:])
+	if len(short) >= len(authority)-at && quoted(text, start, end) {
+		return out
+	}
+	if short != "" && short != rest[at:] {
+		if t, ok := parseURL(scheme + "://" + rest[:at] + short); ok {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func urlPort(scheme, port string) int {
@@ -327,7 +415,7 @@ func textTargets(text string, file bool) []target {
 	}
 
 	// What one pattern consumed is blanked, so the next does not read the pieces.
-	rest := text
+	rest := apart(text)
 	take := func(re *regexp.Regexp, use func(m []string, start, end int) bool) {
 		var b strings.Builder
 		last := 0
@@ -348,8 +436,10 @@ func textTargets(text string, file bool) []target {
 		b.WriteString(rest[last:])
 		rest = b.String()
 	}
-	take(reURL, func(m []string, _, _ int) bool {
-		add(parseURL(m[0]))
+	take(reURL, func(_ []string, start, end int) bool {
+		for _, t := range urlTargets(rest, start, end) {
+			add(t, true)
+		}
 		return true
 	})
 	take(reAddrPair, func(m []string, _, _ int) bool {
@@ -466,8 +556,17 @@ var localTools = set(`echo printf cat grep egrep fgrep rg head tail wc sort uniq
 // commandTargets returns the destinations of a shell command.
 func commandTargets(command string) []target {
 	out := textTargets(command, false)
-	// The shell joins what quotes and backslashes split ("exam"ple.com).
-	if joined := unquote.Replace(command); joined != command {
+	// The shell joins what quotes and backslashes split ("exam"ple.com). A URL that stands whole
+	// in its quotes has been read, and must not be taken for one that the next command cuts off.
+	rest, text, last := strings.Builder{}, apart(command), 0
+	for _, at := range reURL.FindAllStringIndex(text, -1) {
+		if quoted(text, at[0], at[1]) && !strings.Contains(text[at[0]:at[1]], `\`) {
+			rest.WriteString(text[last:at[0]])
+			last = at[1]
+		}
+	}
+	rest.WriteString(text[last:])
+	if joined := unquote.Replace(rest.String()); joined != command {
 		out = append(out, textTargets(joined, false)...)
 	}
 	return out

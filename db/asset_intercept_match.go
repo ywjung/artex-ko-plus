@@ -3,8 +3,11 @@ package db
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // 资产拦截规则的匹配/执行层。asset_intercept.go 只负责规则存储，这里负责把
@@ -19,11 +22,11 @@ const AssetInterceptReasonPrefix = "자산 차단 규칙"
 func AssetInterceptKindLabel(kind string) string {
 	switch kind {
 	case "exact_domain":
-		return "도메인(정확히 일치)"
+		return "도메인(완전 일치)"
 	case "exact_ip":
-		return "IP(정확히 일치)"
+		return "IP(완전 일치)"
 	case "exact_url":
-		return "URL(정확히 일치)"
+		return "URL(완전 일치)"
 	case "fuzzy_domain":
 		return "도메인(부분 일치)"
 	case "fuzzy_ip":
@@ -45,6 +48,69 @@ func (r AssetInterceptRule) Reason() string {
 	return s
 }
 
+// unescaped undoes the percent-encoding of a URL: /관리자 is /%EA%B4%80%EB%A6%AC%EC%9E%90 on its
+// way to a server. A sign that encodes nothing stays.
+func unescaped(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+				out = append(out, byte(n))
+				i += 2
+				continue
+			}
+		}
+		out = append(out, s[i])
+	}
+	return string(out)
+}
+
+// plainURL writes a URL the one way in which all its spellings are the same: decoded, the scheme
+// and the host in small letters, no user, no dot after the host, no port that goes without saying,
+// and a path.
+func plainURL(s string) string {
+	scheme, rest, ok := strings.Cut(s, "://")
+	if !ok {
+		return unescaped(s)
+	}
+	scheme = strings.ToLower(scheme)
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		end = len(rest)
+	}
+	// Taken apart before it is decoded: a password may hold an encoded / or #.
+	host, port := strings.ToLower(unescaped(rest[strings.LastIndex(rest[:end], "@")+1:end])), ""
+	if i := strings.LastIndex(host, ":"); i > strings.LastIndex(host, "]") {
+		host, port = host[:i], host[i:]
+	}
+	if port == ":" || port == map[string]string{"http": ":80", "ws": ":80", "https": ":443", "wss": ":443"}[scheme] {
+		port = ""
+	}
+	tail := unescaped(rest[end:])
+	if tail == "" {
+		tail = "/"
+	}
+	return scheme + "://" + strings.TrimSuffix(host, ".") + port + tail
+}
+
+// small writes a text in small letters. What was no UTF-8 (EUC-KR, say) keeps its bytes, which
+// would all turn into the same replacement character.
+func small(s string) string {
+	if utf8.ValidString(s) {
+		return strings.ToLower(s)
+	}
+	out := []byte(s)
+	for i, c := range out {
+		if 'A' <= c && c <= 'Z' {
+			out[i] = c + 'a' - 'A'
+		}
+	}
+	return string(out)
+}
+
 // matchOne 判断单条启用规则是否命中给定的域名/IP/URL 候选串，返回命中的具体值。
 func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) {
 	p := strings.TrimSpace(r.Pattern)
@@ -59,14 +125,17 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 			}
 		}
 	case "exact_ip":
+		want, err := netip.ParseAddr(p)
 		for _, ip := range ips {
-			if strings.TrimSpace(ip) == p {
+			ip = strings.TrimSpace(ip)
+			have, unread := netip.ParseAddr(ip)
+			if ip == p || err == nil && unread == nil && have.Unmap() == want.Unmap() {
 				return ip, true
 			}
 		}
 	case "exact_url":
 		for _, u := range urls {
-			if strings.TrimSpace(u) == p {
+			if u = strings.TrimSpace(u); u == p || plainURL(u) == plainURL(p) {
 				return u, true
 			}
 		}
@@ -86,7 +155,7 @@ func matchOne(r AssetInterceptRule, domains, ips, urls []string) (string, bool) 
 	case "fuzzy_url":
 		lp := strings.ToLower(p)
 		for _, u := range urls {
-			if u != "" && strings.Contains(strings.ToLower(u), lp) {
+			if u != "" && (strings.Contains(strings.ToLower(u), lp) || strings.Contains(small(unescaped(u)), small(unescaped(p)))) {
 				return u, true
 			}
 		}
@@ -118,6 +187,17 @@ func MatchAssetInterceptRules(rules []AssetInterceptRule, domains, ips, urls []s
 	return AssetInterceptRule{}, "", false
 }
 
+// RecordIPs are the addresses in the A or AAAA records of a name. One text may hold several.
+func RecordIPs(recordType string, values []string) (ips []string) {
+	if recordType != "A" && recordType != "AAAA" {
+		return nil
+	}
+	for _, value := range values {
+		ips = append(ips, strings.Split(value, ",")...)
+	}
+	return ips
+}
+
 // interceptCandidates 提取一个已落库资产用于拦截匹配的 域名/IP/URL 候选串。
 // URL 的 host 会被拆出并归类，使「只带 URL」的服务类资产也能被 域名/IP 规则命中。
 func (a *Asset) interceptCandidates() (domains, ips, urls []string) {
@@ -127,11 +207,13 @@ func (a *Asset) interceptCandidates() (domains, ips, urls []string) {
 		}
 	}
 	add(&domains, a.Domain)
-	add(&domains, a.RootDomain)
 	for _, d := range a.BoundDomains {
 		add(&domains, d)
 	}
 	add(&ips, a.IP)
+	for _, ip := range RecordIPs(a.RecordType, a.RecordValue) {
+		add(&ips, ip)
+	}
 	add(&urls, a.URL)
 	if a.URL != "" {
 		if u, err := url.Parse(a.URL); err == nil {
@@ -218,7 +300,9 @@ func (s *AssetStore) ListAssetInterceptRules() ([]AssetInterceptRule, error) {
 // CheckAssetsIntercept 按 id 载入资产，逐个执行「先拦截后允许」闸门判定，返回所有
 // 被拒的资产。拦截规则 = 全局 ∪ 任务级 block；允许规则 = 任务级 allow（仅本任务）。
 // 无 id 时快速返回。用全局 GetByIDs（不受任务范围过滤）以保证拦截不被 scope 削弱。
-func (s *AssetStore) CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInterceptHit, error) {
+// spell gives everything by which a request to a name or a URL is judged (targetgate.Spellings, which
+// this package cannot call itself), as it does where the asset is registered.
+func (s *AssetStore) CheckAssetsIntercept(taskID int64, ids []int64, spell func(address string) (names, addrs, urls []string)) ([]AssetInterceptHit, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -246,6 +330,10 @@ func (s *AssetStore) CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInt
 	var hits []AssetInterceptHit
 	for _, a := range assets {
 		domains, ips, urls := a.interceptCandidates()
+		for _, address := range append([]string{a.URL, a.Domain}, a.BoundDomains...) {
+			names, addrs, spelled := spell(address)
+			domains, ips, urls = append(domains, names...), append(ips, addrs...), append(urls, spelled...)
+		}
 		if d := EvaluateAssetGate(blockRules, allowRules, domains, ips, urls); !d.Allowed {
 			hits = append(hits, AssetInterceptHit{Asset: a, Reason: d.Reason})
 		}

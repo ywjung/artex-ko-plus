@@ -124,9 +124,10 @@ func (g *Gate) sameHost(ctx context.Context, t target, e Endpoint, local map[net
 	return false
 }
 
-// siteName reports whether host is a name other than one for this machine.
+// siteName reports whether host is a name other than one for this machine. Docker has one
+// for the computer that it runs on.
 func siteName(host string) bool {
-	if host == "" || localName(host) {
+	if host == "" || localName(host) || host == "host.docker.internal" {
 		return false
 	}
 	_, err := netip.ParseAddr(host)
@@ -141,7 +142,7 @@ func (g *Gate) hostAddresses(ctx context.Context, host string) []netip.Addr {
 		return []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1})}
 	}
 	var out []netip.Addr
-	for _, a := range g.lookup(ctx, host).addrs {
+	for _, a := range g.lookup(ctx, host, false).addrs {
 		out = append(out, a.Unmap())
 	}
 	return out
@@ -228,9 +229,9 @@ func (f *ownFound) text(text string) {
 			}
 		}
 	}
-	for _, raw := range reURL.FindAllString(text, -1) {
-		t, ok := parseURL(raw)
-		if !ok || !f.ports[t.port] {
+	text = apart(text)
+	for _, t := range urlsIn(text) {
+		if !f.ports[t.port] {
 			continue
 		}
 		host := t.host

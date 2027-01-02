@@ -34,6 +34,7 @@ const (
 	rulesTTL     = 5 * time.Second
 	lookupTTL    = time.Minute
 	lookupBudget = 2 * time.Second
+	requestWait  = 11 * time.Second // as long as the connection itself waits for a name server
 	maxLookups   = 16
 	maxFiles     = 8
 	maxFileBytes = 2 << 20
@@ -42,6 +43,8 @@ const (
 
 const (
 	msgRulesUnread = "자산 차단 규칙을 읽지 못해 대상이 있는 실행을 막았습니다"
+	msgNameUnread  = "자산 차단 규칙에 걸리는 대상인지 확인하지 못해 막았습니다. 이름 서버가 답하지 않습니다. 잠시 뒤에 다시 시도하세요"
+	ruleNameUnread = "이름 서버가 답하지 않음"
 	msgTarget      = " · 대상: "
 	msgAlias       = " (별칭이 가리키는 이름: "
 	msgInFile      = " 파일 안의 "
@@ -161,7 +164,7 @@ func (g *Gate) CheckTool(ctx context.Context, taskID int64, tool string, input [
 		return g.CheckCommand(ctx, taskID, in.Text, workDir)
 	case "WebFetch", "scoped_http_get":
 		_ = json.Unmarshal(input, &in)
-		return g.check(ctx, taskID, func() []target { return looseURL(in.URL) })
+		return g.check(ByEnvironment(ctx, in.URL), taskID, func() []target { return looseURL(in.URL) })
 	}
 	if strings.HasPrefix(tool, "mcp__") {
 		var value any
@@ -281,11 +284,7 @@ func jsonTargets(key string, value any) []target {
 		if strings.EqualFold(key, "url") || strings.EqualFold(key, "uri") {
 			return looseURL(v)
 		}
-		for _, raw := range reURL.FindAllString(v, -1) {
-			if t, ok := parseURL(raw); ok {
-				out = append(out, t)
-			}
-		}
+		out = append(out, urlsIn(apart(v))...)
 	case []any:
 		for _, item := range v {
 			out = append(out, jsonTargets(key, item)...)
@@ -345,7 +344,14 @@ func (g *Gate) checkRules(ctx context.Context, taskID int64, aliases bool, find 
 	if !byAddress && !byName || g.remoteDNS() {
 		return Verdict{}
 	}
-	ctx, cancel := context.WithTimeout(ctx, lookupBudget)
+	// What another proxy looks up is asked for here as well, but may be unknown to our name
+	// server. What the app connects to itself it has to know.
+	direct := aliases && ctx.Value(relayed{}) == nil
+	wait := lookupBudget
+	if direct {
+		wait = requestWait
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	asked := map[string]bool{}
 	for _, t := range targets {
@@ -353,7 +359,7 @@ func (g *Gate) checkRules(ctx context.Context, taskID int64, aliases bool, find 
 			continue
 		}
 		asked[t.host] = true
-		found := g.lookup(ctx, t.host)
+		found := g.lookup(ctx, t.host, direct)
 		if byName {
 			for _, alias := range t.aliases(found.aliases) {
 				for _, r := range rules {
@@ -363,15 +369,16 @@ func (g *Gate) checkRules(ctx context.Context, taskID int64, aliases bool, find 
 				}
 			}
 		}
-		if !byAddress {
-			continue
-		}
 		for _, a := range found.addrs {
 			for _, r := range rules {
 				if addressRule(r) && matches(r, target{span: oneAddr(a), text: t.text}) {
 					return blocked(r, t.text+" ("+a.Unmap().String()+")")
 				}
 			}
+		}
+		// The connection asks the name server once more, and may be told what we were not.
+		if direct && found.unsure && (byName || len(found.addrs) == 0) {
+			return Verdict{Blocked: true, Reason: msgNameUnread + msgTarget + t.host, RuleName: ruleNameUnread}
 		}
 	}
 	return Verdict{}
@@ -384,12 +391,61 @@ func blocked(r db.AssetInterceptRule, text string) Verdict {
 	}
 }
 
+// HasURLRules says whether there are rules about URLs for a task. Where the rules cannot be
+// read there may be.
+func (g *Gate) HasURLRules(taskID int64) bool {
+	if g == nil {
+		return false
+	}
+	rules, err := g.blockRules(taskID)
+	return err != nil || slices.ContainsFunc(rules, func(r db.AssetInterceptRule) bool {
+		return r.Kind == "exact_url" || r.Kind == "fuzzy_url"
+	})
+}
+
 func addressRule(r db.AssetInterceptRule) bool {
 	return r.Kind == "exact_ip" || r.Kind == "fuzzy_ip" || r.Kind == "cidr"
 }
 
 func nameRule(r db.AssetInterceptRule) bool {
 	return r.Kind == "exact_domain" || r.Kind == "fuzzy_domain"
+}
+
+// known returns the names and the addresses that a destination goes by.
+func (t target) known() (names, addrs []string) {
+	for _, name := range []string{t.host, asciiName(t.host), unicodeName(t.host)} {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	if a, ok := t.span.single(); ok {
+		addrs = append(addrs, a.String())
+	}
+	return names, addrs
+}
+
+var reScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+// Spellings returns everything by which a request to this name or URL is judged, so that a rule
+// keeps an asset out however the address of either is written. The scheme may be missing.
+func Spellings(address string) (names, addrs, urls []string) {
+	address = strings.TrimSpace(address)
+	var t target
+	var ok bool
+	switch {
+	case reScheme.MatchString(address):
+		t, ok = parseURL(address)
+	case strings.ContainsAny(address, `/?#\`):
+		t, ok = parseURL("https://" + strings.TrimPrefix(address, "//"))
+	default:
+		host, _ := splitPort(address)
+		t, ok = hostTarget(host)
+	}
+	if !ok {
+		return nil, nil, nil
+	}
+	names, addrs = t.known()
+	return names, addrs, t.urls
 }
 
 // matches applies one rule to one destination. Names, URLs and single addresses go
@@ -402,18 +458,7 @@ func matches(r db.AssetInterceptRule, t target) bool {
 	if t.weak && r.Kind != "exact_domain" {
 		return false
 	}
-	var names, addrs []string
-	if t.host != "" {
-		names = append(names, t.host)
-		for _, other := range []string{asciiName(t.host), unicodeName(t.host)} {
-			if other != "" {
-				names = append(names, other)
-			}
-		}
-	}
-	if a, ok := t.span.single(); ok {
-		addrs = append(addrs, a.String())
-	}
+	names, addrs := t.known()
 	if _, _, hit := db.MatchAssetInterceptRules([]db.AssetInterceptRule{r}, names, addrs, t.urls); hit {
 		return true
 	}

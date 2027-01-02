@@ -74,9 +74,10 @@ func (t *Traffic) directFor(client string) *url.URL {
 // targetConn is a connection to a target, or the attempt at one.
 type targetConn struct {
 	taskID int64
+	closed bool         // the proxy does not see what goes through it
 	asked  string       // host:port, as the client named it
 	led    atomic.Value // the address this led to, a string, once it is known
-	end    context.CancelFunc
+	end    func()       // the proxy can send nothing more on it once this has returned
 }
 
 // targetConns are the open connections to targets, by the address of the client they were
@@ -134,10 +135,10 @@ func (c *targetConns) all() (all []*targetConn) {
 	return all
 }
 
-// Recheck ends the connections to targets that the rules block by now. Call it after the
-// rules have changed: no request passes the check again on a tunnel that is not opened up,
-// a WebSocket or a long download. Of what goes through a global egress proxy only the name
-// is known here.
+// Recheck ends the connections to targets that the rules block by now, and the tunnels that
+// cannot be judged by them. Call it after the rules have changed: no request passes the check
+// again on a tunnel that is not opened up, a WebSocket or a long download. Of what goes through
+// a global egress proxy only the name is known here.
 func (t *Traffic) Recheck() {
 	t.rechecks.Add(1)
 	for _, target := range t.targets.all() {
@@ -146,18 +147,19 @@ func (t *Traffic) Recheck() {
 }
 
 func (t *Traffic) cutIfBlocked(target *targetConn) bool {
-	addresses := []string{target.asked}
-	if led, ok := target.led.Load().(string); ok {
-		addresses = append(addresses, led)
+	reason := t.judge(context.Background(), target.taskID, http.MethodConnect, target.asked, "")
+	if led, ok := target.led.Load().(string); ok && reason == "" {
+		reason = t.judge(context.Background(), target.taskID, http.MethodConnect, led, target.asked)
 	}
-	for _, address := range addresses {
-		if reason := t.judge(context.Background(), target.taskID, http.MethodConnect, address); reason != "" {
-			log.Printf("[traffic] %s 와의 연결을 끊음: %s", target.asked, reason)
-			target.end()
-			return true
-		}
+	if reason == "" && target.closed && t.hasURLRules(target.taskID) {
+		reason = "URL 규칙이 있는데 이 터널에서는 경로가 보이지 않습니다"
 	}
-	return false
+	if reason == "" {
+		return false
+	}
+	log.Printf("[traffic] %s 와의 연결을 끊음: %s", target.asked, reason)
+	target.end()
+	return true
 }
 
 func (t *Traffic) goDirect(client net.Conn) {
@@ -170,7 +172,11 @@ func (t *Traffic) goDirect(client net.Conn) {
 	_ = client.SetDeadline(time.Time{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	target := &targetConn{taskID: taskID, asked: address, end: cancel}
+	_, closed := t.closedTunnels.Load(from)
+	target := &targetConn{taskID: taskID, closed: closed, asked: address, end: func() {
+		cancel()
+		_ = client.Close()
+	}}
 	rechecks := t.rechecks.Load()
 	if !t.targets.add(from, target) {
 		return
@@ -183,7 +189,7 @@ func (t *Traffic) goDirect(client net.Conn) {
 	}
 	context.AfterFunc(ctx, func() { _ = conn.Close() })
 	// Judged by the old rules, and where it led was not known yet when Recheck looked.
-	if t.rechecks.Load() != rechecks && t.cutIfBlocked(target) {
+	if (closed || t.rechecks.Load() != rechecks) && t.cutIfBlocked(target) {
 		return
 	}
 	if _, err := client.Write(socksAnswer(nil)); err != nil {
@@ -200,6 +206,10 @@ func (t *Traffic) goDirect(client net.Conn) {
 
 func (t *Traffic) dial(ctx context.Context, target *targetConn) (net.Conn, error) {
 	if egress := t.upstream.Load(); egress != nil {
+		// Judged before, but Recheck did not know of this connection until now.
+		if t.reasonFor(ctx, target.taskID, http.MethodConnect, target.asked, "") != "" {
+			return nil, errRuled
+		}
 		conn, err := dialThrough(ctx, egress, target.asked)
 		if err != nil && ctx.Err() == nil && t.seldom(egress.Host) {
 			log.Printf("[traffic] 전역 프록시 %s 로 %s 에 연결하지 못함: %v", egress.Host, target.asked, err)
@@ -207,7 +217,7 @@ func (t *Traffic) dial(ctx context.Context, target *targetConn) (net.Conn, error
 		return conn, err
 	}
 	dialer := net.Dialer{ControlContext: func(ctx context.Context, _, real string, _ syscall.RawConn) error {
-		if t.reasonFor(ctx, target.taskID, http.MethodConnect, real) == "" {
+		if t.reasonFor(ctx, target.taskID, http.MethodConnect, real, target.asked) == "" {
 			return nil
 		}
 		t.led.Store(hostPort(target.asked), lead{real, time.Now()})

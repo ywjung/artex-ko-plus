@@ -444,9 +444,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			m.traffic = tr
 			// The task is known when netguard led the program here. Without it only the global
 			// rules apply, and a task's own rules are checked before the call.
-			tr.SetBlock(func(ctx context.Context, taskID int64, method, address string) string {
-				return m.targets.CheckRequest(ctx, taskID, method, address).Reason
-			})
+			judgeBy(tr, m.targets)
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
 				if err := tr.Start(); err != nil {
@@ -485,7 +483,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	}
 	if m.traffic != nil {
 		if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
-			log.Printf("[proxy] 전역 프록시 %q 이(가) 유효하지 않아 무시: %v", m.globalProxy, err)
+			log.Printf("[proxy] 저장된 전역 프록시를 쓸 수 없어 무시: %v", err)
 		}
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, func(ctx context.Context, rawURL string) bool {
@@ -1997,6 +1995,17 @@ func (t *Task) NotifyCancelled(intentID int64, summary, reason string) {
 		t.trigMu.Unlock()
 	}
 	t.Notify()
+}
+
+// judgeBy asks the gate about what passes the recording proxy.
+func judgeBy(tr *traffic.Traffic, gate *targetgate.Gate) {
+	tr.SetBlock(func(ctx context.Context, taskID int64, method, address, asked string) string {
+		if asked != "" {
+			return gate.CheckConnection(ctx, taskID, asked, address).Reason
+		}
+		return gate.CheckRequest(ctx, taskID, method, address).Reason
+	})
+	tr.SetURLRules(gate.HasURLRules)
 }
 
 // drainTriggers returns and clears the trigger events accumulated since the last round.

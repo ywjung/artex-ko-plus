@@ -1570,6 +1570,138 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  // Every table of the screen, with rows as long as a real log's.
+  const RULE = "Backup or confidential file probe through an encoded path";
+  const AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0";
+  const PATH = `/rest/products/search?q=${"%27%20OR%201%3D1".repeat(6)}`;
+  const HIT = "/ftp/encrypt.pyc%2500.md/legal/acquisitions.md/old.bak";
+  const full = (): SiemOverview => {
+    const o = structuredClone(overview);
+    if (!o.logs || !o.detections) throw new Error("fixture has no logs");
+    o.logs.baseline = {
+      since: iso(START - 7 * 24 * 60 * MIN),
+      requests: 9000,
+      previous: {
+        start: iso(START - 24 * 60 * MIN),
+        end: iso(START),
+        total: 1210345,
+        sources: 12,
+        client_errors: 84,
+        server_errors: 2,
+        auth_failures: 1,
+      },
+      new_sources: [],
+      new_paths: [],
+      new_user_agents: [],
+    };
+    o.logs.recent = Array.from({ length: 3 }, (_, i) => ({
+      time: iso(NOW - i * MIN),
+      index: "web-audit",
+      method: "DELETE",
+      path: PATH,
+      status: "500",
+      source_ip: `203.0.113.${200 + i}`,
+      user_agent: AGENT,
+      action: "blocked",
+      origin: "unverified" as const,
+    }));
+    o.fields = { ...o.fields, run: "artex_verification_id" };
+    o.logs.run_list = [
+      {
+        id: "3f2b8c1e-5d4a-4f6b-9a7c-0123456789ab",
+        events: 1234,
+        first: iso(NOW - 90 * MIN),
+        last: iso(NOW - MIN),
+        actions: [
+          { key: "success", count: 1200 },
+          { key: "blocked", count: 34 },
+        ],
+        origin: "artex",
+      },
+    ];
+    o.detections.groups = o.detections.groups.map((g, i) => ({
+      ...g,
+      rule: RULE,
+      source_ip: `203.0.113.${200 + i}`,
+      paths: [{ key: HIT, count: 3 }],
+    }));
+    o.detections.recent = [
+      { time: iso(NOW), index: "web-audit", rule: RULE, level: "critical", source_ip: "203.0.113.200", path: PATH },
+    ];
+    return o;
+  };
+  const SCREENS = [390, 768, 1024, 1280, 1440];
+
+  for (const width of SCREENS) {
+    test(`${width}px에서 표를 옆으로 밀지 않아도 내용과 단추가 모두 보인다`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, undefined, undefined, full());
+      await expect(triageCard(page)).toBeVisible();
+      const wide = await page.locator("main [data-slot=table-container]").evaluateAll((all) =>
+        all
+          .filter((e) => e.scrollWidth > e.clientWidth + 1)
+          .map((e) => {
+            const card = e.closest("[data-slot=card]")?.querySelector("[data-slot=card-title]")?.textContent;
+            return `${card}: ${e.scrollWidth - e.clientWidth}px`;
+          }),
+      );
+      expect(wide).toEqual([]);
+
+      await triageCard(page).getByRole("button", { name: /^전체/ }).click();
+      const row = triageCard(page).locator("tbody tr").filter({ hasText: "203.0.113.200" });
+      await expect(row).toHaveCount(1);
+      for (const text of [RULE, "203.0.113.200", "새 2", "다시 탐지됨"]) {
+        await expect(row.getByText(text).filter({ visible: true }).first(), text).toBeInViewport({ ratio: 1 });
+      }
+      for (const button of await row.getByRole("button").all()) await expect(button).toBeInViewport({ ratio: 1 });
+
+      // What a narrow table leaves out of its columns is still in the row.
+      const events = page.locator("[data-slot=card]").filter({
+        has: page.locator("[data-slot=card-title]", { hasText: /^최근 이벤트$/ }),
+      });
+      const event = events.locator("tbody tr").first();
+      for (const text of ["DELETE", "500", "203.0.113.200", "Mozilla/5.0", "blocked"]) {
+        await expect(event.getByText(text).filter({ visible: true }).first(), text).toBeVisible();
+      }
+      const run = page.locator("main tbody tr").filter({ hasText: "3f2b8c1e-5d4a-4f6b-9a7c-0123456789ab" });
+      for (const text of ["1,234", "success 1200 · blocked 34", "ARTEX 진단"]) {
+        await expect(run.getByText(text).filter({ visible: true }), text).toHaveCount(1);
+      }
+      // A wide window has the room for what a rule was hit on.
+      if (width >= 1280) {
+        const hit = row.getByText(HIT);
+        expect(await hit.evaluate((e) => [e.textContent, e.scrollWidth - e.clientWidth])).toEqual([HIT, 0]);
+      }
+    });
+  }
+
+  test("숫자 카드의 비교 문구가 창 너비와 관계없이 끝까지 보인다", async ({ page }) => {
+    await open(page, undefined, undefined, full());
+    const compared = page.getByText(/^직전 24시간 /);
+    await expect(compared).toHaveCount(4);
+    for (const width of [...SCREENS, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      const cut = await compared.evaluateAll((all) =>
+        all.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent),
+      );
+      expect(cut, `${width}px`).toEqual([]);
+      // Where a line has room for both, the change stands beside the count it belongs to.
+      const apart = await compared.evaluateAll((all) =>
+        all
+          .filter((e) => {
+            const text = e.firstChild as Text;
+            const range = document.createRange();
+            range.setStart(text, text.data.search(/\S+\s·/));
+            range.setEnd(text, text.data.length);
+            const lines = [...range.getClientRects()].map((box) => box.width);
+            return lines.length > 1 && lines.reduce((sum, width) => sum + width) < e.clientWidth - 4;
+          })
+          .map((e) => e.textContent),
+      );
+      expect(apart, `${width}px`).toEqual([]);
+    }
+  });
+
   test("추적 창의 작은 제목은 그 조건을 빼면 사라진다", async ({ page }) => {
     await open(page);
     await page.getByTestId("siem-attackers").getByRole("button", { name: "추적" }).first().click();
@@ -1586,6 +1718,39 @@ test.describe("SIEM 개요", () => {
       .click();
     await expect(subtitle).not.toContainText("10.0.0.7");
   });
+
+  // Where the logs name accounts too, the trace has the most columns. What an attack wrote
+  // into the address is what one looks for there.
+  for (const width of [390, 1280, 1920]) {
+    test(`${width}px에서 추적 창의 요청은 주소에 적힌 공격 값까지 보인다`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.clock.setFixedTime(NOW);
+      const event: SiemEvent = {
+        ...traceEvents[0],
+        path: "/rest/products/search",
+        query: `q=${"%20".repeat(8)}%27))%20UNION%20SELECT%20id,email,password%20FROM%20Users--`,
+        user: "admin@juice-sh.op",
+        user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        action: "blocked",
+      };
+      const answer = siemApi([], new Map(), { enabled: false, blocks: [] }, overview);
+      await fakeApi(page, (call) =>
+        call.path === "/purple/sources/1/trace"
+          ? { json: { ...trace(call, [event]), total: 1, fields: { ...fields, user: "user" } } }
+          : answer(call),
+      );
+      await page.goto("/defensive/siem/?source=1&range=24h&trace=1&source_ip=10.0.0.7");
+      const row = page.locator("[data-slot=sheet-content] tbody tr");
+      const path = row.locator("p").filter({ hasText: "FROM%20Users--" });
+      await expect(path).toBeVisible();
+      expect(await path.evaluate((e) => [e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth])).toEqual([
+        0, 0,
+      ]);
+      for (const text of ["10.0.0.7", "admin@juice-sh.op", "Mozilla/5.0", "blocked"]) {
+        await expect(row.getByText(text).filter({ visible: true }), text).toHaveCount(1);
+      }
+    });
+  }
 
   for (const [what, period] of [
     ["31일을 넘는", "range=custom&start=2026-11-01T00:00:00Z&end=2026-12-21T00:00:00Z"],

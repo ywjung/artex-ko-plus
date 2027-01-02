@@ -164,7 +164,7 @@ export function AttackerCard({
       <CardContent className="space-y-2">
         <div className="overflow-x-auto">
           <Table className="text-xs">
-            <TableHeader>
+            <TableHeader className="max-lg:hidden">
               <TableRow>
                 <TableHead>{t("col.source")}</TableHead>
                 <TableHead>{t("col.progress")}</TableHead>
@@ -178,8 +178,12 @@ export function AttackerCard({
                 // ARTEX's own diagnosis is never offered for blocking.
                 const blocked = blocking && !artexOnly ? practiceBlockFor(blocking.blocks, a.source_ip) : undefined;
                 return (
-                  <TableRow key={a.source_ip} data-stage={a.stage} className={cn(artexOnly && "text-muted-foreground")}>
-                    <TableCell className="align-top">
+                  <TableRow
+                    key={a.source_ip}
+                    data-stage={a.stage}
+                    className={cn("max-lg:grid max-lg:grid-cols-1", artexOnly && "text-muted-foreground")}
+                  >
+                    <TableCell className="whitespace-normal align-top">
                       <span className="flex items-center gap-0.5">
                         <span className="font-mono">{a.source_ip}</span>
                         <Button
@@ -239,10 +243,10 @@ export function AttackerCard({
                         </span>
                       ) : null}
                     </TableCell>
-                    <TableCell className="whitespace-normal align-top">
+                    <TableCell className="whitespace-normal align-top max-lg:pt-0">
                       {/* Table cells ignore max-width; the block inside keeps the column narrow. */}
                       <div className="w-[25rem] max-w-full space-y-1">
-                        <span className="flex items-center gap-1">
+                        <span className="flex flex-wrap items-center gap-1">
                           <Step
                             label={t("stage.recon")}
                             reached={steps.recon.reached}

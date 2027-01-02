@@ -55,6 +55,7 @@ import { cn } from "@/lib/utils";
 
 import { canMute, MuteButton, MuteRules, untilLabel } from "./_components/anomaly-mute";
 import { CoverageCard } from "./_components/coverage";
+import { EventTable } from "./_components/events";
 import { IncidentCard } from "./_components/incident";
 import { IngestCard } from "./_components/ingest";
 import { AttackerCard, OutcomeLine, SuccessBadge } from "./_components/outcome";
@@ -111,11 +112,9 @@ function Kpi({ label, value, hint, compare }: { label: string; value: string; hi
       <CardContent className="px-4">
         <div className="text-muted-foreground text-xs">{label}</div>
         <div className="mt-1 font-semibold text-2xl tabular-nums">{value}</div>
-        {hint ? <div className="mt-1 truncate text-muted-foreground text-xs">{hint}</div> : null}
+        {hint ? <div className="mt-1 break-keep text-muted-foreground text-xs">{hint}</div> : null}
         {compare ? (
-          <div className="mt-0.5 truncate text-muted-foreground text-xs tabular-nums" title={compare}>
-            {compare}
-          </div>
+          <div className="mt-0.5 text-balance break-keep text-muted-foreground text-xs tabular-nums">{compare}</div>
         ) : null}
       </CardContent>
     </Card>
@@ -374,9 +373,9 @@ export default function SiemOverviewPage() {
   const [trace, setTrace] = React.useState<TraceQuery[]>([]);
   // The address holds the view once the one it was opened with is applied.
   const [linked, setLinked] = React.useState(false);
+  const [linkError, setLinkError] = React.useState(false);
   // The address named a period that cannot be used; choosing one settles it.
   const [badPeriod, setBadPeriod] = React.useState(false);
-  const [linkError, setLinkError] = React.useState(false);
   // The kept report a notice's link asked for.
   const [report, setReport] = React.useState<number>();
   const request = React.useRef(0);
@@ -405,8 +404,8 @@ export default function SiemOverviewPage() {
         let next: SiemRange = SIEM_RANGES.includes(savedRange as SiemRange) ? (savedRange as SiemRange) : "24h";
         if (shared && link.range) next = link.range;
         if (shared && link.trace) next = rangeCovering(next, link.trace.from, Date.now());
-        setBadPeriod(Boolean(shared && link.badPeriod));
         setRange(next);
+        setBadPeriod(Boolean(shared && link.badPeriod));
         if (shared) {
           setIndex(link.index ?? "");
           if (link.trace) setTrace([link.trace]);
@@ -697,11 +696,11 @@ export default function SiemOverviewPage() {
         <Alert>
           <AlertDescription>{t("linkMissingSource")}</AlertDescription>
         </Alert>
+      ) : null}
       {badPeriod ? (
         <Alert>
           <AlertDescription>{t("linkBadPeriod", { range: t(`ranges.${range}`) })}</AlertDescription>
         </Alert>
-      ) : null}
       ) : null}
 
       {sources !== null && usable.length === 0 ? (
@@ -776,8 +775,8 @@ export default function SiemOverviewPage() {
                   key={value}
                   type="button"
                   aria-pressed={!custom && range === value}
-                    setBadPeriod(false);
                   onClick={() => {
+                    setBadPeriod(false);
                     setRange(value);
                     setCustom(null);
                     setCustomOpen(false);
@@ -856,8 +855,8 @@ export default function SiemOverviewPage() {
                       setCustomError(t("custom.tooLong"));
                       return;
                     }
-                    setBadPeriod(false);
                     setCustomError("");
+                    setBadPeriod(false);
                     setTrace([]);
                     setCustom({ start: startAt.toISOString(), end: endAt.toISOString() });
                   }}
@@ -1356,31 +1355,41 @@ export default function SiemOverviewPage() {
                       {emptyText(t, !data.fields.run, logs.run_list.length === 0, t("runs.none"))}
                     </p>
                   ) : (
-                    <Table>
+                    <Table className="table-fixed text-xs">
                       <TableHeader>
                         <TableRow>
                           <TableHead>{t("runs.id")}</TableHead>
-                          <TableHead className="text-right">{t("runs.events")}</TableHead>
-                          <TableHead>{t("runs.actions")}</TableHead>
-                          <TableHead>{t("runs.first")}</TableHead>
-                          <TableHead>{t("runs.last")}</TableHead>
+                          <TableHead className="w-20 text-right">{t("runs.events")}</TableHead>
+                          <TableHead className="w-1/4 max-xl:hidden">{t("runs.actions")}</TableHead>
+                          <TableHead className="w-32 max-xl:hidden">{t("runs.first")}</TableHead>
+                          <TableHead className="w-32 max-xl:hidden">{t("runs.last")}</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {logs.run_list.map((run) => (
-                          <TableRow key={run.id}>
-                            <TableCell className="whitespace-nowrap font-mono text-xs">
-                              {run.id}
-                              <OriginBadge origin={run.origin} className="ml-1.5 font-sans" />
-                            </TableCell>
-                            <TableCell className="text-right tabular-nums">{run.events.toLocaleString()}</TableCell>
-                            <TableCell className="text-xs">
-                              {run.actions.map((action) => `${action.key} ${action.count}`).join(" · ") || "—"}
-                            </TableCell>
-                            <TableCell className="text-xs">{stampLabel(run.first)}</TableCell>
-                            <TableCell className="text-xs">{stampLabel(run.last)}</TableCell>
-                          </TableRow>
-                        ))}
+                        {logs.run_list.map((run) => {
+                          const actions = run.actions.map((action) => `${action.key} ${action.count}`).join(" · ");
+                          return (
+                            <TableRow key={run.id}>
+                              <TableCell className="whitespace-normal">
+                                <span className="mr-1.5 break-all font-mono">{run.id}</span>
+                                <OriginBadge origin={run.origin} />
+                                {/* The columns a narrow window has no room for. */}
+                                <div className="mt-1 space-y-0.5 text-muted-foreground xl:hidden">
+                                  {actions ? <p className="break-words">{actions}</p> : null}
+                                  <p className="tabular-nums">
+                                    {stampLabel(run.first)} ~ {stampLabel(run.last)}
+                                  </p>
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-right tabular-nums">{run.events.toLocaleString()}</TableCell>
+                              <TableCell className="whitespace-normal break-words max-xl:hidden">
+                                {actions || "—"}
+                              </TableCell>
+                              <TableCell className="tabular-nums max-xl:hidden">{stampLabel(run.first)}</TableCell>
+                              <TableCell className="tabular-nums max-xl:hidden">{stampLabel(run.last)}</TableCell>
+                            </TableRow>
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   )}
@@ -1395,14 +1404,14 @@ export default function SiemOverviewPage() {
                 <CardTitle className="text-sm">{t("recentDetections")}</CardTitle>
               </CardHeader>
               <CardContent>
-                <Table>
+                <Table className="table-fixed text-xs">
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{t("col.time")}</TableHead>
-                      <TableHead>{t("col.level")}</TableHead>
+                      <TableHead className="w-[6.75rem]">{t("col.time")}</TableHead>
+                      <TableHead className="w-20 max-xl:hidden">{t("col.level")}</TableHead>
                       <TableHead>{t("col.rule")}</TableHead>
-                      <TableHead>{t("col.source")}</TableHead>
-                      <TableHead>{t("col.path")}</TableHead>
+                      <TableHead className="w-36 max-xl:hidden">{t("col.source")}</TableHead>
+                      <TableHead className="max-xl:hidden">{t("col.path")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1410,15 +1419,25 @@ export default function SiemOverviewPage() {
                       <TableRow
                         key={`${finding.time}-${finding.index}-${finding.rule}-${finding.source_ip}-${finding.path}`}
                       >
-                        <TableCell className="whitespace-nowrap text-xs">{stampLabel(finding.time)}</TableCell>
-                        <TableCell>
+                        <TableCell className="align-top tabular-nums">{stampLabel(finding.time)}</TableCell>
+                        <TableCell className="align-top max-xl:hidden">
                           <LevelBadge level={finding.level} />
                         </TableCell>
-                        <TableCell className="max-w-72 truncate text-xs" title={finding.rule}>
-                          {ruleName(finding.rule)} {finding.retro ? <RetroBadge count={1} /> : null}
+                        <TableCell className="whitespace-normal align-top" title={finding.rule}>
+                          <p className="break-words">
+                            <span className="mr-1.5 xl:hidden">
+                              <LevelBadge level={finding.level} />
+                            </span>
+                            {ruleName(finding.rule)} {finding.retro ? <RetroBadge count={1} /> : null}
+                          </p>
+                          <p className="mt-1 line-clamp-2 break-all font-mono text-muted-foreground xl:hidden">
+                            {[finding.source_ip, finding.path].filter(Boolean).join(" · ")}
+                          </p>
                         </TableCell>
-                        <TableCell className="font-mono text-xs">{finding.source_ip || "—"}</TableCell>
-                        <TableCell className="max-w-96 truncate font-mono text-xs" title={finding.path}>
+                        <TableCell className="whitespace-normal break-all align-top font-mono max-xl:hidden">
+                          {finding.source_ip || "—"}
+                        </TableCell>
+                        <TableCell className="truncate align-top font-mono max-xl:hidden" title={finding.path}>
                           {finding.path || "—"}
                         </TableCell>
                       </TableRow>
@@ -1438,50 +1457,11 @@ export default function SiemOverviewPage() {
                 {logs.recent.length === 0 ? (
                   <p className="text-muted-foreground text-xs">{t("empty")}</p>
                 ) : (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t("col.time")}</TableHead>
-                        <TableHead>{t("col.method")}</TableHead>
-                        <TableHead>{t("col.path")}</TableHead>
-                        <TableHead>{t("col.status")}</TableHead>
-                        <TableHead>{t("col.source")}</TableHead>
-                        <TableHead>{t("col.userAgent")}</TableHead>
-                        <TableHead>{t("col.action")}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {logs.recent.map((event) => (
-                        <TableRow key={`${event.time}-${event.index}-${event.source_ip}-${event.method}-${event.path}`}>
-                          <TableCell className="whitespace-nowrap text-xs">{stampLabel(event.time)}</TableCell>
-                          <TableCell className="font-mono text-xs">{event.method || "—"}</TableCell>
-                          <TableCell className="max-w-80 truncate font-mono text-xs" title={event.path}>
-                            {event.path || "—"}
-                          </TableCell>
-                          <TableCell className="text-xs tabular-nums">{event.status || "—"}</TableCell>
-                          <TableCell className="whitespace-nowrap font-mono text-xs">
-                            {event.source_ip ? (
-                              <button
-                                type="button"
-                                className="underline decoration-dotted underline-offset-2 hover:text-foreground"
-                                title={t("trace.openTitle")}
-                                onClick={() => startTrace(t("recentEvents"), { source_ip: event.source_ip })}
-                              >
-                                {event.source_ip}
-                              </button>
-                            ) : (
-                              "—"
-                            )}
-                            <OriginBadge origin={event.origin} className="ml-1.5 font-sans" />
-                          </TableCell>
-                          <TableCell className="max-w-64 truncate text-xs" title={event.user_agent}>
-                            {event.user_agent || "—"}
-                          </TableCell>
-                          <TableCell className="text-xs">{event.action || "—"}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                  <EventTable
+                    events={logs.recent}
+                    sourceTitle={t("trace.openTitle")}
+                    onSource={(event) => () => startTrace(t("recentEvents"), { source_ip: event.source_ip })}
+                  />
                 )}
               </CardContent>
             </Card>

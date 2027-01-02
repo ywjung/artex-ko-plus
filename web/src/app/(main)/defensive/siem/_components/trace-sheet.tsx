@@ -21,7 +21,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { huntTopic } from "@/lib/hunt-topics";
 import { downloadSecurityJSON } from "@/lib/security-api";
 import {
@@ -39,6 +38,7 @@ import {
 } from "@/lib/siem-api";
 import { barWindow, huntLink, pinnedTrace, siemLinkSearch, traceSpan } from "@/lib/siem-link";
 
+import { EventTable } from "./events";
 import {
   errorText,
   intervalMs,
@@ -591,62 +591,16 @@ export function TraceSheet({
                         </CardDescription>
                       </CardHeader>
                       <CardContent>
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>{t("col.time")}</TableHead>
-                              <TableHead>{t("col.method")}</TableHead>
-                              <TableHead>{t("col.path")}</TableHead>
-                              <TableHead>{t("col.status")}</TableHead>
-                              <TableHead>{t("col.source")}</TableHead>
-                              {data.fields.user ? <TableHead>{t("col.user")}</TableHead> : null}
-                              <TableHead>{t("col.userAgent")}</TableHead>
-                              <TableHead>{t("col.action")}</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {events.map((event, i) => {
-                              const target = event.query ? `${event.path ?? ""}?${event.query}` : event.path;
-                              return (
-                                // Events have no id of their own; the position
-                                // in a fixed, time-sorted page is stable.
-                                // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                                <TableRow key={`${event.time}-${event.index}-${i}`}>
-                                  <TableCell className="whitespace-nowrap text-xs">{stampLabel(event.time)}</TableCell>
-                                  <TableCell className="font-mono text-xs">{event.method || "—"}</TableCell>
-                                  <TableCell className="max-w-96 truncate font-mono text-xs" title={target}>
-                                    {target || "—"}
-                                  </TableCell>
-                                  <TableCell className="font-mono text-xs">{event.status || "—"}</TableCell>
-                                  <TableCell className="whitespace-nowrap font-mono text-xs">
-                                    {event.source_ip && event.source_ip !== query.source_ip ? (
-                                      <button
-                                        type="button"
-                                        className="underline decoration-dotted underline-offset-2 hover:text-foreground"
-                                        title={t("trace.listHint")}
-                                        onClick={() => pivot({ source_ip: event.source_ip })}
-                                      >
-                                        {event.source_ip}
-                                      </button>
-                                    ) : (
-                                      event.source_ip || "—"
-                                    )}
-                                    <OriginBadge origin={event.origin} className="ml-1.5 font-sans" />
-                                  </TableCell>
-                                  {data.fields.user ? (
-                                    <TableCell className="max-w-56 truncate text-xs" title={event.user}>
-                                      {event.user || "—"}
-                                    </TableCell>
-                                  ) : null}
-                                  <TableCell className="max-w-64 truncate text-xs" title={event.user_agent}>
-                                    {event.user_agent || "—"}
-                                  </TableCell>
-                                  <TableCell className="text-xs">{event.action || "—"}</TableCell>
-                                </TableRow>
-                              );
-                            })}
-                          </TableBody>
-                        </Table>
+                        <EventTable
+                          events={events}
+                          user={Boolean(data.fields.user)}
+                          sourceTitle={t("trace.listHint")}
+                          onSource={(event) =>
+                            event.source_ip === query.source_ip
+                              ? undefined
+                              : () => pivot({ source_ip: event.source_ip })
+                          }
+                        />
                         {more.next && events.length < data.total ? (
                           <div className="mt-3 flex justify-center">
                             <Button

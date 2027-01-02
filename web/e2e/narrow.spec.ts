@@ -396,3 +396,29 @@ test("on a phone nothing in the bar at the top wraps", async ({ page }) => {
   });
   expect(Math.max(0, ...lines)).toBeLessThanOrEqual(1);
 });
+
+test("the bar at the top has room for all it shows at every width", async ({ page }) => {
+  // The version of an app built here, the longest there is.
+  await fakeApi(page, (call) =>
+    call.path === "/health"
+      ? { json: { ok: true, db: "ok", service: "artex", version: "20270102-de4efae-dirty" } }
+      : handle(call),
+  );
+  await page.goto("/function/findings/");
+  for (const width of [390, 640, 768, 900, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const bar = page.locator("header").first();
+    await expect(bar).toBeVisible();
+    const crowded = await bar.evaluate((header) => {
+      const shown = [...header.querySelectorAll("button, a, span")]
+        .filter((e) => !e.parentElement?.closest("button, a") && e.getClientRects().length && e.textContent !== "")
+        .map((e) => ({ text: e.textContent, box: e.getBoundingClientRect() }))
+        .sort((a, b) => a.box.left - b.box.left);
+      const limit = header.getBoundingClientRect().right - 8;
+      return shown
+        .filter((e, i) => e.box.right > limit || (i > 0 && e.box.left < shown[i - 1].box.right + 4))
+        .map((e) => e.text);
+    });
+    expect(crowded, `${width}px`).toEqual([]);
+  }
+});

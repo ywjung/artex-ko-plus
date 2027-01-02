@@ -4760,7 +4760,7 @@
       "viewRequests": "查看请求",
       "draftRule": "生成规则草稿",
       "openDefense": "打开防御验证",
-      "alerted": "告警日志中确有告警的有 {count} 个。",
+      "alerted": "其余当中有 {count} 个在告警日志中已有实际告警。",
       "matchBoundary": "匹配是把当前规则用于已保存日志的结果，并不表示当时发出过告警。是否真的能检测到，请通过防御验证确认。"
     },
     "filter": {
@@ -6356,6 +6356,7 @@
       "newAgent": "首次出现的 User-Agent"
     },
     "linkMissingSource": "无法使用链接中的日志连接，因此显示其他连接。请在日志连接中确认该连接是否已停用或缺少认证信息。",
+    "linkBadPeriod": "无法识别地址中的时间范围，或其超过 31 天，因此改为显示 {range}。请选择要查看的时间范围。",
     "triage": {
       "title": "检测分类",
       "description": "按规则和来源对本时段的检测结果分组。审查并留下判定后，它会从待处理中移除；关闭后同一规则再次在该来源命中时会重新打开。",
@@ -6376,7 +6377,6 @@
         "in_progress": "审查中",
         "closed": "已关闭",
         "reopened": "再次检测",
-    "linkBadPeriod": "无法识别地址中的时间范围，或其超过 31 天，因此改为显示 {range}。请选择要查看的时间范围。",
         "artex": "ARTEX 诊断"
       },
       "stateTitle": {
@@ -6392,6 +6392,7 @@
       },
       "noSource": "无来源",
       "newCount": "新 {n}",
+      "countOf": "{n} 条",
       "trace": "追踪",
       "traceTitle": "在详细追踪中查看该规则在该来源命中的请求",
       "review": "分类",

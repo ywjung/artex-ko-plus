@@ -211,11 +211,11 @@ export default function CommandsPage() {
             <Table>
               <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
-                  <TableHead className="w-[130px]">{t("colTime")}</TableHead>
-                  <TableHead className="w-[60px]">{t("colTask")}</TableHead>
-                  <TableHead className="hidden w-[90px] md:table-cell">{t("colWorker")}</TableHead>
-                  <TableHead className="w-[110px]">{t("colTool")}</TableHead>
-                  <TableHead className="min-w-60">{t("colInput")}</TableHead>
+                  <TableHead className="hidden w-[130px] xl:table-cell">{t("colTime")}</TableHead>
+                  <TableHead className="hidden w-[60px] xl:table-cell">{t("colTask")}</TableHead>
+                  <TableHead className="hidden w-[90px] xl:table-cell">{t("colWorker")}</TableHead>
+                  <TableHead className="hidden w-[110px] xl:table-cell">{t("colTool")}</TableHead>
+                  <TableHead className="xl:min-w-60">{t("colInput")}</TableHead>
                   <TableHead className="w-[60px]">{t("colStatus")}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -242,21 +242,23 @@ export default function CommandsPage() {
                       className={cn("cursor-pointer", selected?.id === cmd.id && "bg-muted hover:bg-muted")}
                       onClick={() => setSelected(cmd)}
                     >
-                      <TableCell className="text-xs text-muted-foreground tabular-nums">
+                      <TableCell className="hidden text-xs text-muted-foreground tabular-nums xl:table-cell">
                         {fmtTime(cmd.created_at)}
                       </TableCell>
-                      <TableCell className="text-xs font-mono text-muted-foreground">#{cmd.exploration_id}</TableCell>
-                      <TableCell className="hidden md:table-cell">
+                      <TableCell className="hidden text-xs font-mono text-muted-foreground xl:table-cell">
+                        #{cmd.exploration_id}
+                      </TableCell>
+                      <TableCell className="hidden xl:table-cell">
                         <Badge variant="outline" className="text-xs font-mono">
                           {cmd.worker || "-"}
                         </Badge>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="hidden xl:table-cell">
                         <Badge variant="secondary" className="text-xs font-mono">
                           {cmd.tool || "-"}
                         </Badge>
                       </TableCell>
-                      <TableCell className="max-w-0">
+                      <TableCell className="w-full max-w-0 xl:w-auto">
                         {/* Opens the row from the keyboard: its click is the row's. */}
                         <button
                           type="button"
@@ -266,6 +268,13 @@ export default function CommandsPage() {
                         >
                           {preview(cmd.command)}
                         </button>
+                        {/* The columns a narrow window has no room for. */}
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs tabular-nums xl:hidden">
+                          <span>{fmtTime(cmd.created_at)}</span>
+                          <span className="font-mono">#{cmd.exploration_id}</span>
+                          <span className="font-mono">{cmd.worker || "-"}</span>
+                          <span className="font-mono text-foreground">{cmd.tool || "-"}</span>
+                        </div>
                       </TableCell>
                       <TableCell>
                         {cmd.is_error ? (

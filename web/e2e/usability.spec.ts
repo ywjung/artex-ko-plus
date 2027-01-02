@@ -293,9 +293,15 @@ test("on a phone the buttons of a task do not cover its name", async ({ page }) 
   await page.setViewportSize(PHONE);
   await fakeApi(page, handle);
   await page.goto("/function/tasks/");
-  const name = await page.getByRole("columnheader", { name: "이름" }).boundingBox();
-  const actions = await page.getByRole("columnheader", { name: "동작" }).boundingBox();
-  expect((name?.x ?? 0) + (name?.width ?? 0)).toBeLessThanOrEqual(actions?.x ?? 0);
+  const row = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: "작업 상세 보기" }) })
+    .first();
+  const name = await row.getByRole("link").first().boundingBox();
+  const actions = await row.getByRole("link", { name: "작업 상세 보기" }).boundingBox();
+  const beside = (name?.x ?? 0) + (name?.width ?? 9999) <= (actions?.x ?? 0);
+  const above = (name?.y ?? 0) + (name?.height ?? 9999) <= (actions?.y ?? 0);
+  expect(beside || above).toBe(true);
 });
 
 // The windows in which something in the settings is edited.

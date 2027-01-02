@@ -75,11 +75,11 @@ export default function AccessLogPage() {
       );
     }
     return (
-      <Table>
+      <Table className="table-fixed">
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead className="w-24 sm:w-[190px]">{t("col.at")}</TableHead>
-            <TableHead className="hidden w-[170px] md:table-cell">{t("col.from")}</TableHead>
+            <TableHead className="w-24 xl:w-[190px]">{t("col.at")}</TableHead>
+            <TableHead className="hidden w-[170px] xl:table-cell">{t("col.from")}</TableHead>
             <TableHead>{t("col.action")}</TableHead>
             <TableHead className="w-20 sm:w-[90px]">{t("col.result")}</TableHead>
           </TableRow>
@@ -87,14 +87,14 @@ export default function AccessLogPage() {
         <TableBody>
           {events.map((event) => (
             <TableRow key={event.id}>
-              <TableCell className="whitespace-normal text-muted-foreground text-xs tabular-nums sm:whitespace-nowrap sm:text-sm">
+              <TableCell className="whitespace-normal text-muted-foreground text-xs tabular-nums xl:whitespace-nowrap xl:text-sm">
                 {new Date(event.at).toLocaleString()}
               </TableCell>
-              <TableCell className="hidden text-sm md:table-cell">{fromLabel(event)}</TableCell>
+              <TableCell className="hidden whitespace-normal text-sm [overflow-wrap:anywhere] xl:table-cell">
+                {fromLabel(event)}
+              </TableCell>
               <TableCell className="whitespace-normal text-sm">
-                {event.action === "api" ? null : (
-                  <span className="whitespace-nowrap font-medium">{actionLabel(event)}</span>
-                )}
+                {event.action === "api" ? null : <span className="break-words font-medium">{actionLabel(event)}</span>}
                 {event.detail ? (
                   <span
                     className={
@@ -106,9 +106,9 @@ export default function AccessLogPage() {
                     {event.detail}
                   </span>
                 ) : null}
-                <div className="mt-1 text-muted-foreground text-xs md:hidden">{fromLabel(event)}</div>
+                <div className="mt-1 break-all text-muted-foreground text-xs xl:hidden">{fromLabel(event)}</div>
               </TableCell>
-              <TableCell className="text-sm">{resultLabel(event)}</TableCell>
+              <TableCell className="whitespace-normal text-sm">{resultLabel(event)}</TableCell>
             </TableRow>
           ))}
         </TableBody>

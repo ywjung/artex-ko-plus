@@ -70,29 +70,40 @@ export function IngestCard({ streams, now }: { streams: SiemIngest[]; now: numbe
               <TableRow>
                 <TableHead>{t("col.stream")}</TableHead>
                 <TableHead>{t("col.status")}</TableHead>
-                <TableHead>{t("col.last")}</TableHead>
-                <TableHead title={t("col.rhythmTitle")}>{t("col.rhythm")}</TableHead>
+                <TableHead className="max-lg:hidden">{t("col.last")}</TableHead>
+                <TableHead className="max-xl:hidden" title={t("col.rhythmTitle")}>
+                  {t("col.rhythm")}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {streams.map((s) => (
                 <TableRow key={`${s.kind}\u0000${s.stream}`} data-status={s.status}>
                   <TableCell className="whitespace-normal">
-                    <div className="w-40 lg:w-60">
-                      <span className="break-words">{ingestName(s)}</span>
+                    <div className="lg:w-44 xl:w-60">
+                      <span className="break-words [overflow-wrap:anywhere]">{ingestName(s)}</span>
                       <span className="mt-0.5 block text-[11px] text-muted-foreground">
                         {t(`kind.${s.kind}`)}
-                        {s.label ? <span className="font-mono"> · {s.stream}</span> : null}
+                        {s.label ? <span className="font-mono [overflow-wrap:anywhere]"> · {s.stream}</span> : null}
                       </span>
+                      {/* The columns a narrow window has no room for. */}
+                      {s.last ? (
+                        <span className="mt-0.5 block text-[11px] text-muted-foreground tabular-nums xl:hidden">
+                          <span className="lg:hidden">
+                            {ago(s.last)} ({format(new Date(s.last), "MM/dd HH:mm")}) ·{" "}
+                          </span>
+                          {t("rhythm", { active: s.active_hours, count: s.count.toLocaleString() })}
+                        </span>
+                      ) : null}
                     </div>
                   </TableCell>
                   <TableCell className="whitespace-normal">
-                    <div className="w-40 lg:w-56">
+                    <div className="w-32 sm:w-40 lg:w-56">
                       <StatusBadge stream={s} />
                       <span className="mt-1 block text-[11px] text-muted-foreground">{note(s)}</span>
                     </div>
                   </TableCell>
-                  <TableCell className="whitespace-nowrap">
+                  <TableCell className="whitespace-nowrap max-lg:hidden">
                     {s.last ? (
                       <span title={format(new Date(s.last), "yyyy-MM-dd HH:mm:ss")}>
                         {ago(s.last)}
@@ -104,7 +115,7 @@ export function IngestCard({ streams, now }: { streams: SiemIngest[]; now: numbe
                       <span className="text-muted-foreground">—</span>
                     )}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap tabular-nums">
+                  <TableCell className="whitespace-nowrap tabular-nums max-xl:hidden">
                     {s.last ? (
                       t("rhythm", { active: s.active_hours, count: s.count.toLocaleString() })
                     ) : (

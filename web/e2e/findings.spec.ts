@@ -3,6 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import type { ActiveFindingRetest, DuplicateGroup, Finding, FindingChange } from "../src/lib/types";
 import { AA_MARK, dimTexts, focusMarkContrast, LOOKS, wear } from "./contrast";
 import { type ApiCall, type ApiReply, fakeApi, test } from "./fake-api";
+import { under } from "./table";
 
 // The findings list against a fake API that keeps the state of each finding.
 
@@ -170,6 +171,58 @@ test("노트북 화면에서 취약점 이름이 잘리지 않고, 줄의 단추
     }
   }
 });
+
+// The widths of a phone, a tablet, two laptops and a desktop.
+for (const width of [390, 768, 1024, 1280, 1536]) {
+  test(`${width}px에서 취약점 표를 옆으로 밀지 않아도 내용과 단추가 모두 보인다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const { findings } = await open(page);
+    const name = "회원가입 요청에서 role 필드 주입으로 관리자 계정을 만들 수 있음";
+    Object.assign(findings[0], {
+      name,
+      severity: "critical",
+      summary: `POST /api/Users ${"가입 요청 본문에 화면에서 보내지 않는 값을 넣는다. ".repeat(6)}`,
+      task_description: "OWASP Juice Shop 모의해킹 (host.docker.internal)",
+      assets: [
+        { id: "1", type: "endpoint", label: "POST http://host.docker.internal:3000/api/Users" },
+        { id: "2", type: "endpoint", label: "http://host.docker.internal:3000/rest/user/login" },
+      ],
+      due_at: "2026-12-26T00:00:00Z",
+      cvss_score: 9.1,
+    });
+    await page.reload();
+    const row = page.locator("tr").filter({ hasText: name });
+    const link = row.getByRole("link", { name });
+    await expect(link).toBeVisible();
+    const table = page.locator("[data-slot=table-container]").first();
+    expect(await table.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await link.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(1); // not cut
+    expect((await link.boundingBox())?.width).toBeGreaterThan(150);
+    for (const text of ["심각", "host.docker.internal:3000/api/Users", "OWASP Juice Shop"]) {
+      await expect(row.getByText(text).filter({ visible: true }).first(), text).toBeVisible();
+    }
+    await expect(row.getByText(/12\. 23\./).filter({ visible: true })).toHaveCount(1);
+    await expect(await under(table, row, /^심각도/)).toContainText("심각");
+    await expect(await under(table, row, /^취약점 이름/)).toContainText(name);
+    await expect(await under(table, row, /^상태/)).toContainText("처리 대기");
+    const controls = await row.getByRole("button").or(row.getByRole("combobox")).or(row.getByRole("checkbox")).all();
+    expect(controls.length).toBeGreaterThanOrEqual(5);
+    for (const control of controls) {
+      const box = await control.boundingBox();
+      expect((box?.x ?? 0) + (box?.width ?? 9999)).toBeLessThanOrEqual(width);
+    }
+    // Opened, the row shows its evidence over the whole width and takes none of the name's.
+    const wide = (await link.boundingBox())?.width ?? 0;
+    await row.press("Enter");
+    const evidence = page.locator("pre").filter({ hasText: "HTTP 200" });
+    await expect(evidence).toBeVisible();
+    const held = (await table.boundingBox())?.width ?? 0;
+    expect((await evidence.boundingBox())?.width).toBeGreaterThan(held * 0.8);
+    expect(Math.abs(((await link.boundingBox())?.width ?? 0) - wide)).toBeLessThanOrEqual(5);
+    expect(await table.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(page.getByRole("checkbox", { name: "현재 페이지 전체 선택" }).first()).toBeVisible();
+  });
+}
 
 test("종결한 취약점이 재현되면 목록과 상세에 알리고, 결정을 유지하면 표시가 사라진다", async ({ page }) => {
   const { findings, calls, unexpected } = await open(page);

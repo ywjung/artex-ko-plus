@@ -4,6 +4,7 @@ import type { Task, TaskAccount, TaskAccountInput, TaskArchive } from "../src/li
 import { AA, AA_LARGE, AA_MARK, dimTexts, focusMarkContrast, LOOKS, textContrast, wear } from "./contrast";
 import { type ApiHandler, fakeApi, test } from "./fake-api";
 import { typeThenEnter } from "./ime";
+import { under } from "./table";
 
 // The task list: finding a task, pausing and resuming, creating and deleting.
 
@@ -90,6 +91,113 @@ test("the list shows every task and narrows by text, state and category", async 
 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
+});
+
+// The widths of a phone, a tablet, two laptops and a desktop.
+for (const width of [390, 768, 1024, 1280, 1536, 1920]) {
+  test(`at ${width}px a task shows its name, its numbers and its buttons without scrolling`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const name = "OWASP Juice Shop 모의해킹 (host.docker.internal) 수정 뒤 재비교";
+    const tasks = [
+      task({
+        id: "1284",
+        status: "running",
+        name,
+        description: `OWASP Juice Shop 모의해킹 ${"host.docker.internal ".repeat(6)}`,
+        goal: `http://host.docker.internal:3000 ${"의 주요 취약점을 찾는다 ".repeat(6)}`,
+        in_flight: 12,
+        goals_total: 24,
+        goals_met: 11,
+        findings: { critical: 12, high: 26, medium: 33, low: 11 },
+        tokens: { input_tokens: 1_234_567, cache_read_tokens: 98_765_432, output_tokens: 234_567 } as Task["tokens"],
+      }),
+      ...seed(),
+    ];
+    const { row } = await open(page, tasks);
+    const shown = row("1284").getByRole("link", { name, exact: true }).first();
+    await expect(shown).toBeVisible();
+    const cut = await shown.evaluate((e) => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight]);
+    expect(Math.max(...cut)).toBeLessThanOrEqual(1);
+    const table = page.locator("[data-slot=table-container]").first();
+    expect(await table.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+    // Nothing lies over the numbers: what is seen at their right end is their own.
+    for (const number of ["11/24", "12/26/33/11"]) {
+      const on = await row("1284").evaluate((tr, text) => {
+        const walker = document.createTreeWalker(tr, NodeFilter.SHOW_ELEMENT);
+        let found: Element | undefined;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if ((node as Element).textContent?.trim().endsWith(text) && (node as Element).getClientRects().length) {
+            found = node as Element;
+          }
+        }
+        if (!found) return "missing";
+        found.scrollIntoView({ block: "center" });
+        const range = document.createRange();
+        range.selectNodeContents(found);
+        const box = range.getBoundingClientRect();
+        const top = document.elementFromPoint(box.right - 2, box.top + box.height / 2);
+        return top && (found.contains(top) || top.contains(found)) ? "seen" : "covered";
+      }, number);
+      expect(on, number).toBe("seen");
+    }
+    for (const text of ["1.2M", "235k", "실행 중 워커 12"]) {
+      await expect(row("1284").getByText(text).filter({ visible: true }).first(), text).toBeVisible();
+    }
+    const buttons = await row("1284").getByRole("button").or(row("1284").getByRole("checkbox")).all();
+    expect(buttons.length).toBeGreaterThanOrEqual(5);
+    for (const button of buttons) {
+      const box = await button.boundingBox();
+      expect((box?.x ?? 0) + (box?.width ?? 9999)).toBeLessThanOrEqual(width);
+    }
+    // Each value is under the head that names it, seen or not.
+    const cells: [RegExp, string | RegExp][] = [
+      [/^이름/, name],
+      [/^상태/, "실행 중"],
+      [/^목표/, "11/24"],
+      [/^취약점/, "12/26/33/11"],
+      [/^실행 시간/, /\d+[dhms]/],
+    ];
+    for (const [head, text] of cells)
+      await expect(await under(table, row("1284"), head), `${head}`).toContainText(text);
+    await expect(await under(table, row("9"), /^상태/)).toContainText("실행 중");
+    await expect(await under(table, row("9"), /^실행 시간/)).toContainText(/\d+[dhms]/);
+  });
+}
+
+for (const width of [390, 1024, 1280, 1440, 1536]) {
+  test(`at ${width}px the list of tasks can be sorted by everything it can be sorted by`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const tasks = seed();
+    tasks.forEach((each, i) => {
+      each.created_unix = 1_766_400_000 + [2, 3, 1][i] * 3600;
+    });
+    await open(page, tasks);
+    const ids = page.getByRole("row").locator("code");
+    await expect(ids).toHaveText(["12", "9", "3"]);
+    await page.getByRole("button", { name: /^ID/ }).click();
+    await expect(ids).toHaveText(["3", "9", "12"]);
+    for (const name of [/^상태/, /^생성/, /^실행 시간/]) {
+      const sort = page.getByRole("button", { name }).filter({ visible: true });
+      await expect(sort).toHaveCount(1);
+      await expect(sort).toBeInViewport({ ratio: 1 });
+    }
+    const byTime = tasks.toSorted((a, b) => (b.created_unix ?? 0) - (a.created_unix ?? 0)).map((each) => each.id);
+    const created = page.getByRole("button", { name: /^생성/ }).filter({ visible: true });
+    await created.click();
+    await expect(ids).toHaveText(byTime);
+    await created.click();
+    await expect(ids).toHaveText(byTime.toReversed());
+  });
+}
+
+test("on a laptop the button for a new task stands in the line of the others", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, seed());
+  const middle = async (name: string) => {
+    const box = await page.getByRole("button", { name }).boundingBox();
+    return (box?.y ?? 0) + (box?.height ?? 0) / 2;
+  };
+  expect(Math.abs((await middle("새 작업")) - (await middle("분류 관리")))).toBeLessThan(4);
 });
 
 test("tasks are paused and resumed, one by one and together", async ({ page }) => {
@@ -983,6 +1091,48 @@ test.describe("the archives", () => {
     const items = archives.filter((archive) => archive.state === (call.query.get("state") ?? archive.state));
     return { json: { items, total: items.length, page: 1, size: 20 } };
   };
+
+  test("an archive shows its name, its state and its buttons at every width", async ({ page }) => {
+    const name = "OWASP Juice Shop 모의해킹 (host.docker.internal) 수정 뒤 재비교";
+    const long = { ...kept(3, "restore_failed", name), category_name: "분기별 정기 점검 대상", error: "x".repeat(90) };
+    await open(page, seed(), (call) =>
+      call.path === "/task-archives" ? { json: { items: [long], total: 1, page: 1, size: 20 } } : undefined,
+    );
+    await page.getByRole("tab", { name: "보관됨" }).click();
+    const row = page.getByRole("row").filter({ hasText: name });
+    for (const width of [390, 768, 1024, 1280, 1536]) {
+      await page.setViewportSize({ width, height: 900 });
+      const table = page.locator("main [data-slot=table-container]").first();
+      await expect
+        .poll(() => table.evaluate((e) => e.scrollWidth - e.clientWidth), `${width}px`)
+        .toBeLessThanOrEqual(1);
+      const shown = row.getByText(name).first();
+      expect(await shown.evaluate((e) => e.scrollHeight - e.clientHeight), `${width}px`).toBeLessThanOrEqual(1);
+      await expect(row.getByText("분기별 정기 점검 대상").filter({ visible: true })).toHaveCount(1);
+      for (const button of await row.getByRole("button").or(row.getByRole("checkbox")).all()) {
+        const box = await button.boundingBox();
+        expect((box?.x ?? 0) + (box?.width ?? 9999), `${width}px`).toBeLessThanOrEqual(width);
+      }
+    }
+  });
+
+  test("with none of them, what says so stays inside its card", async ({ page }) => {
+    await open(page, seed(), (call) =>
+      call.path === "/task-archives" ? { json: { items: [], total: 0, page: 1, size: 20 } } : undefined,
+    );
+    await page.getByRole("tab", { name: "보관됨" }).click();
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      // Both at once: the menu still slides in after the window got wider.
+      const room = await page.locator("[data-slot=empty]").evaluate((e) => {
+        const box = e.getBoundingClientRect();
+        const card = e.closest("[data-slot=card]")?.getBoundingClientRect();
+        return card ? [box.left - card.left, card.right - box.right] : [];
+      });
+      expect(room[1], `${width}px`).toBeCloseTo(room[0], 0);
+    }
+  });
+
   const all = (url: URL) => url.pathname === "/api/task-archives" && !url.searchParams.has("state");
 
   test("an answer for the state of before does not replace the ones now chosen", async ({ page }) => {

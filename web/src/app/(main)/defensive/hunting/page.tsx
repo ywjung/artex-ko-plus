@@ -35,6 +35,7 @@ import {
   huntingApi,
   huntingRunActive,
 } from "@/lib/hunting-api";
+import { keepHuntingDraft, readHuntingDraft } from "@/lib/hunting-draft";
 import type { HuntingPhaseId } from "@/lib/hunting-progress";
 import { DEFAULT_INVESTIGATION_MAPPING, type InvestigationMapping } from "@/lib/investigation-api";
 import { investigationMappingForSource } from "@/lib/investigation-mapping";
@@ -159,6 +160,7 @@ export default function HuntingPage() {
   const [researchURLs, setResearchURLs] = React.useState("");
   const [sourceId, setSourceId] = React.useState("");
   const [sourcetypes, setSourcetypes] = React.useState<string[]>([]);
+  const [lostKinds, setLostKinds] = React.useState<string[]>([]); // chosen, and gone from the connection since
   const [target, setTarget] = React.useState("");
   const [pathPrefix, setPathPrefix] = React.useState("");
   const [start, setStart] = React.useState(() => localTime(Date.now() - 86400000));
@@ -174,6 +176,9 @@ export default function HuntingPage() {
   const [formOpen, setFormOpen] = React.useState(true);
   const [fromSiem, setFromSiem] = React.useState(false);
   const siemPrefill = React.useRef<SiemPrefill | null>(null);
+  // Whether the form holds what this tab kept of it; until then there is nothing to keep.
+  const [restored, setRestored] = React.useState(false);
+  const [startedForm, setStartedForm] = React.useState(""); // the form as the last hunt took it
   const mounted = React.useRef(true);
   const metadataSeq = React.useRef(0);
   const detailEpoch = React.useRef(0);
@@ -198,6 +203,7 @@ export default function HuntingPage() {
   const chooseSource = React.useCallback((source: SecuritySource | undefined) => {
     setSourceId(source?.id ?? "");
     setSourcetypes(securitySourceDefaultScope(source));
+    setLostKinds([]);
     if (!source) return;
     const previous = mappingSource.current;
     const next = securitySourceType(source.config);
@@ -251,11 +257,28 @@ export default function HuntingPage() {
   React.useEffect(() => {
     mounted.current = true;
     siemPrefill.current = readSiemPrefill();
-    if (siemPrefill.current) {
+    const draft = siemPrefill.current ? null : readHuntingDraft();
+    const opensRun = new URLSearchParams(window.location.search).has("run");
+    if (draft) {
+      setResearchTerm(draft.researchTerm);
+      setTerm(draft.term);
+      setResearchURLs(draft.researchURLs);
+      setSourceId(draft.sourceId);
+      setSourcetypes(draft.sourcetypes);
+      setTarget(draft.target);
+      setPathPrefix(draft.pathPrefix);
+      setStart(draft.start);
+      setEnd(draft.end);
+      setMapping(draft.mapping);
+      mappingSource.current = draft.backend;
+      setFromSiem(draft.fromSiem);
+    }
+    setRestored(true);
+    if (siemPrefill.current || (draft?.open && !opensRun)) {
       // Open the filled form, not the latest run.
       initialSelection.current = true;
       setView("hunt");
-    } else if (new URLSearchParams(window.location.search).has("run")) setView("hunt");
+    } else if (opensRun) setView("hunt");
     void load();
     void loadTrends();
     return () => {
@@ -263,6 +286,40 @@ export default function HuntingPage() {
       metadataSeq.current++;
     };
   }, [load, loadTrends]);
+
+  // What is typed outlives a reload, until the hunt starts.
+  const formKey = JSON.stringify({
+    researchTerm,
+    term,
+    researchURLs,
+    sourceId,
+    sourcetypes,
+    target,
+    pathPrefix,
+    start,
+    end,
+    mapping,
+  });
+  const formOnScreen = view === "hunt" && !selectedId;
+  React.useEffect(() => {
+    if (!restored) return;
+    keepHuntingDraft(
+      formKey === startedForm
+        ? null
+        : { ...JSON.parse(formKey), backend: mappingSource.current, open: formOnScreen, fromSiem },
+    );
+  }, [restored, formKey, startedForm, formOnScreen, fromSiem]);
+
+  // A kept form can name log types the connection no longer has. Without them the hunt
+  // reads something else, all streams even if none is left, so the form says so.
+  React.useEffect(() => {
+    if (!selectedSource) return;
+    const kinds = securitySourceSourcetypes(selectedSource);
+    const lost = sourcetypes.filter((kind) => !kinds.includes(kind));
+    if (!lost.length) return;
+    setLostKinds(lost);
+    setSourcetypes(sourcetypes.filter((kind) => kinds.includes(kind)));
+  }, [selectedSource, sourcetypes]);
 
   // Applied once the connections are known, so the connection's default log
   // types come with it; a connection that is gone is left for the user to pick.
@@ -496,7 +553,10 @@ export default function HuntingPage() {
     setBusy("start");
     try {
       const saved = await huntingApi.create(input);
-      if (!mounted.current) return;
+      if (!mounted.current) {
+        keepHuntingDraft(null); // the form is gone, and with it what would forget the input
+        return;
+      }
       detailEpoch.current++;
       setActionError("");
       selectedRef.current = saved.id;
@@ -507,6 +567,7 @@ export default function HuntingPage() {
       setRefreshKey((key) => key + 1);
       setRuns((items) => upsertRun(items, saved));
       setFormOpen(false);
+      setStartedForm(formKey);
     } catch (caught) {
       if (!mounted.current) return;
       setError((caught as Error).message);
@@ -773,6 +834,14 @@ export default function HuntingPage() {
                           {selectedSource ? (
                             <div className="space-y-2">
                               <p className="font-medium text-sm">{t("form.kinds")}</p>
+                              {lostKinds.length ? (
+                                <Alert>
+                                  <AlertDescription>
+                                    {t("form.kindsLost", { kinds: lostKinds.join(", ") })}
+                                    {!sourcetypes.length && allStreamsAllowed ? ` ${t("form.kindsLostAll")}` : null}
+                                  </AlertDescription>
+                                </Alert>
+                              ) : null}
                               {sourceKinds.map((kind) => (
                                 <label key={kind} className="flex items-start gap-2 text-sm">
                                   <input
@@ -781,6 +850,7 @@ export default function HuntingPage() {
                                     checked={sourcetypes.includes(kind)}
                                     onChange={(event) => {
                                       const checked = event.target.checked;
+                                      setLostKinds([]);
                                       setSourcetypes((current) =>
                                         checked ? [...current, kind] : current.filter((value) => value !== kind),
                                       );

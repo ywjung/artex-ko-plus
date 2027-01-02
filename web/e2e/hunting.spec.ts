@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import type { HuntingRequest, HuntingRun } from "../src/lib/hunting-api";
 import type { SecuritySource } from "../src/lib/security-api";
@@ -125,6 +125,225 @@ test("맞는 이름이 없으면 자료 검색어를 비워 두고, 적기 전�
   await expect(page.getByRole("heading", { name: "CVE-2021-44228" })).toBeVisible();
   const sent = api.calls.find((call) => call.method === "POST")?.body as HuntingRequest;
   expect(sent).toMatchObject({ term: "CVE-2021-44228", research_term: "CVE-2021-44228", research_urls: [] });
+});
+
+const NAME = "취약점·공격 기법 이름 (자료 검색어)";
+const ASSET = "대상 자산";
+const PATH = "허용 경로 접두어 (선택)";
+const START = "조사 시작 (현지 시각)";
+const END = "조사 종료 (현지 시각)";
+const URLS = "공식 권고문·기술 자료 URL";
+
+// What is in the form, by the label of each field.
+async function filled(page: Page) {
+  const values: Record<string, string> = {};
+  for (const label of [NAME, "조사 질문 (선택)", ASSET, PATH, START, END, "로그 연결"]) {
+    values[label] = await page.getByLabel(label, { exact: true }).inputValue();
+  }
+  return values;
+}
+
+test("새로고침해도 헌팅에 적던 내용이 남고, 범위 확인은 다시 받는다", async ({ page }) => {
+  await fakeApi(page, hunting([]));
+  await page.goto("/defensive/hunting/");
+  await page.getByRole("tab", { name: "헌팅 작업" }).click();
+  await page.getByLabel(NAME).fill("SQL injection");
+  await page.getByLabel("조사 질문 (선택)").fill(QUESTION);
+  await page.getByLabel("로그 연결").selectOption("1");
+  await page.getByLabel(ASSET, { exact: true }).fill("juice-shop:3000");
+  await page.getByLabel(PATH).fill("/rest");
+  await page.getByLabel(START).fill("2026-12-20T09:00:00");
+  await page.getByLabel(END).fill("2026-12-21T09:00:00");
+  await page.getByText("공개 참고 URL 추가 (선택)").click();
+  await page.getByLabel(URLS).fill("https://cwe.mitre.org/data/definitions/89.html");
+  const confirm = page.getByLabel(/읽기 전용 조회를 허용합니다/);
+  await confirm.check();
+  const before = await filled(page);
+
+  await page.reload();
+  await expect(page.getByLabel(NAME)).toHaveValue("SQL injection");
+  await expect(page.getByLabel("로그 연결")).toHaveValue("1");
+  expect(await filled(page)).toEqual(before);
+  await expect(page.getByRole("checkbox", { name: /practice\.audit/ })).toBeChecked();
+  await page.getByText("공개 참고 URL 추가 (선택)").click();
+  await expect(page.getByLabel(URLS)).toHaveValue("https://cwe.mitre.org/data/definitions/89.html");
+  // What the hunt may read is agreed to for what is seen now, not for what was there before.
+  await expect(confirm).not.toBeChecked();
+});
+
+test("연결과 필드 이름만 바꾼 입력도 새로고침한 뒤에 남는다", async ({ page }) => {
+  await fakeApi(page, hunting([]));
+  await page.goto("/defensive/hunting/");
+  await page.getByRole("tab", { name: "헌팅 작업" }).click();
+  await page.getByLabel("로그 연결").selectOption("1");
+  await page.getByText("원본 로그 필드 매핑").click();
+  const field = page.getByLabel("실제 요청 대상 자산", { exact: true });
+  await field.fill("http.host");
+  await page.reload();
+  await expect(page.getByLabel("로그 연결")).toHaveValue("1");
+  await page.getByText("원본 로그 필드 매핑").click();
+  await expect(field).toHaveValue("http.host");
+});
+
+for (const [what, streams, all] of [
+  ["남은 유형이 있으면", [{ index: "practice-*", sourcetype: "practice.web", kind: "audit" }], false],
+  ["유형 이름 없는 스트림만 남으면", [{ index: "findings-*", sourcetype: "", kind: "alert" }], true],
+] as const) {
+  test(`고른 로그 유형이 연결에서 없어졌고 ${what} 뺀 것과 지금 읽는 범위를 알린다`, async ({ page }) => {
+    const handle = hunting([]);
+    let now: SecuritySource = source;
+    await fakeApi(page, (call) => (call.path === "/purple/sources" ? { json: { sources: [now] } } : handle(call)));
+    await page.goto("/defensive/hunting/");
+    await page.getByRole("tab", { name: "헌팅 작업" }).click();
+    await page.getByLabel(NAME).fill("SQL injection");
+    await page.getByLabel("로그 연결").selectOption("1");
+    const gone = page.getByRole("alert").filter({ hasText: "practice.audit" });
+    await expect(gone).toHaveCount(0);
+
+    now = { ...source, revision: 3, config: { ...source.config, streams: [...streams] } };
+    await page.reload();
+    await expect(page.getByLabel(NAME)).toHaveValue("SQL injection");
+    await expect(gone).toContainText("이 연결에 없어 뺐습니다");
+    if (all) await expect(gone).toContainText("모든 스트림을 조회합니다");
+    else {
+      await expect(gone).not.toContainText("모든 스트림");
+      // Choosing what to read instead settles it.
+      await page.getByRole("checkbox", { name: /practice\.web/ }).check();
+      await expect(gone).toHaveCount(0);
+    }
+  });
+}
+
+test("시작 응답이 오기 전에 다른 화면에 다녀와도 시작한 실행이 열린다", async ({ page }) => {
+  await fakeApi(page, hunting([]));
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await page.route("**/api/defensive/hunts", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.fallback();
+  });
+  await page.goto("/defensive/hunting/");
+  await page.getByRole("tab", { name: "헌팅 작업" }).click();
+  await page.getByLabel(NAME).fill("SQL injection");
+  await page.getByLabel("로그 연결").selectOption("1");
+  await page.getByLabel(ASSET, { exact: true }).fill("juice-shop:3000");
+  await page.getByLabel(/읽기 전용 조회를 허용합니다/).check();
+  await page.getByRole("button", { name: "자율 헌팅 시작" }).click();
+  await page.getByRole("link", { name: "도움말", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/help/);
+  const started = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/defensive/hunts"));
+  release();
+  await (await started).finished();
+  await page.goBack();
+  await page.getByRole("tab", { name: "헌팅 작업" }).click();
+  await expect(page.getByText(WHY).first()).toBeVisible();
+  await expect(page.getByLabel(NAME)).toHaveCount(0);
+});
+
+test("SIEM에서 채워 연 헌팅도 새로고침한 뒤에 남는다", async ({ page }) => {
+  await fakeApi(page, hunting([]));
+  const params = new URLSearchParams({
+    from: "siem",
+    source: "1",
+    term: QUESTION,
+    research_term: "SQL injection",
+    target: "juice-shop:3000",
+    start: "2026-12-22T03:00:00.000Z",
+    end: "2026-12-22T03:10:00.000Z",
+  });
+  await page.goto(`/defensive/hunting/?${params}`);
+  await expect(page.getByLabel(NAME)).toHaveValue("SQL injection");
+  const before = await filled(page);
+  await page.reload();
+  await expect(page.getByLabel(NAME)).toHaveValue("SQL injection");
+  expect(await filled(page)).toEqual(before);
+});
+
+test("로그아웃하면 헌팅에 적던 내용이 브라우저에 남지 않는다", async ({ page }) => {
+  const handle = hunting([]);
+  await fakeApi(page, (call) => (call.path === "/auth/logout" ? { json: { ok: true } } : handle(call)));
+  await page.goto("/defensive/hunting/");
+  await page.getByRole("tab", { name: "헌팅 작업" }).click();
+  await page.getByLabel(NAME).fill("SQL injection");
+  const kept = () => page.evaluate(() => JSON.stringify(Object.entries(window.sessionStorage)));
+  await expect.poll(kept).toContain("SQL injection");
+  await page.getByRole("button", { name: "계정 메뉴" }).click();
+  await page.getByRole("menuitem", { name: "로그아웃", exact: true }).click();
+  await expect(page).toHaveURL(/\/login/);
+  // The address may change once more while the page loads; what is asked then is asked again.
+  await expect(async () => expect(await kept()).not.toContain("SQL injection")).toPass({ timeout: 5000 });
+});
+
+test("시작한 헌팅의 입력은 다음에 열 때 남아 있지 않고, 보던 실행은 그대로 열린다", async ({ page }) => {
+  await fakeApi(page, hunting([]));
+  await page.goto("/defensive/hunting/");
+  await page.getByRole("tab", { name: "헌팅 작업" }).click();
+  await page.getByLabel(NAME).fill("SQL injection");
+  await page.getByLabel("로그 연결").selectOption("1");
+  await page.getByLabel(ASSET, { exact: true }).fill("juice-shop:3000");
+  await page.getByLabel(/읽기 전용 조회를 허용합니다/).check();
+  await page.getByRole("button", { name: "자율 헌팅 시작" }).click();
+  await expect(page.getByText(WHY).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(WHY).first()).toBeVisible();
+  await expect(page.getByLabel(NAME)).toHaveCount(0);
+  await page.getByRole("button", { name: "새 헌팅" }).click();
+  await expect(page.getByLabel(NAME)).toHaveValue("");
+});
+
+test("실행 기록은 도구 호출의 원문 대신 무엇을 했는지 적고, 원문은 펼쳐서 본다", async ({ page }) => {
+  const run = failedRun({
+    term: QUESTION,
+    research_term: "SQL injection",
+    source_id: "1",
+    expected_source_revision: 2,
+    scope: { target: "shop:80", path_prefix: "", start: "2026-12-22T03:00:00Z", end: "2026-12-22T04:00:00Z" },
+    mapping: {} as HuntingRequest["mapping"],
+    sourcetypes: [],
+  });
+  const plan = { action: "investigate", reason: "401이 몰려 있다", objective: "로그인 요청의 간격을 확인" };
+  const log = (sequence: number, kind: string, tool: string, detail: string, is_error = false) => ({
+    sequence,
+    kind,
+    created_at: "2026-12-26T03:25:27Z",
+    payload: {
+      stage: "hunting",
+      summary: kind === "investigator_tool_use" ? `${tool} ${detail.slice(0, 60)}` : detail.slice(0, 60),
+      detail: "web-login",
+      payload: { tool, detail, is_error },
+    },
+  });
+  run.events = [
+    log(1, "investigator_tool_use", "plan_investigation", JSON.stringify(plan)),
+    log(2, "investigator_tool_result", "plan_investigation", JSON.stringify({ saved: true })),
+    log(3, "investigator_tool_use", "read_evidence", JSON.stringify({ refs: ["a:1", "a:2"] })),
+    log(4, "investigator_tool_result", "read_evidence", "저장된 로그에 없는 ref입니다", true),
+    log(5, "investigator_result", "", JSON.stringify(plan)),
+    log(6, "investigator_tool_use", "record_observation", JSON.stringify({ summary: "**401 2건**\n\n- `a:1`" })),
+    { ...log(7, "investigator_observation", "", ""), payload: { stage: "hunting", summary: "**401 2건**\n\n- `a:1`" } },
+    // As runs of before have it, without words of its own.
+    {
+      ...log(8, "investigator_usage", "", ""),
+      payload: {
+        stage: "hunting",
+        summary: "조사 진행: usage",
+        payload: { kind: "usage", summary: "", usage: { model_calls: 2, queries: 1 } },
+      },
+    },
+  ] as HuntingRun["events"];
+  await fakeApi(page, hunting([run]));
+  await page.goto(`/defensive/hunting/?run=${run.id}`);
+  await page.getByText("실행 기록 · 8건").click();
+  const lines = page.locator("details").filter({ hasText: "실행 기록 · 8건" }).locator("ol > li");
+  await expect(lines).toHaveCount(8);
+  await expect(lines.nth(0)).toContainText("조사 계획: 로그인 요청의 간격을 확인");
+  await expect(lines.nth(2)).toContainText("로그 원문 2건 요청");
+  await expect(lines.nth(3)).toContainText("저장된 로그에 없는 ref입니다");
+  await expect(lines.nth(5).locator("> p")).toHaveText("관측 기록: 401 2건");
+  await expect(lines.nth(6).locator("> p")).toContainText("a:1");
+  await expect(lines.nth(7).locator("> p")).toHaveText("모델 호출 누계 2회, 로그 조회 누계 1회");
+  for (const line of await lines.locator("> p").allTextContents()) expect(line).not.toMatch(/[{}*`]|_|usage/);
+  await lines.nth(0).getByText("상세 기록").click();
+  await expect(lines.nth(0).locator("pre")).toContainText("401이 몰려 있다");
 });
 
 test("시작하지 못한 까닭은 누른 단추 곁에 보인다", async ({ page }) => {

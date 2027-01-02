@@ -22,6 +22,7 @@ import {
   investigationAgentApi,
 } from "@/lib/investigation-agent-api";
 import type { InvestigationCollection, InvestigationEvent, InvestigationEvidenceRecord } from "@/lib/investigation-api";
+import { investigationStep, withoutMarks } from "@/lib/investigation-step";
 import { downloadSecurityJSON } from "@/lib/security-api";
 
 type CitedEvent = { event: InvestigationEvent; query?: string };
@@ -145,6 +146,11 @@ export function FindingInvestigationAgentPanel({
   standalone?: boolean;
 }) {
   const t = useTranslations("investigationAgent");
+  const ts = useTranslations("investigationStep");
+  const stepText = (item: InvestigationAgentProgress) => {
+    const step = investigationStep(item);
+    return step ? ts(step.key, step.values) : withoutMarks(item.summary);
+  };
   const ta = useTranslations("Aegis");
   const fieldId = React.useId();
   const [question, setQuestion] = React.useState(record.question);
@@ -554,7 +560,7 @@ export function FindingInvestigationAgentPanel({
                     <p
                       className={`whitespace-pre-wrap text-sm leading-relaxed ${item.is_error ? "text-destructive" : ""}`}
                     >
-                      {item.summary}
+                      {stepText(item)}
                     </p>
                     <Citations
                       refs={

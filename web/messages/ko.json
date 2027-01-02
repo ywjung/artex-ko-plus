@@ -4947,6 +4947,24 @@
     "defenseHelp": "조사에서 찾은 행동을 탐지 규칙에 반영한 뒤 실제 재검증으로 효과를 확인하세요.",
     "historyTruncated": "최근 조사 30건을 표시합니다. 이전 조사 원본도 계속 보관됩니다."
   },
+  "investigationStep": {
+    "plan": "조사 계획: {text}",
+    "planOnly": "조사 계획 제출",
+    "planDone": "조사 계획 접수",
+    "search": "로그 검색 요청",
+    "searchFor": "로그 검색 요청: {text}",
+    "searchDone": "로그 검색 결과 수신",
+    "read": "로그 원문 {count}건 요청",
+    "readOnly": "로그 원문 요청",
+    "readDone": "로그 원문 수신",
+    "record": "관측 기록: {text}",
+    "recordOnly": "관측 기록 제출",
+    "recordDone": "관측 기록 접수",
+    "call": "도구 호출",
+    "callDone": "도구 결과 수신",
+    "answer": "모델 응답 수신",
+    "used": "모델 호출 누계 {calls}회, 로그 조회 누계 {queries}회"
+  },
   "investigationAgent": {
     "title": "2. ARTEX 에이전트 침해 조사",
     "workflow": "로그 근거 준비 → AI 조사 → 결과 확인",
@@ -5722,6 +5740,8 @@
         "kindsHint": "연결을 선택하면 등록된 모든 로그 유형이 기본 선택됩니다. 필요하면 해제하세요. 저장된 연결의 허용 인덱스와 선택한 로그 유형 안에서 조회합니다.",
         "kindsAllStreams": "이 연결에는 로그 유형 이름 없이 저장된 스트림({indexes})이 있습니다. 아무것도 선택하지 않으면 저장된 모든 스트림을 조회하고, 유형을 선택하면 그 유형의 스트림만 조회합니다.",
         "kindsNone": "이 연결에는 로그 유형이 등록되어 있지 않습니다. 저장된 모든 스트림을 조회합니다.",
+        "kindsLost": "전에 고른 로그 유형 {kinds}이(가) 이 연결에 없어 뺐습니다. 조회할 로그를 다시 확인하세요.",
+        "kindsLostAll": "지금은 저장된 모든 스트림을 조회합니다.",
         "tooManyKinds": "로그 유형 {count}개가 선택되어 있습니다. 한 실행의 한도는 8개이므로 조사에 필요한 유형을 직접 선택해 주세요.",
         "target": "대상 자산",
         "targetPlaceholder": "portal.lab 또는 portal.lab:8080",

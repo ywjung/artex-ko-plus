@@ -4947,6 +4947,24 @@
     "defenseHelp": "将调查中发现的行为纳入检测规则，再通过实际复测确认效果。",
     "historyTruncated": "显示最近 30 次调查，更早调查的原始记录仍保留。"
   },
+  "investigationStep": {
+    "plan": "调查计划：{text}",
+    "planOnly": "提交调查计划",
+    "planDone": "已接收调查计划",
+    "search": "请求搜索日志",
+    "searchFor": "请求搜索日志：{text}",
+    "searchDone": "已收到日志搜索结果",
+    "read": "请求 {count} 条日志原文",
+    "readOnly": "请求日志原文",
+    "readDone": "已收到日志原文",
+    "record": "记录观察：{text}",
+    "recordOnly": "提交观察记录",
+    "recordDone": "已接收观察记录",
+    "call": "调用工具",
+    "callDone": "已收到工具结果",
+    "answer": "已收到模型回复",
+    "used": "累计调用模型 {calls} 次，累计查询日志 {queries} 次"
+  },
   "investigationAgent": {
     "title": "2. ARTEX 智能体入侵调查",
     "workflow": "准备日志证据 → AI 调查 → 查看结果",
@@ -5722,6 +5740,8 @@
         "kindsHint": "选择连接后默认选中其全部已登记的日志类型，可按需取消。查询只在已保存连接允许的索引和所选日志类型内进行。",
         "kindsAllStreams": "此连接包含未指定日志类型的数据流（{indexes}）。不选择任何类型时查询全部已保存的数据流；选择类型后只查询该类型的数据流。",
         "kindsNone": "此连接未登记日志类型，将查询全部已保存的数据流。",
+        "kindsLost": "之前选择的日志类型 {kinds} 已不在此连接中，已移除。请重新确认要查询的日志。",
+        "kindsLostAll": "目前将查询全部已保存的数据流。",
         "tooManyKinds": "已选择 {count} 个日志类型。单次执行上限为 8 个，请手动选择调查所需的类型。",
         "target": "目标资产",
         "targetPlaceholder": "portal.lab 或 portal.lab:8080",

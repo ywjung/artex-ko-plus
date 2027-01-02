@@ -18,6 +18,11 @@ export interface HelpTask {
   hash: string;
 }
 
+// One kind of work, such as defence, and its section of the follow-along guide.
+export interface HelpCase extends HelpTask {
+  summary: string;
+}
+
 // One step of the work as a whole, drawn in order on the first help screen.
 export interface HelpStep extends HelpTask {
   // The menu group the step belongs to.

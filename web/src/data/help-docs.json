@@ -16,6 +16,14 @@
     "image": "start-dashboard.jpg"
   },
   {
+    "id": "scenarios",
+    "file": "SCENARIOS_KO.md",
+    "group": "start",
+    "title": "CASE별 따라하기",
+    "summary": "모의해킹, 방어, 규칙 개선, 침해 조사, CVE 점검을 처음부터 끝까지 한 번씩 따라 하는 시나리오",
+    "image": "read-siem-incident.jpg"
+  },
+  {
     "id": "reading-results",
     "file": "READING_RESULTS_KO.md",
     "group": "start",

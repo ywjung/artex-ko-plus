@@ -1,0 +1,32 @@
+[
+  {
+    "title": "CASE 1. 모의해킹",
+    "summary": "우리 서비스의 약한 곳을 찾아 고치고, 고쳐졌는지 확인합니다",
+    "doc": "scenarios",
+    "hash": "case-1-모의해킹"
+  },
+  {
+    "title": "CASE 2. 방어",
+    "summary": "로그에서 공격을 찾아 판정하고, 막고, 알림을 받습니다",
+    "doc": "scenarios",
+    "hash": "case-2-방어"
+  },
+  {
+    "title": "CASE 3. 방어 검증과 규칙 개선",
+    "summary": "방어가 알아채는지 시험하고, 놓친 공격을 잡는 규칙을 만듭니다",
+    "doc": "scenarios",
+    "hash": "case-3-방어-검증과-규칙-개선"
+  },
+  {
+    "title": "CASE 4. 침해 조사와 위협 헌팅",
+    "summary": "이미 당한 적이 있는지 지난 로그에서 찾습니다",
+    "doc": "scenarios",
+    "hash": "case-4-침해-조사와-위협-헌팅"
+  },
+  {
+    "title": "CASE 5. CVE 점검",
+    "summary": "쓰는 라이브러리의 알려진 취약점을 0건까지 줄입니다",
+    "doc": "scenarios",
+    "hash": "case-5-cve-점검"
+  }
+]

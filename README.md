@@ -71,6 +71,7 @@ curl -fsSL https://raw.githubusercontent.com/ywjung/artex-ko-plus/main/install.s
 |---|---|
 | 무엇을 하는 프로그램인지, 낱말이 무슨 뜻인지 알기 | [한눈에 이해하기](docs/BASICS_KO.md) |
 | 첫 진단까지 그림을 보며 따라 하기 | [처음 시작하기](docs/GETTING_STARTED_KO.md) |
+| 모의해킹, 방어, 침해 조사처럼 하는 일마다 시나리오를 따라 하기 | [CASE별 따라하기](docs/SCENARIOS_KO.md) |
 | 나온 결과를 읽고 무엇부터 할지 정하기 | [결과 읽고 분석하기](docs/READING_RESULTS_KO.md) |
 | 서버 설치, 오프라인 설치, 옮기기, 문제 해결 | [설치와 서버 운영](docs/INSTALL_GUIDE_KO.md) |
 
@@ -638,6 +639,7 @@ flowchart LR
 |---|---|
 | [한눈에 이해하기](docs/BASICS_KO.md) | 이 프로그램이 하는 일과 자주 나오는 낱말을 그림과 쉬운 말로 설명 |
 | [처음 시작하기](docs/GETTING_STARTED_KO.md) | 비밀번호 정하기부터 첫 진단과 보고서까지 번호가 붙은 그림으로 따라 하기 |
+| [CASE별 따라하기](docs/SCENARIOS_KO.md) | 모의해킹, 방어, 방어 검증과 규칙 개선, 침해 조사와 위협 헌팅, CVE 점검을 처음부터 끝까지 따라 하는 시나리오 |
 | [결과 읽고 분석하기](docs/READING_RESULTS_KO.md) | 무엇부터 보고 어떻게 판단할지. 취약점, 방어 판정, 로그의 사건을 읽는 방법 |
 | [설치와 서버 운영](docs/INSTALL_GUIDE_KO.md) | 내 PC·서버·인터넷이 없는 서버에 설치, 다른 PC에서 접속, 옮기기, 업데이트와 백업, 문제 해결 |
 | [화면별 사용 안내](docs/SCREEN_GUIDE_KO.md) | 모든 화면의 구성과 사용 순서를 사이드바 순서대로 설명 |
@@ -671,11 +673,11 @@ flowchart LR
 
 사용자용 한국어 가이드는 앱의 **공통 도구 → 도움말**에서도 읽을 수 있습니다. 배포 검증 증적, 분석·대응 개선 전후 근거, 진단 품질 점수, compose 파일 안내, 개발과 검사, 보안 정책은 저장소에만 있습니다.
 
-- **첫 화면**은 설치부터 규칙 개선까지를 일곱 단계 흐름으로 보여 줍니다. 거기서 문서나 하려는 일을 고릅니다.
+- **첫 화면**은 설치부터 규칙 개선까지를 일곱 단계 흐름으로 보여 줍니다. 그 아래에서 CASE별 시나리오, 문서, 하려는 일을 고릅니다.
 - **화면의 도움말 버튼**은 해당 단계를 바로 엽니다. SIEM 개요·로그 연결·방어 검증·침해 조사·자율헌팅 화면과 작업 상세의 CVE 개선·보고서 탭에 있습니다.
 - **상단 막대의 도움말 아이콘**은 지금 보고 있는 화면의 설명을 엽니다.
 
-앱에 싣는 문서 목록은 `web/src/data/help-docs.json`, 첫 화면의 사용 흐름은 `web/src/data/help-flow.json`입니다. 빌드할 때 `docs/`의 원문과 그림을 복사합니다.
+앱에 싣는 문서 목록은 `web/src/data/help-docs.json`, 첫 화면의 사용 흐름은 `web/src/data/help-flow.json`, CASE 목록은 `web/src/data/help-cases.json`입니다. 빌드할 때 `docs/`의 원문과 그림을 복사합니다.
 
 ## 라이선스와 면책
 

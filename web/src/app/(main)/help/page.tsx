@@ -13,11 +13,13 @@ import { ItemTitle } from "@/components/screen-title";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import helpCases from "@/data/help-cases.json";
 import helpDocs from "@/data/help-docs.json";
 import helpFlow from "@/data/help-flow.json";
 import helpTasks from "@/data/help-tasks.json";
 import {
   HELP_ASSET_BASE,
+  type HelpCase,
   type HelpDoc,
   type HelpStep,
   type HelpTask,
@@ -30,6 +32,7 @@ import { cn } from "@/lib/utils";
 
 const DOCS: readonly HelpDoc[] = helpDocs;
 const TASKS: readonly HelpTask[] = helpTasks;
+const CASES: readonly HelpCase[] = helpCases;
 const FLOW: readonly HelpStep[] = helpFlow;
 const GROUPS = [...new Set(DOCS.map((doc) => doc.group))];
 
@@ -176,6 +179,34 @@ function FlowSteps() {
   );
 }
 
+// The kinds of work the app is used for, each leading to its follow-along steps.
+function CaseLinks() {
+  const t = useTranslations("help");
+  return (
+    <section className="space-y-3">
+      <h2 id="help-cases" className="font-semibold text-sm">
+        {t("cases")}
+      </h2>
+      <ul aria-labelledby="help-cases" className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
+        {CASES.map((item) => (
+          <li key={item.title}>
+            <Link
+              href={helpDocUrl(item.doc, item.hash)}
+              className="flex h-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm hover:border-primary/60 hover:bg-muted/40"
+            >
+              <span className="min-w-0 space-y-1">
+                <span className="block font-medium">{item.title}</span>
+                <span className="block text-muted-foreground text-xs leading-5">{item.summary}</span>
+              </span>
+              <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function DocIndex() {
   const t = useTranslations("help");
   const [first, ...rest] = GROUPS.map((group) => (
@@ -192,6 +223,7 @@ function DocIndex() {
     <div className="flex flex-col gap-6 p-4 lg:p-6">
       <p className="max-w-3xl text-muted-foreground text-sm">{t("description")}</p>
       <FlowSteps />
+      <CaseLinks />
       {first}
       <section className="space-y-3">
         <h2 className="font-semibold text-sm">{t("tasks")}</h2>

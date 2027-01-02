@@ -132,6 +132,7 @@ flowchart TD
 
 | 하고 싶은 일 | 볼 문서 |
 | --- | --- |
+| 모의해킹, 방어, 침해 조사 시나리오를 하나씩 따라 하기 | [CASE별 따라하기](SCENARIOS_KO.md) |
 | 낱말의 뜻과 전체 그림 알기 | [한눈에 이해하기](BASICS_KO.md) |
 | 나온 취약점이 진짜인지, 무엇부터 고칠지 정하기 | [결과 읽고 분석하기](READING_RESULTS_KO.md) |
 | 내 시스템을 범위를 정해 진단하기 | [Offensive 진단 가이드](OFFENSIVE_DIAGNOSIS_KO.md) |

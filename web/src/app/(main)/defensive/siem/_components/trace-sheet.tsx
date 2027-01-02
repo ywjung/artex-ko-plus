@@ -55,6 +55,7 @@ export interface TraceQuery extends SiemTraceRequest {
 }
 
 const VALUE_KEYS = ["source_ip", "user_agent", "user", "path", "rule"] as const;
+const FIXED_KEYS = ["status", "origin", "from", "to"] as const;
 
 // The hunting form, filled from a trace: its connection, the top asset, its
 // path and window, and a question naming every other condition.
@@ -271,7 +272,13 @@ export function TraceSheet({
 
   const step = data ? intervalMs(data.interval) : 0;
   const short = data ? new Date(data.end).getTime() - new Date(data.start).getTime() <= 86_400_000 : true;
-  const label = stack.find((q) => q.label)?.label;
+  // What the trace was opened for, while it is still what is shown: without one
+  // of its conditions, or with another value, the title would be untrue.
+  const opened = stack.find((q) => q.label);
+  const label =
+    opened && query && [...VALUE_KEYS, ...FIXED_KEYS].every((key) => !opened[key] || opened[key] === query[key])
+      ? opened.label
+      : undefined;
 
   let summary = "";
   if (data && data.total === 0) summary = t("trace.none");

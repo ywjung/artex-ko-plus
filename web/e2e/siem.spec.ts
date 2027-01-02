@@ -1570,6 +1570,38 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  test("추적 창의 작은 제목은 그 조건을 빼면 사라진다", async ({ page }) => {
+    await open(page);
+    await page.getByTestId("siem-attackers").getByRole("button", { name: "추적" }).first().click();
+    const sheet = page.locator("[data-slot=sheet-content]");
+    const subtitle = sheet.locator("[data-slot=sheet-description]");
+    await expect(subtitle).toContainText("10.0.0.7");
+    // Narrowing it further keeps what it was opened for.
+    await sheet.getByLabel("응답 종류").selectOption("4xx");
+    await expect(subtitle).toContainText("10.0.0.7");
+    await sheet
+      .locator("[data-slot=badge]")
+      .filter({ hasText: "10.0.0.7" })
+      .getByRole("button", { name: "조건 빼기" })
+      .click();
+    await expect(subtitle).not.toContainText("10.0.0.7");
+  });
+
+  for (const [what, period] of [
+    ["31일을 넘는", "range=custom&start=2026-11-01T00:00:00Z&end=2026-12-21T00:00:00Z"],
+    ["읽을 수 없는", "range=custom&start=yesterday&end=2026-12-21T00:00:00Z"],
+    ["모르는", "range=2y"],
+  ]) {
+    test(`주소에 적힌 기간이 ${what} 것이면 다른 기간을 보인다고 알린다`, async ({ page }) => {
+      await open(page, `?source=1&${period}`);
+      const told = page.getByRole("alert").filter({ hasText: "주소에 적힌 기간" });
+      await expect(told).toContainText("24시간");
+      // It is about the address; choosing a period settles it.
+      await page.getByRole("button", { name: "7일", exact: true }).click();
+      await expect(told).toHaveCount(0);
+    });
+  }
+
   test("공유 링크는 고정한 구간과 조건으로 추적을 연다", async ({ page }) => {
     const from = iso(SPIKE);
     const to = iso(SPIKE + 30 * MIN);

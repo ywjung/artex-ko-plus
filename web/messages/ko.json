@@ -6356,6 +6356,7 @@
         "in_progress": "검토 중",
         "closed": "닫힘",
         "reopened": "다시 탐지됨",
+    "linkBadPeriod": "주소에 적힌 기간을 읽을 수 없거나 31일을 넘어, 대신 {range}을 보여 줍니다. 볼 기간을 고르세요.",
         "artex": "ARTEX 진단"
       },
       "stateTitle": {

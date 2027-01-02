@@ -374,6 +374,8 @@ export default function SiemOverviewPage() {
   const [trace, setTrace] = React.useState<TraceQuery[]>([]);
   // The address holds the view once the one it was opened with is applied.
   const [linked, setLinked] = React.useState(false);
+  // The address named a period that cannot be used; choosing one settles it.
+  const [badPeriod, setBadPeriod] = React.useState(false);
   const [linkError, setLinkError] = React.useState(false);
   // The kept report a notice's link asked for.
   const [report, setReport] = React.useState<number>();
@@ -403,6 +405,7 @@ export default function SiemOverviewPage() {
         let next: SiemRange = SIEM_RANGES.includes(savedRange as SiemRange) ? (savedRange as SiemRange) : "24h";
         if (shared && link.range) next = link.range;
         if (shared && link.trace) next = rangeCovering(next, link.trace.from, Date.now());
+        setBadPeriod(Boolean(shared && link.badPeriod));
         setRange(next);
         if (shared) {
           setIndex(link.index ?? "");
@@ -694,6 +697,11 @@ export default function SiemOverviewPage() {
         <Alert>
           <AlertDescription>{t("linkMissingSource")}</AlertDescription>
         </Alert>
+      {badPeriod ? (
+        <Alert>
+          <AlertDescription>{t("linkBadPeriod", { range: t(`ranges.${range}`) })}</AlertDescription>
+        </Alert>
+      ) : null}
       ) : null}
 
       {sources !== null && usable.length === 0 ? (
@@ -768,6 +776,7 @@ export default function SiemOverviewPage() {
                   key={value}
                   type="button"
                   aria-pressed={!custom && range === value}
+                    setBadPeriod(false);
                   onClick={() => {
                     setRange(value);
                     setCustom(null);
@@ -847,6 +856,7 @@ export default function SiemOverviewPage() {
                       setCustomError(t("custom.tooLong"));
                       return;
                     }
+                    setBadPeriod(false);
                     setCustomError("");
                     setTrace([]);
                     setCustom({ start: startAt.toISOString(), end: endAt.toISOString() });

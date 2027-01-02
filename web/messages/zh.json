@@ -6356,6 +6356,7 @@
         "in_progress": "审查中",
         "closed": "已关闭",
         "reopened": "再次检测",
+    "linkBadPeriod": "无法识别地址中的时间范围，或其超过 31 天，因此改为显示 {range}。请选择要查看的时间范围。",
         "artex": "ARTEX 诊断"
       },
       "stateTitle": {

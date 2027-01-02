@@ -194,15 +194,23 @@ restore_opensearch() {
 }
 
 if [ "$fresh" = true ]; then
-  tar -xzf "$src/secrets.tar.gz"
+  # 이름과 포트는 .env.local 에 있다. 멈출 까닭이 없는지 이것만 풀어 보고, 나머지 비밀값은 그 뒤에 푼다. 다 풀고
+  # 멈추면 이 폴더에 새로 설치한 것이 백업의 원격 접속과 OpenSearch 설정을 물려받아 뜬다.
+  tar -xzf "$src/secrets.tar.gz" .env.local
+  case "$src" in
+    *[!A-Za-z0-9._/@:%+=,-]*) local_env_again="'$(printf '%s' "$src" | sed "s/'/'\\\\''/g")'" ;;
+    *) local_env_again=$src ;;
+  esac
+  local_env_again="./install.sh --restore $local_env_again"
   # 이제 .env.local 이 생겼다. 쓰던 곳에서 프로젝트 이름이나 포트를 바꿔 썼으면 그 값을 따른다. 셸에서 준 값은
   # 그보다 앞서므로 적어 둔다. 적지 않으면 다음에 실행하는 스크립트가 백업의 이름과 포트를 본다.
+  local_env_note_given
   local_env_remember
   local_env_load
   project=${ARTEX_PROJECT_NAME:-artex-local}
   # 다른 폴더의 설치가 쓰던 데이터를 덮어쓰지 않는다. 멈출 때는 처음부터 다시 실행할 수 있게 방금 푼 것을 치운다.
   if ! local_env_name_free; then
-    rm -f .env.local .local-runtime/jwt.key
+    rm -f .env.local
     exit 1
   fi
   # 이 기기에서 이미 쓰는 포트와 겹치면 빈 포트로 바꾼다. 백업에 적힌 포트가 겹치면 멈춘다.
@@ -210,10 +218,11 @@ if [ "$fresh" = true ]; then
   [ "$has_opensearch" = false ] || ports=opensearch
   # shellcheck disable=SC2086 # 빈 값은 인자로 넘기지 않는다.
   if ! local_env_check_ports fix $ports; then
-    rm -f .env.local .local-runtime/jwt.key
-    printf '겹치는 포트를 정리한 뒤 다시 실행하세요. 셸에서 포트를 줘도 됩니다(예: ARTEX_LOCAL_PORT=8887 %s ...).\n' "$0" >&2
+    rm -f .env.local
+    printf '겹치는 포트를 정리한 뒤 다시 실행하세요: %s%s\n' "$local_env_given" "$local_env_again" >&2
     exit 1
   fi
+  tar -xzf "$src/secrets.tar.gz" --exclude .env.local
   # 스택을 처음 띄우기 전에 감사 로그와 OpenSearch 데이터를 먼저 넣는다. 그래야 OpenSearch 가 빈 상태로
   # 뜨지 않고 백업의 계정과 데이터로 뜬다.
   restore_evidence

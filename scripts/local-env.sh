@@ -51,6 +51,32 @@ local_env_remember() {
   unset local_env_key local_env_found
 }
 
+# 백업을 되돌리다 멈추면 처음부터 다시 실행해야 한다. 이름과 포트가 모두 겹치면 두 번 멈추므로, 다시 실행할 명령 앞에는
+# 셸에서 준 값(local_env_note_given)과 이번에 권하는 값(local_env_give)을 함께 적는다. 하나라도 빠지면 그대로 따라 한
+# 사람이 앞의 오류로 돌아간다. 같은 이름은 마지막에 정한 것 하나만 남긴다.
+local_env_given=
+local_env_note_given() {
+  for local_env_key in $local_env_keys; do
+    eval "local_env_found=\${$local_env_key:-}"
+    case "$local_env_found" in
+      '' | *[!A-Za-z0-9._:,/@-]*) continue ;;
+    esac
+    local_env_given="$local_env_given$local_env_key=$local_env_found "
+  done
+  unset local_env_key local_env_found
+}
+local_env_give() {
+  local_env_rest=
+  for local_env_pair in $local_env_given; do
+    case "$local_env_pair" in
+      "$1="*) ;;
+      *) local_env_rest="$local_env_rest$local_env_pair " ;;
+    esac
+  done
+  local_env_given="$1=$2 $local_env_rest"
+  unset local_env_pair local_env_rest
+}
+
 # 화면 상단에 보이는 버전: 커밋 날짜와 커밋 ID. 커밋하지 않은 변경이 있으면 -dirty 가 붙는다.
 # git 저장소가 아니면(압축 파일로 받은 소스) local-dev 로 둔다.
 local_env_version() {
@@ -111,6 +137,7 @@ need_docker() {
 # ── 같은 이름의 데이터 ────────────────────────────────────────────────────────────────────
 # 새로 설치하는데 이 기기의 Docker 에 같은 이름으로 쓰던 데이터가 있으면 알리고 1 로 끝난다. 다른 폴더의 설치가 쓰던
 # 것이라 새 비밀번호로는 그 DB 에 들어갈 수 없고, 백업을 되돌리면 그 데이터가 백업 없이 지워진다.
+# local_env_again 은 다시 실행할 명령이다. 부르는 쪽이 정하지 않으면 새로 설치하는 명령을 알려 준다.
 local_env_name_free() {
   name_now=${ARTEX_PROJECT_NAME:-artex-local}
   name_kept=
@@ -120,8 +147,9 @@ local_env_name_free() {
   [ -n "$name_kept" ] || return 0
   printf '이 기기의 Docker 에 같은 이름(%s)으로 쓰던 데이터가 있어 멈췄습니다. 그 데이터는 그대로입니다.\n' "$name_now" >&2
   printf '  남은 데이터:%s\n' "$name_kept" >&2
-  printf '  그대로 두고 새로 설치하려면 이 폴더에서 다른 이름을 붙여 다시 실행하세요(뒤의 옵션은 처음과 같게): %s\n' "$(pwd)" >&2
-  printf '    ARTEX_PROJECT_NAME=%s-2 ./install.sh\n' "$name_now" >&2
+  printf '  그대로 두고 계속하려면 이 폴더에서 다른 이름을 붙여 다시 실행하세요(뒤의 옵션은 처음과 같게): %s\n' "$(pwd)" >&2
+  local_env_give ARTEX_PROJECT_NAME "$name_now-2"
+  printf '    %s%s\n' "$local_env_given" "${local_env_again:-./install.sh}" >&2
   printf '  그 데이터를 쓰거나 지우려면 docs/INSTALL_GUIDE_KO.md 의 「같은 이름의 데이터가 남아 있으면」을 보세요.\n' >&2
   return 1
 }
@@ -220,7 +248,12 @@ local_env_check_ports() {
     fi
     port_blocked=$((port_blocked + 1))
     printf '포트 %s(%s): 이미 쓰고 있는 곳이 있습니다%s.\n' "$port_now" "$port_label" "${port_who:+ — $port_who}" >&2
-    printf '  그쪽을 끄거나, .env.local 에 다음 줄을 적고 다시 실행하세요: %s=%s\n' "$port_key" "${port_new:-<빈 포트>}" >&2
+    if [ -n "${local_env_again:-}" ]; then
+      [ -z "$port_new" ] || local_env_give "$port_key" "$port_new"
+      printf '  아래 명령은 %s=%s 로 바꿔 실행합니다. 그쪽을 껐으면 명령에서 이 값을 빼세요.\n' "$port_key" "${port_new:-<빈 포트>}" >&2
+    else
+      printf '  그쪽을 끄거나, .env.local 에 다음 줄을 적고 다시 실행하세요: %s=%s\n' "$port_key" "${port_new:-<빈 포트>}" >&2
+    fi
   done
   IFS=$port_ifs
   [ "$port_blocked" -eq 0 ]

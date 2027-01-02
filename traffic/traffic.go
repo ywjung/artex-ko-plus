@@ -33,6 +33,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/proxyaddr"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
@@ -451,7 +452,7 @@ func (t *Traffic) SetUpstreamProxy(raw string) error {
 	var u *url.URL
 	if strings.TrimSpace(raw) != "" {
 		var err error
-		if u, err = parseProxyURL(raw); err != nil {
+		if u, err = proxyaddr.Parse(raw); err != nil {
 			return err
 		}
 	}
@@ -468,51 +469,9 @@ func (t *Traffic) SetUpstreamProxy(raw string) error {
 	return nil
 }
 
-var errProxyUnreadable = errors.New("프록시 주소를 읽지 못했습니다. http://주소:포트 모양으로 적고, 사용자 이름과 비밀번호의 특수문자는 %XX로 바꿔 적으세요(예: ^ 는 %5E, / 는 %2F)")
-
-// ValidateProxyURL parses and checks a proxy URL (http/https/socks5, optional
-// user:pass), returning the parsed URL. Exposed so callers can validate a global
-// proxy before persisting it even when the traffic proxy itself is disabled.
-// The errors do not repeat the address: it can hold a password.
-func ValidateProxyURL(raw string) (*url.URL, error) {
-	u, err := parseProxyURL(raw)
-	if err != nil {
-		return nil, err
-	}
-	// A "/", "?" or "#" in the password ends the host too early, and a part of the password is
-	// then read as the port.
-	if strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errProxyUnreadable
-	}
-	if port := u.Port(); port != "" {
-		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-			return nil, errors.New("프록시 포트는 1부터 65535까지여야 합니다")
-		}
-	}
-	return u, nil
-}
-
-// parseProxyURL reads a proxy address that is in use already: one that leads nowhere is kept,
-// for without it the traffic would go out directly.
-func parseProxyURL(raw string) (*url.URL, error) {
-	raw = strings.TrimSpace(raw)
-	if !strings.Contains(raw, "://") {
-		return nil, errors.New("프록시 주소에 프로토콜이 없습니다(http://, https:// 또는 socks5:// 를 앞에 붙이세요)")
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, errProxyUnreadable
-	}
-	switch u.Scheme {
-	case "http", "https", "socks5":
-	default:
-		return nil, fmt.Errorf("지원하지 않는 프록시 프로토콜 %q(http, https 또는 socks5 를 사용하세요)", u.Scheme)
-	}
-	if u.Hostname() == "" {
-		return nil, errors.New("프록시 주소에 호스트가 없습니다")
-	}
-	return u, nil
-}
+// ValidateProxyURL checks a global proxy before it is kept, even when the traffic
+// proxy itself is off (see proxyaddr.Validate).
+func ValidateProxyURL(raw string) (*url.URL, error) { return proxyaddr.Validate(raw) }
 
 // CACertPath returns the PEM CA cert clients must trust to verify HTTPS through
 // the MITM proxy (go-mitmproxy writes it here on first start).

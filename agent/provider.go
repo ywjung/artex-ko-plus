@@ -25,6 +25,7 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/ollamaendpoint"
+	"github.com/Autumn-27/artex/proxyaddr"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/compaction"
 	"github.com/Autumn-27/norma/llm"
@@ -832,16 +833,9 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey string, opts ...providerTransp
 	if proxy == "" {
 		transport.Proxy = nil // 留空=直连,不回退 HTTP_PROXY/HTTPS_PROXY 环境变量
 	} else {
-		proxyURL, err := url.Parse(proxy)
+		proxyURL, err := proxyaddr.Parse(proxy)
 		if err != nil {
-			return nil, fmt.Errorf("llm: invalid proxy %q: %w", proxy, err)
-		}
-		switch proxyURL.Scheme {
-		case "http", "https", "socks5":
-		case "":
-			return nil, fmt.Errorf("llm: proxy %q missing scheme (use http://, https:// or socks5://)", proxy)
-		default:
-			return nil, fmt.Errorf("llm: unsupported proxy scheme %q (use http, https or socks5)", proxyURL.Scheme)
+			return nil, err
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}

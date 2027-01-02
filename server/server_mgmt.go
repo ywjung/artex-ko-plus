@@ -10,7 +10,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -26,6 +25,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/ollamaendpoint"
+	"github.com/Autumn-27/artex/proxyaddr"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/skill"
 )
@@ -1943,6 +1943,12 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "cyber_access_program must be empty or standard/daybreak_blue/daybreak_red for openai-responses")
 		return
 	}
+	if p.Proxy = strings.TrimSpace(p.Proxy); p.Proxy != "" {
+		if _, err := proxyaddr.Validate(p.Proxy); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	}
 	if p.Format == "bedrock" || p.Format == "bedrock-converse" || p.Format == "bedrock-marketplace" {
 		key := p.APIKey
 		if key == "" && p.ID != 0 {
@@ -2245,14 +2251,11 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Build HTTP client with optional proxy.
-	transport := &http.Transport{}
-	if p := strings.TrimSpace(req.Proxy); p != "" {
-		if pu, err := url.Parse(p); err == nil {
-			transport.Proxy = http.ProxyURL(pu)
-		}
+	client, err := modelListClient(req.Proxy, 30*time.Second)
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
 	}
-	client := &http.Client{Transport: transport, Timeout: 30 * time.Second}
 
 	// Try each candidate; return the first that yields a non-empty model list.
 	var lastErr string
@@ -2307,19 +2310,32 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": false, "error": lastErr})
 }
 
+// modelListClient asks for a list of models through the proxy of the connection, or directly
+// when it has none. It refuses an address it cannot read: without the proxy the key would go
+// out on a way the user did not choose.
+func modelListClient(proxy string, timeout time.Duration) (*http.Client, error) {
+	transport := &http.Transport{}
+	if strings.TrimSpace(proxy) != "" {
+		u, err := proxyaddr.Validate(proxy)
+		if err != nil {
+			return nil, err
+		}
+		transport.Proxy = http.ProxyURL(u)
+	}
+	return &http.Client{Transport: transport, Timeout: timeout}, nil
+}
+
 // listOrcaRouterModels implements model discovery for the named OrcaRouter
 // provider. The server holds the key (it is never sent to the browser), asks the
 // configured origin for the authoritative chat catalog, and returns only the
 // IDs the chat adapter can speak. A failed discovery returns an explicit error
 // so the UI can show its verified seed as degraded instead of an empty list.
 func (s *Server) listOrcaRouterModels(w http.ResponseWriter, r *http.Request, baseURL, apiKey, proxy string) {
-	transport := &http.Transport{}
-	if p := strings.TrimSpace(proxy); p != "" {
-		if pu, err := url.Parse(p); err == nil {
-			transport.Proxy = http.ProxyURL(pu)
-		}
+	client, err := modelListClient(proxy, 20*time.Second)
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
 	}
-	client := &http.Client{Transport: transport, Timeout: 20 * time.Second}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet,
 		agent.OrcaRouterModelsURL(baseURL, "chat"), nil)
 	if err != nil {

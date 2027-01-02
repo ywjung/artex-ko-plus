@@ -202,6 +202,10 @@ type TriggerEvent struct {
 	Hints    []string // Kind=="hint" 专用：本次 add_hint 新增的提示文本（1 条或多条）
 }
 
+// Told says that the user has just said something to the planner: a hint, or why an intent
+// was deleted.
+func (e TriggerEvent) Told() bool { return e.Kind == "hint" || e.Kind == "cancelled" }
+
 // renderTriggers spells out the change(s) that fired this round: for a finished
 // worker — which intent + its output conclusion; for a finding — which intent +
 // what was found. Empty for time/heartbeat wakes. Reads the store (best-effort;
@@ -424,9 +428,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	news := slices.ContainsFunc(triggers, func(e TriggerEvent) bool { return e.Kind == "done" })
 	// Goals proven earlier and kept open for the tests left: done once those are, or the
 	// time is up. Nothing is left to judge then, nor to plan while the last of them are in
-	// the hands of a worker. Only what the user has just said is for the model: a hint, or
-	// why an intent was deleted.
-	told := slices.ContainsFunc(triggers, func(e TriggerEvent) bool { return e.Kind == "hint" || e.Kind == "cancelled" })
+	// the hands of a worker. Only what the user has just said is for the model.
+	told := slices.ContainsFunc(triggers, TriggerEvent.Told)
 	if tsx.coverTests && (!told || taskClockFrom(ctx).Final) {
 		gaps, worth := tsx.gapsWorthTime(ctx)
 		if !worth {
@@ -585,7 +588,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		})
 	if tsx.coverTests && !tsx.GoalMet && ctx.Err() == nil {
 		tsx.fillQueue(ctx, news)
-		if _, worth := tsx.gapsWorthTime(ctx); !worth {
+		// The task does not end before a model has heard what the user has told the planner.
+		if _, worth := tsx.gapsWorthTime(ctx); !worth && (err == nil || !told) {
 			if _, err := tsx.closeProvenGoals(); err != nil {
 				log.Printf("[planner] task %d 증명된 목표를 닫지 못했습니다: %v", taskID, err)
 			}

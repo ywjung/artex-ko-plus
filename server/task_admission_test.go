@@ -313,7 +313,7 @@ func testFinishedTaskRevival(t *testing.T, ended string) {
 	}
 
 	// The first run of the revived task stamps a whole new limit.
-	s.engine.stampFirstRun(task)
+	s.engine.stampFirstRun(t.Context(), task)
 	clock := task.lifecycleSnapshot()
 	if left := time.Until(time.Unix(clock.DeadlineAt, 0)); left < 100*time.Second || left > 121*time.Second {
 		t.Fatalf("revived task has %s left of its 120 seconds", left)
@@ -334,7 +334,7 @@ func TestTaskWithoutLimitStampsItsFirstRun(t *testing.T) {
 	}
 	defer func() { _, _ = m.DeleteTask(task.ID, DeleteTaskOptions{}) }()
 	s := newAdmissionTestServer(m, nil)
-	s.engine.stampFirstRun(task)
+	s.engine.stampFirstRun(t.Context(), task)
 	stored, err := m.pg.GetTask(mustTaskID(t, task.ID))
 	if err != nil || stored == nil || stored.FirstRunAt == nil || stored.DeadlineAt != nil {
 		t.Fatalf("%+v %v", stored, err)

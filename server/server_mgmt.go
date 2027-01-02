@@ -1544,6 +1544,11 @@ func (s *Server) fsUploadSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// MkdirTemp makes a folder for the app alone; agents read skills as their own user.
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	if overwrite {
 		_ = os.RemoveAll(skillPath)
 	}

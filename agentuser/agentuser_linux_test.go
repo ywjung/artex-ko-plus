@@ -52,6 +52,30 @@ func setup(t *testing.T) (work, secret string) {
 	return work, secret
 }
 
+func TestAgentReadsSkillsMadeForOneUser(t *testing.T) {
+	work, _ := setup(t)
+	skills := filepath.Join(filepath.Dir(work), "skills")
+	guide := filepath.Join(skills, "web-recon", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(guide), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(guide, []byte("steps"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := func() (text []byte, err error) {
+		As(func() { text, err = os.ReadFile(guide) })
+		return text, err
+	}
+	if _, err := read(); err == nil {
+		t.Fatal("readable from the start, so this test shows nothing")
+	}
+	LetRead(skills)
+	if text, err := read(); err != nil || string(text) != "steps" {
+		t.Errorf("%q %v", text, err)
+	}
+	LetRead(filepath.Join(skills, "not-there")) // the app makes the folder later
+}
+
 func TestToolsWorkWithTheRightsOfTheAgent(t *testing.T) {
 	work, secret := setup(t)
 	manager, err := tool.NewManager("agent-user-test")

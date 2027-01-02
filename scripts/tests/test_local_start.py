@@ -64,6 +64,16 @@ class LocalStartTest(unittest.TestCase):
         # 업데이트가 주를 정해 주면 그것을 쓴다.
         self.assertEqual(self.week_of_the_build(image="2026-40", ARTEX_OS_WEEK="2026-53"), "2026-53")
 
+    def test_containers_can_read_a_checkout_made_for_one_user(self):
+        # umask 077 로 받은 소스다. 다른 사용자로 도는 OpenSearch·Dashboards 컨테이너가 이 설정 파일을 읽는다.
+        config = self.tmp / "app/lab/practice-opensearch/opensearch.yml"
+        config.parent.mkdir(parents=True)
+        config.write_text("x")
+        config.chmod(0o600)
+        config.parent.chmod(0o700)
+        self.week_of_the_build()
+        self.assertEqual([oct(path.stat().st_mode & 0o777) for path in (config.parent, config)], ["0o755", "0o644"])
+
 
 if __name__ == "__main__":
     unittest.main()

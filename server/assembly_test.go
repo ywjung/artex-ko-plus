@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
@@ -89,5 +92,38 @@ func TestAssembleVisibleSkill(t *testing.T) {
 	defer c2()
 	if !hasSkillTool(combined) {
 		t.Fatalf("AugmentTools should surface the Skill meta-tool")
+	}
+
+	// A skill that only the agent cannot read is missing from the agent. The skills page
+	// shows nothing wrong, so the log has to say it. One that is not there at all, like the
+	// two that are assigned by default and not shipped, is no fault of the installation.
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	_, _, c3 := agent.ToolAugment(context.Background(), "planner")
+	c3()
+	if logged.Len() > 0 {
+		t.Errorf("logged with every skill in place: %s", &logged)
+	}
+	if err := pg.ToggleSkillVisibility(ag.ID, "t-not-shipped", true); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pg.ToggleSkillVisibility(ag.ID, "t-not-shipped", false) })
+	_, _, c5 := agent.ToolAugment(context.Background(), "planner")
+	c5()
+	if logged.Len() > 0 {
+		t.Errorf("logged a skill that is not installed: %s", &logged)
+	}
+	// A folder in the file's place is seen and cannot be read, and the loader says nothing.
+	if err := os.Remove(filepath.Join(skillDir, skillName, "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(skillDir, skillName, "SKILL.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, c4 := agent.ToolAugment(context.Background(), "planner")
+	c4()
+	if got := logged.String(); !strings.Contains(got, "planner") || !strings.Contains(got, skillName) || !strings.Contains(got, skillDir) || strings.Contains(got, "t-not-shipped") {
+		t.Errorf("logged %q", got)
 	}
 }

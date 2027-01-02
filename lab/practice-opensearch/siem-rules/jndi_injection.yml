@@ -6,7 +6,7 @@
 # the detections, notices, reports and dashboards show.
 title: ARTEX practice - JNDI injection attempt (SigmaHQ/Florian Roth)
 id: 2b8e3f0c-6f0e-4a52-9d53-6c1f0f7b1a03
-description: A request carried a JNDI lookup (Log4Shell, CVE-2021-44228) or one of the addresses the JNDI-Exploit-Kit serves its payloads from. The original lists the kit's addresses; the lookup itself (${jndi:) and the User-Agent header, where it is often put, were added here. Only the normalized copies of the path, query and body fields are read (URL-decoded twice, lowercased).
+description: A request carried a JNDI lookup (Log4Shell, CVE-2021-44228) or one of the addresses the JNDI-Exploit-Kit serves its payloads from. The original lists the kit's addresses; the lookup itself (${jndi:), its disguised spellings (${${lower:j}ndi:) and the User-Agent header, where it is often put, were added here. Only the normalized copies of the path, query and body fields are read (URL-decoded twice, lowercased).
 status: experimental
 author: Florian Roth (Nextron Systems, SigmaHQ), adapted by ARTEX practice lab
 date: 2026/12/28
@@ -21,6 +21,10 @@ detection:
   selection_query_norm:
     query_norm|contains: &jndi
       - '${jndi:'
+      # The word cut into lookups of its own letters: ${${lower:j}ndi:…}, ${${::-j}${::-n}di:…}
+      - '${lower:'
+      - '${upper:'
+      - '${::-'
       - '/basic/command/base64/'
       - '/basic/reverseshell/'
       - '/basic/tomcatmemshell'
@@ -49,6 +53,9 @@ detection:
     user_agent|contains:
       - '${jndi:'
       - '${JNDI:'
+      - '${lower:'
+      - '${upper:'
+      - '${::-'
   condition: selection_kind and (selection_query_norm or selection_body_norm or selection_path_norm or selection_user_agent)
 level: high
 tags:

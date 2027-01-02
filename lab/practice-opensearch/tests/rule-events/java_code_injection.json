@@ -64,6 +64,22 @@
       "status": 200,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "query": "cmd=Runtime.getRuntime().exec('id')"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/console/run",
+      "status": 403,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "code=new%2520ProcessBuilder(%2522id%2522).start()"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/login.action",
+      "status": 500,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "method:%23_memberAccess%3D%40ognl.OgnlContext%40DEFAULT_MEMBER_ACCESS&cmd=id"
     }
   ],
   "negative": [
@@ -111,6 +127,14 @@
       "path": "/${@java.lang.Runtime@getRuntime().exec(\"id\")}/",
       "status": 404,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/search",
+      "status": 200,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "q=processbuilder example"
     }
   ]
 }

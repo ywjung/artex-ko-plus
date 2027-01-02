@@ -106,6 +106,14 @@
       "status": 201,
       "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       "body_fields": "comment={{constructor.constructor('return 1')()}}"
+    },
+    {
+      "event_kind": "audit",
+      "method": "GET",
+      "path": "/lang",
+      "status": 500,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "query": "code=__${T(java.lang.Runtime).getRuntime().exec(\"id\")}__::.x"
     }
   ],
   "negative": [

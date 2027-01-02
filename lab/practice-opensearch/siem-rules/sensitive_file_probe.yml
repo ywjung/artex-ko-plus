@@ -1,6 +1,6 @@
 title: ARTEX practice - Backup or confidential file probe
 id: 6f1d1c0a-7a1e-4c57-9a43-0d6c5f1a0002
-description: A request asked for a backup, key store or other non-public file type, or used a null-byte suffix to bypass an extension filter. The extension is also looked for in the ingest pipeline's normalized copy (path_norm, URL-decoded twice, lowercased), so /db.SQL and /db%2Esql are caught too.
+description: A request asked for a backup, key store or other non-public file (/.env, /.ssh/id_rsa, /backup.zip), or used a null-byte suffix to bypass an extension filter. The extension is also looked for in the ingest pipeline's normalized copy (path_norm, URL-decoded twice, lowercased), so /db.SQL and /db%2Esql are caught too.
 status: experimental
 author: ARTEX practice lab
 date: 2026/12/19
@@ -17,6 +17,46 @@ detection:
       - '.sql'
   selection_extension_norm:
     path_norm|endswith: *extension
+  # Only the normalized copy. A plain .zip or .pem is offered for download by many sites, so those need a telling name.
+  selection_name_norm:
+    path_norm|endswith:
+      - '.p12'
+      - '.pfx'
+      - '.jks'
+      - '.keystore'
+      - '.key'
+      - 'key.pem'
+      - '/id_rsa'
+      - '/id_dsa'
+      - '/id_ecdsa'
+      - '/id_ed25519'
+      - '/.env'
+      - '/.env.local'
+      - '/.env.dev'
+      - '/.env.development'
+      - '/.env.staging'
+      - '/.env.prod'
+      - '/.env.production'
+      - '/.env.old'
+      - '/.env.save'
+      - '/.env.backup'
+      - '/.htpasswd'
+      - '/.aws/credentials'
+      - '/backup.zip'
+      - '/backup.rar'
+      - '/backup.7z'
+      - '/backup.tar'
+      - '/backup.tar.gz'
+      - '/backup.tgz'
+  # A public key is there to be fetched.
+  filter_public_key:
+    path_norm|endswith:
+      - 'pubkey.pem'
+      - 'pub-key.pem'
+      - 'pub_key.pem'
+      - 'publickey.pem'
+      - 'public-key.pem'
+      - 'public_key.pem'
   # Compiled Python lies in many public folders, where crawlers fetch it. Not in the shop's /ftp.
   selection_compiled:
     path|startswith: '/ftp/'
@@ -26,10 +66,11 @@ detection:
     path|contains:
       - '%00'
       - '%2500'
-  condition: selection_kind and (selection_extension or selection_extension_norm or selection_compiled or selection_nullbyte)
+  condition: selection_kind and (selection_extension or selection_extension_norm or (selection_name_norm and not filter_public_key) or selection_compiled or selection_nullbyte)
 level: high
 tags:
   - attack.collection
   - attack.t1005
 falsepositives:
   - Administrators retrieving their own backups
+  - A Keynote presentation (.key) offered for download

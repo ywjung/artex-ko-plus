@@ -418,7 +418,7 @@ flowchart TD
 | 형식 | 비고 |
 | --- | --- |
 | nginx `combined`, Apache `common`·`combined` | 줄 맨 앞에 가상 호스트가 붙은 것과 IPv6 주소도 읽습니다 |
-| nginx JSON | `log_format ... escape=json`으로 만든 로그. 필드 이름은 nginx 변수 이름(`request`, `status`, `remote_addr` 등). 주소는 `request`나 `request_uri`로 적는 것이 좋습니다. `uri`와 `args`로 나눠 적은 로그도 읽지만, 이 값은 nginx가 안에서 주소를 바꾼 뒤의 것이라 들어온 주소와 다를 수 있습니다 |
+| nginx JSON | `log_format ... escape=json`으로 만든 로그. 필드 이름은 nginx 변수 이름(`request`, `status`, `remote_addr` 등). 주소는 `request`나 `request_uri`로 적는 것이 좋습니다. `uri`와 `args`로 나눠 적은 로그도 읽지만, 이 값은 nginx가 안에서 주소를 바꾼 뒤의 것이라 들어온 주소와 다를 수 있습니다. 쿼리가 양쪽에 다르게 적혀 있으면 `&`로 이어 둘 다 남깁니다 |
 | Caddy, Traefik | 기본 JSON 접속 로그 |
 | ECS | `http.request.method`, `url.path`처럼 Elastic 공통 이름을 쓰는 로그. 점으로 이은 이름과 묶음(객체) 모두 읽습니다 |
 | Fluent Bit의 `nginx`·`apache2` 파서 결과 | 이미 나눠진 필드 |
@@ -426,10 +426,10 @@ flowchart TD
 맞춘 뒤의 필드는 실습 대상의 로그와 같습니다. `method`, `path`, `query`, `status`, `source_ip`, `user_agent`, `response_bytes`, `user`, `target`, `@timestamp`와 정규화 사본(`path_norm`, `query_norm`, `path_sql`, `query_sql`)입니다.
 
 - **나머지 필드**는 색인하지 않는 `original`에 담습니다. 검색은 되지 않지만 문서를 열면 보입니다.
-- **시각**은 로그에 적힌 값을 씁니다. 없거나 읽지 못하면 받은 시각을 씁니다.
-- **출발지 주소**에 붙은 포트는 뗍니다(`203.0.113.5:52341`, `[2001:db8::1]:443`). 주소가 아닌 값은 문서에만 남고 검색되지 않습니다.
+- **시각**은 로그에 적힌 값을 씁니다. 숫자로 적은 시각은 초·밀리초·마이크로초·나노초를 모두 읽습니다. 없거나 읽지 못하면 받은 시각을 씁니다.
+- **출발지 주소**에 붙은 포트는 뗍니다(`203.0.113.5:52341`, `[2001:db8::1]:443`). nginx와 Apache의 한 줄 로그에서는 주소 다음 칸이 `-`일 때만 그렇게 읽습니다. 그 칸에도 주소가 적힌 줄은 어느 쪽이 출발지인지 알 수 없어 알아보지 못한 줄로 둡니다. 주소가 아닌 값은 문서에만 남고 검색되지 않습니다.
 - **경로와 쿼리는 앞의 2,048자까지** 저장하고, 잘랐으면 `path_truncated`·`query_truncated`에 표시합니다.
-- **알아보지 못한 줄**은 `event.dataset`이 `web.unparsed`가 되고, 규칙은 이 줄을 검사하지 않습니다. 원문은 `message`에 남습니다.
+- **알아보지 못한 줄**은 `event.dataset`이 `web.unparsed`가 되고, 규칙은 이 줄을 검사하지 않습니다. 원문은 `message`에 남습니다. 앞에 다른 글이 붙은 줄(`docker compose logs`의 `web-1  |`, syslog 머리말)도 알아보지 못합니다. `docker compose logs --no-log-prefix web`처럼 머리말 없이 저장하세요.
 
 ### 가리는 비밀값
 
@@ -440,19 +440,21 @@ flowchart TD
 | `password`·`token`·`secret`·`apikey`·`cookie`·`sessionid`·`signature`·`authorization`·`jwt`·`jumin`·`cardno` 등이 들어간 이름 | 항상. `reset_token`, `user[password]`, `X-Api-Key`처럼 앞뒤에 다른 말이 붙어도 가립니다 |
 | 낱말 `pwd`·`pw`·`pswd`·`otp`·`ssn`·`cvv`·`cvc`가 든 이름과 `pass`·`sig`·`auth`·`session`으로 끝나는 이름 | 항상. `userPwdConfirm`, `lgnPswd`, `cvv2` 등. 비밀값이 아닌 `pwMode` 같은 이름도 함께 가려집니다 |
 | 번호나 토큰만 들어가는 이름: `pin`·`pinCode`·`sid`·`rrn`·`certNo`·`authNo`·`smsCode`·`crdNo` 등 | 규칙이 읽는 요청 주소에서는 값에 공격 구문이 없을 때만. 다른 뜻으로도 쓰는 이름이라(`sid1`은 뉴스 분류 번호이기도 합니다) `sid=1' union select 1` 같은 공격은 그대로 남겨 규칙이 보게 합니다. 규칙이 읽지 않는 본문·쿠키·참조 주소에서는 항상 |
-| `code`·`key`·`ticket`으로 끝나는 이름 | 값이 여덟 자 이상의 토큰 모양일 때만. 상품 코드나 파일 이름에도 쓰는 이름이라, `code=1' union select 1`이나 `key=../../etc/passwd` 같은 공격은 그대로 남습니다. `goodsCode`처럼 대문자로 이어 쓴 `code`는 상품 코드로 보고 가리지 않습니다 |
+| `code`·`key`·`ticket`으로 끝나는 이름 | 값이 여덟 자 이상의 토큰 모양일 때만. 상품 코드나 파일 이름에도 쓰는 이름이라, `code=1' union select 1`이나 `key=../../etc/passwd` 같은 공격은 그대로 남습니다. 점으로 이은 값은 대문자·소문자·숫자가 모두 있거나, 조각마다 열 자 이상이고 숫자가 들었을 때 토큰으로 봅니다. `goodsCode`처럼 대문자로 이어 쓴 `code`는 상품 코드로 보고 가리지 않습니다 |
+| 다른 말 뒤에 `sid`를 붙여 쓴 이름: `usersid`·`loginsid` 등 | 값이 열여섯 자 이상이고 숫자만이 아닌 토큰 모양일 때만. `newsid=20`처럼 글 번호로도 쓰는 이름입니다 |
 
 낱말은 `_`·`-`·`.`·`[ ]`와 대문자가 시작하는 자리에서 나뉩니다. 낱말 끝의 숫자는 떼고 봅니다.
 
-- **가리는 곳**: 주소와 본문의 `이름=값`(참조 주소와 `;jsessionid=` 포함), 줄 끝에 덧붙인 `auth="Bearer …"`처럼 따옴표로 싼 `이름="값"`, JSON의 필드와 헤더, `https://사용자:비밀번호@…`의 비밀번호. JSON은 앞에 머리말이 붙은 줄(`docker compose logs`, syslog)과 글자열 안에 든 것(본문), 매개변수에 인코딩해 넣은 것(`param=%7B%22userPw%22…`)까지 봅니다. 따옴표를 nginx가 `\x22`로, .NET이 `\u0022`로 적은 것도 알아봅니다.
+- **가리는 곳**: 주소와 본문의 `이름=값`(참조 주소와 `;jsessionid=` 포함), 줄 끝에 덧붙인 `auth="Bearer …"`처럼 따옴표로 싼 `이름="값"`, JSON의 필드와 헤더, `https://사용자:비밀번호@…`의 비밀번호. JSON은 앞에 머리말이 붙은 줄(`docker compose logs`, syslog)과 글자열 안에 든 것(본문), 매개변수에 인코딩해 넣은 것(`param=%7B%22userPw%22…`)까지 봅니다. 머리말이 붙은 줄은 값만 가리고, 규칙은 검사하지 않습니다. 따옴표를 nginx가 `\x22`로, .NET이 `\u0022`로 적은 것도 알아봅니다.
 - **가려진 자리에 든 공격은 규칙이 보지 못합니다.** `password=' OR 1=1`처럼 항상 가리는 이름의 매개변수에 담긴 공격이 그렇습니다. `${jndi:…}`처럼 `${`가 든 값은 인코딩한 것(`%24%7B`)도 가리지 않습니다.
-- **이름을 끼워 넣어 공격을 숨기지는 못합니다.** 요청 주소에서 비밀값의 이름이 경로(`/token=a/../`)나 다른 값 안(`q=token=<script>`, `q={"token":"…"}`)에 나오면 공격 구문이 없는 값만 가립니다. 그래서 이런 자리에서는 `+`, `/`, `*`, 괄호, 따옴표가 그대로 든 비밀값이 남습니다. 규칙이 읽지 않는 본문과 참조 주소에서는 이런 값도 모두 가립니다.
+- **이름을 끼워 넣어 공격을 숨기지는 못합니다.** 요청 주소에서 비밀값의 이름이 경로(`/token=a/../`)나 다른 값 안(`q=token=<script>`, `q={"token":"…"}`)에 나오면 공격 구문이 없는 값만 가립니다. 주소에 빈칸이 풀린 채 들어 있으면 그 뒤에 나온 이름(`/a/1 token=../`)도 다른 값 안으로 봅니다. 규칙이 낱말만으로 찾는 공격(`information_schema`, `javascript:` 등)도 남깁니다. 그래서 이런 자리에서는 `+`, `/`, `*`, 괄호, 따옴표가 그대로 든 비밀값이 남습니다. 규칙이 읽지 않는 본문과 참조 주소에서는 이런 값도 모두 가립니다. 다만 `q=token=etc/passwd`처럼 앞에 `/`나 `../`가 없는 파일 이름은 평범한 값과 구별되지 않아 가려지고, 규칙도 보지 못합니다. JSON 로그에서 경로나 쿼리를 따로 적은 필드(`path`, `query`, `args` 등)의 값이 주소로 보이지 않으면(SQL, 명령줄, `user=kim password=…`) 빈칸 뒤에 나온 비밀값을 모두 가립니다. `query`와 `args`는 `이름=값`이나 `/a?…`로 시작해야 주소로 봅니다. 그래서 그렇지 않은 쿼리(`?x token=../`)는 그 필드에서 뒤의 공격이 가려집니다. 거꾸로 주소가 아닌 글이라도 `이름=값`으로 시작하면(`user=kim password=…`) 주소로 보므로, 빈칸 뒤에 `*`, 괄호, 따옴표처럼 공격에 쓰이는 글자가 든 비밀값이 남습니다.
 - **가리지 못하는 것**
   - 이메일·전화번호 같은 개인정보와, 경로 자체에 든 토큰(`/reset/a1b2c3`)
   - 다른 주소 안에 인코딩되어 들어간 값(`redirect=https%3A%2F%2F…%3Ftoken%3D…`)
   - 이름 없이 줄 끝에 덧붙인 인증 헤더와, 이름과 값을 따로 적은 JSON(`{"name":"Authorization","value":"…"}`)
   - JSON 로그의 글 안에 따옴표로 싸 적은 값에서 첫 빈칸 뒤(`"msg":"auth=\"Bearer …\""`)
   - 파일 올리기(multipart) 본문, XML, 작은따옴표로 적은 JSON
+  - .NET이 적은 JSON 가운데 한 줄 안에서 따옴표를 적는 방법(`\\u0022`, `\\\u0022`)이 섞인 줄의 안쪽 값
   - 위 기준으로 알아볼 수 없는 이름. 회사마다 줄여 쓴 `lgnVl`, `scrtNo` 같은 이름이 그렇습니다
 - **가리다가 실패하면** 원문을 저장하지 않고 파일 이름과 위치만 남깁니다.
 - **실습 대상의 로그와는 기준이 다릅니다.** 그쪽은 [감사 프록시가 기록하면서 가립니다](#가리는-값과-남기는-값). 이름에 `code`나 `auth`만 들어 있어도 가리므로 이쪽보다 넓습니다.
@@ -496,13 +498,13 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 
 | 규칙 (파일) | 수준 | 조건 |
 | --- | --- | --- |
-| SQL injection attempt (`sql_injection.yml`) | high | 경로·쿼리 문자열·본문 필드(로그인 `email`)에 `' or `·`union select`·`AND 1=`·`ORDER BY`·`sleep(` 같은 SQL 인젝션 구문. 경로에서는 `union select` 뒤에 `1`·`null`·`*,`가 이어질 때만 봅니다 |
+| SQL injection attempt (`sql_injection.yml`) | high | 경로·쿼리 문자열·본문 필드(로그인 `email`)에 `' or `·`union select`·`AND 1=`·`ORDER BY`·`sleep(`·`extractvalue(` 같은 SQL 인젝션 구문. 경로에서는 `union select` 뒤에 `1`·`null`·`*,`가 이어질 때만 봅니다 |
 | Cross-site scripting attempt (`xss_attempt.yml`) | high | 경로·쿼리 문자열·본문 필드(피드백 `comment`)에 `<script`·`onerror=`·`javascript:` 같은 스크립트 삽입 구문 |
-| Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.kdbx`·`.gg`·`.sql`로 끝나거나 `%00` 포함. `.pyc`는 `/ftp/` 아래만 봅니다. 공개 폴더에 있는 `.pyc`를 검색 로봇이 내려받는 일이 흔하기 때문입니다 |
+| Backup or confidential file probe (`sensitive_file_probe.yml`) | high | 경로가 `.bak`·`.sql`·`.kdbx`·`.key`·`.p12`·`.jks` 같은 확장자나 `/.env`·`/id_rsa`·`/.htpasswd`·`/backup.zip` 같은 이름으로 끝나거나 `%00` 포함. `.zip`과 `.pem`은 내려받으라고 올려 두는 사이트가 많아 이름까지 봅니다. `.pyc`는 `/ftp/` 아래만 봅니다. 공개 폴더에 있는 `.pyc`를 검색 로봇이 내려받는 일이 흔하기 때문입니다 |
 | Template injection attempt, SigmaHQ (`template_injection.yml`) | high | 값 자리에 온 `{{`·`${`·`<%=`·`@(`와 FreeMarker 등의 명령 실행 구문. 경로·쿼리 문자열·본문 필드의 정규화 사본만 봅니다 |
-| JNDI injection attempt, SigmaHQ (`jndi_injection.yml`) | high | `${jndi:`(Log4Shell)와 JNDI-Exploit-Kit이 쓰는 주소. 경로·쿼리 문자열·본문 필드의 정규화 사본과 User-Agent |
-| Java code injection attempt, SigmaHQ (`java_code_injection.yml`) | high | `${@java`·`getruntime().exec(`·`new java.`처럼 명령을 실행하는 자바 코드(OGNL). 경로·쿼리 문자열·본문 필드의 정규화 사본만 봅니다 |
-| Path traversal attempt (`path_traversal.yml`) | medium | 경로나 쿼리 문자열에 `../`·`etc/passwd`·`php://` 같은 경로 탐색 구문. `file://`은 쿼리 문자열만 봅니다. 검색 로봇이 본문에 적힌 `file://`을 주소로 잘못 읽고 경로로 요청하기 때문입니다 |
+| JNDI injection attempt, SigmaHQ (`jndi_injection.yml`) | high | `${jndi:`(Log4Shell)와 그것을 조각낸 `${${lower:j}ndi:` 같은 표기, JNDI-Exploit-Kit이 쓰는 주소. 경로·쿼리 문자열·본문 필드의 정규화 사본과 User-Agent |
+| Java code injection attempt, SigmaHQ (`java_code_injection.yml`) | high | `${@java`·`getruntime().exec(`·`new java.`·`processbuilder(`처럼 명령을 실행하는 자바 코드(OGNL). 경로·쿼리 문자열·본문 필드의 정규화 사본만 봅니다 |
+| Path traversal attempt (`path_traversal.yml`) | medium | 경로나 쿼리 문자열에 `../`·`etc/passwd`·`/proc/self/`·`php://` 같은 경로 탐색 구문. `file://`은 쿼리 문자열만 봅니다. 검색 로봇이 본문에 적힌 `file://`을 주소로 잘못 읽고 경로로 요청하기 때문입니다 |
 | Source code folder probe, SigmaHQ (`source_code_probe.yml`) | medium | 경로나 쿼리 문자열에서 이름이 정확히 `.git`인 폴더. `/team/app.git/info/refs` 같은 Git 서버 주소는 뺍니다 |
 | Administrative API access (`admin_api_access.yml`) | medium | `/rest/admin/`·`/api/Users` 경로. 화면이 열릴 때마다 스스로 읽는 `/rest/admin/application-configuration`·`application-version`(GET)은 뺍니다 |
 | Two-factor secret read outside a browser (`two_factor_secret.yml`) | medium | 브라우저가 아닌 프로그램이 부른 `/rest/2fa/status`. 응답에 2단계 인증 설정용 비밀값이 들어 있습니다 |
@@ -529,7 +531,7 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 | --- | --- |
 | 원래 필드(`path`, `query`, `body_fields`) | 대소문자를 구분합니다. 그래서 SQL 인젝션 규칙은 키워드를 소문자와 대문자로 모두 적습니다(sqlmap은 대문자로 씁니다) |
 | 정규화 사본(`path_norm`, `query_norm`, `body_fields_norm`) | 인제스트 파이프라인이 만든 사본을 소문자 키워드로 봅니다 |
-| SQL 주석을 걷어 낸 사본(`path_sql`, `query_sql`, `body_fields_sql`) | 위의 사본에서 SQL 주석까지 걷어 낸 것입니다. SQL 인젝션 규칙만 봅니다 |
+| SQL 주석을 걷어 낸 사본(`path_sql`, `query_sql`, `body_fields_sql`) | 위의 사본에서 SQL 주석까지 걷어 낸 것입니다. SQL 인젝션 규칙만 봅니다. 값이 여러 개일 수 있으며, 하나만 맞아도 걸립니다 |
 
 정규화는 같은 내용을 다르게 적은 것을 한 모양으로 맞추는 일입니다. 순서는 다음과 같습니다.
 
@@ -537,13 +539,17 @@ OpenSearch Security Analytics가 SIEM의 탐지 엔진 역할을 합니다. 탐�
 2. 소문자로 바꿉니다.
 3. 이어진 공백을 공백 하나로 바꿉니다.
 
-SQL 주석을 걷어 낸 사본은 2번 뒤에 다음을 공백 하나로 바꾼 것입니다: `/* */` 주석, 줄 끝까지의 `#`과 `--` 주석, MySQL이 실행하는 주석의 표시(`/*!50000`과 `*/`, 안의 구문은 남깁니다). 이 일을 정규화 사본에 함께 하지 않는 이유는, 공격 앞뒤에 `a=/*`와 `b=*/`를 붙이면 그 사이가 통째로 사라져 어느 규칙도 보지 못하기 때문입니다.
+SQL 주석을 걷어 낸 사본은 2번 뒤에 다음을 공백 하나로 바꾼 것입니다: `/* */` 주석, 줄 끝까지의 `#`과 `--` 주석, MySQL과 MariaDB가 실행하는 주석의 표시(`/*!50000`·`/*M!100000`과 `*/`, 안의 구문은 남깁니다).
+
+`#`이나 `--`가 따옴표 안에 있으면 주석이 아니고, `/*!50000 … */`의 안쪽을 실행하는지는 데이터베이스마다 다릅니다. 한 가지로만 읽으면 그 글자를 끼워 넣어 공격을 지울 수 있습니다. 그래서 읽는 방법에 따라 값이 달라지면 그 값들을 목록으로 모두 남깁니다. 로그 문서를 열면 이 필드에 값이 두 개에서 네 개까지 보일 수 있습니다.
+
+이 일을 정규화 사본에 함께 하지 않는 이유는, 공격 앞뒤에 `a=/*`와 `b=*/`를 붙이면 그 사이가 통째로 사라져 어느 규칙도 보지 못하기 때문입니다.
 
 그래서 다음처럼 모양을 바꾼 구문도 걸립니다.
 
 - 대소문자를 섞어 쓴 구문: `Union Select`
 - 한 번 더 인코딩한 값: `%2527`·`..%252F`·`..%5C`
-- 주석으로 가른 구문: `UNION/**/SELECT`·`/*!50000UNION*/ /*!50000SELECT*/`·`UNION%23x%0ASELECT`
+- 주석으로 가른 구문: `UNION/**/SELECT`·`/*!50000UNION*/ /*!50000SELECT*/`·`UNION/*M!100000 SELECT*/`·`UNION%23x%0ASELECT`
 
 한계도 있습니다.
 
@@ -654,7 +660,7 @@ lab/practice-opensearch/tests/run.sh
 | 실제로 보낼 요청 | 같은 파일의 `live`(규칙마다 실제로 보낼 요청)를 감사 프록시가 남길 이벤트로 바꾸면 그 규칙에 걸리고, `quiet`(실제로 보내도 걸리면 안 되는 요청)는 걸리지 않는다. 조건에 `not`이 있는 규칙에는 `quiet`가 있다 |
 | 샘플 데이터 | `scripts/opensearch-setup.py`가 넣는 샘플 요청 가운데 규칙마다 한 건 이상 걸린다 |
 
-비교는 대소문자를 구분합니다. OpenSearch의 keyword 필드가 그렇게 비교하기 때문입니다. 대소문자와 상관없이 보려면 정규화 사본(`path_norm`, `query_norm`, `body_fields_norm`)에 소문자 값을 겁니다. 규칙이 쓸 새 필드는 `index_mappings()`와 `templates()`의 `_mapping` 요청에 모두 넣습니다. 지금 쓰는 인덱스의 매핑에 없는 필드를 규칙이 쓰면 탐지기에서 그 규칙이 통째로 빠집니다.
+비교는 대소문자를 구분합니다. OpenSearch의 keyword 필드가 그렇게 비교하기 때문입니다. 대소문자와 상관없이 보려면 정규화 사본(`path_norm`, `query_norm`, `body_fields_norm`)에 소문자 값을 겁니다. SQL 주석으로 가른 구문까지 보려면 주석을 걷어 낸 사본(`path_sql`, `query_sql`, `body_fields_sql`)에 겁니다. 규칙이 쓸 새 필드는 `index_mappings()`와 `templates()`의 `_mapping` 요청에 모두 넣습니다. 지금 쓰는 인덱스의 매핑에 없는 필드를 규칙이 쓰면 탐지기에서 그 규칙이 통째로 빠집니다.
 
 규칙을 새로 만들면 다음도 함께 준비합니다.
 
@@ -674,7 +680,7 @@ lab/practice-opensearch/tests/run.sh
 시험은 다음 순서로 확인합니다.
 
 1. **규칙과 검색식**: 규칙 파일이 모두 Security Analytics에 올라갔는지, 대시보드가 쓰는 규칙 검색식이 샘플에서 한 건 이상 걸리는지 봅니다.
-2. **인제스트 파이프라인**: 예시 이벤트의 값으로 만드는 정규화 사본이 규칙 검사의 `normalized()`와 같은지 봅니다. [다른 웹 서버의 로그](#다른-웹-서버의-로그-받기)는 형식별 예시(`tests/web-logs.json`)가 맞는 필드로 바뀌는지 봅니다.
+2. **인제스트 파이프라인**: 예시 이벤트의 값으로 만드는 정규화 사본이 규칙 검사의 `with_normalized()`와 같은지 봅니다. [다른 웹 서버의 로그](#다른-웹-서버의-로그-받기)는 형식별 예시(`tests/web-logs.json`)가 맞는 필드로 바뀌는지 봅니다.
 3. **실제 탐지**: `live` 요청을 감사 프록시로 실제로 보냅니다. 같은 요청을 nginx 접속 로그로도 적어 `evidence-local/web-logs`에 넣습니다. 요청마다 두 로그 모두에 탐지기가 4분 안에 그 규칙의 탐지 결과를 남기는지 봅니다.
 4. **알림**: 그 스택의 ARTEX 앱에 실습 OpenSearch를 연결합니다. 스택 네트워크에 띄운 시험용 Webhook 수신기는 탐지 결과와 사건만 받는 채널로 둡니다.
    - 규칙마다 [탐지 결과 알림](OPENSEARCH_SIEM_GUIDE_KO.md#탐지-결과-알림)이 3분 안에 오는지 봅니다(종류 `siem_detection`, 그 규칙의 상세 추적을 여는 `detail_path`).
@@ -691,7 +697,7 @@ lab/practice-opensearch/tests/run.sh
    - 막힌 요청이 로그에 차단으로 남아 앱이 그 뒤 요청이 모두 막혔다고 보는지
    - 해제하면 다시 통하는지
 
-쓰던 설치에서 실제 탐지만 손으로 확인하려면 다음을 실행합니다. `live`와 `quiet` 요청을 모두 보내므로 실습 로그에 42건, 탐지 결과에 35건쯤 더해집니다. `--web-logs evidence-local/web-logs`를 붙이면 다른 웹 서버의 로그로도 확인하며, 그 로그에 30건이 더해집니다.
+쓰던 설치에서 실제 탐지만 손으로 확인하려면 다음을 실행합니다. `live`와 `quiet` 요청을 모두 보냅니다. 실습 로그에 요청마다 한 건씩 더해지고, 규칙에 걸린 요청은 탐지 결과에도 더해집니다. `--web-logs evidence-local/web-logs`를 붙이면 다른 웹 서버의 로그로도 확인하며, 그 로그에도 같은 요청이 더해집니다.
 
   ```bash
   python3 -I lab/practice-opensearch/tests/live_rules.py --secrets .local-runtime/practice-opensearch

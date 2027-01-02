@@ -68,11 +68,13 @@ detection:
       - "BENCHMARK("
       - "information_schema"
       - "INFORMATION_SCHEMA"
+      - "extractvalue("
+      - "updatexml("
       - "'?--"
       - "'--"
   # The same keywords on the normalized copies, lowercase only (Union Select, %2527).
   # ORDER BY and (SELECT stay out: case is gone here, and lowercase they read like
-  # ordinary search text.
+  # ordinary search text. extractvalue and updatexml put the answer into a MySQL error message.
   selection_query_norm:
     query_norm|contains: &sql_injection_norm
       - "'?or?"
@@ -85,6 +87,8 @@ detection:
       - "benchmark("
       - "waitfor?delay"
       - "information_schema"
+      - "extractvalue("
+      - "updatexml("
       - "'?--"
       - "'--"
   selection_body_norm:

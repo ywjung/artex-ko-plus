@@ -98,7 +98,8 @@ func TestAnAssetMayBeWorkedOnWhereItMayBeRegistered(t *testing.T) {
 		{"fuzzy_url", "https://shop%d.example/", map[string]any{"type": "service", "url": "https://shop%d.example"}},
 		{"exact_url", "https://shop%d.example/ws", map[string]any{"type": "service", "url": "wss://shop%d.example/ws"}},
 		{"exact_domain", "", map[string]any{"type": "subdomain", "domain": "한%d.example"}}, // the rule has it as xn--…
-		{"cidr", "10.0.0.0/8", map[string]any{"type": "subdomain", "domain": "shop%d.example", "record_type": "A", "record_value": []string{"192.0.2.77", "10.1.2.3"}}},
+		// Addresses no other test uses: they stay in the database, which the db package's tests share.
+		{"cidr", "10.0.0.0/8", map[string]any{"type": "subdomain", "domain": "shop%d.example", "record_type": "A", "record_value": []string{"198.18.7.6", "10.77.0.9"}}},
 	} {
 		task, err := d.CreateTask(fmt.Sprintf("one rule, two places %d", n), "verify both", nil, 0, 0)
 		if err != nil {

@@ -36,6 +36,9 @@ const CASES: readonly HelpCase[] = helpCases;
 const FLOW: readonly HelpStep[] = helpFlow;
 const GROUPS = [...new Set(DOCS.map((doc) => doc.group))];
 
+// What a reader does to move a guide, by wheel, touch, scroll bar or keyboard.
+const READER_INPUTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+
 type Loaded = { id: string; text: string } | { id: string; error: true };
 
 // The embedded server answers an unknown route with the app shell, so a guide
@@ -277,28 +280,47 @@ function DocView({ doc }: { doc: HelpDoc }) {
   const headings = React.useMemo(() => helpHeadings(text), [text]);
 
   // Go to the section named in the address, or to the top of a newly opened guide.
-  // Screenshots above the section load late and push it down, hence the second pass.
+  // Pictures and diagrams above the section are drawn late and push it down, so the
+  // jump is repeated as the text grows, until the reader moves the page.
   React.useEffect(() => {
     if (!text) {
       return;
     }
-    const go = () => {
-      const hash = currentHash();
-      const section = hash ? document.getElementById(hash) : null;
-      if (section) {
+    let settling = true;
+    const keep = () => {
+      const section = document.getElementById(currentHash());
+      if (settling && section) {
         section.scrollIntoView();
-      } else if (!hash) {
+      }
+    };
+    const go = () => {
+      settling = true;
+      if (currentHash()) {
+        keep();
+      } else {
         article.current?.scrollTo(0, 0);
         window.scrollTo(0, 0);
       }
     };
+    const stop = () => {
+      settling = false;
+    };
+    const growth = new ResizeObserver(keep);
+    for (const part of Array.from(article.current?.children ?? [])) {
+      growth.observe(part);
+    }
     const first = requestAnimationFrame(go);
-    const second = window.setTimeout(go, 600);
     window.addEventListener("hashchange", go);
+    for (const input of READER_INPUTS) {
+      window.addEventListener(input, stop, { passive: true });
+    }
     return () => {
+      growth.disconnect();
       cancelAnimationFrame(first);
-      window.clearTimeout(second);
       window.removeEventListener("hashchange", go);
+      for (const input of READER_INPUTS) {
+        window.removeEventListener(input, stop);
+      }
     };
   }, [text]);
 

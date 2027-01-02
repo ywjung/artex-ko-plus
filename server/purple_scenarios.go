@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/norma/llm"
@@ -86,7 +87,7 @@ func scenarioSafeError(err error) string {
 }
 
 func scenarioModelErrorResponse(ctxErr, modelErr error) (int, string) {
-	if errors.Is(ctxErr, context.DeadlineExceeded) || errors.Is(modelErr, context.DeadlineExceeded) {
+	if errors.Is(ctxErr, context.DeadlineExceeded) || errors.Is(modelErr, context.DeadlineExceeded) || errors.Is(modelErr, agent.ErrModelTime) {
 		return http.StatusGatewayTimeout, "시나리오 생성 시간이 초과됐습니다. 다시 시도해 주세요"
 	}
 	if errors.Is(ctxErr, context.Canceled) || errors.Is(modelErr, context.Canceled) {

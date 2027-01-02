@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -90,16 +91,31 @@ const minOllamaReply = 4096
 
 // fitOllamaContext is checkOllamaContextBudget for a profile that may leave the length of a
 // reply open. The agent library asks for 32768 tokens then, more than the whole window that
-// an Ollama profile starts with (32K), so the reply gets what the request leaves.
+// an Ollama profile starts with (32K), so the reply gets what the request leaves. A run that
+// began on another profile of the chain asks for what that one allows. What does not fit then
+// is asked for as a run on this profile would.
 func fitOllamaContext(cfg agent.Config, req llm.CompletionRequest) (llm.CompletionRequest, error) {
-	if cfg.IsOllama() && cfg.MaxTokens <= 0 {
+	if cfg.IsOllama() {
 		estimate, err := estimateOllamaBudget(req)
 		if err != nil {
 			return req, err
 		}
-		if left := cfg.CompactionWindow() - estimate.input(); left < req.MaxTokens {
+		if left := cfg.CompactionWindow() - estimate.input(); left >= req.MaxTokens {
+			return req, nil
+		} else if cfg.MaxTokens > 0 {
+			req.MaxTokens = min(req.MaxTokens, cfg.MaxTokens)
+		} else {
 			req.MaxTokens = max(left, minOllamaReply)
 		}
 	}
 	return req, checkOllamaContextBudget(cfg, req)
+}
+
+// fitSelection is fitOllamaContext for the provider that a task runs on. A failover chain
+// does it for each of its profiles.
+func fitSelection(selection taskLLMSelection, req llm.CompletionRequest) (llm.CompletionRequest, error) {
+	if _, chain := selection.provider.(*llmpool.Pool); chain {
+		return req, nil
+	}
+	return fitOllamaContext(selection.cfg, req)
 }

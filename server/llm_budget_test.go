@@ -11,6 +11,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -82,7 +83,11 @@ func TestOllamaReplyFitsTheWindow(t *testing.T) {
 		"no room for a reply":            {agent.Config{ProviderID: "ollama", ContextWindowK: 32}, 112_000, 32768, 0},
 		"a limit of the user":            {agent.Config{ProviderID: "ollama", ContextWindowK: 32, MaxTokens: 4096}, 20_000, 4096, 4096},
 		"a limit of the user, too large": {agent.Config{ProviderID: "ollama", ContextWindowK: 32, MaxTokens: 32768}, 20_000, 32768, 0},
-		"another provider":               {agent.Config{ProviderID: "openai", ContextWindowK: 32}, 20_000, 32768, 32768},
+		// The run began on a profile without one, whose quota is used up.
+		"a limit of the next profile": {agent.Config{ProviderID: "ollama", ContextWindowK: 32, MaxTokens: 4096}, 20_000, 32768, 4096},
+		// Correcting a long reply takes more than the limit, and there is room for it.
+		"more than the limit": {agent.Config{ProviderID: "ollama", ContextWindowK: 64, MaxTokens: 4096}, 20_000, 11744, 11744},
+		"another provider":    {agent.Config{ProviderID: "openai", ContextWindowK: 32}, 20_000, 32768, 32768},
 	} {
 		req := llm.CompletionRequest{Messages: []llm.Message{llm.UserText(strings.Repeat("a", c.chars))}, MaxTokens: c.reply}
 		got, err := fitOllamaContext(c.profile, req)
@@ -165,12 +170,12 @@ func TestTaskRunsOnAnOllamaProfileAsItIs(t *testing.T) {
 // have a smaller window than the one that the request was made for.
 func TestNextProfileGetsWhatFits(t *testing.T) {
 	t.Parallel()
-	local := agent.Config{ProviderID: "ollama", ContextWindowK: 32}
 	for _, whole := range []bool{false, true} {
 		for name, c := range map[string]struct {
-			chars int
-			fits  bool
-		}{"a short conversation": {20_000, true}, "a long one": {200_000, false}} {
+			chars, limit int
+			least        int // tokens for the reply. 0: refused
+		}{"a short conversation": {20_000, 0, 20_000}, "a limit in the profile": {20_000, 4096, 4096}, "a long one": {200_000, 0, 0}} {
+			local := agent.Config{ProviderID: "ollama", ContextWindowK: 32, MaxTokens: c.limit}
 			cloud, model := &scriptedLLMProvider{err: errors.New("openai: status 402: insufficient_quota")}, &askedProvider{}
 			active := taskLLMSelection{profileID: 11, provider: cloud}
 			hooks := taskLLMStreamHooks{
@@ -187,15 +192,76 @@ func TestNextProfileGetsWhatFits(t *testing.T) {
 			} else {
 				_, err = collectTaskLLMStream(streamTaskLLM(t.Context(), "7", req, hooks))
 			}
-			if !c.fits {
+			if c.least == 0 {
 				if err == nil || !strings.Contains(err.Error(), "context length") || len(model.asked) != 0 {
 					t.Errorf("%s, whole=%v: sent for %v tokens, %v", name, whole, model.asked, err)
 				}
 				continue
 			}
-			if err != nil || len(model.asked) != 1 || model.asked[0] >= 32_000 || model.asked[0] < 20_000 {
+			if err != nil || len(model.asked) != 1 || model.asked[0] >= 32_000 || model.asked[0] < c.least || c.limit > 0 && model.asked[0] > c.limit {
 				t.Errorf("%s, whole=%v: the model was asked for %v tokens in a window of 32000 (%v)", name, whole, model.asked, err)
 			}
+		}
+	}
+}
+
+// TestFailoverFitsTheWindow: with 폴백 on, one provider stands for all the profiles. A task
+// fitted its request to the first of them only, whoever answered in the end.
+func TestFailoverFitsTheWindow(t *testing.T) {
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer m.Close()
+	if err := m.SetLLMPoolEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.SetLLMPoolEnabled(false) }()
+	task, err := m.CreateTaskWithOptions("폴백", "fixture", db.TaskCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = m.DeleteTask(task.ID, DeleteTaskOptions{}) }()
+	local, cloud := agent.Config{ProviderID: "ollama", ContextWindowK: 32}, agent.Config{ProviderID: "openai", ContextWindowK: 200}
+	limited := local
+	limited.MaxTokens = 4096
+	for name, c := range map[string]struct {
+		first, next agent.Config
+		refuses     bool // the first
+		chars       int
+		asked       string // the reply that each is asked for, in tokens
+	}{
+		"too much for the first":               {local, cloud, false, 120_000, "[] [32768]"},
+		"the next is a local model":            {cloud, local, true, 110_000, "[] [4224]"},
+		"the next is a local model with limit": {cloud, limited, true, 20_000, "[] [4096]"},
+		"too much for both":                    {local, local, false, 200_000, "[] []"},
+	} {
+		s := &Server{m: m, provByProfile: map[int64]*provEntry{}, llmHealth: llmpool.NewRegistry(nil, nil), llmOn: true, llmCfg: c.first}
+		models, ids := [2]*askedProvider{{}, {}}, [2]int64{}
+		for i, cfg := range []agent.Config{c.first, c.next} {
+			if ids[i], err = m.pg.SaveProfile(&db.LLMProfile{Name: fmt.Sprint(i, "-", time.Now().UnixNano()), Format: cfg.ProviderID, Model: "test-model", APIKey: "x", Priority: 9 - i}); err != nil {
+				t.Fatal(err)
+			}
+			s.provByProfile[ids[i]] = &provEntry{prov: models[i], cfg: cfg}
+		}
+		if c.refuses {
+			s.provByProfile[ids[0]].prov = &scriptedLLMProvider{err: errors.New("openai: status 401: invalid api key")}
+		}
+		pool := s.poolChain(ids[0], s.provByProfile[ids[0]].prov, c.first)
+		if pool == nil || len(pool.Members()) != 2 {
+			t.Fatalf("%s: %+v", name, pool)
+		}
+		s.llmProv = pool
+		req := llm.CompletionRequest{Messages: []llm.Message{llm.UserText(strings.Repeat("a", c.chars))}, MaxTokens: 32768}
+		_, err := collectTaskLLMStream((&taskLLMRuntime{s: s, taskID: task.ID, agentKey: "worker"}).Stream(t.Context(), req))
+		if asked := fmt.Sprint(models[0].asked, models[1].asked); asked != c.asked {
+			t.Errorf("%s: they were asked for %s, %v", name, asked, err)
+		}
+		if refused := c.asked == "[] []"; refused != (err != nil) || refused && (!requestTooLong(err) || len(s.llmHealth.Snapshot()) != 0) {
+			t.Errorf("%s: %v, %v", name, err, s.llmHealth.Snapshot())
+		}
+		for _, id := range ids {
+			_ = m.pg.DeleteProfile(id)
 		}
 	}
 }

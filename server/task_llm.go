@@ -240,7 +240,7 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 		if err != nil {
 			return llm.Message{}, "", llm.Usage{}, err
 		}
-		sent, err := fitOllamaContext(selection.cfg, req)
+		sent, err := fitSelection(selection, req)
 		if err != nil {
 			return llm.Message{}, "", llm.Usage{}, &taskLLMError{taskID: taskID, cause: err}
 		}
@@ -296,7 +296,7 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 				yield(llm.StreamEvent{}, err)
 				return
 			}
-			sent, err := fitOllamaContext(selection.cfg, req)
+			sent, err := fitSelection(selection, req)
 			if err != nil {
 				yield(llm.StreamEvent{}, &taskLLMError{taskID: taskID, cause: err})
 				return

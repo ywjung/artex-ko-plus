@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -18,7 +19,10 @@ var (
 	pathEscape = regexp.MustCompile(`(?i)[%\\]u[0-9a-f]{4}|\\x[0-9a-f]{2}|%[0-9a-f]{2}`)
 	pathRepeat = regexp.MustCompile(`/(?:\.?/)+`)
 	pathParams = regexp.MustCompile(`;[^/]*`)
-	pathOrigin = regexp.MustCompile(`(?i)^https?://[^/?#]*`)
+	pathOrigin = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://[^/?#]*`)
+
+	requestLine = regexp.MustCompile(`^[A-Za-z][A-Za-z-]+ +(.+?)(?: +HTTP/[0-9.]+)?$`)
+	pathHole    = regexp.MustCompile(`/(?:\{\w+\}|:[A-Za-z_]\w*)`) // /basket/{id}, /basket/:id
 )
 
 const pathDecodes = 5 // how many times over a path may be encoded
@@ -97,22 +101,105 @@ func TextContains(record string, texts ...string) bool {
 	})
 }
 
+// written is what a logged path or a record counts as showing, in the letters that
+// plainPath writes. It is made once for all the texts that are looked for.
+type written struct {
+	texts   []string
+	decoded bool // no part of it stays encoded
+	foreign bool // it has letters of another charset
+}
+
+func (w written) shows(text string) bool {
+	if !w.decoded || w.foreign && beyondASCII(text) {
+		return true
+	}
+	text, _ = plainPath(text)
+	return slices.ContainsFunc(w.texts, func(t string) bool { return strings.Contains(t, text) })
+}
+
+// writtenPath adds the paths a server may have read. One that knows no parameters
+// takes the ";" in "/admin/;/../users" for a name, so ".." is followed with and
+// without them.
+func writtenPath(logged string) written {
+	plain, decoded := plainPath(logged)
+	w := written{texts: []string{plain, pathRepeat.ReplaceAllString(plain, "/")}, decoded: decoded, foreign: strings.ContainsRune(plain, utf8.RuneError)}
+	if !strings.Contains(plain, ";") && !strings.Contains(plain, "..") {
+		return w
+	}
+	query := ""
+	if end := strings.IndexAny(logged, "?#"); end >= 0 {
+		logged, query = logged[:end], logged[end:]
+	}
+	whole, _ := plainPath(logged)
+	query, _ = plainPath(query)
+	bare := pathParams.ReplaceAllString(whole, "")
+	for _, p := range []string{bare, climbed(bare), pathParams.ReplaceAllString(climbed(whole), "")} {
+		w.texts = append(w.texts, p+query)
+	}
+	return w
+}
+
+// climbed is where a path leads once its ".." are followed.
+func climbed(p string) string {
+	if start := strings.IndexByte(p, '/'); start >= 0 {
+		return path.Clean(p[start:]) // not into what is written in front of the path
+	}
+	return p
+}
+
+// writtenRecord is a whole record, which may hold paths in any place.
+func writtenRecord(raw string) written {
+	plain, _ := plainPath(raw)
+	w := written{texts: []string{plain, pathRepeat.ReplaceAllString(plain, "/")}, decoded: true}
+	if !strings.Contains(plain, ";") && !strings.Contains(plain, "..") {
+		return w
+	}
+	for _, word := range strings.FieldsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || r == '"' || r == '\'' }) {
+		if strings.ContainsAny(word, `;%\`) || strings.Contains(word, "..") {
+			w.texts = append(w.texts, writtenPath(word).texts[2:]...) // the first two are in the record as they are
+		}
+	}
+	return w
+}
+
 // PathContains is TextContains for a logged path. Callers use it to say that
 // something was not requested, so what cannot be compared counts too: a path
 // that stays encoded, and letters of another charset when the text has letters
-// outside ASCII.
-func PathContains(path string, texts ...string) bool {
-	plain, decoded := plainPath(path)
-	return !decoded || strings.ContainsRune(plain, utf8.RuneError) && slices.ContainsFunc(texts, beyondASCII) || TextContains(path, texts...)
+// outside ASCII. So does the path a server may have read in it: /admin/users in
+// "/admin;x=1/users" and in "/admin/x/../users".
+func PathContains(logged string, texts ...string) bool {
+	return slices.ContainsFunc(texts, writtenPath(logged).shows)
 }
 
 // ShowsPath is PathContains for a record. One without a path has to show the
 // text somewhere in its original.
+//
+// A text may be written as a pattern: "/search?q=", "/uploads/*.php",
+// "/basket/{id}". A path field ends before its query and holds no "*", so the
+// pieces are looked for, those behind the "?" in the original.
 func (e Event) ShowsPath(texts ...string) bool {
-	if e.Path == "" {
-		return TextContains(e.Raw, texts...)
+	record := sync.OnceValue(func() written { return writtenRecord(e.Raw) })
+	where := record
+	if e.Path != "" {
+		where = sync.OnceValue(func() written { return writtenPath(e.Path) })
 	}
-	return PathContains(e.Path, texts...)
+	return slices.ContainsFunc(texts, func(text string) bool {
+		if where().shows(text) {
+			return true
+		}
+		inPath, inQuery := patternPieces(text)
+		return len(inPath)+len(inQuery) > 1 &&
+			!slices.ContainsFunc(inPath, func(piece string) bool { return !where().shows(piece) }) &&
+			!slices.ContainsFunc(inQuery, func(piece string) bool { return !record().shows(piece) })
+	})
+}
+
+func patternPieces(text string) (inPath, inQuery []string) {
+	before, query, found := strings.Cut(pathHole.ReplaceAllString(text, "/*"), "?")
+	if found {
+		inQuery = strings.Split(query, "*")
+	}
+	return strings.Split(before, "*"), inQuery
 }
 
 // UnderPath reports whether a logged request belongs to a path scope, however
@@ -121,27 +208,60 @@ func (e Event) ShowsPath(texts ...string) bool {
 // climbs out of it belongs to it too. A path that cannot be read is neither
 // inside nor outside.
 func UnderPath(logged, prefix string) (under, readable bool) {
-	if strings.Trim(prefix, "/") == "" {
+	prefix = scopePath(prefix)
+	if prefix == "/" {
 		return true, true
 	}
 	if logged == "" {
 		return false, false
 	}
-	logged = pathOrigin.ReplaceAllString(logged, "")
-	if end := strings.IndexAny(logged, "?#"); end >= 0 {
-		logged = logged[:end]
+	for _, logged := range requestPaths(logged) {
+		text, decoded := plainPath("/" + logged)
+		if !decoded || strings.ContainsRune(text, utf8.RuneError) && beyondASCII(prefix) {
+			return false, false
+		}
+		text = pathRepeat.ReplaceAllString(text, "/")
+		bare := pathParams.ReplaceAllString(text, "")
+		under = under || slices.ContainsFunc([]string{text, bare, path.Clean(bare), pathParams.ReplaceAllString(path.Clean(text), "")}, func(p string) bool { return beneath(p, prefix) })
 	}
-	text, decoded := plainPath("/" + logged)
-	if !decoded || strings.ContainsRune(text, utf8.RuneError) && beyondASCII(prefix) {
-		return false, false
+	return under, true
+}
+
+// PathWithin reports whether one path scope lies inside another. Both are read
+// the way UnderPath reads them, so /search/../admin is /admin and no part of
+// /search.
+func PathWithin(inner, outer string) bool { return beneath(scopePath(inner), scopePath(outer)) }
+
+// scopePath is the path a scope names, "/" for one that names none.
+func scopePath(prefix string) string {
+	prefix, _ = plainPath("/" + prefix)
+	return path.Clean(prefix)
+}
+
+func beneath(p, prefix string) bool {
+	return prefix == "/" || p == prefix || strings.HasPrefix(p, prefix+"/")
+}
+
+// requestPaths lists what a path field may hold, without the query: some logs
+// put quotes around the path, keep the whole request line, or write the host in
+// front of it.
+func requestPaths(field string) []string {
+	field = strings.Trim(field, " \t\"'")
+	paths := []string{field}
+	if line := requestLine.FindStringSubmatch(field); line != nil {
+		paths = append(paths, line[1])
 	}
-	prefix, _ = plainPath(prefix)
-	prefix = path.Clean(prefix)
-	text = pathRepeat.ReplaceAllString(text, "/")
-	bare := pathParams.ReplaceAllString(text, "")
-	return slices.ContainsFunc([]string{text, bare, path.Clean(bare)}, func(p string) bool {
-		return p == prefix || strings.HasPrefix(p, prefix+"/")
-	}), true
+	for i, p := range paths {
+		p = pathOrigin.ReplaceAllString(p, "")
+		if end := strings.IndexAny(p, "?#"); end >= 0 {
+			p = p[:end]
+		}
+		paths[i] = p
+		if host, rest, ok := strings.Cut(p, "/"); ok && strings.ContainsAny(host, ".:") {
+			paths = append(paths, rest)
+		}
+	}
+	return paths
 }
 
 func beyondASCII(text string) bool {
@@ -149,23 +269,41 @@ func beyondASCII(text string) bool {
 	return strings.ContainsFunc(text, func(r rune) bool { return r >= utf8.RuneSelf })
 }
 
-// What a regular expression cannot follow is left to PathContains and UnderPath:
-// an escape whose own digits are escaped (%%32%65), a path encoded too many
-// times over, and the long forms foldOverlong reads.
-const (
-	pathOctet  = `[%\\](?:25)*x?`
-	pathPuzzle = `(?:%(?:25)*[0-9a-f]?%(?:25)*[346][0-9a-f]|%(?:25){5}|` + pathOctet + `(?:c[01]|e0` + pathOctet + `[89]|f0` + pathOctet + `8))`
-)
-
 func pathEscaped(codes string) string { return `[%\\](?:25)*(?:u00|x)?(?:` + codes + `)` }
 
-var pathSeparator = `(?:[/\\]|` + pathEscaped("2f|5c") + `)`
+const pathOctet = `[%\\](?:25)*x?`
+
+var (
+	// pathPuzzle finds what a regular expression cannot follow and leaves it to
+	// PathContains and UnderPath: an escape that is itself written in escapes
+	// (%%32%65, %5cx2e, \x252e), a path encoded too many times over, and the long
+	// forms foldOverlong reads.
+	pathPuzzle = `(?:` + strings.Join([]string{
+		`[%\\](?:25)*(?:[ux]?[0-9a-f]?|u[0-9a-f]{2,3})` + pathEscaped("3[0-9]|[46][1-6]|[57][58]"),
+		pathEscaped("5c") + `(?:[ux]|` + pathEscaped("[57][58]") + `)`,
+		`[%\\](?:25)*(?:u00|x)25`,
+		`%(?:25){5}`,
+		pathOctet + `(?:c[01]|e0` + pathOctet + `[89]|f0` + pathOctet + `8)`,
+	}, "|") + `)`
+
+	pathSeparator = `(?:[/\\]|` + pathEscaped("2f|5c") + `)`
+	pathDot       = `(?:\.|` + pathEscaped("2e") + `)`
+	pathSemicolon = `(?:;|` + pathEscaped("3b") + `)`
+	pathSlashes   = pathSeparator + `(?:` + pathDot + `?` + pathSeparator + `)*`
+	pathParam     = `(?:` + pathSemicolon + `[^/?#]*)?`
+
+	// pathClimb finds a path with a part that a server leaves out, in a field or in
+	// one of the words of a record.
+	pathClimb = `(?:^[^?#]*|[\s"'][^?#\s"']*)` + pathSeparator + `(?:` + pathDot + `?` + pathSemicolon + `|` + pathDot + pathDot + `(?:` + pathSemicolon + `|` + pathSeparator + `|[?#]|$))`
+	// pathForeign finds letters of another charset.
+	pathForeign = "(?:\uFFFD|" + pathOctet + `[89a-f][0-9a-f])`
+)
 
 // spellings matches a letter of a plain path as a client may write it.
 func spellings(c rune) string {
 	switch {
 	case c == '/':
-		return pathSeparator + `(?:(?:\.|` + pathEscaped("2e") + `)?` + pathSeparator + `)*`
+		return pathSlashes
 	case c == ' ':
 		return `(?:[ +]|` + pathEscaped("20|2b") + `)`
 	case c < utf8.RuneSelf:
@@ -183,16 +321,29 @@ func spellings(c rune) string {
 }
 
 // PathPattern is a regular expression, the same in RE2 and PCRE, that finds the
-// paths TextContains finds text in. A log platform that cannot decode a path
-// narrows a search with it; PathContains then decides.
+// paths PathContains finds text in, and the originals TextContains does. A log
+// platform that cannot decode a path narrows a search with it; ShowsPath then
+// decides. Of a pattern, the longest piece is looked for.
 func PathPattern(text string) string {
+	if pieces, query := patternPieces(text); len(pieces)+len(query) > 1 {
+		text = slices.MaxFunc(pieces, func(a, b string) int { return len(a) - len(b) })
+	}
 	text, decoded := plainPath(text)
 	if !decoded || strings.ContainsRune(text, utf8.RuneError) {
 		return `(?s).*`
 	}
 	var b strings.Builder
-	b.WriteString(`(?i)` + pathPuzzle + `|`)
+	b.WriteString(`(?i)` + pathPuzzle + `|` + pathClimb + `|`)
+	if beyondASCII(text) {
+		b.WriteString(pathForeign + `|`)
+	}
 	for _, c := range text {
+		switch c {
+		case '/':
+			b.WriteString(pathParam)
+		case '?', '#': // the path may end with a "/" that a server leaves out
+			b.WriteString(pathParam + `(?:` + pathSlashes + pathDot + `?)?`)
+		}
 		b.WriteString(spellings(c))
 	}
 	return b.String()
@@ -203,20 +354,20 @@ func PathPattern(text string) string {
 // order. A long scope is narrowed by its beginning only.
 func PrefixPattern(prefix string) string {
 	const inPath = `[^?#]*`
-	if strings.Trim(prefix, "/") == "" {
+	prefix = scopePath(prefix)
+	if prefix == "/" {
 		return `(?s).*`
 	}
-	prefix, _ = plainPath(prefix)
 	var b strings.Builder
 	b.WriteString(`(?i)^` + inPath + pathPuzzle + `|`)
 	if beyondASCII(prefix) {
-		b.WriteString(`^` + inPath + "(?:\uFFFD|" + pathOctet + `[89a-f][0-9a-f])|`)
+		b.WriteString(`^` + inPath + pathForeign + `|`)
 	}
-	b.WriteString(`^(?:` + inPath + pathSeparator + `)?`)
+	b.WriteString(`^[\s"']*(?:[a-z][a-z-]+ +)?(?:` + inPath + pathSeparator + `)?`)
 	left := 200 // letters
-	for i, name := range strings.Split(strings.Trim(path.Clean(prefix), "/"), "/") {
+	for i, name := range strings.Split(strings.Trim(prefix, "/"), "/") {
 		if i > 0 {
-			b.WriteString(`(?:;|` + pathEscaped("3b") + `|` + pathSeparator + `)(?:` + inPath + pathSeparator + `)?`)
+			b.WriteString(`(?:` + pathSemicolon + `|` + pathSeparator + `)(?:` + inPath + pathSeparator + `)?`)
 		}
 		for _, c := range name {
 			if left--; left < 0 {
@@ -225,5 +376,5 @@ func PrefixPattern(prefix string) string {
 			b.WriteString(spellings(c))
 		}
 	}
-	return b.String() + `(?:$|[?#;]|` + pathEscaped("3b") + `|` + pathSeparator + `)`
+	return b.String() + `(?:$|[?#\s"']|` + pathSemicolon + `|` + pathSeparator + `)`
 }

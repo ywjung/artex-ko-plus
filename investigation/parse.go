@@ -159,8 +159,8 @@ func normalizedPath(path string) (string, bool) {
 	return p, true
 }
 
-// MatchPath compares a path that is written the ordinary way, such as one scope
-// inside another. UnderPath reads what a client sent.
+// MatchPath compares a path that is written the ordinary way. UnderPath reads
+// what a client sent, and PathWithin compares one scope with another.
 func MatchPath(path, prefix string) bool {
 	p, ok := normalizedPath(path)
 	if !ok {

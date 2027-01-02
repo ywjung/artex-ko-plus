@@ -145,7 +145,7 @@ func (d *DB) AppendHuntEvent(ctx context.Context, id int64, kind string, payload
 	if status != "running" {
 		return ErrHuntInactive
 	}
-	if count >= 256 || size+len(payload) > 20<<20 {
+	if count >= 456 || size+len(payload) > 20<<20 { // what hunting.MaxEvents lets a run record, and a few about it
 		return fmt.Errorf("%w: 헌팅 근거 저장 한도", ErrDefenseInvalid)
 	}
 	e := HuntEvent{Sequence: count + 1, Kind: kind, Payload: payload, CreatedAt: time.Now().UTC()}

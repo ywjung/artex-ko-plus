@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"iter"
 	"regexp"
 	"strings"
@@ -21,8 +22,9 @@ type huntProviderCallError struct {
 	message string
 }
 
-func (e *huntProviderCallError) Error() string { return e.message }
-func (e *huntProviderCallError) Unwrap() error { return e.cause }
+func (e *huntProviderCallError) Error() string        { return e.message }
+func (e *huntProviderCallError) Unwrap() error        { return e.cause }
+func (e *huntProviderCallError) Is(target error) bool { return target == hunting.ErrModelCall }
 
 var huntProviderHTTPStatus = regexp.MustCompile(`(?i)(?:\b(?:http(?:/\d(?:\.\d)?)?(?:\s+status)?|status(?:[_ -]*code)?|api\s+error)[\s"'=:]*(401|429)\b|\b(401)\s+unauthorized\b|\b(429)\s+too\s+many\s+requests\b)`)
 var huntExpiredSecretCode = regexp.MustCompile(`\bexpired_secret_key\b`)
@@ -69,6 +71,9 @@ const (
 	huntProviderReservedBytes = 1 << 20
 )
 
+// errHuntLimit is known as its limit to the engine of the hunt and to the investigator.
+var errHuntLimit = fmt.Errorf("%w (%w)", hunting.ErrBudget, agent.ErrInvestigationBudget)
+
 type huntProvider struct {
 	mu                             sync.Mutex
 	base                           llm.Provider
@@ -89,7 +94,7 @@ func (p *huntProvider) reserve(req *llm.CompletionRequest) error {
 	reserve := int64(len(raw) + req.MaxTokens + 256)
 	if p.limited || len(raw) > 64000 || p.calls >= huntProviderMaxCalls || p.reserved+reserve > huntProviderReservedBytes {
 		p.limited = true
-		return agent.ErrInvestigationBudget
+		return errHuntLimit
 	}
 	p.calls++
 	p.reserved += reserve

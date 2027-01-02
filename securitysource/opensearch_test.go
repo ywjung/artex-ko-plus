@@ -52,6 +52,9 @@ func osResponse(total int, hits ...map[string]any) []byte {
 	return b
 }
 
+// osKeywordTarget answers what type the target field has.
+const osKeywordTarget = `{"indices":["web-1"],"fields":{"target":{"keyword":{"searchable":true,"aggregatable":true}}}}`
+
 func decodeSearchBody(t *testing.T, r *http.Request) map[string]any {
 	t.Helper()
 	var body map[string]any
@@ -60,6 +63,44 @@ func decodeSearchBody(t *testing.T, r *http.Request) map[string]any {
 		t.Fatalf("search body is not JSON: %v", err)
 	}
 	return body
+}
+
+// In a field of some types, the search finds a name in the spelling of the scope
+// only. What it has found is then not all there is.
+func TestOpenSearchSaysWhenANameIsFoundInOneSpellingOnly(t *testing.T) {
+	scope := historicalScope()
+	for _, test := range []struct {
+		answer   string
+		complete bool
+		warning  string
+	}{
+		{osKeywordTarget, true, ""},
+		{`{"indices":["web-1"],"fields":{"target":{"text":{"searchable":true},"ip":{"searchable":true}}}}`, true, ""},
+		{`{"indices":["web-1"],"fields":{"target":{"keyword":{"searchable":true},"wildcard":{"searchable":true}}}}`, false, "target 필드의 형식이 wildcard"},
+		{`{"indices":["web-1"],"fields":{"target":{"constant_keyword":{"searchable":true}}}}`, false, "target 필드의 형식이 constant_keyword"},
+		{`{"indices":[],"fields":{}}`, true, ""},
+		{"", true, "target 필드의 형식을 확인하지 못했습니다"}, // the account may not ask
+	} {
+		c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case !strings.HasSuffix(r.URL.Path, "/_field_caps"):
+				_, _ = w.Write(osResponse(1, osHit("web-1", "doc-1", scope.Start.Add(time.Hour), `{"target":"juice-shop:3000","path":"/ftp/a","event_kind":"audit"}`)))
+			case test.answer == "":
+				w.WriteHeader(http.StatusForbidden)
+			default:
+				_, _ = io.WriteString(w, test.answer)
+			}
+		})
+		c.Streams = c.Streams[:1]
+		got, err := FetchInvestigation(t.Context(), c, auth, scope, investigation.DefaultMapping(), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		warnings := strings.Join(got.Warnings, " ")
+		if got.Complete != test.complete || got.CoverageConfirmed != test.complete || !strings.Contains(warnings, test.warning) || test.warning == "" && strings.Contains(warnings, "필드의 형식") {
+			t.Errorf("%s: complete=%v %q", test.answer, got.Complete, got.Warnings)
+		}
+	}
 }
 
 func TestOpenSearchValidate(t *testing.T) {
@@ -374,6 +415,10 @@ func TestOpenSearchInvestigationFetch(t *testing.T) {
 	calls := map[string]int{}
 	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls[r.URL.Path]++
+		if strings.HasSuffix(r.URL.Path, "/_field_caps") {
+			_, _ = io.WriteString(w, osKeywordTarget)
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Query().Get("allow_partial_search_results") != "false" || r.Header.Get("Content-Type") != "application/json" {
 			t.Errorf("unexpected search %s %s", r.Method, r.URL.String())
 		}
@@ -489,6 +534,10 @@ func TestOpenSearchFilteredInvestigation(t *testing.T) {
 	scope := historicalScope()
 	at := scope.Start.Add(time.Hour)
 	c, auth := openSearchFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/_field_caps") {
+			_, _ = io.WriteString(w, osKeywordTarget)
+			return
+		}
 		body := decodeSearchBody(t, r)
 		encoded, _ := json.Marshal(body)
 		if !strings.Contains(string(encoded), `"match":{"user":{"auto_generate_synonyms_phrase_query":false,"lenient":true,"operator":"and","query":"alice"}}`) {

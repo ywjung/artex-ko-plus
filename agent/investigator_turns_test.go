@@ -30,6 +30,24 @@ func (p *askedProvider) Complete(ctx context.Context, req llm.CompletionRequest)
 	return p.certScriptProvider.Complete(ctx, req)
 }
 
+// PostgreSQL refuses U+0000, and with it the progress that quotes a request.
+func TestProgressHasNoNULLetter(t *testing.T) {
+	opts := certFixture()
+	provider := &certScriptProvider{t: t, script: append([]certScriptCall{{"", "/ftp/passwd\x00.png 요청을 봅니다.", nil}}, certHappyScript()...)}
+	opts.Provider = provider
+	quoted := false
+	opts.Emit = func(p InvestigatorProgress) {
+		quoted = quoted || strings.Contains(p.Summary+p.Detail, "/ftp/passwd\uFFFD.png")
+		if strings.ContainsRune(p.Summary+p.Detail, 0) {
+			t.Errorf("%s: %q %q", p.Kind, p.Summary, p.Detail)
+		}
+	}
+	report, err := RunInvestigation(t.Context(), opts)
+	if err != nil || report.Status != "completed" || !quoted {
+		t.Errorf("%s %v, the words were reported: %v", report.Status, err, quoted)
+	}
+}
+
 func TestTextLimitsCountCharactersAndAreTold(t *testing.T) {
 	r := certTestRun(t)
 	r.seen["ref-one"], r.rawSeen["ref-one"] = true, true
@@ -118,6 +136,28 @@ func TestALaterRoundMayRepeatASearch(t *testing.T) {
 	// What a remote search brought is kept, so the source is not asked again.
 	if out := certCall(t, r.searchTool(), `{"remote":true}`); !out.IsError || !strings.Contains(out.Flatten(), "remote 없이") || remote != 1 {
 		t.Fatalf("%d remote searches: %s", remote, out.Flatten())
+	}
+}
+
+// What a remote search brought is kept, also when the round has no room left to show it. The log
+// source is not asked for it again.
+func TestARemoteSearchWithoutRoomIsNotRepeated(t *testing.T) {
+	r := certTestRun(t)
+	remote := 0
+	r.opts.Search = func(_ context.Context, q InvestigationSearch) (investigation.Collection, error) {
+		remote++
+		return investigation.Collection{Scope: q.Scope, Events: r.opts.Collection.Events, Complete: true}, nil
+	}
+	r.provider.size = investigatorRequestBytes - investigatorRequestSpare // the round has read all it can
+	if out := certCall(t, r.searchTool(), `{"remote":true,"path_contains":"a.txt"}`); remote != 1 || strings.Contains(out.Flatten(), `"ref-one"`) {
+		t.Fatalf("%d remote searches: %s", remote, out.Flatten())
+	}
+	r.round, r.provider.size, r.provider.given = r.round+1, 0, 0
+	if out := certCall(t, r.searchTool(), `{"remote":true,"path_contains":"a.txt"}`); !out.IsError || !strings.Contains(out.Flatten(), "remote 없이") || remote != 1 || len(r.report.Collections) != 1 {
+		t.Errorf("%d remote searches, %d collections: %s", remote, len(r.report.Collections), out.Flatten())
+	}
+	if out := certCall(t, r.searchTool(), `{"path_contains":"a.txt"}`); out.IsError || !strings.Contains(out.Flatten(), "ref-one") {
+		t.Errorf("what was kept is not shown: %s", out.Flatten())
 	}
 }
 
@@ -305,7 +345,10 @@ func TestAnObservationIsNotLostToItsForm(t *testing.T) {
 		{"more than ten matches", nil, refs(0, 12), refs(0, 10), refs(0, 10)},
 		{"a record it has only seen listed", []string{"read-00", "listed", "read-01"}, nil, refs(0, 2), []string{}},
 		{"a match it has only seen listed", refs(0, 1), []string{"listed", "read-01"}, []string{"read-01", "read-00"}, refs(1, 2)},
+		{"a record it only knows the name of", []string{"read-00", "named", "read-01"}, nil, refs(0, 2), []string{}},
+		{"a match it only knows the name of", refs(0, 1), []string{"named", "read-01"}, []string{"read-01", "read-00"}, refs(1, 2)},
 		{"nothing read", []string{"listed"}, nil, nil, nil},
+		{"only a name", []string{"named"}, nil, nil, nil},
 		{"no match read", refs(0, 1), []string{"listed"}, nil, nil},
 		{"an invented record", []string{"read-00", "invented"}, nil, nil, nil},
 		{"an invented match", refs(0, 1), []string{"read-00", "invented"}, nil, nil},
@@ -313,9 +356,9 @@ func TestAnObservationIsNotLostToItsForm(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			r := certTestRun(t)
 			r.opts.AskMatching = true
-			r.seen["listed"] = true
-			for _, ref := range refs(0, 12) {
-				r.seen[ref], r.rawSeen[ref] = true, true
+			for _, ref := range append(refs(0, 12), "listed", "named") {
+				r.events[ref] = investigation.Event{Ref: ref}
+				r.seen[ref], r.rawSeen[ref] = ref != "named", strings.HasPrefix(ref, "read-")
 			}
 			input, _ := json.Marshal(map[string]any{"kind": "observed", "summary": "읽은 기록입니다.", "evidence_refs": test.cited, "behavior_shown": len(test.matching) > 0, "matching_refs": test.matching,
 				"alternatives": []string{"1", "2", "3", "4", "5", "6", "7"}, "next_steps": []string{"1", " ", "2"}})
@@ -339,10 +382,39 @@ func TestAnObservationIsNotLostToItsForm(t *testing.T) {
 			if !slices.Equal(o.Alternatives, []string{"1", "2", "3", "4", "5", "6"}) || !slices.Equal(o.NextSteps, []string{"1", "2"}) {
 				t.Errorf("alternatives %q, next steps %q", o.Alternatives, o.NextSteps)
 			}
-			if left := slices.Contains(append(test.cited, test.matching...), "listed"); strings.Contains(out.Flatten(), "읽지 않은 ref 1건") != left {
+			cites := append(slices.Clone(test.cited), test.matching...)
+			if left := slices.Contains(cites, "listed") || slices.Contains(cites, "named"); strings.Contains(out.Flatten(), "읽지 않은 ref 1건") != left {
 				t.Errorf("the model is told: %s", out.Flatten())
 			}
 		})
+	}
+}
+
+// A guess and a note on what is missing are kept as well, without the records
+// whose names are all that the model was given.
+func TestAGuessIsNotLostToANameInTheList(t *testing.T) {
+	for _, test := range []struct {
+		kind  string
+		cited []string
+		want  []string // nil: refused
+	}{
+		{"inferred", []string{"ref-one", "ref-named"}, []string{"ref-one"}},
+		{"inferred", []string{"ref-named"}, nil},
+		{"insufficient_data", []string{"ref-one", "ref-named"}, []string{"ref-one"}},
+		{"insufficient_data", []string{"ref-named"}, []string{}},
+		{"insufficient_data", []string{"ref-invented"}, nil},
+	} {
+		r := certTestRun(t)
+		r.opts.AskMatching = true
+		r.events["ref-named"] = investigation.Event{Ref: "ref-named"}
+		r.seen["ref-one"] = true
+		input, _ := json.Marshal(map[string]any{"kind": test.kind, "summary": "요청이 이어진다.", "evidence_refs": test.cited, "behavior_shown": false, "matching_refs": []string{}, "alternatives": []string{"정상 요청"}, "next_steps": []string{"인증 로그"}})
+		out := certCall(t, r.observationTool(), string(input))
+		if out.IsError != (test.want == nil) {
+			t.Errorf("%s %v: %s", test.kind, test.cited, out.Flatten())
+		} else if !out.IsError && !slices.Equal(r.report.Observations[0].EvidenceRefs, test.want) {
+			t.Errorf("%s %v: kept %v", test.kind, test.cited, r.report.Observations[0].EvidenceRefs)
+		}
 	}
 }
 

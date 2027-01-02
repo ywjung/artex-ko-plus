@@ -138,7 +138,7 @@ func TestHuntQuestionHearsOfTheOneItWaitedFor(t *testing.T) {
 // found nothing.
 func TestHuntShareOfTheCalls(t *testing.T) {
 	stage := func(id string, deps ...string) hunting.Stage {
-		return hunting.Stage{ID: id, RequiredFields: []string{"path"}, DependsOn: deps}
+		return hunting.Stage{ID: id, RequiredFields: []string{"path"}, SourceIDs: []string{"advisory-1"}, DependsOn: deps}
 	}
 	for _, test := range []struct {
 		name  string
@@ -153,7 +153,8 @@ func TestHuntShareOfTheCalls(t *testing.T) {
 		{"never less than a round", 7, []hunting.Stage{stage("c"), stage("d")}, nil, 4},
 		{"two that wait for this one", 23, []hunting.Stage{stage("b", "a"), stage("c", "b")}, nil, 15},
 		{"one that can be asked now", 20, []hunting.Stage{stage("c", "a")}, map[string]string{"a": "evidence_observed"}, 10},
-		{"one without fields", 20, []hunting.Stage{{ID: "b"}, stage("c")}, nil, 10},
+		{"one without fields", 20, []hunting.Stage{{ID: "b", SourceIDs: []string{"advisory-1"}}, stage("c")}, nil, 10},
+		{"one without a source", 20, []hunting.Stage{{ID: "b", RequiredFields: []string{"path"}}, stage("c")}, nil, 10},
 		{"one that will not be asked", 20, []hunting.Stage{stage("c", "a")}, map[string]string{"a": "insufficient_data"}, 20},
 		{"one found nothing, one not asked yet", 20, []hunting.Stage{stage("d", "a", "b")}, map[string]string{"a": "inferred"}, 20},
 	} {
@@ -196,6 +197,25 @@ func TestHuntKeepsTheFirstCopyOfARecord(t *testing.T) {
 	keepFirstCopies([]investigation.Collection{first, again}, &third)
 	if third.Events[0].Ref != "a:2" || third.Events[1].Ref != "a:3" || third.Events[2].Ref != "b:4" || third.Events[3].Ref != "c:4" {
 		t.Errorf("%+v", third.Events)
+	}
+}
+
+// Splunk numbers the rows of every search afresh. That number is no part of the
+// record; everything else is.
+func TestHuntKeepsTheFirstCopyOfASplunkRow(t *testing.T) {
+	at := time.Now().UTC()
+	event := func(ref, raw string) investigation.Event {
+		return investigation.Event{Ref: ref, ID: ref, Timestamp: at, Raw: raw}
+	}
+	first := investigation.Collection{Events: []investigation.Event{
+		event("a:1", `{"_cd":"1:7","_raw":"GET /a _serial 3","_serial":"0"}`), event("a:2", `{"_cd":"1:8","_raw":"GET /a _serial 3","_serial":"1"}`), event("a:3", `{"_raw":"{\"_serial\":1}"}`),
+	}}
+	again := investigation.Collection{Events: []investigation.Event{
+		event("b:1", `{"_cd":"1:8","_raw":"GET /a _serial 3","_serial":"0"}`), event("b:2", `{"_cd":"1:9","_raw":"GET /a _serial 3","_serial":"1"}`), event("b:3", `{"_raw":"{\"_serial\":2}"}`),
+	}}
+	keepFirstCopies([]investigation.Collection{first}, &again)
+	if refs := []string{again.Events[0].Ref, again.Events[1].Ref, again.Events[2].Ref}; strings.Join(refs, " ") != "a:2 b:2 b:3" || again.Events[0].Raw != first.Events[1].Raw {
+		t.Errorf("%v", again.Events)
 	}
 }
 

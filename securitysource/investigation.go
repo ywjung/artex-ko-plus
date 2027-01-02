@@ -168,8 +168,14 @@ func buildInvestigationSearchForStreams(scope investigation.Scope, mapping inves
 // splunkPathClause asks for every request that may lie in a path scope, however
 // the client spelled it. The parser reads the path itself and decides.
 func splunkPathClause(field, prefix string) string {
-	return " | where match(tostring('" + field + "'), " + investigationLiteral(investigation.PrefixPattern(prefix)) + ")"
+	return splunkPathMatch(field) + investigationLiteral(investigation.PrefixPattern(prefix)) + ")"
 }
+
+func splunkPathMatch(field string) string { return " | where match(tostring('" + field + "'), " }
+
+// splunkPathPattern is the rest of that clause. Its text has changed along with
+// the spellings it finds.
+var splunkPathPattern = regexp.MustCompile(`^"(?:[^"\\]|\\.)*"\)$`)
 
 // splunkPathClauseBefore is what searches asked for when they knew one spelling
 // of a path only. Collections saved then carry it.

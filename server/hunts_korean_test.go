@@ -77,8 +77,13 @@ func TestHuntResultIsInKorean(t *testing.T) {
 		kinds[e.Kind] += string(e.Payload)
 		events += string(e.Payload)
 	}
-	if !strings.Contains(kinds["wording"], "JSON") || !strings.Contains(kinds["design_completed"], "可疑") || !strings.Contains(events, "没有") || !strings.Contains(events, "请求") {
-		t.Errorf("the record does not say what was changed: %q", kinds["wording"])
+	if !strings.Contains(kinds["design_completed"], "可疑") || !strings.Contains(events, "没有") || !strings.Contains(events, "请求") {
+		t.Errorf("the record does not say what was changed: %q", events)
+	}
+	// The screen's record of the run shows the summaries of these events, which have only some of
+	// the sentences. All of them are in the export.
+	if note := kinds["wording"]; !strings.Contains(note, "JSON 내보내기에 모두 남습니다") || strings.Contains(note, "실행 기록") {
+		t.Errorf("the note says the sentences of before are where they are not: %q", note)
 	}
 }
 

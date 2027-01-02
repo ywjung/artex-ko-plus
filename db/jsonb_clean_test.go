@@ -6,6 +6,15 @@ import (
 	"testing"
 )
 
+// The result of a run holds what a model and the logs have written. One letter that
+// jsonb refuses must not cost the whole of it.
+func TestTheRecordOfARunTakesANUL(t *testing.T) {
+	raw, err := investigationRunObject(json.RawMessage(`{"summary":"passwd\u0000.png","raw":"\\u0000"}`), 1<<10)
+	if err != nil || string(raw) != `{"summary":"passwd.png","raw":"\\u0000"}` {
+		t.Fatalf("%s %v", raw, err)
+	}
+}
+
 func TestJsonbClean(t *testing.T) {
 	// A marshaled payload carrying a NUL byte (e.g. captured HTTP/tool output).
 	b, err := json.Marshal(map[string]string{"body": "ab\x00cd"})

@@ -83,7 +83,7 @@ func (p *huntScriptProvider) Stream(ctx context.Context, req llm.CompletionReque
 
 func waitHunt(t *testing.T, s *Server, id int64) *db.Hunt {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(time.Minute) // thousands of records take seconds with -race
 	for time.Now().Before(deadline) {
 		h, err := s.m.pg.GetHunt(t.Context(), id)
 		if err != nil {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/hunting"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -68,6 +69,14 @@ func TestHuntProviderErrorPreservesContextAndBudgetIdentity(t *testing.T) {
 	}
 }
 
+// The engine of a hunt ends at its limit as such, whoever has noticed it.
+func TestHuntLimitIsKnownToTheEngine(t *testing.T) {
+	provider := &huntProvider{base: &huntFailingProvider{}, calls: huntProviderMaxCalls}
+	if _, _, _, err := provider.Complete(t.Context(), llm.CompletionRequest{}); !errors.Is(err, hunting.ErrBudget) || !errors.Is(err, agent.ErrInvestigationBudget) {
+		t.Errorf("the limit is %v", err)
+	}
+}
+
 type huntFailingProvider struct {
 	err   error
 	calls int
@@ -100,7 +109,7 @@ func TestHuntProviderCompleteAndStreamClassifyOnlyActualProviderFailures(t *test
 				_, _, _, got = p.Complete(t.Context(), llm.CompletionRequest{})
 			}
 			var classified *huntProviderCallError
-			if !errors.As(got, &classified) || !errors.Is(got, original) || strings.Contains(got.Error(), "fixture-secret") || base.calls != 1 {
+			if !errors.As(got, &classified) || !errors.Is(got, original) || !errors.Is(got, hunting.ErrModelCall) || strings.Contains(got.Error(), "fixture-secret") || base.calls != 1 {
 				t.Fatal("actual provider error was not safely classified exactly once")
 			}
 			calls, input, _ := p.snapshot()
@@ -131,6 +140,17 @@ func TestHuntProviderCompleteAndStreamClassifyOnlyActualProviderFailures(t *test
 				t.Fatal("cancelled execution reached the provider or became a model failure")
 			}
 		})
+	}
+}
+
+// Only a limit is told as one. A result that the database refuses for another
+// reason must not send anybody looking for a shorter range.
+func TestAResultThatIsNotKeptSaysWhy(t *testing.T) {
+	if got := resultNotKept(fmt.Errorf("%w: 헌팅 근거 저장 한도", db.ErrDefenseInvalid)); got != "결과 저장 한도에 도달했습니다" {
+		t.Error(got)
+	}
+	if got := resultNotKept(errors.New("unsupported Unicode escape sequence")); got != "결과를 저장하지 못했습니다" {
+		t.Error(got)
 	}
 }
 

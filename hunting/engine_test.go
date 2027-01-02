@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -110,6 +111,17 @@ func TestTheRecordEndsWithTheNameOfTheStatus(t *testing.T) {
 		name := screen.Hunting.Status[status]
 		if last := result.Events[len(result.Events)-1]; result.Status != status || name == "" || last.Summary != "헌팅 실행 종료: "+name {
 			t.Errorf("%s: a run that ended as %s is recorded as %q, on the screen it is %q", status, result.Status, last.Summary, name)
+		}
+	}
+	// The model is first asked for the design.
+	for status, cause := range map[string]error{"model_error": ErrModelCall, "budget_exhausted": ErrBudget} {
+		deps := testDependencies()
+		deps.Design = func(context.Context, Request, Research) (Design, error) {
+			return Design{}, fmt.Errorf("%w: HTTP 401", cause)
+		}
+		result, err := Run(t.Context(), testRequest(), deps)
+		if last := result.Events[len(result.Events)-1]; !errors.Is(err, cause) || result.Status != status || last.Summary != "헌팅 실행 종료: "+screen.Hunting.Status[status] {
+			t.Errorf("the design without a model: %s %v %q", result.Status, err, last.Summary)
 		}
 	}
 	for status, name := range statusNames {
@@ -244,6 +256,24 @@ func TestRunRejectsLateEventsAndLimitsEventFlood(t *testing.T) {
 	}
 }
 
+// What the questions found was paid for. A record of the run that is full must
+// not leave them without a verdict.
+func TestRunJudgesTheQuestionsWhenTheRecordIsFull(t *testing.T) {
+	deps := testDependencies()
+	deps.Investigate = func(_ context.Context, req Request, _ Design, emit func(Event) error) (InvestigationResult, error) {
+		for range MaxEvents - 1 - 5 { // the run itself has recorded five events
+			if err := emit(Event{Stage: "hunting", Kind: "progress", Summary: "진행"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return testInvestigation(req), nil
+	}
+	result, _ := Run(context.Background(), testRequest(), deps)
+	if result.Status != "budget_exhausted" || len(result.Verification.Stages) != 1 || result.Verification.Stages[0].Status != "evidence_observed" {
+		t.Fatalf("%s (%s) after %d events: %+v", result.Status, result.Error, len(result.Events), result.Verification)
+	}
+}
+
 func TestRunPreservesLargerEvidenceCollectionsButBoundsProgressPayloads(t *testing.T) {
 	payload, _ := json.Marshal(map[string]string{"raw": strings.Repeat("x", 300<<10)})
 	deps := testDependencies()
@@ -286,9 +316,9 @@ func TestValidateDesignRejectsInventedSourcesAndCyclicStageGraph(t *testing.T) {
 	}
 }
 
-// Where the design could name no field, the logs have no answer. That is no reason to leave
-// its other questions unasked.
-// A question without fields stays open, and one that waits for it is never asked.
+// Where the design could name no field, the logs have no answer, and where it names no
+// source, nothing says what to look for. That is no reason to leave its other questions
+// unasked. Such a question stays open, and one that waits for it is never asked.
 func TestValidateDesignNeedsAQuestionThatCanBeAnswered(t *testing.T) {
 	stage := func(id string, fields []string, deps ...string) Stage {
 		s := testDesign().Stages[0]
@@ -296,6 +326,10 @@ func TestValidateDesignNeedsAQuestionThatCanBeAnswered(t *testing.T) {
 		return s
 	}
 	path := []string{"path"}
+	unsourced := func(s Stage) Stage {
+		s.SourceIDs = nil
+		return s
+	}
 	for name, test := range map[string]struct {
 		stages []Stage
 		valid  bool
@@ -305,6 +339,9 @@ func TestValidateDesignNeedsAQuestionThatCanBeAnswered(t *testing.T) {
 		"the one with fields waits":        {[]Stage{stage("a", nil), stage("b", path, "a")}, false},
 		"it waits for one that waits":      {[]Stage{stage("c", path, "b"), stage("b", path, "a"), stage("a", nil)}, false},
 		"another with fields waits for no": {[]Stage{stage("a", nil), stage("b", path, "a"), stage("c", path)}, true},
+		"one of two has a source":          {[]Stage{stage("a", path), unsourced(stage("b", path))}, true},
+		"none has a source":                {[]Stage{unsourced(stage("a", path)), unsourced(stage("b", path))}, false},
+		"the one with a source waits":      {[]Stage{unsourced(stage("a", path)), stage("b", path, "a")}, false},
 	} {
 		design := testDesign()
 		design.Stages = test.stages

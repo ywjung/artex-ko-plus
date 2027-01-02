@@ -36,6 +36,9 @@ const (
 	investigatorRequestSpare = 8000
 	// The harness cuts a tool result of more than 30,000 bytes in the middle.
 	investigatorResultBytes = 28000
+	// A reply that only asks for records is short. It is what has to fit the
+	// tokens of the run, along with the request that it leads to.
+	investigatorReplyBytes = 2000
 )
 
 // begin starts a session of so many replies. What a tool returns to the last one
@@ -46,11 +49,12 @@ func (p *investigatorProvider) begin(replies int, final string) {
 	p.replies, p.final, p.unsaved = replies, final, true
 }
 
-// saved notes that everything given so far has been recorded.
+// saved notes that everything the model has been given is recorded. What the same
+// reply has just read only comes with the next request.
 func (p *investigatorProvider) saved() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.unsaved = false
+	p.unsaved = p.given > 0
 }
 
 func (p *investigatorProvider) lastReply(req *llm.CompletionRequest) {
@@ -67,15 +71,20 @@ func (p *investigatorProvider) lastReply(req *llm.CompletionRequest) {
 func (p *investigatorProvider) reserve(req *llm.CompletionRequest) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.final != "" && min(p.replies, p.budget.MaxModelCalls-p.usage.ModelCalls) <= 1 && len(req.Messages) > 0 {
-		p.lastReply(req)
-	}
 	if req.MaxTokens <= 0 || req.MaxTokens > p.maxOutput {
 		req.MaxTokens = p.maxOutput
 	}
 	b, err := json.Marshal(req)
 	if err != nil {
 		return err
+	}
+	// The next request carries this one. Without tokens for it this is the last, too.
+	after := p.usage.ReservedTokens + 2*(len(b)+p.maxOutput+256) + investigatorReplyBytes
+	if p.final != "" && len(req.Messages) > 0 && (min(p.replies, p.budget.MaxModelCalls-p.usage.ModelCalls) <= 1 || after > p.budget.MaxTokens) {
+		p.lastReply(req)
+		if b, err = json.Marshal(req); err != nil {
+			return err
+		}
 	}
 	reserved := len(b) + req.MaxTokens + 256
 	if p.limit || len(b) > investigatorRequestBytes || p.usage.ModelCalls >= p.budget.MaxModelCalls || p.usage.ReservedTokens+reserved > p.budget.MaxTokens {
@@ -102,13 +111,15 @@ func (p *investigatorProvider) admit(req *llm.CompletionRequest) error {
 }
 
 // take keeps room in the next request for a tool result, if there is any. A
-// request over the limit would end the run with everything it has read.
+// request over its own limit or that of the run would end the run with everything
+// it has read.
 func (p *investigatorProvider) take(result string) bool {
 	b, _ := json.Marshal(result)
 	size := len(b) + 300 // and what the message wraps around it
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.size+p.given+size > investigatorRequestBytes-investigatorRequestSpare {
+	next := p.size + p.given + size
+	if next > investigatorRequestBytes-investigatorRequestSpare || p.usage.ReservedTokens+next+investigatorReplyBytes+p.maxOutput+256 > p.budget.MaxTokens {
 		return false
 	}
 	p.given += size

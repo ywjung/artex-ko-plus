@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -28,10 +29,21 @@ type investigatorPlanInput struct {
 	NextSteps    []string `json:"next_steps"`
 }
 
+// certEscape is one escape of a JSON text, so that "\\u0000" stays the text it is.
+var certEscape = regexp.MustCompile(`\\(?:u0000|.)`)
+
+// certDecode reads what a tool was called with. PostgreSQL refuses U+0000, which a
+// model writes when it quotes a request, and the whole result would go with it.
 func certDecode(in json.RawMessage, out any) error {
 	if len(in) > 16000 {
 		return investigation.ErrInvalid
 	}
+	in = certEscape.ReplaceAllFunc(in, func(escape []byte) []byte {
+		if string(escape) == `\u0000` {
+			return []byte(`\ufffd`)
+		}
+		return escape
+	})
 	d := json.NewDecoder(bytes.NewReader(in))
 	d.DisallowUnknownFields()
 	if err := d.Decode(out); err != nil {
@@ -61,16 +73,20 @@ func (r *investigatorRun) validateRefs(refs []string, require bool) error {
 }
 
 // cite sorts out the references of an observation. What shows the behaviour is
-// evidence too and comes first. A record that the model has only seen listed backs no
-// observation, and is left out as long as another one remains.
+// evidence too and comes first. A record that the model knows only by its name backs
+// nothing, and one that it has only seen listed backs no observation. They are left
+// out as long as another one remains.
 func (r *investigatorRun) cite(kind string, evidence, matching []string) (_, _, notices []string, _ error) {
 	shown := len(matching) > 0
 	evidence = certUniqueStrings(slices.Concat(matching, evidence))
 	cited := len(evidence)
-	listed := func(ref string) bool { return kind == "observed" && r.seen[ref] && !r.rawSeen[ref] }
-	evidence, matching = slices.DeleteFunc(evidence, listed), slices.DeleteFunc(matching, listed)
+	unread := func(ref string) bool {
+		_, kept := r.events[ref]
+		return kept && (!r.seen[ref] || kind == "observed" && !r.rawSeen[ref])
+	}
+	evidence, matching = slices.DeleteFunc(evidence, unread), slices.DeleteFunc(matching, unread)
 	if left := cited - len(evidence); left > 0 {
-		if len(evidence) == 0 || shown && len(matching) == 0 {
+		if kind != "insufficient_data" && (len(evidence) == 0 || shown && len(matching) == 0) {
 			return nil, nil, nil, errors.New("관측 근거 원문을 read_evidence로 먼저 확인하세요. 같은 응답에서 요청한 원문은 받은 뒤에 인용할 수 있습니다")
 		}
 		notices = append(notices, fmt.Sprintf("원문을 읽지 않은 ref %d건은 근거에서 뺐습니다", left))
@@ -144,7 +160,7 @@ func ValidateInvestigationSearch(base investigation.Scope, q InvestigationSearch
 	if !strings.EqualFold(q.Scope.Target, base.Target) || q.Scope.Start.Before(base.Start) || q.Scope.End.After(base.End) || !q.Scope.Start.Before(q.Scope.End) {
 		return fmt.Errorf("조회는 최초 대상과 시간 범위를 벗어날 수 없습니다")
 	}
-	if base.PathPrefix != "" && (q.Scope.PathPrefix == "" || !investigation.MatchPath(q.Scope.PathPrefix, base.PathPrefix)) {
+	if !investigation.PathWithin(q.Scope.PathPrefix, base.PathPrefix) {
 		return fmt.Errorf("조회 경로는 최초 경로 범위 안에 있어야 합니다")
 	}
 	if q.Offset < 0 || q.Offset > investigation.MaxEvents || q.Remote && q.Offset != 0 {
@@ -194,13 +210,14 @@ func (r *investigatorRun) searchTool() actool.CoreTool {
 		// Event kinds are normalized values, not guessed product/sourcetype
 		// names. Do not disguise a misspelled kind as a meaningful zero result.
 		if !q.Remote && q.EventKind != "" && len(r.events) > 0 {
-			kinds := map[string]int{}
+			kinds, known := map[string]int{}, false
 			for _, e := range r.events {
 				if e.EventKind != "" {
 					kinds[e.EventKind]++
+					known = known || strings.EqualFold(e.EventKind, q.EventKind)
 				}
 			}
-			if len(kinds) > 0 && kinds[q.EventKind] == 0 {
+			if len(kinds) > 0 && !known {
 				available, _ := json.Marshal(certCounts(kinds))
 				r.mu.Unlock()
 				return actool.Errorf(fmt.Sprintf("저장된 로그에 이 event_kind 값이 없습니다. 실제 종류는 %s입니다. 유형 필터를 제거하거나 실제 값을 사용하세요", string(available))), nil
@@ -303,7 +320,7 @@ func (r *investigatorRun) searchTool() actool.CoreTool {
 }
 
 func certMatch(e investigation.Event, q InvestigationSearch) bool {
-	return (q.SourceIP == "" || e.SourceIP == q.SourceIP) && (q.User == "" || e.User == q.User) && (q.Session == "" || e.Session == q.Session) && (q.EventKind == "" || e.EventKind == q.EventKind) && (q.PathContains == "" || e.ShowsPath(q.PathContains))
+	return (q.SourceIP == "" || e.SourceIP == q.SourceIP) && (q.User == "" || e.User == q.User) && (q.Session == "" || e.Session == q.Session) && (q.EventKind == "" || strings.EqualFold(e.EventKind, q.EventKind)) && (q.PathContains == "" || e.ShowsPath(q.PathContains))
 }
 func (r *investigatorRun) searchResultLocked(q InvestigationSearch, selected []investigation.Event) (actool.Result, error) {
 	sort.Slice(selected, func(i, j int) bool {
@@ -338,7 +355,7 @@ func (r *investigatorRun) searchResultLocked(q InvestigationSearch, selected []i
 		}
 		return out
 	})
-	if count == 0 && len(rows) > 0 {
+	if count == 0 && len(rows) > 0 && !q.Remote { // what a remote search brought is kept, and found without it
 		key, _ := json.Marshal(q)
 		delete(r.queryKeys, string(key)) // nothing was shown, so it may be asked again
 	}
@@ -489,7 +506,7 @@ func (r *investigatorRun) observationTool() actool.CoreTool {
 		}
 		o := InvestigatorObservation{ID: fmt.Sprintf("observation-%d", len(r.report.Observations)+1), IntentID: r.intentID, Kind: a.Kind, Summary: a.Summary, EvidenceRefs: a.EvidenceRefs, MatchingRefs: a.MatchingRefs, Alternatives: a.Alternatives, NextSteps: a.NextSteps, KnownARTEX: known}
 		r.report.Observations = append(r.report.Observations, o)
-		r.provider.saved()
+		r.said()
 		if r.opts.AskMatching && a.Kind == "observed" && outside {
 			r.report.ReviewedRefs = slices.Sorted(maps.Keys(r.fullSeen))
 		}

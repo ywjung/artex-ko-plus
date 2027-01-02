@@ -39,7 +39,7 @@ import { cn } from "@/lib/utils";
 
 import { untilLabel } from "./anomaly-mute";
 import { OutcomeLine, RiskBadge, Step, SuccessBadge } from "./outcome";
-import { LevelBadge, stampLabel } from "./parts";
+import { HEADER_STACKED, LevelBadge, stampLabel } from "./parts";
 import { BlockButton, BlockStatusBadge } from "./practice-block";
 import { RetroBadge } from "./retro";
 import { IncidentGuides } from "./rule-guide";
@@ -253,7 +253,7 @@ export function IncidentCard({
 
   return (
     <Card className="gap-3" data-testid="siem-incidents">
-      <CardHeader>
+      <CardHeader className={HEADER_STACKED}>
         <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
           <SirenIcon className="size-4" />
           {t("title")}
@@ -265,7 +265,7 @@ export function IncidentCard({
           <HelpLink doc="opensearch-siem" section="출발지별-사건" />
         </CardTitle>
         <CardDescription className="text-xs">{t("description")}</CardDescription>
-        <CardAction className="flex gap-1">
+        <CardAction className="flex flex-wrap gap-1">
           {TRIAGE_FILTERS.map((f) => (
             <Button
               key={f}

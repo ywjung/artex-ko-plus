@@ -668,6 +668,7 @@
         "editAria": "目标内容",
         "title": "目标管理",
         "hint": "（最终可核验的目标，共 {count} 条；新增/修改会通知规划者并复活任务）",
+        "resumeConfirm": "该任务目前已停止。保存目标后诊断将继续进行，是否继续？",
         "addPlaceholder": "新增目标，如『拿到管理员账号的越权访问』",
         "vulnPlaceholder": "漏洞类(可选)",
         "empty": "暂无目标，添加后规划者会据此派发探索意图并判定达成。"
@@ -1475,6 +1476,7 @@
       "origin": "来源",
       "sourceTask": "来源任务",
       "time": "时间",
+      "content": "内容",
       "digestConclusion": "压缩结论",
       "members": "压缩的节点（{count}）",
       "membersNotLoaded": "另有 {count} 个成员节点未随当前图加载",
@@ -2262,6 +2264,7 @@
     "cancel": "取消定位"
   },
   "todoPopover": {
+    "label": "Todo",
     "parseError": "解析 Todo 失败",
     "none": "本会话暂无 Todo",
     "view": "查看最近 Todo",
@@ -4038,6 +4041,7 @@
     "globalSwitch": "总开关",
     "addChannel": "添加渠道",
     "disabled": "已停用",
+    "deleteConfirm": "确定删除通知渠道「{name}」吗？保存的地址、密钥以及该渠道的投递记录也会一并删除。",
     "aria": {
       "globalSwitch": "推送总开关",
       "enable": "启用",
@@ -6086,6 +6090,7 @@
       }
     },
     "trace": {
+      "list": "追踪到的请求",
       "title": "详细追踪",
       "description": "查看符合条件的审计日志请求。",
       "open": "追踪",

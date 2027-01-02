@@ -4,6 +4,7 @@ import * as React from "react";
 
 import { useTranslations } from "next-intl";
 
+import { isEnter } from "@/lib/enter-key";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 
 // 세션 입력창의 전송/줄바꿈 키 조합. 순수 프런트엔드 환경설정이라 localStorage 에만
@@ -66,14 +67,12 @@ export function setChatSendMode(mode: ChatSendMode) {
 }
 
 // shouldSubmitOnKey 는 한 번의 키 입력이 전송에 해당하는지 판단한다.
-// isComposing / keyCode 229 는 한국어·중국어 등 입력기가 글자를 조합 중인 상태이므로
-// 반드시 통과시킨다. 그러지 않으면 Enter 로 글자를 확정할 때 잘못 전송된다.
+// 글자를 조합하는 동안의 Enter 는 전송이 아니다(enter-key.ts).
 // enter 모드는 Shift 만 제외해 0.3.2 의 동작과 글자 하나까지 똑같이 유지한다(설정을
 // 바꾸지 않은 사용자의 조작감이 변하지 않는다). ctrl-enter 모드는 Ctrl 과 Cmd(macOS)를
 // 함께 받는다.
 export function shouldSubmitOnKey(e: React.KeyboardEvent, mode: ChatSendMode): boolean {
-  if (e.key !== "Enter") return false;
-  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return false;
+  if (!isEnter(e)) return false;
   if (mode === "ctrl-enter") return e.ctrlKey || e.metaKey;
   return !e.shiftKey;
 }

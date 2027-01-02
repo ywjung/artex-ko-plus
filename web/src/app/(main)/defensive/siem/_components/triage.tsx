@@ -32,7 +32,7 @@ import { TRIAGE_FILTERS, type TriageFilter, triageCounts, triageKey, triageShown
 import { cn } from "@/lib/utils";
 
 import { OutcomeLine, SuccessBadge } from "./outcome";
-import { LevelBadge } from "./parts";
+import { HEADER_STACKED, LevelBadge } from "./parts";
 import { RetroBadge } from "./retro";
 
 // The triage queue (server/siem_triage.go): the range's detections grouped by
@@ -127,7 +127,7 @@ export function TriageCard({
 
   return (
     <Card className="gap-3" data-testid="siem-triage">
-      <CardHeader>
+      <CardHeader className={HEADER_STACKED}>
         <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
           <ListChecksIcon className="size-4" />
           {t("title")}
@@ -136,7 +136,7 @@ export function TriageCard({
           </Badge>
         </CardTitle>
         <CardDescription className="text-xs">{t("description")}</CardDescription>
-        <CardAction className="flex gap-1">
+        <CardAction className="flex flex-wrap gap-1">
           {TRIAGE_FILTERS.map((f) => (
             <Button
               key={f}

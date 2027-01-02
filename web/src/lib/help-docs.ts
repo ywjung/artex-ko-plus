@@ -105,6 +105,7 @@ export interface HelpSearchHit {
   snippet: string;
 }
 
+// An asterisk marks emphasis, except in code, where it is part of a name.
 function plainText(lines: readonly string[]): string {
   return lines
     .map((line) => line.replace(/^\s*(?:[-+*]|\d+\.)\s+/, ""))
@@ -112,7 +113,7 @@ function plainText(lines: readonly string[]): string {
     .replace(/<[^>]+>/g, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[*`]/g, "")
+    .replace(/`([^`]*)`|[*`]/g, "$1")
     .replace(/:?-{3,}:?/g, " ")
     .replace(/[|#>]/g, " ")
     .replace(/\s+/g, " ")

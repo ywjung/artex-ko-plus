@@ -31,6 +31,7 @@ import { toast } from "sonner";
 import { ApprovalExecutionFocus, useApprovalFocus, useApprovalHistory } from "@/components/approval-execution-focus";
 import { MentionTextarea } from "@/components/mention-textarea";
 import { SideQuestionButton, SideQuestionWorkspace } from "@/components/side-question-workspace";
+import { StatusBadge } from "@/components/status-badge";
 import { TodoPopover } from "@/components/todo-popover";
 import { Transcript } from "@/components/transcript";
 import {
@@ -327,6 +328,11 @@ function intentStatus(state: string): SessionStatus {
   }
 }
 
+// The name a worker's status has among those of an intent (status.intent.*).
+function intentState(status: SessionStatus): string {
+  return status === "pending" ? "open" : status;
+}
+
 // Derive worker sessions from running/open intents — there is no backend
 // sessions endpoint, so intents (≈ worker units) are the closest real source.
 function intentToSession(n: TaskNode): Session {
@@ -367,6 +373,8 @@ function SessionItem({
   deleted?: boolean;
 }) {
   const t = useTranslations("sessions");
+  const tState = useTranslations("status.intent");
+  const state = s.role === "worker" && !deleted ? tState(intentState(s.status)) : undefined;
   const icon = deleted ? (
     <Trash2Icon className="size-3.5 text-destructive" />
   ) : s.role === "worker" ? (
@@ -393,7 +401,10 @@ function SessionItem({
         onClick={onClick}
         className="flex min-w-0 flex-1 items-center gap-1 px-2 py-1.5 text-left text-sm"
       >
-        {icon ?? <span className="size-3.5 shrink-0" />}
+        <span className="size-3.5 shrink-0" title={state}>
+          {icon}
+          {state && <span className="sr-only">{state}</span>}
+        </span>
         {s.intent_id && (
           <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
             #{s.intent_id}
@@ -1816,12 +1827,14 @@ export function SessionsTab({ taskId }: { taskId: string }) {
               {active.inherited && active.source_task_id && (
                 <Badge variant="outline">{t("header.sourceTask", { id: active.source_task_id })}</Badge>
               )}
-              {active.live && (
+              {active.live ? (
                 <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-400">
                   <span className="size-1 animate-pulse rounded-full bg-blue-500" />
                   {t("sse.live")}
                 </span>
-              )}
+              ) : active.role === "worker" ? (
+                <StatusBadge domain="intent" value={intentState(active.status)} className="px-1.5 py-0 text-[11px]" />
+              ) : null}
               {activeState?.hasMore && (
                 <span className="text-[11px] text-muted-foreground" title={t("header.olderHistoryTitle")}>
                   {t("header.olderHistoryLabel")}

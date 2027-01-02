@@ -230,6 +230,13 @@ test("search finds sections by heading and by text, headings first", () => {
   );
   assert.equal(listed.snippet, "Requests pass the proxy. a b one two");
 
+  // An asterisk in code is part of a name, not emphasis.
+  const [named] = searchHelp(
+    [{ id: "e", title: "E", text: "## Pattern\nPick `practice-juice-shop-*` and **then** save." }],
+    "pick",
+  );
+  assert.equal(named.snippet, "Pick practice-juice-shop-* and then save.");
+
   // Text above the first heading belongs to the guide's top section.
   assert.deepEqual(
     searchHelp(guides, "intro").map((entry) => entry.slug),

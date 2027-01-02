@@ -167,7 +167,7 @@ export function FindingsTable({
   }
 
   return (
-    /* 固定列宽保证展开内容不撑开表格；窄屏只在表格内部横向滚动。 */
+    /* 固定列宽保证展开内容不撑开表格；窄屏只在表格内部横向滚动。笔记本宽度下，其他列让出宽度给名称。 */
     <Table className="min-w-[60rem] table-fixed">
       <TableHeader>
         <TableRow>
@@ -181,11 +181,11 @@ export function FindingsTable({
           <TableHead className="w-8" />
           <TableHead className="w-20">{t("table.colSeverity")}</TableHead>
           <TableHead>{t("table.colName")}</TableHead>
-          <TableHead className="w-44">{t("table.colAsset")}</TableHead>
+          <TableHead className="w-32 2xl:w-44">{t("table.colAsset")}</TableHead>
           <TableHead className="w-28">{t("table.colStatus")}</TableHead>
           <TableHead className="w-32">{t("table.colTask")}</TableHead>
           <TableHead className="w-24">{t("table.colTime")}</TableHead>
-          <TableHead className="w-48">{t("table.colActions")}</TableHead>
+          <TableHead className="w-48 2xl:w-52">{t("table.colActions")}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -230,13 +230,15 @@ export function FindingsTable({
                       <Link
                         href={`/function/findings/detail?id=${f.finding_id}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="truncate font-medium hover:text-primary hover:underline"
+                        className="line-clamp-2 whitespace-normal break-words font-medium hover:text-primary hover:underline"
                         title={t("table.viewDetail")}
                       >
                         {f.name || f.vulnclass || t("table.unclassified")}
                       </Link>
                     ) : (
-                      <span className="truncate font-medium">{f.name || f.vulnclass || t("table.unclassified")}</span>
+                      <span className="line-clamp-2 whitespace-normal break-words font-medium">
+                        {f.name || f.vulnclass || t("table.unclassified")}
+                      </span>
                     )}
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
                     <div className="flex flex-wrap gap-1">
@@ -317,20 +319,22 @@ export function FindingsTable({
                     {retest ? (
                       <Button asChild size="sm" variant="ghost">
                         <Link href={`/chat?c=${retest.conversation_id}`} title={t("table.retestingTitle")}>
-                          {retest.status === "running" ? <Spinner data-icon="inline-start" /> : null}
+                          {retest.status === "running" ? (
+                            <Spinner data-icon="inline-start" className="max-2xl:hidden" />
+                          ) : null}
                           {retest.status === "running" ? t("table.retesting") : t("table.retestWaiting")}
                         </Link>
                       </Button>
                     ) : null}
                     {!retest && f.finding_id && !f.inherited ? (
                       <Button size="sm" variant="ghost" onClick={() => onRetest(f)} title={t("table.retestTitle")}>
-                        <RotateCcwIcon data-icon="inline-start" />
+                        <RotateCcwIcon data-icon="inline-start" className="max-2xl:hidden" />
                         {t("table.retest")}
                       </Button>
                     ) : null}
                     {f.finding_id && f.task_id && (
                       <Button size="sm" variant="ghost" onClick={() => onDeepen(f)}>
-                        <FlaskConicalIcon data-icon="inline-start" />
+                        <FlaskConicalIcon data-icon="inline-start" className="max-2xl:hidden" />
                         {t("table.deepen")}
                       </Button>
                     )}

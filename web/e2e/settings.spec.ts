@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 
 import type { AssetInterceptRule, NotificationChannel, Settings } from "../src/lib/types";
 import { AA, textContrast } from "./contrast";
@@ -58,6 +58,46 @@ test("전역 프록시는 적기만 해서는 설정됨으로 보이지 않고, 
   await expect(card).toContainText("설정됨");
   await save.click();
   await expect(card).toContainText("설정 안 됨");
+});
+
+test("다른 설정을 바꿔도 적어 둔 값은 그대로 남고, 저장하면 그 값이 간다", async ({ page }) => {
+  const settings = {
+    workers: 3,
+    global_proxy: "http://old.test:3128",
+    web_search_proxy: "http://old.test:8080",
+    web_search_enabled: true,
+    python_interpreter: "/usr/bin/python3",
+    finding_due_days: { critical: 7, high: 30, medium: 90, low: 120 },
+  } as Settings;
+  const { calls } = await fakeApi(page, (call: ApiCall) => {
+    if (call.path !== "/settings") return undefined;
+    if (call.method !== "GET") Object.assign(settings, call.body);
+    return { json: settings };
+  });
+  const sent = () =>
+    calls.filter((call) => call.path === "/settings" && call.method !== "GET").map((call) => call.body);
+  await page.goto("/system/settings/");
+  const proxy = page.locator("#global-proxy");
+  const typed: [Locator, string][] = [
+    [proxy, " http://new.test:3128 "],
+    [page.locator("#ws-proxy"), "http://new.test:8080"],
+    [page.locator("#due-high"), "14"],
+    [page.getByPlaceholder("3", { exact: true }), "9"],
+    [page.getByPlaceholder(/python/i), "/opt/python/bin/python3"],
+  ];
+  await expect(proxy).toHaveValue("http://old.test:3128");
+  for (const [field, value] of typed) await field.fill(value);
+
+  await page.locator("#traffic-capture").click();
+  await expect.poll(sent).toEqual([{ traffic_capture: true }]);
+  await expect(page.locator("#traffic-capture")).toBeEnabled();
+  for (const [field, value] of typed) await expect(field).toHaveValue(value);
+
+  const card = page.locator("[data-slot=card]").filter({ has: proxy });
+  await card.getByRole("button", { name: "저장" }).click();
+  await expect.poll(() => sent().at(-1)).toEqual({ global_proxy: "http://new.test:3128" });
+  await expect(proxy).toHaveValue("http://new.test:3128");
+  for (const [field, value] of typed.slice(1)) await expect(field).toHaveValue(value);
 });
 
 test("네트워크에서 막지 못하는 차단 규칙은 만든 자리와 목록에서 알 수 있다", async ({ page }) => {
@@ -136,8 +176,8 @@ test("차단 규칙의 긴 비고는 줄을 바꿔 모두 보이고 표를 넓�
   expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 });
 
-test("알림 채널이 기한 지난 취약점과 탐지 약화를 받게 하고, 목록에 그렇게 적는다", async ({ page }) => {
-  const channel = {
+const channel = (): NotificationChannel =>
+  ({
     id: 1,
     name: "보안 담당",
     kind: "webhook",
@@ -146,23 +186,136 @@ test("알림 채널이 기한 지난 취약점과 탐지 약화를 받게 하고
     config: { url: "http://hook.test/" },
     filter: {},
     rate_per_min: 20,
-  } as unknown as NotificationChannel;
+  }) as unknown as NotificationChannel;
+const notifyMeta = {
+  enabled: true,
+  kinds: [{ kind: "webhook", label: "Webhook" }],
+  public_base_url: "",
+  digest_interval_min: "30",
+  defaults: { digest_interval_min: 30 },
+  stats: { channels: 1, channels_on: 1, pending: 0, failed: 0, sent_today: 0, backlog_age_ms: 0 },
+};
+
+test("알림 채널은 한 번 더 묻고 지운다", async ({ page }) => {
+  const channels = [channel()];
   const { calls } = await fakeApi(page, (call: ApiCall) => {
-    if (call.path === "/notify/meta")
-      return {
-        json: {
-          enabled: true,
-          kinds: [{ kind: "webhook", label: "Webhook" }],
-          public_base_url: "",
-          digest_interval_min: "30",
-          defaults: { digest_interval_min: 30 },
-          stats: { channels: 1, channels_on: 1, pending: 0, failed: 0, sent_today: 0, backlog_age_ms: 0 },
-        },
-      };
-    if (call.path === "/notify/channels") return { json: { channels: [channel] } };
+    if (call.path === "/notify/meta") return { json: notifyMeta };
+    if (call.method === "DELETE") channels.length = 0;
+    return call.path.startsWith("/notify/") ? { json: { channels } } : undefined;
+  });
+  const deleted = () => calls.filter((call) => call.method === "DELETE").map((call) => call.path);
+  const asked: string[] = [];
+  let answer = false;
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    return answer ? dialog.accept() : dialog.dismiss();
+  });
+  await page.goto("/system/notify/");
+  const remove = page.getByRole("button", { name: "삭제", exact: true });
+  await remove.click();
+  await expect(page.getByText("보안 담당", { exact: true })).toBeVisible();
+  expect(deleted()).toEqual([]);
+  expect(asked).toEqual([expect.stringMatching(/보안 담당[\s\S]*전송 기록/)]);
+  answer = true;
+  await remove.click();
+  await expect.poll(deleted).toEqual(["/notify/channels/1"]);
+});
+
+test("채널을 켜고 꺼도 적던 전역 설정이 남고, 저장하면 그 값이 간다", async ({ page }) => {
+  const saved = channel();
+  let base = "http://old.test";
+  const { calls } = await fakeApi(page, (call: ApiCall) => {
+    if (call.path === "/settings") {
+      base = String((call.body as Record<string, unknown> | undefined)?.notify_public_base_url ?? base);
+      return { json: {} };
+    }
+    if (call.path === "/notify/meta") return { json: { ...notifyMeta, public_base_url: base } };
+    if (call.path === "/notify/channels") return { json: { channels: [saved] } };
     if (call.path === "/notify/channels/1") {
-      Object.assign(channel, call.body);
-      return { json: channel };
+      Object.assign(saved, call.body);
+      return { json: saved };
+    }
+    return call.path.startsWith("/notify/") ? { json: {} } : undefined;
+  });
+  await page.goto("/system/notify/");
+  const url = page.locator("input").filter({ visible: true }).first();
+  await expect(url).toHaveValue("http://old.test");
+  await url.fill("http://new.test  ");
+  const on = page.getByRole("switch").nth(1);
+  await on.click();
+  await expect(on).not.toBeChecked();
+  await expect(url).toHaveValue("http://new.test  ");
+  await page.getByRole("button", { name: "전역 설정 저장" }).click();
+  await expect(url).toHaveValue("http://new.test"); // as it is stored
+  await expect
+    .poll(() => JSON.stringify(calls.filter((call) => call.method !== "GET").map((call) => call.body)))
+    .toContain("http://new.test");
+});
+
+test("전역 설정을 저장한 뒤에 온 앞선 답이 적힌 값을 되돌리지 않는다", async ({ page }) => {
+  const saved = channel();
+  let base = "http://old.test";
+  await fakeApi(page, (call: ApiCall) => {
+    if (call.path === "/settings") {
+      base = String((call.body as Record<string, unknown> | undefined)?.notify_public_base_url ?? base);
+      return { json: {} };
+    }
+    if (call.path === "/notify/channels") return { json: { channels: [saved] } };
+    return call.path.startsWith("/notify/") ? { json: saved } : undefined;
+  });
+  const { promise: waiting, resolve: answer } = Promise.withResolvers<void>();
+  let asked = 0;
+  await page.route("**/api/notify/meta", async (route) => {
+    const json = { ...notifyMeta, public_base_url: base };
+    if (++asked === 2) await waiting; // the one that the switch set off
+    await route.fulfill({ json });
+  });
+  await page.goto("/system/notify/");
+  const url = page.locator("input").filter({ visible: true }).first();
+  await expect(url).toHaveValue("http://old.test");
+  await url.fill("http://new.test");
+  await page.getByRole("switch").nth(1).click();
+  await expect.poll(() => asked).toBe(2);
+  await page.getByRole("button", { name: "전역 설정 저장" }).click();
+  await expect.poll(() => asked).toBe(3);
+  answer();
+  await page.waitForTimeout(300);
+  await expect(url).toHaveValue("http://new.test");
+});
+
+test("이름이 긴 채널도 켜고 끄는 단추와 지우는 단추가 카드 안에 있다", async ({ page }) => {
+  const channels = ["보안팀 슬랙", "운영 보안팀 슬랙 #security-alerts"].map((name, i) => ({
+    ...channel(),
+    id: i + 1,
+    name,
+  }));
+  await fakeApi(page, (call: ApiCall) => {
+    if (call.path === "/notify/meta") return { json: notifyMeta };
+    return call.path.startsWith("/notify/") ? { json: { channels } } : undefined;
+  });
+  await page.goto("/system/notify/");
+  for (const width of [360, 768, 1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const { name } of channels) {
+      const card = page.locator("[data-slot=card]").filter({ has: page.getByText(name, { exact: true }) });
+      await expect(card.getByText(name, { exact: true })).toHaveAttribute("title", name); // it may be cut
+      const { x = 0, width: room = 0 } = (await card.boundingBox()) ?? {};
+      for (const button of [card.getByRole("switch"), card.getByRole("button", { name: "삭제", exact: true })]) {
+        const box = await button.boundingBox();
+        expect((box?.x ?? 0) + (box?.width ?? 9999), `${name} ${width}px`).toBeLessThanOrEqual(x + room);
+      }
+    }
+  }
+});
+
+test("알림 채널이 기한 지난 취약점과 탐지 약화를 받게 하고, 목록에 그렇게 적는다", async ({ page }) => {
+  const saved = channel();
+  const { calls } = await fakeApi(page, (call: ApiCall) => {
+    if (call.path === "/notify/meta") return { json: notifyMeta };
+    if (call.path === "/notify/channels") return { json: { channels: [saved] } };
+    if (call.path === "/notify/channels/1") {
+      Object.assign(saved, call.body);
+      return { json: saved };
     }
     if (call.path.startsWith("/notify/")) return { json: {} };
     return undefined;

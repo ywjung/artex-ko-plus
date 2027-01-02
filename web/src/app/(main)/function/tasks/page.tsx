@@ -122,6 +122,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
+import { isEnter } from "@/lib/enter-key";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { pollWhileVisible } from "@/lib/poll";
 import { type SortDirection, useStoredSortPreference } from "@/lib/sort-preference";
@@ -1679,6 +1680,14 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
   const [selected, setSelected] = React.useState<Set<number>>(() => new Set());
   const [loading, setLoading] = React.useState(true);
   const pendingRestoreIDs = React.useRef(new Set<number>());
+  // An answer that comes after another search, state or page was chosen is not shown. They are
+  // compared by what was asked, not by which came last: while the server takes longer than the
+  // two seconds between polls, there is always a later one on its way.
+  const chosen = JSON.stringify([page, pageSize, query, stateFilter]);
+  const now = React.useRef(chosen);
+  React.useEffect(() => {
+    now.current = chosen;
+  }, [chosen]);
 
   const load = React.useCallback(async () => {
     try {
@@ -1688,6 +1697,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
         q: query.trim(),
         state: stateFilter === "all" ? undefined : stateFilter,
       });
+      if (chosen !== now.current) return;
       setArchives(result.items);
       setTotal(result.total);
       setSelected((current) => {
@@ -1707,12 +1717,13 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
         if (restored) onChanged();
       }
     } catch (error) {
+      if (chosen !== now.current) return;
       // One notice that stays, not a new one for each two-second poll while the server is away.
       toast.error(t("archive.loadFailed", { msg: (error as Error).message }), { id: "task-archives-load" });
     } finally {
-      setLoading(false);
+      if (chosen === now.current) setLoading(false);
     }
-  }, [onChanged, page, pageSize, query, stateFilter, t]);
+  }, [chosen, onChanged, page, pageSize, query, stateFilter, t]);
 
   React.useEffect(() => {
     void load();
@@ -2564,7 +2575,7 @@ function CategoryPicker({
           placeholder={selectedIDs.length ? "" : t("categoryPicker.placeholder")}
           onKeyDown={(e) => {
             // 完全无匹配时回车 = 创建；有匹配项时保留 base-ui 的「回车选中高亮项」。
-            if (e.key === "Enter" && matchCount === 0 && trimmed) {
+            if (isEnter(e) && matchCount === 0 && trimmed) {
               e.preventDefault();
               void createAndSelect();
             }
@@ -3025,7 +3036,7 @@ function CategoryManagementSheet({
                         placeholder={t("categoryManage.namePlaceholder")}
                         maxLength={80}
                         onKeyDown={(event) => {
-                          if (event.key === "Enter") void saveCategory();
+                          if (isEnter(event)) void saveCategory();
                         }}
                       />
                       <FieldDescription>

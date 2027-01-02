@@ -24,6 +24,7 @@ import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { isEnter } from "@/lib/enter-key";
 import type { WorkspaceEntry, WorkspaceFile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -138,6 +139,9 @@ export default function WorkspacePage() {
       });
   };
 
+  const download = (file: string) =>
+    api.workspaceDownload(file).catch((err) => toast.error(t("downloadFailed", { msg: (err as Error).message })));
+
   const doMkdir = () => {
     const name = mkdirName.trim();
     if (!name) return;
@@ -199,8 +203,8 @@ export default function WorkspacePage() {
             <TableHeader>
               <TableRow>
                 <TableHead>{t("colName")}</TableHead>
-                <TableHead className="w-28 text-right">{t("colSize")}</TableHead>
-                <TableHead className="w-40">{t("colMtime")}</TableHead>
+                <TableHead className="w-28 text-right max-lg:hidden">{t("colSize")}</TableHead>
+                <TableHead className="w-40 max-lg:hidden">{t("colMtime")}</TableHead>
                 <TableHead className="w-24 text-right">{t("colActions")}</TableHead>
               </TableRow>
             </TableHeader>
@@ -214,7 +218,7 @@ export default function WorkspacePage() {
               )}
               {entries.map((e) => (
                 <TableRow key={e.path}>
-                  <TableCell>
+                  <TableCell className="whitespace-normal">
                     <button
                       type="button"
                       onClick={() => (e.dir ? load(e.path) : openFile(e))}
@@ -225,13 +229,18 @@ export default function WorkspacePage() {
                       ) : (
                         <FileIcon className="text-muted-foreground size-4 shrink-0" />
                       )}
-                      <span className="truncate font-mono text-sm">{e.name}</span>
+                      <span className="min-w-0 break-all font-mono text-sm">{e.name}</span>
                     </button>
+                    {/* A phone or tablet has no room for columns of their own. */}
+                    <p className="mt-0.5 pl-6 text-muted-foreground text-xs lg:hidden">
+                      {e.dir ? "" : `${fmtSize(e.size)} · `}
+                      {fmtTime(e.mtime)}
+                    </p>
                   </TableCell>
-                  <TableCell className="text-muted-foreground text-right font-mono text-xs">
+                  <TableCell className="text-muted-foreground text-right font-mono text-xs max-lg:hidden">
                     {e.dir ? "—" : fmtSize(e.size)}
                   </TableCell>
-                  <TableCell className="text-muted-foreground text-xs">{fmtTime(e.mtime)}</TableCell>
+                  <TableCell className="text-muted-foreground text-xs max-lg:hidden">{fmtTime(e.mtime)}</TableCell>
                   <TableCell>
                     <div className="flex items-center justify-end gap-1">
                       {!e.dir && (
@@ -240,11 +249,7 @@ export default function WorkspacePage() {
                           size="icon"
                           className="size-7"
                           title={t("download")}
-                          onClick={() =>
-                            api
-                              .workspaceDownload(e.path)
-                              .catch((err) => toast.error(t("downloadFailed", { msg: (err as Error).message })))
-                          }
+                          onClick={() => download(e.path)}
                         >
                           <DownloadIcon className="size-3.5" />
                         </Button>
@@ -269,7 +274,10 @@ export default function WorkspacePage() {
 
       {/* 파일 보기 / 편집 */}
       <Sheet open={edit !== null} onOpenChange={(o) => !o && setEdit(null)}>
-        <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl">
+        <SheetContent
+          side="right"
+          className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
+        >
           {edit && (
             <>
               <SheetHeader className="border-b p-4">
@@ -285,7 +293,7 @@ export default function WorkspacePage() {
               {edit.file.binary || edit.file.too_large ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
                   <p className="text-muted-foreground text-sm">{edit.file.too_large ? t("tooLarge") : t("binary")}</p>
-                  <Button variant="outline" onClick={() => api.workspaceDownload(edit.file.path)}>
+                  <Button variant="outline" onClick={() => download(edit.file.path)}>
                     <DownloadIcon /> {t("downloadFile")}
                   </Button>
                 </div>
@@ -303,7 +311,7 @@ export default function WorkspacePage() {
                   <SheetFooter className="flex-row items-center justify-between border-t p-3">
                     <span className="text-muted-foreground text-xs">{edit.dirty ? t("dirty") : t("synced")}</span>
                     <div className="flex gap-2">
-                      <Button variant="outline" onClick={() => api.workspaceDownload(edit.file.path)}>
+                      <Button variant="outline" onClick={() => download(edit.file.path)}>
                         <DownloadIcon /> {t("download")}
                       </Button>
                       <Button onClick={saveFile} disabled={!edit.dirty || edit.saving}>
@@ -328,7 +336,7 @@ export default function WorkspacePage() {
             autoFocus
             value={mkdirName}
             onChange={(e) => setMkdirName(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && doMkdir()}
+            onKeyDown={(e) => isEnter(e) && doMkdir()}
             placeholder={t("folderNamePlaceholder")}
           />
           <DialogFooter>

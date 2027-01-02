@@ -146,6 +146,31 @@ test("재현 여부를 취약점 행에 배지로 보여 준다", async ({ page 
   await expect(unmarked).not.toContainText("재현 확인");
 });
 
+test("노트북 화면에서 취약점 이름이 잘리지 않고, 줄의 단추는 표 안에 있다", async ({ page }) => {
+  const { retests } = await open(page);
+  retests.push({ id: 1, finding_id: "2", conversation_id: 102, status: "running" });
+  retests.push({ id: 2, finding_id: "3", conversation_id: 103, status: "pending" });
+  await page.reload();
+  await expect(page.getByText("재검증 중").first()).toBeVisible();
+  await expect(page.getByText("재검증 대기").first()).toBeVisible();
+  for (const width of [1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const name of NAMES) {
+      const row = page.getByRole("button").filter({ hasText: name }).first();
+      const link = row.getByRole("link", { name }).first();
+      const cut = await link.evaluate((e) => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight]);
+      expect(Math.max(...cut), `${name} ${width}px`).toBeLessThanOrEqual(1);
+      const table = await page.getByRole("table").first().locator("xpath=..").boundingBox();
+      for (const button of await row.getByRole("button").all()) {
+        const box = await button.boundingBox();
+        expect((box?.x ?? 0) + (box?.width ?? 9999), `${name} ${width}px`).toBeLessThanOrEqual(
+          (table?.x ?? 0) + (table?.width ?? 0),
+        );
+      }
+    }
+  }
+});
+
 test("종결한 취약점이 재현되면 목록과 상세에 알리고, 결정을 유지하면 표시가 사라진다", async ({ page }) => {
   const { findings, calls, unexpected } = await open(page);
   Object.assign(findings[0], { status: "confirmed", retest_flag: "recurred" });

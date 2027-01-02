@@ -480,7 +480,10 @@ export default function ToolsPage() {
       </Tabs>
 
       <Sheet open={!!selected} onOpenChange={(o) => !o && setSelectedKey(null)}>
-        <SheetContent side="right" className="gap-0 p-0 data-[side=right]:w-[30vw] data-[side=right]:sm:max-w-[30vw]">
+        <SheetContent
+          side="right"
+          className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:w-[max(30vw,24rem)] data-[side=right]:sm:max-w-none"
+        >
           {selected && (
             <>
               <SheetHeader className="px-4">
@@ -738,7 +741,7 @@ function CustomToolDialog({
     <Sheet open={!!edit} onOpenChange={(o) => !o && onClose()}>
       <SheetContent
         side="right"
-        className="flex flex-col gap-0 p-0 data-[side=right]:w-[45vw] data-[side=right]:sm:max-w-[45vw] data-[side=right]:min-w-[480px]"
+        className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:w-[max(45vw,30rem)] data-[side=right]:sm:max-w-none"
       >
         <SheetHeader className="px-4">
           <SheetTitle>{sheetTitle}</SheetTitle>

@@ -154,6 +154,44 @@ test("시작하지 못한 까닭은 누른 단추 곁에 보인다", async ({ pa
   }
 });
 
+test("동향 리포트로 여는 헌팅에는 앞서 시작하지 못한 까닭이 남지 않는다", async ({ page }) => {
+  const report = {
+    topic_key: "kev:CVE-2026-0001",
+    term: "CVE-2026-0001",
+    title: "웹 서버 경로 우회",
+    summary: "요약",
+    reason: "악용 확인",
+    priority: "high",
+    kind: "kev",
+    published_at: new Date().toISOString(),
+    references: [{ source: "NVD", url: "https://nvd.nist.gov/vuln/detail/CVE-2026-0001", title: "NVD" }],
+  };
+  const handle = hunting([]);
+  await fakeApi(page, (call) => {
+    const reply = handle(call);
+    return call.path === "/defensive/hunts/trends"
+      ? { json: { ...(reply?.json as object), reports: [report] } }
+      : reply;
+  });
+  const params = new URLSearchParams({ from: "siem", source: "1", research_term: "SQL injection", target: "shop:80" });
+  await page.goto(`/defensive/hunting/?${params}`);
+  await page.getByLabel("조사 시작 (현지 시각)").fill("2020-02-01T00:00");
+  await page.getByLabel("조사 종료 (현지 시각)").fill("2020-01-01T00:00");
+  await page.getByLabel(/읽기 전용 조회를 허용합니다/).check();
+  await page.getByRole("button", { name: "자율 헌팅 시작" }).click();
+  const why = page.getByText("조사 종료는 시작보다 뒤여야 합니다.");
+  await expect(why).toBeVisible();
+
+  await page.getByRole("tab", { name: /동향/ }).click();
+  await page.getByText(report.title).first().click();
+  await page
+    .getByRole("button", { name: /헌팅 설정/ })
+    .first()
+    .click();
+  await expect(page.getByLabel("취약점·공격 기법 이름 (자료 검색어)")).toHaveValue(report.term);
+  await expect(why).toHaveCount(0);
+});
+
 test("너무 긴 조사 질문은 말없이 자르지 않고 줄여 달라고 한다", async ({ page }) => {
   const api = await fakeApi(page, hunting([]));
   const params = new URLSearchParams({ from: "siem", source: "1", research_term: "SQL injection", target: "shop:80" });

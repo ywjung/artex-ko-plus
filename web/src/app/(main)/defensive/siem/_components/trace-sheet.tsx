@@ -220,7 +220,7 @@ export function TraceSheet({
 
   const loadMore = () => {
     const view = shown();
-    if (!view || !data || !more.next) return;
+    if (!view || !data || !more.next || loadingMore) return;
     const id = request.current;
     setLoadingMore(true);
     siemApi
@@ -243,6 +243,16 @@ export function TraceSheet({
         if (id === request.current) setLoadingMore(false);
       });
   };
+
+  // The keys scroll the requests from the start, and still do when the button that was pressed
+  // is gone: the focus has fallen to what is around them then. Whatever else has it keeps it.
+  const body = React.useRef<HTMLDivElement>(null);
+  const opener = React.useRef<Element | null>(null);
+  const steps = stack.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each of them takes buttons away
+  React.useEffect(() => {
+    if (steps > 0 && document.activeElement?.contains(body.current)) body.current?.focus({ preventScroll: true });
+  }, [steps, data, loadingMore]);
 
   const events = data ? [...data.events, ...more.events] : [];
 
@@ -277,7 +287,18 @@ export function TraceSheet({
     <Sheet open={Boolean(query)} onOpenChange={(open) => (open ? undefined : onChange([]))}>
       <SheetContent
         side="right"
-        className="w-full gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-5xl"
+        className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-5xl"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          opener.current = document.activeElement;
+          body.current?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          // A chart is opened from, too, and that is no HTML element.
+          const from = opener.current;
+          if (from instanceof HTMLElement || from instanceof SVGElement) from.focus({ preventScroll: true });
+        }}
       >
         <SheetHeader className="border-b pr-12">
           <SheetTitle>{t("trace.title")}</SheetTitle>
@@ -342,8 +363,17 @@ export function TraceSheet({
           </div>
         </SheetHeader>
 
+        {/* Only this part scrolls, so the button that closes the panel stays. */}
         {query ? (
-          <div className="flex flex-col gap-4 p-4">
+          // biome-ignore lint/a11y/useSemanticElements: the sheet's own sections stay inside it
+          <div
+            ref={body}
+            role="region"
+            aria-label={t("trace.list")}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: the keys scroll it
+            tabIndex={0}
+            className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+          >
             <div className="flex flex-wrap items-center gap-2">
               {stack.length > 1 ? (
                 <Button variant="outline" size="sm" className="h-7" onClick={() => onChange(stack.slice(0, -1))}>
@@ -615,7 +645,9 @@ export function TraceSheet({
                             <Button
                               variant="outline"
                               size="sm"
-                              disabled={loadingMore}
+                              // Disabled, it would lose the focus while it waits.
+                              aria-disabled={loadingMore}
+                              className="aria-disabled:opacity-50"
                               title={t("trace.moreTitle")}
                               onClick={loadMore}
                             >

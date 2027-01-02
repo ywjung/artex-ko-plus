@@ -1013,6 +1013,27 @@ test.describe("SIEM 개요", () => {
     await expect(page.getByRole("dialog")).toContainText(/요청 추이 · .+부터 30분/);
   });
 
+  test("기간에 잘린 막대는 잘린 만큼의 길이로 부른다", async ({ page }) => {
+    // The bars are half an hour each, and the period ends ten minutes into the last but one.
+    const end = iso(NOW - 50 * MIN);
+    const base: SiemOverview = {
+      ...overview,
+      end,
+      logs: overview.logs ? { ...overview.logs, timeline: overview.logs.timeline.slice(0, 47) } : null,
+    };
+    await open(
+      page,
+      `?source=1&range=custom&start=${encodeURIComponent(iso(START))}&end=${encodeURIComponent(end)}`,
+      undefined,
+      base,
+    );
+    const chart = page.getByRole("application", { name: "요청 추이" });
+    await chart.focus();
+    for (let i = 0; i < 46; i++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toContainText("요청 추이 · 12/21 20:00:00부터 10분");
+  });
+
   test("자동 보고서를 켜면 지난주 보고서를 보관하고, 열기 전까지 새 것으로 알리며, 지울 수 있다", async ({ page }) => {
     // A notice's link opens the list.
     const { api } = await open(page, "?source=1&range=24h&report=12");
@@ -1566,6 +1587,131 @@ test.describe("SIEM 개요", () => {
     expect(api.unexpected).toEqual([]);
   });
 
+  for (const [screen, width] of [
+    ["넓은 화면", 1440],
+    ["휴대폰 너비", 390],
+  ] as const) {
+    test(`${screen}에서 추적 창을 끝까지 내려도 닫기 단추가 보인다`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, "?source=1&range=24h&trace=1&source_ip=10.0.0.7");
+      const sheet = page.locator("[data-slot=sheet-content]");
+      const close = sheet.getByRole("button", { name: "닫기" });
+      await expect(close).toBeInViewport({ ratio: 1 });
+      await sheet.locator("tbody tr").last().scrollIntoViewIfNeeded();
+      await expect(sheet.locator("tbody tr").last()).toBeInViewport();
+      await expect(close).toBeInViewport({ ratio: 1 });
+      await close.click();
+      await expect(sheet).toBeHidden();
+    });
+  }
+
+  test("휴대폰 너비에서 카드의 설명이 단추 옆에 눌리지 않고, 단추는 카드 안에 있다", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 844 });
+    await open(page);
+    for (const id of ["siem-incidents", "siem-triage", "siem-coverage"]) {
+      const card = page.getByTestId(id);
+      await expect(card).toBeVisible();
+      const { width = 0, x = 0 } = (await card.boundingBox()) ?? {};
+      const described = await card.locator("[data-slot=card-description]").first().boundingBox();
+      expect(described?.width, id).toBeGreaterThan(width * 0.8);
+      for (const button of await card.locator("[data-slot=card-action]").getByRole("button").all()) {
+        const box = await button.boundingBox();
+        expect((box?.x ?? 0) + (box?.width ?? 9999), id).toBeLessThanOrEqual(x + width);
+      }
+    }
+  });
+
+  test("추적 창은 열자마자도, 조건을 뺀 뒤에도 키보드로 내려 볼 수 있다", async ({ page }) => {
+    await open(page, "?source=1&range=24h&trace=1&source_ip=10.0.0.7&path=%2Flogin");
+    const sheet = page.locator("[data-slot=sheet-content]");
+    const body = sheet.getByRole("region", { name: "추적한 요청" });
+    const down = () => body.evaluate((el) => el.scrollTop);
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    await page.keyboard.press("PageDown");
+    await expect.poll(down).toBeGreaterThan(100);
+    await page.keyboard.press("Home");
+    await expect.poll(down).toBe(0);
+    await sheet.getByRole("button", { name: "조건 빼기" }).first().click();
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    await page.keyboard.press("PageDown");
+    await expect.poll(down).toBeGreaterThan(100);
+  });
+
+  test("추적 창에서 키보드로 고르고, 더 보고, 닫아도 하던 자리에 남는다", async ({ page }) => {
+    await open(page);
+    const start = page.getByRole("button", { name: "추적", exact: true }).first();
+    await start.focus();
+    await page.keyboard.press("Enter");
+    const sheet = page.locator("[data-slot=sheet-content]");
+    const body = sheet.getByRole("region", { name: "추적한 요청" });
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    await sheet.getByRole("button", { name: "더 보기" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(sheet.locator("tbody tr")).toHaveCount(150);
+    await expect(body).toBeFocused(); // the button is gone
+    const status = sheet.getByLabel("응답 종류");
+    await status.focus();
+    const chosen = await status.locator("option").evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value));
+    for (const value of chosen.slice(1, 3)) {
+      await page.keyboard.press("ArrowDown");
+      await expect(status).toHaveValue(value);
+      await expect(sheet.locator("tbody tr")).toHaveCount(100);
+      await expect(status).toBeFocused();
+    }
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(start).toBeFocused();
+  });
+
+  test("더 볼 요청이 남았으면 더 보기에 머물러 이어서 누를 수 있다", async ({ page }) => {
+    const answer = siemApi([], new Map(), { enabled: false, blocks: [] }, overview);
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.clock.setFixedTime(NOW);
+    const api = await fakeApi(page, (call) => {
+      const events = traceEvents.slice(0, 100);
+      const next = traceEvents[99].time;
+      if (call.path === "/purple/sources/1/trace") return { json: { ...trace(call, events, next), total: 350 } };
+      if (call.path === "/purple/sources/1/trace/events") return { json: { events, next, warnings: [] } };
+      return answer(call);
+    });
+    await page.route(
+      (url) => url.pathname.endsWith("/trace/events"),
+      async (route) => {
+        await held;
+        await route.fallback();
+      },
+    );
+    await page.goto("/defensive/siem/?source=1&range=24h&trace=1&source_ip=10.0.0.7");
+    const sheet = page.locator("[data-slot=sheet-content]");
+    const rows = sheet.locator("tbody tr");
+    await expect(rows).toHaveCount(100);
+    const more = sheet.getByRole("button", { name: "더 보기" });
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(sheet.getByRole("button", { name: /불러오는 중/ })).toBeFocused();
+    await page.keyboard.press("Enter"); // asks for nothing more while it waits
+    release();
+    await expect(rows).toHaveCount(200);
+    await expect(more).toBeFocused();
+    expect(api.calls.filter((c) => c.path === "/purple/sources/1/trace/events")).toHaveLength(1);
+    await page.keyboard.press("Enter");
+    await expect(rows).toHaveCount(300);
+    await expect(more).toBeFocused();
+  });
+
+  test("차트에서 키보드로 연 추적을 닫으면 차트로 돌아간다", async ({ page }) => {
+    await open(page);
+    const chart = page.getByRole("application", { name: "요청 추이" });
+    await chart.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    const sheet = page.locator("[data-slot=sheet-content]");
+    await expect(sheet.locator("tbody tr")).toHaveCount(100);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(chart).toBeFocused();
+  });
+
   test("조건에 맞는 요청이 없는 추적은 그렇게 알리고 화면은 그대로 쓸 수 있다", async ({ page }) => {
     const { api } = await open(page, "?source=1&range=24h&trace=1&source_ip=192.0.2.1");
     const sheet = page.locator("[data-slot=sheet-content]");
@@ -1925,3 +2071,155 @@ for (const look of LOOKS) {
     expect(await dimTexts(page)).toEqual([]);
   });
 }
+
+// What was asked for one connection must not change the view of the next, however late the
+// answer is. Both have the same anomalies and the same queue; the second has another total.
+test.describe("연결을 바꾼 뒤에 온 답", () => {
+  const muted = (id: number, kind: SiemAnomalyMute["kind"], subject: string): SiemAnomalyMute[] => [
+    { id, source_id: id, kind, subject, reason: "", created_at: iso(NOW), until: iso(NOW + 24 * 60 * MIN) },
+  ];
+  const blocks = (passed: number): SiemPracticeBlocks => ({
+    enabled: true,
+    blocks: [practiceBlock({ effect: { total: 9, blocked: 9 - passed, passed } })],
+  });
+
+  // Does something at the first connection and chooses the second. What it returns lets the
+  // answer to the held request through.
+  async function change(page: Page, held: RegExp, act?: () => Promise<void>, shown = true, refused?: RegExp) {
+    const asked = (request: { method(): string; url(): string }) => `${request.method()} ${request.url()}`;
+    const { promise: waiting, resolve: answer } = Promise.withResolvers<void>();
+    const first = siemApi(muted(7, "auth_failures", "10.0.0.7"), new Map(), blocks(0), overview);
+    const second = siemApi(muted(9, "attack_tool", "sqlmap/1.8"), new Map(), blocks(5), {
+      ...overview,
+      logs: overview.logs && { ...overview.logs, total: 2222 },
+    });
+    await page.clock.setFixedTime(NOW);
+    const api = await fakeApi(page, (call) => {
+      if (call.path === "/purple/sources") {
+        return { json: { sources: [source, { ...source, id: "2", name: "둘째 연결" }] } };
+      }
+      if (refused?.test(call.path)) return { status: 502, json: { error: "연결하지 못했습니다" } };
+      const other = call.path.startsWith("/purple/sources/2/") || call.query.get("source") === "2";
+      return other ? second({ ...call, path: call.path.replace("/sources/2/", "/sources/1/") }) : first(call);
+    });
+    await page.route(
+      (url) => url.pathname.startsWith("/api/"),
+      async (route) => {
+        if (held.test(asked(route.request()))) await waiting;
+        await route.fallback();
+      },
+    );
+    await page.goto("/defensive/siem/?source=1&range=24h");
+    await expect(page.getByText("1,820", { exact: true }).first()).toBeVisible();
+    await act?.();
+    await page.getByLabel("로그 연결").selectOption("2");
+    if (shown) await expect(page.getByText("2,222", { exact: true }).first()).toBeVisible();
+    return {
+      api,
+      async answerNow() {
+        const answered = page.waitForResponse((response) => held.test(asked(response.request())));
+        answer();
+        await (await answered).finished();
+        await page.waitForTimeout(300); // what it would set off
+      },
+    };
+  }
+
+  const rows = (page: Page) => anomalyCard(page).locator("ul").first().locator("> li");
+  async function secondMutes(page: Page) {
+    await expect(rows(page).filter({ hasText: "인증 실패 반복" })).toHaveCount(1);
+    await expect(rows(page).filter({ hasText: "공격 도구 User-Agent" })).toHaveCount(0);
+  }
+
+  // What is classified or ignored is saved for the connection that is chosen.
+  test("새 연결의 답을 기다리는 동안 앞 연결의 탐지를 누를 수 없다", async ({ page }) => {
+    const { answerNow } = await change(page, /^GET .*\/sources\/2\/overview/, undefined, false);
+    await expect(page.getByText("1,820", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "분류", exact: true })).toHaveCount(0);
+    await expect(anomalyCard(page)).toHaveCount(0);
+    await answerNow();
+    await expect(page.getByText("2,222", { exact: true }).first()).toBeVisible();
+    await expect(triageCard(page).getByRole("button", { name: "분류", exact: true }).first()).toBeVisible();
+  });
+
+  test("새 연결의 무시 규칙을 기다리는 동안 앞 연결의 것을 보이지 않는다", async ({ page }) => {
+    const { answerNow } = await change(page, /^GET .*\/sources\/2\/anomaly-mutes$/);
+    await expect(rows(page).filter({ hasText: "인증 실패 반복" })).toHaveCount(1);
+    await expect(anomalyCard(page).getByRole("button", { name: /무시 규칙 1개/ })).toHaveCount(0);
+    await answerNow();
+    await secondMutes(page);
+  });
+
+  test("새 연결에서 읽지 못하면 앞 연결을 읽은 때를 보이지 않는다", async ({ page }) => {
+    const read = page.getByText(/^\d\d:\d\d:\d\d 기준$/);
+    const seen = async () => expect(read).toHaveCount(1);
+    await change(page, /^NONE/, seen, false, /\/sources\/2\/overview/);
+    await expect(page.getByText("연결하지 못했습니다").first()).toBeVisible();
+    await expect(read).toHaveCount(0);
+  });
+
+  test("앞 연결의 무시 규칙이 지금 연결의 것을 덮지 않는다", async ({ page }) => {
+    const { answerNow } = await change(page, /^GET .*\/sources\/1\/anomaly-mutes$/);
+    await secondMutes(page);
+    await answerNow();
+    await secondMutes(page);
+  });
+
+  test("앞 연결에서 누른 해제가 늦게 끝나도 지금 연결의 무시 규칙이 남는다", async ({ page }) => {
+    const { answerNow } = await change(page, /^DELETE .*\/sources\/1\/anomaly-mutes\/7$/, async () => {
+      await anomalyCard(page)
+        .getByRole("button", { name: /무시 규칙 1개/ })
+        .click();
+      await anomalyCard(page).getByRole("button", { name: "해제" }).click();
+    });
+    await secondMutes(page);
+    await answerNow();
+    await secondMutes(page);
+  });
+
+  test("앞 연결의 로그로 센 차단 효과가 지금 연결의 것을 덮지 않는다", async ({ page }) => {
+    const { answerNow } = await change(page, /^GET .*\/practice-blocks\?source=1$/);
+    await expect(page.getByText("차단 후 통과 5건").first()).toBeVisible();
+    await answerNow();
+    await expect(page.getByText("차단 후 통과 5건").first()).toBeVisible();
+  });
+
+  test("지금 연결의 차단 효과를 기다리는 동안 앞 연결의 것을 보이지 않는다", async ({ page }) => {
+    const first = Promise.withResolvers<void>();
+    const view = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const asked = /\/practice-blocks\?source=1$/;
+    const refresh = async () => {
+      await page.route(asked, (route) => first.promise.then(() => route.fallback()));
+      await page.route(/\/sources\/2\/overview/, (route) => view.promise.then(() => route.fallback()));
+      await page.route(/\/practice-blocks\?source=2$/, (route) => second.promise.then(() => route.fallback()));
+      const sent = page.waitForRequest(asked);
+      await page.getByRole("button", { name: "새로고침" }).first().click();
+      await sent;
+    };
+    await change(page, /^NONE/, refresh, false);
+    const answered = page.waitForResponse(asked);
+    first.resolve();
+    await (await answered).finished();
+    await page.waitForTimeout(300); // what it would set off
+    view.resolve();
+    await expect(page.getByText("2,222", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(/차단 (확인|후 통과) \d+건/)).toHaveCount(0);
+    second.resolve();
+    await expect(page.getByText("차단 후 통과 5건").first()).toBeVisible();
+  });
+
+  test("앞 연결에서 저장한 분류가 늦게 끝나도 지금 연결의 개요가 남는다", async ({ page }) => {
+    const { api, answerNow } = await change(page, /^(PUT|POST) .*\/sources\/1\/triage$/, async () => {
+      await triageCard(page).getByRole("button", { name: "분류", exact: true }).first().click();
+      await page.getByRole("dialog").getByRole("button", { name: "저장" }).click();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    });
+    const loads = () => api.calls.filter((c) => c.path === "/purple/sources/1/overview").length;
+    const before = loads();
+    await answerNow();
+    await expect(page.getByText("2,222", { exact: true }).first()).toBeVisible();
+    expect(loads()).toBe(before);
+  });
+});

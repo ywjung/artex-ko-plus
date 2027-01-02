@@ -298,6 +298,75 @@ test("on a phone the buttons of a task do not cover its name", async ({ page }) 
   expect((name?.x ?? 0) + (name?.width ?? 0)).toBeLessThanOrEqual(actions?.x ?? 0);
 });
 
+// The windows in which something in the settings is edited.
+const tool = {
+  key: "add_company_scope",
+  system: true,
+  description: "회사의 범위를 더한다",
+  schema: { properties: { domains: { type: "array", description: "더할 도메인" } }, required: ["domains"] },
+  agents: ["agent0"],
+  enabled: true,
+};
+const agentDetail = {
+  agent: { ...agents[0], description: "", max_turns: 30, run_seconds: 600 },
+  prompt: "프롬프트",
+  variables: [],
+  versions: [],
+  visibility: { mcp: [], skill: [] },
+  wrapup_prompt: "",
+  wrapup_default: "기본 마무리",
+  wrapup_max_turns: 0,
+  wrapup_max_turns_default: 5,
+};
+const editors: { url: string; name: string; open: (main: Locator) => Promise<void> }[] = [
+  { url: "/system/tools/", name: "a tool", open: (main) => main.getByText(tool.key).click() },
+  {
+    url: "/system/tools/",
+    name: "a new tool",
+    open: async (main) => {
+      await main.getByRole("tab", { name: "사용자 정의 도구" }).click();
+      await main.getByRole("button", { name: "사용자 정의 도구 만들기" }).click();
+    },
+  },
+  { url: "/system/agents/", name: "an agent", open: (main) => main.getByText(agents[0].name).first().click() },
+  { url: "/system/llm/", name: "a model", open: (main) => main.getByRole("button", { name: "새로 만들기" }).click() },
+  { url: "/system/mcp/", name: "a server", open: (main) => main.getByRole("button", { name: "MCP 추가" }).click() },
+  {
+    url: "/system/intercept/",
+    name: "a rule",
+    open: (main) => main.getByRole("button", { name: "규칙 추가" }).click(),
+  },
+];
+for (const { url, name, open } of editors) {
+  test(`the window for ${name} fits a phone and has room on a tablet`, async ({ page }) => {
+    await fakeApi(page, (call) => {
+      if (call.path === "/tools") return { json: { tools: [tool] } };
+      if (call.path === "/agents/agent0") return { json: agentDetail };
+      if (call.path === "/llm/profiles") return { json: { profiles: [] } };
+      return handle(call);
+    });
+    for (const [viewport, least] of [
+      [PHONE, 290],
+      [TABLET, 380],
+    ] as const) {
+      await page.setViewportSize(viewport);
+      await page.goto(url);
+      await open(page.getByRole("main"));
+      const window = page.getByRole("dialog");
+      await expect(window).toBeVisible();
+      await window.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+      const [left, right] = await window.evaluate((el) => {
+        const boxes = [el, ...el.querySelectorAll("*")].map((part) => part.getBoundingClientRect());
+        const shown = boxes.filter((box) => box.width > 1);
+        return [Math.min(...shown.map((box) => box.left)), Math.max(...shown.map((box) => box.right))];
+      });
+      expect((await window.boundingBox())?.width).toBeGreaterThan(least);
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(right).toBeLessThanOrEqual(viewport.width);
+    }
+  });
+}
+
 test("the message box of a new chat has room beside the choice of agent", async ({ page }) => {
   await fakeApi(page, handle);
   for (const viewport of [LAPTOP, TABLET, PHONE]) {

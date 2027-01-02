@@ -55,20 +55,30 @@ export default function NotifyPage() {
   const [baseURL, setBaseURL] = React.useState("");
   const [digestMin, setDigestMin] = React.useState("");
 
+  // 채널을 바꿀 때마다 다시 읽는다. 적는 중인 전역 설정은 그대로 두고, 손대지 않은 값만 새로 채운다.
+  // 답은 물은 순서대로 오지 않을 수 있어, 마지막에 물은 것의 답만 쓴다.
+  const stored = React.useRef({ baseURL: "", digestMin: "" });
+  const asked = React.useRef(0);
   const load = React.useCallback(() => {
+    const id = ++asked.current;
     api
       .notifyMeta()
       .then((m) => {
+        if (id !== asked.current) return;
+        const before = stored.current;
+        stored.current = { baseURL: m.public_base_url, digestMin: m.digest_interval_min };
         setMeta(m);
-        setBaseURL(m.public_base_url);
-        setDigestMin(m.digest_interval_min);
+        setBaseURL((typed) => (typed === before.baseURL ? m.public_base_url : typed));
+        setDigestMin((typed) => (typed === before.digestMin ? m.digest_interval_min : typed));
       })
       .catch((e) => toast.error(t("toast.loadConfigFailed", { msg: (e as Error).message })));
     // 渠道列表加载失败要报出来：静默失败会显示成「一个渠道都没有」，
     // 用户会以为配置丢了，比直接报错更让人慌。
     api
       .notifyChannels()
-      .then(setChannels)
+      .then((found) => {
+        if (id === asked.current) setChannels(found);
+      })
       .catch((e) => toast.error(t("toast.loadChannelsFailed", { msg: (e as Error).message })));
   }, [t]);
   React.useEffect(() => {
@@ -227,6 +237,7 @@ export default function NotifyPage() {
   }
 
   async function removeChannel(ch: NotificationChannel) {
+    if (!window.confirm(t("deleteConfirm", { name: ch.name }))) return;
     try {
       await api.notifyDeleteChannel(ch.id);
       toast.success(t("toast.deleted", { name: ch.name }));
@@ -267,6 +278,7 @@ export default function NotifyPage() {
       if (Number.isFinite(n) && n > 0) patch.notify_digest_interval_min = n;
       await api.setSettings(patch);
       toast.success(t("toast.saved"));
+      stored.current = { baseURL, digestMin }; // 저장한 값은 서버가 정리한 모양으로 다시 채운다
       load();
     } catch (e) {
       toast.error(t("toast.saveFailed", { msg: (e as Error).message }));
@@ -387,14 +399,16 @@ export default function NotifyPage() {
                 className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
               >
                 <CardHeader>
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <BellIcon className="text-muted-foreground size-4 shrink-0" />
-                    <CardTitle className="truncate text-base">{ch.name}</CardTitle>
+                    <CardTitle className="truncate text-base" title={ch.name}>
+                      {ch.name}
+                    </CardTitle>
                     {/* 卡片整体可点（进入编辑），所以这两个控件必须各自吞掉冒泡，
                         否则开关/删除会顺带触发编辑。把 stopPropagation 挂在控件自己
                         身上，而不是套一层 div：套 div 会造出一个「看起来可交互但没有
                         角色」的静态元素，既触发 a11y 告警，语义上也说不通。 */}
-                    <div className="ml-auto flex items-center gap-2">
+                    <div className="ml-auto flex shrink-0 items-center gap-2">
                       <Switch
                         checked={ch.enabled}
                         onCheckedChange={() => toggleEnabled(ch)}
@@ -436,7 +450,7 @@ export default function NotifyPage() {
       </Tabs>
 
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="right" className="w-full data-[side=right]:sm:max-w-lg">
+        <SheetContent side="right" className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>{editing ? editing.name : t("sheet.addTitle")}</SheetTitle>
             <SheetDescription>

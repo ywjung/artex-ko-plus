@@ -477,15 +477,21 @@ export default function SiemOverviewPage() {
   React.useEffect(() => load(), [load]);
   useAutoRefresh(sourceId ? refreshDelay(every, failures) : 0, loading, () => load(true));
 
+  // As with the view, only the last answer asked for counts: the one before may be of another
+  // connection.
+  const mutesRequest = React.useRef(0);
   const loadMutes = React.useCallback(() => {
     if (!sourceId) return;
+    const id = ++mutesRequest.current;
     siemApi
       .mutes(sourceId)
       .then((list) => {
+        if (id !== mutesRequest.current) return;
         setMutes(list);
         setMutesError("");
       })
       .catch((e) => {
+        if (id !== mutesRequest.current) return;
         setMutes([]);
         setMutesError(errorText(e));
       });
@@ -493,11 +499,33 @@ export default function SiemOverviewPage() {
 
   React.useEffect(loadMutes, [loadMutes]);
 
+  // Read with each load of the view, so the logs since each block are fresh.
+  const blocksRequest = React.useRef(0);
+  const loadBlocks = React.useCallback(() => {
+    if (!sourceId) return;
+    const id = ++blocksRequest.current;
+    const show = (found: SiemPracticeBlocks | null) => {
+      if (id === blocksRequest.current) setBlocks(found);
+    };
+    siemApi.practiceBlocks(sourceId).then(show, () => show(null));
+  }, [sourceId]);
+
+  React.useEffect(() => {
+    if (loadedAt) loadBlocks();
+  }, [loadBlocks, loadedAt]);
+
+  // A change may be saved only after another connection was chosen. What is read again then is
+  // the view of now.
+  const now = React.useRef({ sourceId, load, loadMutes, loadBlocks });
+  React.useEffect(() => {
+    now.current = { sourceId, load, loadMutes, loadBlocks };
+  });
+
   const mute = (request: SiemAnomalyMuteRequest) =>
     siemApi.mute(sourceId, request).then(
       (saved) => {
         toast.success(t("anomaly.mute.saved", { until: untilLabel(saved.until) }));
-        loadMutes();
+        now.current.loadMutes();
       },
       (e) => {
         toast.error(errorText(e));
@@ -508,7 +536,7 @@ export default function SiemOverviewPage() {
     siemApi.unmute(sourceId, rule.id).then(
       () => {
         toast.success(t("anomaly.mute.unmuted"));
-        loadMutes();
+        now.current.loadMutes();
       },
       (e) => {
         toast.error(errorText(e));
@@ -516,22 +544,12 @@ export default function SiemOverviewPage() {
       },
     );
 
-  // Read with each load of the view, so the logs since each block are fresh.
-  const loadBlocks = React.useCallback(() => {
-    if (!sourceId) return;
-    siemApi.practiceBlocks(sourceId).then(setBlocks, () => setBlocks(null));
-  }, [sourceId]);
-
-  React.useEffect(() => {
-    if (loadedAt) loadBlocks();
-  }, [loadBlocks, loadedAt]);
-
   const block = (request: Omit<SiemPracticeBlockRequest, "source_id">) =>
     siemApi.block({ ...request, source_id: Number(sourceId) }).then(
       ({ block: saved, proxy }) => {
         if (saved.applied) toast.success(t("block.saved", { ip: saved.ip, until: untilLabel(saved.until) }));
         else toast.warning(t("block.savedPending", { reason: proxy.error || t("block.notYet") }));
-        loadBlocks();
+        now.current.loadBlocks();
       },
       (e) => {
         toast.error(errorText(e));
@@ -542,7 +560,7 @@ export default function SiemOverviewPage() {
     siemApi.unblock(saved.id).then(
       () => {
         toast.success(t("block.lifted", { ip: saved.ip }));
-        loadBlocks();
+        now.current.loadBlocks();
       },
       (e) => {
         toast.error(errorText(e));
@@ -554,11 +572,13 @@ export default function SiemOverviewPage() {
     siemApi.triage(sourceId, triageRequest(groups, status, verdict, note)).then(
       (saved) => {
         setData((d) =>
-          d?.detections ? { ...d, detections: { ...d.detections, groups: applySaved(d.detections.groups, saved) } } : d,
+          d?.detections && now.current.sourceId === sourceId
+            ? { ...d, detections: { ...d.detections, groups: applySaved(d.detections.groups, saved) } }
+            : d,
         );
         toast.success(t("triage.saved", { n: saved.length }));
         // The queue order and each rule's verdict counts come from the server.
-        load();
+        now.current.load();
       },
       (e) => {
         toast.error(errorText(e));
@@ -570,7 +590,7 @@ export default function SiemOverviewPage() {
     siemApi.reviewIncident(sourceId, incidentRequest(incident, status, verdict, note)).then(
       (saved) => {
         setData((d) =>
-          d?.detections?.incidents
+          d?.detections?.incidents && now.current.sourceId === sourceId
             ? {
                 ...d,
                 detections: {
@@ -582,7 +602,7 @@ export default function SiemOverviewPage() {
         );
         toast.success(t("incident.saved"));
         // The order, and the triage groups it set, come from the server.
-        load();
+        now.current.load();
       },
       (e) => {
         toast.error(errorText(e));
@@ -618,6 +638,12 @@ export default function SiemOverviewPage() {
   const bar = (time: string) =>
     data ? barWindow(time, step, data.start, data.end) : { from: time, to: addMs(time, step) };
   const startTrace = (label: string, query: TraceQuery) => setTrace([{ ...query, label }]);
+  const startBarTrace = (time: string) => {
+    const { from, to } = bar(time);
+    const cut = Date.parse(to) - Date.parse(from) < step ? spanParts(from, to) : null;
+    const interval = cut ? t(`incident.span.${cut.unit}`, { n: cut.n }) : intervalLabel;
+    startTrace(t("trace.fromBar", { time: stampLabel(from), interval }), { from, to });
+  };
   const detectionConfig = {
     found: { label: t("chart.detections"), theme: SERIES.detections },
     retro: { label: t("detection.retro.badge"), theme: SERIES.retro },
@@ -695,6 +721,13 @@ export default function SiemOverviewPage() {
               value={sourceId}
               onChange={(e) => {
                 setSourceId(e.target.value);
+                // What is shown is of the connection before, and what is saved goes to this one.
+                setData(null);
+                setLoadedAt(null);
+                setMutes([]);
+                setMutesError("");
+                setBlocks(null);
+                blocksRequest.current++; // the answer for the connection before may still come
                 setIndex("");
                 setTrace([]);
                 window.localStorage.setItem(SOURCE_KEY, e.target.value);
@@ -1058,9 +1091,7 @@ export default function SiemOverviewPage() {
                     config={requestChart}
                     keys={hasStatusClasses ? ["ok", "client", "server"] : ["ok"]}
                     range={data.range}
-                    onSelect={(time) =>
-                      startTrace(t("trace.fromBar", { time: stampLabel(time), interval: intervalLabel }), bar(time))
-                    }
+                    onSelect={startBarTrace}
                   />
                 )}
               </CardContent>

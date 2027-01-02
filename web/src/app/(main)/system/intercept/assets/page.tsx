@@ -239,7 +239,7 @@ export default function AssetInterceptPage() {
             </div>
           ) : (
             <Table>
-              <TableHeader className="max-sm:hidden">
+              <TableHeader className="max-xl:hidden">
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="w-[130px]">{t("colType")}</TableHead>
                   <TableHead>{t("colPattern")}</TableHead>
@@ -250,18 +250,18 @@ export default function AssetInterceptPage() {
               </TableHeader>
               <TableBody>
                 {rules.map((rule) => (
-                  // On a phone the kind and the note go below what the rule matches.
+                  // Where there is little room the kind and the note go below what the rule matches.
                   <TableRow
                     key={rule.id}
                     className={cn(
-                      "max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto_auto] max-sm:items-center",
+                      "max-xl:grid max-xl:grid-cols-[minmax(0,1fr)_auto_auto] max-xl:items-center",
                       !rule.enabled && "text-muted-foreground",
                     )}
                   >
-                    <TableCell className="max-sm:order-1 max-sm:col-span-3 max-sm:pt-0">
+                    <TableCell className="max-xl:order-1 max-xl:col-span-3 max-xl:pt-0">
                       <KindBadge kind={rule.kind} label={tr(`kind.${rule.kind}`)} />
                     </TableCell>
-                    <TableCell className="whitespace-normal sm:min-w-[200px]">
+                    <TableCell className="whitespace-normal xl:min-w-[200px]">
                       <code className="block break-all rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
                         {rule.pattern}
                       </code>
@@ -271,7 +271,7 @@ export default function AssetInterceptPage() {
                         </p>
                       )}
                     </TableCell>
-                    <TableCell className="whitespace-normal text-sm text-muted-foreground max-sm:order-1 max-sm:col-span-3 max-sm:pt-0">
+                    <TableCell className="whitespace-normal text-sm text-muted-foreground max-xl:order-1 max-xl:col-span-3 max-xl:pt-0">
                       <div className="flex min-w-48 items-center gap-1.5">
                         {rule.builtin && (
                           <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[11px]">
@@ -322,7 +322,10 @@ export default function AssetInterceptPage() {
 
       {/* editor sheet */}
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="right" className="flex flex-col gap-0 p-0 sm:max-w-md">
+        <SheetContent
+          side="right"
+          className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+        >
           <SheetHeader className="border-b px-6 py-4">
             <SheetTitle>{editing ? t("editor.editTitle") : t("editor.newTitle")}</SheetTitle>
             <SheetDescription className="text-xs">{t("editor.desc")}</SheetDescription>

@@ -32,6 +32,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
+import { isEnter } from "@/lib/enter-key";
 import { nodeText } from "@/lib/node-text";
 import { pollWhileVisible } from "@/lib/poll";
 import type {
@@ -164,12 +165,21 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }
   }, [taskId]);
 
+  // 끝났거나 일시정지한 작업은 목표를 저장하면 다시 진행되어 대상에 요청을 보낸다. 그래서 먼저 묻는다.
+  // 화면의 상태는 몇 초 늦을 수 있어 지금 상태를 새로 읽는다.
+  const mayResume = async () => {
+    const { status, paused } = await api.task(taskId);
+    const stopped = paused ? true : ["done", "failed", "timeout"].includes(status);
+    return !stopped || window.confirm(t("goals.resumeConfirm"));
+  };
+
   const addGoal = async () => {
     const text = goalText.trim();
     if (!text) return;
     setGoalBusy(true);
     setGoalErr("");
     try {
+      if (!(await mayResume())) return;
       await api.addGoal(taskId, text, goalVuln.trim() || undefined);
       setGoalText("");
       setGoalVuln("");
@@ -199,6 +209,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     setGoalBusy(true);
     setGoalErr("");
     try {
+      if (!(await mayResume())) return;
       await api.updateGoal(taskId, g.id, text, editVuln.trim() || undefined);
       cancelEditGoal();
       await loadGoals();
@@ -300,7 +311,10 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }
   };
 
+  const scopeText = (row: TaskScopeRow) => scopeValue(row, (id) => t("scope.companyFallback", { id }));
+
   const removeScope = async (row: TaskScopeRow) => {
+    if (!window.confirm(t("deleteConfirm", { text: scopeText(row) }))) return;
     setScope((prev) => prev.filter((s) => s.id !== row.id));
     try {
       await api.deleteTaskScope(taskId, row.id);
@@ -417,6 +431,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     void loadConstraints();
     const timer = pollWhileVisible(() => {
       void load();
+      void loadScope(); // the agents add to it while they work
       void loadTokens();
       void loadGoals();
       void loadConstraints();
@@ -487,7 +502,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               value={goalText}
               onChange={(e) => setGoalText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void addGoal();
+                if (isEnter(e)) void addGoal();
               }}
               disabled={goalBusy}
             />
@@ -497,7 +512,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               value={goalVuln}
               onChange={(e) => setGoalVuln(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void addGoal();
+                if (isEnter(e)) void addGoal();
               }}
               disabled={goalBusy}
             />
@@ -518,7 +533,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       value={editText}
                       onChange={(e) => setEditText(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") void saveEditGoal(g);
+                        if (isEnter(e)) void saveEditGoal(g);
                         if (e.key === "Escape") cancelEditGoal();
                       }}
                       disabled={goalBusy}
@@ -530,7 +545,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       value={editVuln}
                       onChange={(e) => setEditVuln(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") void saveEditGoal(g);
+                        if (isEnter(e)) void saveEditGoal(g);
                         if (e.key === "Escape") cancelEditGoal();
                       }}
                       disabled={goalBusy}
@@ -624,7 +639,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               value={conText}
               onChange={(e) => setConText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void addConstraint();
+                if (isEnter(e)) void addConstraint();
               }}
               disabled={conBusy}
             />
@@ -659,7 +674,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       value={editConText}
                       onChange={(e) => setEditConText(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") void saveEditConstraint(c);
+                        if (isEnter(e)) void saveEditConstraint(c);
                         if (e.key === "Escape") cancelEditConstraint();
                       }}
                       disabled={conBusy}
@@ -881,7 +896,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               value={scopeValueInput}
               onChange={(e) => setScopeValueInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void addScope();
+                if (isEnter(e)) void addScope();
               }}
               disabled={scopeBusy}
             />
@@ -903,9 +918,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                   <span className="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 text-xs">
                     {t(`scope.kind.${row.kind}`)}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                    {scopeValue(row, (id) => t("scope.companyFallback", { id }))}
-                  </span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{scopeText(row)}</span>
                   <span className="text-muted-foreground shrink-0 text-xs">{t(`scope.source.${row.source}`)}</span>
                   {row.task_id.toString() === taskId ? (
                     <Button
@@ -1250,7 +1263,9 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
     setRules((prev) => prev.map((x) => (x.id === r.id ? { ...x, enabled: !x.enabled } : x)));
     try {
       await api.toggleTaskInterceptRule(taskId, r.id, !r.enabled);
-    } catch {
+    } catch (e) {
+      setRules((prev) => prev.map((x) => (x.id === r.id ? { ...x, enabled: r.enabled } : x)));
+      toast.error(tc("actionFailed", { msg: (e as Error).message }));
       await load();
     }
   }
@@ -1295,7 +1310,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
             value={newPattern}
             onChange={(e) => setNewPattern(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void add();
+              if (isEnter(e)) void add();
             }}
             disabled={busy}
           />
@@ -1344,7 +1359,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                     value={editPattern}
                     onChange={(e) => setEditPattern(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") void saveEdit(r);
+                      if (isEnter(e)) void saveEdit(r);
                       if (e.key === "Escape") setEditId(null);
                     }}
                     disabled={busy}

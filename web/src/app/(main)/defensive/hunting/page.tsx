@@ -375,6 +375,7 @@ export default function HuntingPage() {
     setRun(null);
     setDetailError("");
     setActionError("");
+    setError("");
     setFormOpen(true);
   };
 
